@@ -128,6 +128,7 @@ export function MenuShell({
 	children,
 	onClose,
 	ownerId,
+	highlightOptions = true,
 }: {
 	anchorRef?: RefObject<HTMLElement | null>;
 	anchorTestid?: string;
@@ -146,6 +147,9 @@ export function MenuShell({
 	children: ReactNode;
 	onClose?: (reason: CloseReason) => CloseOutcome | void;
 	ownerId?: string;
+	/** General content popovers (e.g. quotation cards) use the shell's
+	 * placement but must not inherit dropdown option styling. */
+	highlightOptions?: boolean;
 }) {
 	const menuRef = useRef<HTMLDivElement>(null);
 	const [placed, setPlaced] = useState<MenuPlacement | null>(null);
@@ -266,6 +270,7 @@ export function MenuShell({
 				data-testid={testid}
 				data-lh-menu=""
 				{...menuProps}
+				data-lh-menu-options={highlightOptions ? "" : undefined}
 				style={{ position: "fixed", left: 0, top: 0, visibility: "hidden" }}
 				className={menuClass}
 			>
@@ -280,6 +285,7 @@ export function MenuShell({
 			data-testid={testid}
 			data-lh-menu=""
 			{...menuProps}
+			data-lh-menu-options={highlightOptions ? "" : undefined}
 			tabIndex={-1}
 			onKeyDown={onBodyKeyDown}
 			style={{ position: "fixed", zIndex: INTERACTION_LAYER_Z_BASE + layer.order, ...placed.style, maxHeight: placed.maxHeight, overflowY: "auto" }}

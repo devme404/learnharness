@@ -215,7 +215,7 @@
 	},
 	"components/settings/keys-section.tsx": {
 		"font-mono": 13,
-		"surface-alpha": 19
+		"surface-alpha": 18
 	},
 	"components/settings/local-engine-section.tsx": {
 		"font-mono": 13,

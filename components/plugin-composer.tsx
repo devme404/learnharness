@@ -92,7 +92,11 @@ export function PluginStandardComposer({ composer, model, thinking, dictation: d
 	return <div ref={root} data-plugin-standard-composer="">
 		<div className="overflow-hidden rounded-overlay border bg-card shadow-[var(--shadow-popover)]">
 			<PluginComposer {...composer} canSend={composer.canSend ?? (composer.value.trim().length > 0 || dictation.active)}
-				onSend={async () => { await dictation.finish(); await latest.current.composer.onSend(); }} onError={onError} />
+				onSend={async () => {
+					try { await dictation.finish(); }
+					catch { return; } // Dictation control owns the error, not plugin callback reporting.
+					await latest.current.composer.onSend();
+				}} onError={onError} />
 		</div>
 		{/* Like the native dock, controls sit below the text-only shell. */}
 		<div className="flex items-center gap-1.5 px-3 pt-2 font-ui text-xs text-muted-foreground">

@@ -212,7 +212,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 							data-testid="practice-skip-btn"
 							disabled={compactionRunning || preparing}
 							onClick={() => {
-								void finishDictation().then(() => onSkip());
+								void finishDictation().then(() => onSkip(), () => {});
 							}}
 							className="ml-auto h-9 rounded-control px-2.5 font-ui text-xs text-ink-secondary hover:text-ink-primary"
 						>

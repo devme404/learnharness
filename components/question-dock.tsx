@@ -276,7 +276,10 @@ export function QuestionDock({
 				<QuestionDockBar
 					toolName={canonical}
 					question={parsed.question}
-					onExpand={onExpand}
+					onExpand={() => {
+						if (isDictationActive()) void finishDictation().then(onExpand, () => {});
+						else onExpand();
+					}}
 					variant={reveal ? "reveal" : "collapsed"}
 					toolLabel={toolLabel}
 					label={
@@ -558,7 +561,8 @@ function QuestionDockForm({
 			doSubmit();
 			return;
 		}
-		void finishDictation().then(doSubmit);
+		// The recorder already displays the failure. Keep the answer editable.
+		void finishDictation().then(doSubmit, () => {});
 	};
 	const captureRequest = (): AnswerRequest => {
 		const { sel, other, confIdx } = formValues.current;
@@ -1256,7 +1260,7 @@ function QuestionDockForm({
 								data-testid="question-skip-btn"
 								disabled={compactionRunning || preparing}
 								onClick={() => {
-									void finishDictation().then(() => onSkip());
+									void finishDictation().then(() => onSkip(), () => {});
 								}}
 								className="ml-auto h-9 rounded-control px-2.5 font-ui text-xs text-ink-secondary hover:text-ink-primary"
 							>

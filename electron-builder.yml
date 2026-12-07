@@ -93,6 +93,15 @@ extraResources:
   # is absent in dev/tests, which keep the stock updater behavior there.
   - from: electron/update-policy.json
     to: update-policy.json
+  # Native dictation runtime license and downloadable model attribution.
+  - from: docs/parakeet-model.md
+    to: licenses/parakeet-model.md
+  - from: docs/licenses/sherpa-onnx.txt
+    to: licenses/sherpa-onnx.txt
+  - from: docs/licenses/onnxruntime.txt
+    to: licenses/onnxruntime.txt
+  - from: docs/licenses/onnxruntime-third-party.txt
+    to: licenses/onnxruntime-third-party.txt
   # Copy from the PARENT dir (.next), not .next/standalone itself:
   # electron-builder hard-excludes a copy's root node_modules and the
   # default no-filter pattern is a literal path match (empirically both
