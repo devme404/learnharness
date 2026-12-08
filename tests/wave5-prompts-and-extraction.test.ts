@@ -1,0 +1,387 @@
+/**
+ * Tests for Wave 5A-2:
+ * - `composeInstructions(...)` across all 5 `AgentKind`s
+ * - English-first extraction schemas and `ScopedGraphNode` metadata persistence
+ *   for both legacy and structured propositions (session + notes doors).
+ */
+
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { after, beforeEach, describe, it } from "node:test";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type ToolCall } from "@earendil-works/pi-ai";
+import type { PiEngine } from "../src/agent/models.ts";
+import type { AgentKind } from "../src/agent/teacher-agent.ts";
+import type { LhMessage } from "../src/core/native-messages.ts";
+
+const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-wave5-prompts-extraction-"));
+process.env.LH_DATA_DIR = TMP_DATA;
+process.env.LH_AUTH_FILE = path.join(TMP_DATA, "auth.json");
+fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
+
+const { composeInstructions } = await import("../src/agent/teacher-agent.ts");
+const { createExtractionPipeline } = await import("../src/agent/subagents/extraction.ts");
+const { getGraph } = await import("../src/core/graph.ts");
+const { projectHypergraphView } = await import("../src/core/hypergraph/projection.ts");
+const { stores } = await import("../src/server/stores.ts");
+
+function clearStores(): void {
+	stores.graphStore.rewriteHypergraphLedgers({
+		nodes: [],
+		chains: [],
+		coverage: [],
+		checkpoints: [],
+		crossEdges: [],
+		tombstones: [],
+	});
+}
+
+beforeEach(() => {
+	clearStores();
+});
+
+after(async () => {
+	await stores.derivedIndex.close();
+	fs.rmSync(TMP_DATA, { recursive: true, force: true });
+});
+
+function fauxEngine(steps: FauxResponseStep[]): PiEngine {
+	const faux = createFauxCore({});
+	faux.setResponses(steps);
+	return { model: faux.getModel(), streamFn: faux.streamSimple };
+}
+
+function submitModel(name: string, input: unknown): PiEngine {
+	return fauxEngine([
+		() =>
+			fauxAssistantMessage(
+				[fauxToolCall(name, input as ToolCall["arguments"], { id: `${name}-call` })],
+				{ stopReason: "toolUse" },
+			),
+	]);
+}
+
+function teacherChat(title: string, passages: Array<{ id: string; text: string }>): string {
+	const chat = stores.chatStore.createChat(title);
+	const messages: LhMessage[] = [
+		{ id: "u1", role: "user", content: `Teach me ${title}`, timestamp: Date.now() } as never,
+	];
+	for (let i = 0; i < passages.length; i++) {
+		const p = passages[i]!;
+		messages.push({
+			id: p.id,
+			role: "assistant",
+			content: [{ type: "text", text: p.text }],
+			api: "openai-completions",
+			provider: "openrouter",
+			model: "test",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			stopReason: "stop",
+			timestamp: Date.now() + i + 1,
+		} as never);
+		if (i < passages.length - 1) {
+			messages.push({
+				id: `u_sep_${i}`,
+				role: "user",
+				content: "continue",
+				timestamp: Date.now() + i + 100,
+			} as never);
+		}
+	}
+	stores.chatStore.saveMessages(chat.id, messages);
+	return chat.id;
+}
+
+describe("composeInstructions across all 5 AgentKinds", () => {
+	const allKinds: AgentKind[] = ["prober", "teacher", "practice", "code_defense", "free_explore"];
+
+	it("composes non-empty instructions for every AgentKind", () => {
+		for (const kind of allKinds) {
+			const prompt = composeInstructions(kind);
+			assert.equal(typeof prompt, "string");
+			assert.ok(prompt.trim().length > 100, `${kind} prompt should be non-trivial`);
+		}
+	});
+
+	it("prober includes Adaptive DAG-CAT Probing doctrine", () => {
+		const prompt = composeInstructions("prober");
+		assert.match(prompt, /## Adaptive DAG-CAT Probing/);
+		assert.match(prompt, /\[DAG-CAT Probe Hint\]/);
+		assert.match(prompt, /frontier prerequisite edges/i);
+		assert.match(prompt, /`regime`/);
+		assert.match(prompt, /`probe_done`/);
+	});
+
+	it("teacher includes Cross-Course Anchors, Regimes & Diagrams doctrine", () => {
+		const prompt = composeInstructions("teacher");
+		assert.match(prompt, /## Cross-Course Anchors, Regimes & Diagrams/);
+		assert.match(prompt, /`query_learner_anchors`/);
+		assert.match(prompt, /`query_misconception_history`/);
+		assert.match(prompt, /`regime`/);
+		assert.match(prompt, /`tikz`/);
+		assert.match(prompt, /`circuitikz`/);
+		assert.match(prompt, /`pgfplots`/);
+	});
+
+	it("practice includes Structured Assessment Fields & Lab Execution doctrine", () => {
+		const prompt = composeInstructions("practice");
+		assert.match(prompt, /## Structured Assessment Fields & Lab Execution/);
+		assert.match(prompt, /\[Assessment Allocation Hint\]/);
+		for (const field of [
+			"questionKind",
+			"targetChainId",
+			"decisionNodes",
+			"regimeCheckIds",
+			"essentialClaims",
+			"forbiddenConflations",
+			"parsonsItems",
+			"nodeAttributions",
+			"auditPerEssentialClaim",
+			"regimeChecked",
+			"codeErrorPatterns",
+			"exactQuote",
+			"run_lab_probe",
+		]) {
+			assert.ok(prompt.includes(field), `practice prompt should mention ${field}`);
+		}
+	});
+
+	it("sidecar roles keep role-specific instructions isolated from phase-specific appendices", () => {
+		const codeDefense = composeInstructions("code_defense");
+		assert.match(codeDefense, /# Code Defense/);
+		assert.match(codeDefense, /promote_session_candidates/);
+		assert.doesNotMatch(codeDefense, /## Adaptive DAG-CAT Probing/);
+		assert.doesNotMatch(codeDefense, /## Cross-Course Anchors, Regimes & Diagrams/);
+		assert.doesNotMatch(codeDefense, /## Structured Assessment Fields & Lab Execution/);
+
+		const freeExplore = composeInstructions("free_explore");
+		assert.match(freeExplore, /# Free Explore/);
+		assert.match(freeExplore, /query_learner_anchors/);
+		assert.match(freeExplore, /query_misconception_history/);
+		assert.doesNotMatch(freeExplore, /## Adaptive DAG-CAT Probing/);
+		assert.doesNotMatch(freeExplore, /## Cross-Course Anchors, Regimes & Diagrams/);
+		assert.doesNotMatch(freeExplore, /## Structured Assessment Fields & Lab Execution/);
+	});
+});
+
+describe("extraction pipeline: legacy and English-first structured propositions", () => {
+	it("exposes English-first canonical descriptions and optional structured fields on submit_findings", async () => {
+		const chatId = teacherChat("MOSFET Saturation", [
+			{ id: "a1", text: "In saturation (Vds >= Vgs - Vth), a MOSFET acts as a voltage-controlled current source." },
+		]);
+
+		let toolDescription = "";
+		let propProperties: Record<string, { description?: string }> = {};
+
+		const pipeline = createExtractionPipeline({
+			chatStore: stores.chatStore,
+			graphStore: stores.graphStore,
+			extractor: fauxEngine([
+				(context) => {
+					const system = context.messages.find((m) => m.role === "system");
+					assert.ok(system && system.role === "system");
+					const submitTool = system.toolsAdded?.find((t) => t.name === "submit_findings");
+					assert.ok(submitTool, "submit_findings tool must be registered");
+					toolDescription = submitTool.description ?? "";
+					const params = submitTool.parameters as {
+						properties?: {
+							propositions?: {
+								items?: { properties?: Record<string, { description?: string }> };
+							};
+						};
+					};
+					propProperties = params.properties?.propositions?.items?.properties ?? {};
+					return fauxAssistantMessage(
+						[
+							fauxToolCall(
+								"submit_findings",
+								{
+									propositions: [
+										{
+											id: "p1",
+											name: "MOSFET Saturation Current",
+											statement: "In saturation, MOSFET drain current is primarily controlled by gate-source overdrive voltage.",
+											aliases: [],
+											messageId: "a1",
+										},
+									],
+									chains: [],
+								},
+								{ id: "legacy-call" },
+							),
+						],
+						{ stopReason: "toolUse" },
+					);
+				},
+			]),
+			auditor: submitModel("submit_review", { links: [] }),
+		});
+
+		const stats = await pipeline.runExtraction(chatId);
+		assert.deepEqual(stats, { nodes: 1, chains: 0 });
+		assert.match(toolDescription, /English-first/i);
+		assert.match(propProperties.name?.description ?? "", /English/i);
+		assert.match(propProperties.statement?.description ?? "", /English/i);
+		for (const optField of ["canonicalKey", "bearerEntity", "regime", "surfaceTerms", "kliType"]) {
+			assert.ok(optField in propProperties, `submit_findings schema should define optional ${optField}`);
+		}
+
+		// Legacy submission leaves optional fields untouched on raw node lines.
+		const rawNode = stores.graphStore.readNodes()[0] as unknown as Record<string, unknown>;
+		assert.equal(rawNode.name, "MOSFET Saturation Current");
+		assert.equal("bearer" in rawNode, false);
+		assert.equal("canonicalKey" in rawNode, false);
+	});
+
+	it("threads optional English-first structured metadata into ScopedGraphNode persistence for sessions", async () => {
+		const chatId = teacherChat("MOSFET 饱和区特性", [
+			{
+				id: "a1",
+				text: "MOSFET 在饱和区 (Vds >= Vgs - Vth) 时漏极电流主要由过驱动电压决定。",
+			},
+			{
+				id: "a2",
+				text: "因此小信号跨导 gm 在饱和区随过驱动电压线性或平方根变化。",
+			},
+		]);
+
+		let auditorPayload: { propositions: Array<Record<string, unknown>> } | null = null;
+		const pipeline = createExtractionPipeline({
+			chatStore: stores.chatStore,
+			graphStore: stores.graphStore,
+			extractor: submitModel("submit_findings", {
+				propositions: [
+					{
+						id: "p1",
+						name: "MOSFET Saturation Drain Current",
+						statement: "When Vds >= Vgs - Vth, MOSFET drain current is governed by gate-source overdrive voltage.",
+						aliases: ["饱和区漏极电流关系"],
+						messageId: "a1",
+						canonicalKey: "MOSFET Saturation Drain Current",
+						bearerEntity: "MOSFET",
+						regime: ["Vds >= Vgs - Vth", "long_channel_approximation"],
+						surfaceTerms: ["饱和区漏极电流", "MOSFET saturation"],
+						kliType: "principle",
+					},
+					{
+						id: "p2",
+						name: "Small-Signal Transconductance",
+						statement: "MOSFET small-signal transconductance measures drain current sensitivity to gate-source voltage.",
+						aliases: [],
+						messageId: "a2",
+					},
+				],
+				chains: [{ premises: ["p1"], conclusion: "p2" }],
+			}),
+			auditor: fauxEngine([
+				(context) => {
+					const lastUser = [...context.messages].reverse().find((m) => m.role === "user");
+					const text = typeof lastUser?.content === "string" ? lastUser.content : "";
+					auditorPayload = JSON.parse(text.slice(text.indexOf("{")));
+					return fauxAssistantMessage(
+						[fauxToolCall("submit_review", { links: [] }, { id: "audit-call" })],
+						{ stopReason: "toolUse" },
+					);
+				},
+			]),
+		});
+
+		const stats = await pipeline.runExtraction(chatId);
+		assert.deepEqual(stats, { nodes: 2, chains: 1 });
+		if (!auditorPayload) throw new Error("expected auditor payload");
+		const payload: { propositions: Array<Record<string, unknown>> } = auditorPayload;
+		assert.equal(payload.propositions[0]?.canonicalKey, "MOSFET Saturation Drain Current");
+		assert.equal(payload.propositions[0]?.bearerEntity, "MOSFET");
+		assert.equal(payload.propositions[1]?.canonicalKey, undefined);
+
+		const scopedNodes = stores.graphStore.readScopedNodes();
+		assert.equal(scopedNodes.length, 2);
+
+		const p1Node = scopedNodes.find((n) => n.name === "MOSFET Saturation Drain Current")!;
+		assert.ok(p1Node);
+		assert.equal(p1Node.canonicalKey, "mosfet_saturation_drain_current");
+		assert.equal(p1Node.bearer.entity, "mosfet");
+		assert.deepEqual(p1Node.regime, ["Vds >= Vgs - Vth", "long_channel_approximation"]);
+		assert.equal(p1Node.kliType, "principle");
+		assert.equal(p1Node.enrichmentStatus, "complete");
+		assert.deepEqual(p1Node.surfaceTerms, [
+			{ term: "饱和区漏极电流", lang: "zh" },
+			{ term: "MOSFET saturation", lang: "en" },
+		]);
+		assert.deepEqual(p1Node.aliases, ["饱和区漏极电流关系"]);
+
+		// Mixed-batch legacy item still reads cleanly as pending_enrichment.
+		const p2Node = scopedNodes.find((n) => n.name === "Small-Signal Transconductance")!;
+		assert.ok(p2Node);
+		assert.equal(p2Node.enrichmentStatus, "pending_enrichment");
+
+		// getGraph preserves the derived reasoning chain and canonical metadata.
+		const derived = getGraph(stores.graphStore);
+		assert.equal(derived.chains.length, 1);
+		assert.deepEqual(derived.chains[0]?.premises, [p1Node.id]);
+		assert.equal(derived.chains[0]?.conclusion, p2Node.id);
+	});
+
+	it("notes import accepts structured metadata and enriches linked legacy nodes", async () => {
+		stores.graphStore.appendNode({
+			id: "n_legacy_mutex",
+			name: "POSIX Mutex Exclusion",
+			statement: "A POSIX mutex provides mutual exclusion for a critical section.",
+			aliases: ["互斥锁"],
+			createdAt: "2026-09-01T00:00:00.000Z",
+			provenance: [{ chatId: "chat_old", messageId: "m1" }],
+		});
+
+		const pipeline = createExtractionPipeline({
+			chatStore: stores.chatStore,
+			graphStore: stores.graphStore,
+			extractor: submitModel("submit_findings", {
+				propositions: [
+					{
+						id: "p1",
+						name: "POSIX Mutex Exclusion",
+						statement: "A POSIX mutex ensures at most one thread executes the protected critical section at a time.",
+						aliases: ["POSIX 互斥锁"],
+						messageId: "stray-ignored-by-notes",
+						canonicalKey: "posix_mutex_mutual_exclusion",
+						bearerEntity: "posix_mutex",
+						regime: ["non_recursive_default", "same_process_threads"],
+						surfaceTerms: ["POSIX 互斥锁", "mutex"],
+						kliType: "principle",
+					},
+				],
+				chains: [],
+			}),
+			auditor: submitModel("submit_review", {
+				links: [{ id: "p1", linkTo: "n_legacy_mutex" }],
+			}),
+		});
+
+		const stats = await pipeline.importNotes({
+			filePath: "/notes/os-concurrency.md",
+			text: "POSIX mutex ensures mutual exclusion in non-recursive mode.",
+		});
+		assert.deepEqual(stats, { nodes: 0, chains: 0 });
+
+		const projected = projectHypergraphView({
+			nodes: stores.graphStore.readScopedNodes(),
+			chains: stores.graphStore.readChains(),
+		});
+		const enriched = projected.nodeById.get("n_legacy_mutex")!;
+		assert.ok(enriched);
+		assert.equal(enriched.canonicalKey, "posix_mutex_mutual_exclusion");
+		assert.equal(enriched.bearer.entity, "posix_mutex");
+		assert.deepEqual(enriched.regime, ["non_recursive_default", "same_process_threads"]);
+		assert.equal(enriched.kliType, "principle");
+		assert.equal(enriched.enrichmentStatus, "complete");
+		assert.ok(enriched.surfaceTerms.some((s) => s.term === "POSIX 互斥锁" && s.lang === "zh"));
+		assert.ok(enriched.surfaceTerms.some((s) => s.term === "mutex" && s.lang === "en"));
+
+		// Legacy getGraph view keeps the first line's identity and unions aliases + provenance.
+		const merged = getGraph(stores.graphStore).nodes.find((n) => n.id === "n_legacy_mutex")!;
+		assert.ok(merged.aliases.includes("互斥锁"));
+		assert.ok(merged.aliases.includes("POSIX 互斥锁"));
+		assert.equal(merged.provenance.length, 2);
+	});
+});

@@ -1,11 +1,15 @@
 import type { Usage } from "@earendil-works/pi-ai";
 import {
+	createCodeDefenseAgent,
+	createFreeExploreAgent,
 	createPracticeAgent,
 	createProberAgent,
 	createTeacherAgent,
 	type AgentBuildOptions,
+	type AgentKind,
 	type TeachingAgent,
 } from "../agent/teacher-agent.ts";
+import type { SidecarToolContext } from "../agent/tools.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { connectionBackgroundAllowed as subscriptionBackgroundAllowed, connectionScopeCurrent, isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import { nativeSubscriptionError } from "../agent/subscription-stream.ts";
@@ -32,7 +36,8 @@ import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
 import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
-import { effectiveSettings, stores } from "./stores.ts";
+import { activeLockRegistry, effectiveSettings, stores } from "./stores.ts";
+import { syncChatEpistemicEvents } from "./epistemic-sync.ts";
 import { getPluginAgentContributions, getPluginHost } from "./plugins.ts";
 import { preparePluginQuestionSubmission, reconcilePluginQuestionCompatibility, type QuestionTypeResolver } from "./plugin-questions.ts";
 import { searchAvailable, searchProvider } from "./search.ts";
@@ -55,7 +60,7 @@ import { sideChats, type SideChatService } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
-import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
+import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf, activeProblemOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
@@ -76,7 +81,21 @@ import {
 	type TurnInput,
 } from "../core/input-events.ts";
 import { steerDelivered } from "../core/contracts.ts";
-import type {CallUsage} from "../core/contracts.ts";
+import type {
+	CallUsage,
+	ChatRecord,
+	CrossScopeEdge,
+	DerivedNodeState,
+	ErrorKind,
+	GraphNode,
+	ScopedGraphNode,
+	TombstoneEntry,
+} from "../core/contracts.ts";
+import { rankProbeCandidates, type DagCatEdge } from "../core/prober/dag-cat.ts";
+import { allocateQuestionType, QUESTION_TYPE_CATALOG } from "../core/assessment/allocator.ts";
+import { createInitialDerivedNodeState, replayEpistemicState } from "../core/epistemic/replay.ts";
+import { upgradeLegacyGraphNode } from "../core/hypergraph/projection.ts";
+import { collectRetiredNodeIds, resolveTombstoneChain } from "../core/hypergraph/tombstones.ts";
 
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
@@ -105,6 +124,232 @@ function connectionBackgroundAllowed(provider: string): boolean {
 
 function settlementErrorText(error: unknown): string {
 	return error instanceof TurnPersistenceError ? error.message : "An error occurred.";
+}
+
+function compactionAgentKind(kind: ChatRecord["kind"]): AgentKind {
+	if (kind === "practice") return "practice";
+	if (kind === "code_defense") return "code_defense";
+	if (kind === "free_explore") return "free_explore";
+	return "teacher";
+}
+
+function compactionPromptKind(kind: ChatRecord["kind"], messages: readonly LhMessage[]): "teach" | "practice" | "probe" {
+	if (kind === "practice") return "practice";
+	if (kind === "code_defense" || kind === "free_explore") return "teach";
+	return hasProbeDone(messages) ? "teach" : "probe";
+}
+
+function readTombstonesSafe(): TombstoneEntry[] {
+	const gs = stores.graphStore as { readTombstones?: () => TombstoneEntry[] };
+	return typeof gs.readTombstones === "function" ? gs.readTombstones() : [];
+}
+
+function readCrossEdgesSafe(): CrossScopeEdge[] {
+	const gs = stores.graphStore as { readCrossEdges?: () => CrossScopeEdge[] };
+	return typeof gs.readCrossEdges === "function" ? gs.readCrossEdges() : [];
+}
+
+function readScopedNodesSafe(): ScopedGraphNode[] {
+	const gs = stores.graphStore as {
+		readScopedNodes?: () => ScopedGraphNode[];
+		readNodes: () => GraphNode[];
+	};
+	if (typeof gs.readScopedNodes === "function") return gs.readScopedNodes();
+	return gs.readNodes().map((n) => upgradeLegacyGraphNode(n));
+}
+
+function extractGraphContextNodeIds(messages: readonly LhMessage[]): string[] {
+	const ids: string[] = [];
+	for (const msg of messages) {
+		if (msg.role !== "custom" || msg.customType !== "graph-context") continue;
+		const props = (msg.details as { propositions?: unknown } | null | undefined)?.propositions;
+		if (!Array.isArray(props)) continue;
+		for (const item of props) {
+			const id = (item as { id?: unknown } | null)?.id;
+			if (typeof id === "string" && id.trim().length > 0) ids.push(id.trim());
+		}
+	}
+	return ids;
+}
+
+function extractPracticeTargetNodeIds(messages: readonly LhMessage[]): string[] {
+	const active = activeProblemOf(messages);
+	const activeTargets = (active?.input as { target?: unknown } | null | undefined)?.target;
+	if (Array.isArray(activeTargets)) {
+		const filtered = activeTargets.filter((id): id is string => typeof id === "string" && id.trim().length > 0);
+		if (filtered.length > 0) return filtered;
+	}
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const msg = messages[i]!;
+		if (msg.role !== "assistant") continue;
+		for (let j = msg.content.length - 1; j >= 0; j--) {
+			const block = msg.content[j]!;
+			if (block.type !== "toolCall" || block.name !== "problem") continue;
+			const rawTarget = (block.arguments as { target?: unknown } | null | undefined)?.target;
+			if (Array.isArray(rawTarget)) {
+				const filtered = rawTarget.filter((id): id is string => typeof id === "string" && id.trim().length > 0);
+				if (filtered.length > 0) return filtered;
+			}
+		}
+	}
+	return extractGraphContextNodeIds(messages);
+}
+
+function beliefFromDerivedState(state: DerivedNodeState | undefined): number {
+	if (!state) return 0.5;
+	let prior = 0.5;
+	if (state.grounding === "multiply_grounded") prior = 0.9;
+	else if (state.grounding === "derived_once") prior = 0.75;
+	else if (state.grounding === "externally_covered") prior = 0.65;
+	if (state.activeMisconceptions.length > 0) {
+		return Math.min(prior, 0.45);
+	}
+	if (state.fsrs.lapses > 0) {
+		return Math.max(0.25, prior - 0.15);
+	}
+	return prior;
+}
+
+function buildProberDagCatHint(messages: readonly LhMessage[]): string | undefined {
+	try {
+		const rawNodes = stores.graphStore.readNodes();
+		if (rawNodes.length === 0) return undefined;
+		const tombstones = readTombstonesSafe();
+		const crossEdges = readCrossEdgesSafe();
+		const retired = collectRetiredNodeIds(tombstones);
+		const nodeById = new Map<string, GraphNode>();
+		for (const node of rawNodes) {
+			if (retired.has(node.id)) continue;
+			const resolvedId = resolveTombstoneChain(node.id, tombstones);
+			if (!nodeById.has(resolvedId) || node.id === resolvedId) {
+				nodeById.set(resolvedId, node);
+			}
+		}
+		if (nodeById.size === 0) return undefined;
+
+		const chains = stores.graphStore.readChains();
+		const edges: DagCatEdge[] = [];
+		for (const chain of chains) {
+			const to = resolveTombstoneChain(chain.conclusion, tombstones);
+			if (!nodeById.has(to)) continue;
+			for (const premise of chain.premises) {
+				const from = resolveTombstoneChain(premise, tombstones);
+				if (from !== to && nodeById.has(from)) edges.push({ from, to });
+			}
+		}
+
+		const pickedIds = extractGraphContextNodeIds(messages)
+			.map((id) => resolveTombstoneChain(id, tombstones))
+			.filter((id) => nodeById.has(id));
+		let candidateIds: string[];
+		if (pickedIds.length > 0) {
+			const scoped = new Set<string>(pickedIds);
+			for (const edge of edges) {
+				if (scoped.has(edge.from)) scoped.add(edge.to);
+				if (scoped.has(edge.to)) scoped.add(edge.from);
+			}
+			candidateIds = [...scoped];
+		} else {
+			candidateIds = [...nodeById.keys()];
+		}
+
+		const epistemicStore = (stores as Partial<typeof stores>).epistemicStore;
+		const beliefs: Record<string, number> = {};
+		if (epistemicStore) {
+			const events = epistemicStore.readEvents();
+			if (events.length > 0) {
+				const states = replayEpistemicState(events, tombstones, crossEdges);
+				for (const id of candidateIds) {
+					beliefs[id] = beliefFromDerivedState(states.get(id));
+				}
+			}
+		}
+
+		const ranked = rankProbeCandidates({ nodes: candidateIds, edges }, beliefs);
+		const top = ranked[0];
+		if (!top) return undefined;
+		const node = nodeById.get(top.nodeId);
+		const label = node ? `${node.name} (${top.nodeId})` : top.nodeId;
+		return `[DAG-CAT Probe Hint] Recommended next probe target: ${label} (infoGain=${top.score.toFixed(3)}).`;
+	} catch {
+		return undefined;
+	}
+}
+
+function buildPracticeAllocatorHint(messages: readonly LhMessage[]): string | undefined {
+	try {
+		const rawScoped = readScopedNodesSafe();
+		if (rawScoped.length === 0) return undefined;
+		const tombstones = readTombstonesSafe();
+		const crossEdges = readCrossEdgesSafe();
+		const retired = collectRetiredNodeIds(tombstones);
+		const activeNodes: ScopedGraphNode[] = [];
+		const nodeById = new Map<string, ScopedGraphNode>();
+		for (const node of rawScoped) {
+			if (retired.has(node.id)) continue;
+			const resolvedId = resolveTombstoneChain(node.id, tombstones);
+			if (!nodeById.has(resolvedId) || node.id === resolvedId) {
+				nodeById.set(resolvedId, node);
+			}
+		}
+		for (const node of nodeById.values()) activeNodes.push(node);
+		if (activeNodes.length === 0) return undefined;
+
+		const requestedIds = extractPracticeTargetNodeIds(messages).map((id) =>
+			resolveTombstoneChain(id, tombstones),
+		);
+		const targetNode =
+			requestedIds.map((id) => nodeById.get(id)).find((n): n is ScopedGraphNode => n !== undefined) ??
+			activeNodes[0]!;
+
+		const epistemicStore = (stores as Partial<typeof stores>).epistemicStore;
+		const events = epistemicStore ? epistemicStore.readEvents() : [];
+		const states =
+			events.length > 0 ? replayEpistemicState(events, tombstones, crossEdges) : new Map<string, DerivedNodeState>();
+		const state = states.get(targetNode.id) ?? createInitialDerivedNodeState(targetNode.id);
+
+		let lastErrorKind: ErrorKind | undefined;
+		for (let i = events.length - 1; i >= 0; i--) {
+			const ev = events[i]!;
+			if (resolveTombstoneChain(ev.nodeId, tombstones) !== targetNode.id) continue;
+			if (ev.errorKind) {
+				lastErrorKind = ev.errorKind;
+				break;
+			}
+		}
+
+		const hasConfusablePeers = crossEdges.some((edge) => {
+			if (edge.kind !== "confusable_with" && edge.kind !== "homonym_conflict") return false;
+			const a = resolveTombstoneChain(edge.fromNodeId, tombstones);
+			const b = resolveTombstoneChain(edge.toNodeId, tombstones);
+			return a === targetNode.id || b === targetNode.id;
+		});
+		const drillBank = (stores as Partial<typeof stores>).drillBankStore;
+		const hasCompiledDrills = drillBank ? drillBank.readDrills({ nodeId: targetNode.id }).length > 0 : false;
+
+		const allocation = allocateQuestionType({
+			node: targetNode,
+			state,
+			lastErrorKind,
+			hasConfusablePeers,
+			hasCompiledDrills,
+		});
+		const spec = QUESTION_TYPE_CATALOG[allocation.selected];
+		return `[Assessment Allocation Hint] Target node: ${targetNode.name} (${targetNode.id}) | grounding=${state.grounding}, tier=${state.tier}${lastErrorKind ? `, lastError=${lastErrorKind}` : ""}. Recommended questionKind=${allocation.selected} (${spec.name}).`;
+	} catch {
+		return undefined;
+	}
+}
+
+function syncActiveProblemLock(chatId: string, messages: readonly LhMessage[]): void {
+	const active = activeProblemOf(messages);
+	const rawTarget = (active?.input as { target?: unknown } | null | undefined)?.target;
+	if (Array.isArray(rawTarget)) {
+		const targets = rawTarget.filter((id): id is string => typeof id === "string" && id.length > 0);
+		activeLockRegistry.setActiveProblemNodes(chatId, targets);
+		return;
+	}
+	activeLockRegistry.clearActiveProblemNodes(chatId);
 }
 
 const jobRunner = createJobRunner({
@@ -381,7 +626,7 @@ export async function handleChatInput(
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
-	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher").length / 4);
+	const systemPromptTokens = Math.ceil(composeInstructions(compactionAgentKind(record.kind)).length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
@@ -406,7 +651,7 @@ export async function handleChatInput(
 			engine: compactionEngine,
 			canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(conversation.provider),
 			modelId: modelIdForCompaction,
-			kind: record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe",
+			kind: compactionPromptKind(record.kind, record.messages),
 			includeReasoning: effective.compaction.includeReasoning,
 			thresholdTokens,
 			systemPromptTokens,
@@ -507,6 +752,7 @@ export async function handleChatInput(
 	const releaseOwnership = () => {
 		if (preparation) preparation.finish();
 		else { endTurn(chatId); unregisterTurn(chatId); }
+		activeLockRegistry.unregisterTurn(chatId);
 	};
 	// The entire owned region includes grading, persistence and construction.
 	// Every pre-handoff exit closes waiting views and releases its own claim.
@@ -531,6 +777,8 @@ export async function handleChatInput(
 				if (!claim) return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
 				preparation = claim;
 				turnClaimed = true;
+				activeLockRegistry.registerTurn(chatId);
+				syncActiveProblemLock(chatId, record.messages);
 				const outcome = await work(preparation.signal);
 				// No captured history may be written after asynchronous plugin processing.
 				const current = stores.chatStore.getChat(chatId);
@@ -582,6 +830,8 @@ export async function handleChatInput(
 	}
 
 	turnClaimed = true;
+	activeLockRegistry.registerTurn(chatId);
+	syncActiveProblemLock(chatId, record.messages);
 
 	// Write-ahead persistence: the input's native appends go on disk BEFORE
 	// the turn starts - the learner's answer is durable the instant the
@@ -621,6 +871,7 @@ export async function handleChatInput(
 		if (!stagedAutomatic) {
 			stores.chatStore.saveMessages(chatId, merged);
 			inputSaved = true;
+			syncActiveProblemLock(chatId, merged);
 		}
 	} catch (err) {
 		console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
@@ -743,68 +994,98 @@ export async function handleChatInput(
 		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
 	};
-	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
-	// session builds the practitioner from turn 1 — no prober→teacher
-	// split, no plan/question/job tools; the whole registry is
-	// problem + conclude. buildAgent stays honored (the test seam is
-	// uniform across kinds).
+	const isTeachSession = !record.kind || record.kind === "teach";
+	if (isTeachSession && !teaching) {
+		const probeHint = buildProberDagCatHint(agentMessages);
+		if (probeHint) agentOpts.dynamicContextNote = probeHint;
+	} else if (record.kind === "practice") {
+		const allocatorHint = buildPracticeAllocatorHint(agentMessages);
+		if (allocatorHint) agentOpts.dynamicContextNote = allocatorHint;
+	}
+	const sidecarCtx: SidecarToolContext = graphToolsEnabled(effective)
+		? {
+				graph: {
+					graphStore: stores.graphStore,
+					epistemicStore: (stores as Partial<typeof stores>).epistemicStore,
+					derivedIndex: (stores as Partial<typeof stores>).derivedIndex,
+				},
+			}
+		: {};
+	// AGENT DISPATCH BRANCH: sidecar sessions (`code_defense`, `free_explore`)
+	// and `practice` build their dedicated agents from turn 1; teaching
+	// sessions split between prober and teacher across `probe_done`.
+	// `buildAgent` stays honored across all kinds for deterministic tests.
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching })
-		: record.kind === "practice"
-			? createPracticeAgent(
-					{
-						chatId,
-						chatStore: stores.chatStore,
-						// TARGET VALIDATION (owner round 9): the practice tools read the
-						// WHOLE graph fresh per pose — targets validate against every
-						// proposition, not just the session's picks (pickless sessions
-						// and future graph-tools poses stay valid).
-						graphNodes: () => stores.graphStore.readNodes(),
-						// THE RARELY-NEEDED SET (owner round 10): research + pdf jobs
-						// (same runner/gating as the teacher's — research honestly
-						// absent when no engine is live) and the map readers behind
-						// the SAME settings gate as the prober's.
-						jobs: {
-							chatId,
-							jobStore: stores.jobStore,
-							spawn: (job, input) => void jobRunner.runJob(job.id, input),
-							searchAvailable,
-						},
-						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
-					},
-					agentOpts,
-				)
-			: teaching
-			? createTeacherAgent(
-					{
-						chatId,
-						chatStore: stores.chatStore,
-						jobStore: stores.jobStore,
-						spawn: (job, input) => void jobRunner.runJob(job.id, input),
-						// The registry drop's signal (2026-09-20): no live engine
-						// = no research tool in the teacher's registry.
-						searchAvailable,
-					},
-					agentOpts,
-				)
-			: createProberAgent(
-					{
-						chatId,
-						chatStore: stores.chatStore,
-						deliver: (steer) => void deliverJobResult(steer),
-						// Fix wave (2026-09-20): the prober carries research + pdf
-						// dispatch (owner ruling — phase-omnipresent), so its ctx
-						// needs the same job wiring as the teacher's.
-						jobStore: stores.jobStore,
-						spawn: (job, input) => void jobRunner.runJob(job.id, input),
-						searchAvailable,
-						// The map reader (wave 7): the prober reads the learner's
-						// knowledge graph through tools when the gate opens —
-						// graph master switch AND the agent.graphTools toggle.
-						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
-					},
-					agentOpts,
-				);
+		: record.kind === "code_defense"
+			? createCodeDefenseAgent(sidecarCtx, agentOpts)
+			: record.kind === "free_explore"
+				? createFreeExploreAgent(sidecarCtx, agentOpts)
+				: record.kind === "practice"
+					? createPracticeAgent(
+							{
+								chatId,
+								chatStore: stores.chatStore,
+								// TARGET VALIDATION (owner round 9): the practice tools read the
+								// WHOLE graph fresh per pose — targets validate against every
+								// proposition, not just the session's picks (pickless sessions
+								// and future graph-tools poses stay valid).
+								graphNodes: () => stores.graphStore.readNodes(),
+								// THE RARELY-NEEDED SET (owner round 10): research + pdf jobs
+								// (same runner/gating as the teacher's — research honestly
+								// absent when no engine is live) and the map readers behind
+								// the SAME settings gate as the prober's.
+								jobs: {
+									chatId,
+									jobStore: stores.jobStore,
+									spawn: (job, input) => void jobRunner.runJob(job.id, input),
+									searchAvailable,
+								},
+								labRunner: (stores as Partial<typeof stores>).labRunner,
+								...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
+							},
+							agentOpts,
+						)
+					: teaching
+						? createTeacherAgent(
+								{
+									chatId,
+									chatStore: stores.chatStore,
+									jobStore: stores.jobStore,
+									spawn: (job, input) => void jobRunner.runJob(job.id, input),
+									// The registry drop's signal (2026-09-20): no live engine
+									// = no research tool in the teacher's registry.
+									searchAvailable,
+									...(graphToolsEnabled(effective)
+										? {
+												graph: {
+													graphStore: stores.graphStore,
+													epistemicStore: (stores as Partial<typeof stores>).epistemicStore,
+													derivedIndex: (stores as Partial<typeof stores>).derivedIndex,
+												},
+											}
+										: {}),
+								},
+								agentOpts,
+							)
+						: createProberAgent(
+								{
+									chatId,
+									chatStore: stores.chatStore,
+									deliver: (steer) => void deliverJobResult(steer),
+									// Fix wave (2026-09-20): the prober carries research + pdf
+									// dispatch (owner ruling — phase-omnipresent), so its ctx
+									// needs the same job wiring as the teacher's.
+									jobStore: stores.jobStore,
+									spawn: (job, input) => void jobRunner.runJob(job.id, input),
+									searchAvailable,
+									// The map reader (wave 7): the prober reads the learner's
+									// knowledge graph through tools when the gate opens —
+									// graph master switch AND the agent.graphTools toggle.
+									...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
+								},
+								agentOpts,
+							);
 
 	// A test-injected agent gets no usage collector (tests assert the
 	// transcript, not the money channel); when it's ours, usage flows through
@@ -866,7 +1147,11 @@ export async function handleChatInput(
 				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error));
 				try { applyParkedDismissal(stores.chatStore, chatId); }
 				catch (dismissalError) { console.error(`[chat ${chatId}] parked dismissal failed:`, dismissalError); }
-				finally { releaseOwnership(); unregisterLiveAgent(chatId); }
+				finally {
+					releaseOwnership();
+					unregisterLiveAgent(chatId);
+					try { syncActiveProblemLock(chatId, stores.chatStore.getChat(chatId)?.messages ?? []); } catch { /* ignore */ }
+				}
 				// The canonical save may have succeeded before later bookkeeping
 				// threw. Reconcile against actual durability, never replay input
 				// merely because usage/extraction/other settlement work failed.
@@ -898,10 +1183,9 @@ export async function handleChatInput(
 				}
 				// GRAPH GATE (settings-storage wave, 2026-09-19): the write channel —
 				// extraction, its auditor — dies with the master switch.
-				// PRACTICE (owner, 2026-10-04): practice sessions write nothing —
-				// no extraction, no graph, no coverage (v1: the session itself
-				// is the deliverable).
-				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph)) {
+				// PRACTICE & SIDECARS: only teaching sessions trigger automatic
+				// extraction; practice, code_defense, and free_explore never do.
+				if ((!requestCycle || requestCycle.dispatched) && (!record.kind || record.kind === "teach") && extractionEnabled(effective.graph)) {
 					// Fresh per-turn read of the graph section's chunk budget
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
 					// against it and the pipeline's batches share it.
@@ -914,6 +1198,21 @@ export async function handleChatInput(
 				// subsequent fetch reads the dismissal already in the record
 				// (the same ordering law as persistTurn itself).
 				applyParkedDismissal(stores.chatStore, chatId);
+				const latestMessages = stores.chatStore.getChat(chatId)?.messages ?? stamped;
+				syncActiveProblemLock(chatId, latestMessages);
+				if ((stores as Partial<typeof stores>).epistemicStore && (!requestCycle || requestCycle.dispatched)) {
+					void syncChatEpistemicEvents(
+						{
+							chatStore: stores.chatStore,
+							graphStore: stores.graphStore,
+							epistemicStore: (stores as Partial<typeof stores>).epistemicStore,
+							derivedIndex: (stores as Partial<typeof stores>).derivedIndex,
+						},
+						chatId,
+					).catch((err) => {
+						console.error(`[chat ${chatId}] epistemic sync failed:`, err);
+					});
+				}
 				// Any helper activity after the last model call stays pending;
 				// settlement never injects it behind the agent's context.
 				// LAST: a poller that sees not-in-flight must read an already-persisted
@@ -954,13 +1253,13 @@ export async function handleChatInput(
 							engine: kickEngine,
 							canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(spec.provider),
 							modelId: kickModelId,
-							kind: freshRecord.kind === "practice" ? "practice" : hasProbeDone(freshRecord.messages) ? "teach" : "probe",
+							kind: compactionPromptKind(freshRecord.kind, freshRecord.messages),
 							includeReasoning: fresh.compaction.includeReasoning,
 							thresholdTokens: effectiveThresholdTokens(
 								fresh.compaction?.thresholdTokens,
 								catalogContextLimits().get(kickModelId),
 							),
-							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher").length / 4),
+							systemPromptTokens: Math.ceil(composeInstructions(compactionAgentKind(freshRecord.kind)).length / 4),
 						};
 					}, chatId);
 			},
@@ -1018,6 +1317,7 @@ export async function handleChatInput(
 			finally {
 				if (!preparation || preparation.isCurrent()) unregisterLiveAgent(chatId);
 				releaseOwnership();
+				try { syncActiveProblemLock(chatId, stores.chatStore.getChat(chatId)?.messages ?? []); } catch { /* ignore */ }
 			}
 		}
 	}

@@ -21,12 +21,19 @@ import type {
 	AuditVerdicts,
 	CallUsage,
 	ChatRecord,
+	ExtractedChain,
+	ExtractedProposition,
 	ExtractionRunUsage,
 	ExtractionStageUsage,
+	GraphNode,
+	KliType,
+	ScopedGraphNode,
 	SessionFindings,
+	SurfaceTerm,
 } from "../../core/contracts.ts";
 import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphDeps } from "../../core/graph.ts";
-import type { GraphStore } from "../../core/ports.ts";
+import { upgradeLegacyGraphNode } from "../../core/hypergraph/projection.ts";
+import type { GraphStore, HypergraphStore } from "../../core/ports.ts";
 import { emit } from "../../core/events.ts";
 import { settleGraphLayout } from "../../core/layout-settle.ts";
 import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts";
@@ -150,13 +157,14 @@ const propositionProps = {
 	id: Type.String({ description: 'Local id: "p1", "p2", … — referenced by chains in this call.' }),
 	name: Type.String({
 		description:
-			"A very short label — established terminology, the term the discipline itself uses, a glossary " +
-			"headword a textbook would print ('Will to power', 'Divine command theory'). Not a sentence, " +
-			"needn't be unique or self-contained: this becomes the node's global label in the graph.",
+			"A very short canonical English label — established discipline terminology, the term the discipline itself uses, " +
+			"a glossary headword a textbook would print ('Will to power', 'Divine command theory', 'Chain rule'). " +
+			"Use standard English even for bilingual or Chinese sources (place localized terms in surfaceTerms/aliases). " +
+			"Not a sentence, needn't be unique or self-contained: this becomes the node's global label in the graph.",
 	}),
 	statement: Type.String({
 		description:
-			"One true, self-contained, world-facing core idea at full precision. Never about the " +
+			"One true, self-contained, world-facing core idea at full precision in standard English. Never about the " +
 			'learner, the teacher, or the reading: not "the learner understands X" but "X". A misconception ' +
 			"enters as its TRUE correction.",
 	}),
@@ -164,6 +172,43 @@ const propositionProps = {
 		Type.Array(Type.String(), {
 			description: "Verbatim phrasings the source used for the same proposition, if any.",
 		}),
+	),
+	canonicalKey: Type.Optional(
+		Type.String({
+			description:
+				"Optional English-first lowercase snake_case canonical identifier (e.g. 'chain_rule_composition', 'mosfet_saturation_current').",
+		}),
+	),
+	bearerEntity: Type.Optional(
+		Type.String({
+			description:
+				"Optional English snake_case carrier/bearer entity (e.g. 'mosfet', 'posix_mutex', 'differentiable_function').",
+		}),
+	),
+	regime: Type.Optional(
+		Type.Array(Type.String(), {
+			description:
+				"Optional applicability condition predicates in English (e.g. ['saturation_region', 'v_ds >= v_gs - v_th']).",
+		}),
+	),
+	surfaceTerms: Type.Optional(
+		Type.Array(Type.String(), {
+			description:
+				"Optional localized surface terms, Chinese translations, aliases, or abbreviations used in the source.",
+		}),
+	),
+	kliType: Type.Optional(
+		Type.Union(
+			[
+				Type.Literal("fact"),
+				Type.Literal("procedure"),
+				Type.Literal("principle"),
+				Type.Literal("strategy"),
+			],
+			{
+				description: 'Optional KLI knowledge-component type: "fact", "procedure", "principle", or "strategy".',
+			},
+		),
 	),
 };
 
@@ -349,6 +394,194 @@ function validateSessionAnchors(value: SessionFindingsSubmit, batchIds: Readonly
 	return null;
 }
 
+export type ExtractedStructuredProposition = ExtractedProposition & {
+	canonicalKey?: string;
+	bearerEntity?: string;
+	regime?: string[];
+	surfaceTerms?: string[];
+	kliType?: KliType;
+};
+
+export interface StructuredSessionFindings extends SessionFindings {
+	propositions: ExtractedStructuredProposition[];
+}
+
+function normalizeSnakeCase(raw: string | undefined): string {
+	if (!raw) return "";
+	return raw
+		.normalize("NFKC")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "_")
+		.replace(/^_+|_+$/g, "");
+}
+
+function inferSurfaceLang(term: string): string {
+	if (/[\u4e00-\u9fff]/.test(term)) return "zh";
+	if (/[\u3040-\u30ff]/.test(term)) return "ja";
+	return "en";
+}
+
+function normalizeRegimes(raw: ReadonlyArray<string> | undefined): string[] {
+	if (!raw) return [];
+	const out: string[] = [];
+	for (const item of raw) {
+		const trimmed = item.trim();
+		if (trimmed.length > 0 && !out.includes(trimmed)) out.push(trimmed);
+	}
+	return out;
+}
+
+function toSurfaceTerms(raw: ReadonlyArray<string> | undefined): SurfaceTerm[] {
+	if (!raw) return [];
+	const seen = new Set<string>();
+	const out: SurfaceTerm[] = [];
+	for (const item of raw) {
+		const term = item.trim();
+		if (!term) continue;
+		const lang = inferSurfaceLang(term);
+		const key = `${lang}\u0000${term}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push({ term, lang });
+	}
+	return out;
+}
+
+function mergeSurfaceTerms(existing: ReadonlyArray<SurfaceTerm>, incoming: ReadonlyArray<SurfaceTerm>): SurfaceTerm[] {
+	const seen = new Set<string>();
+	const out: SurfaceTerm[] = [];
+	for (const item of [...existing, ...incoming]) {
+		const term = item.term.trim();
+		if (!term) continue;
+		const key = `${item.lang}\u0000${term}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push({ ...item, term });
+	}
+	return out;
+}
+
+function hasStructuredMetadata(p: ExtractedStructuredProposition): boolean {
+	return (
+		p.canonicalKey !== undefined ||
+		p.bearerEntity !== undefined ||
+		p.regime !== undefined ||
+		p.surfaceTerms !== undefined ||
+		p.kliType !== undefined
+	);
+}
+
+function buildScopedNodeFromExtraction(
+	appended: GraphNode,
+	p: ExtractedStructuredProposition,
+	prevRaw: GraphNode | ScopedGraphNode | undefined,
+): ScopedGraphNode {
+	const incomingKey = normalizeSnakeCase(p.canonicalKey);
+	const incomingBearer = normalizeSnakeCase(p.bearerEntity);
+	const incomingRegime = normalizeRegimes(p.regime);
+	const incomingSurface = toSurfaceTerms(p.surfaceTerms);
+
+	if (prevRaw) {
+		const prev = upgradeLegacyGraphNode(prevRaw);
+		const prevHasBearer = prev.bearer.entity.trim().length > 0 && prev.bearer.entity.trim().toLowerCase() !== "unknown";
+		const bearer = prevHasBearer
+			? prev.bearer
+			: incomingBearer
+				? { kind: "other" as const, entity: incomingBearer }
+				: prev.bearer;
+		const canonicalKey = prevHasBearer ? prev.canonicalKey : (incomingKey || prev.canonicalKey);
+		const kliType = prevHasBearer ? prev.kliType : (p.kliType ?? prev.kliType);
+		return {
+			...prev,
+			id: appended.id,
+			canonicalKey,
+			name: appended.name,
+			statement: appended.statement,
+			bearer,
+			regime: [...new Set([...prev.regime, ...incomingRegime])],
+			kliType,
+			surfaceTerms: mergeSurfaceTerms(prev.surfaceTerms, incomingSurface),
+			aliases: [...appended.aliases],
+			provenance: [...appended.provenance],
+			createdAt: appended.createdAt,
+			enrichmentStatus: bearer.entity !== "unknown" ? "complete" : "pending_enrichment",
+		};
+	}
+
+	const canonicalKey = incomingKey || normalizeSnakeCase(appended.name) || appended.id.toLowerCase();
+	const bearerEntity = incomingBearer || "unknown";
+	return {
+		id: appended.id,
+		canonicalKey,
+		name: appended.name,
+		statement: appended.statement,
+		courseIds: [],
+		nodeRole: "concept",
+		bearer: { kind: "other", entity: bearerEntity },
+		regime: incomingRegime,
+		corePolarity: appended.statement,
+		kliType: p.kliType ?? "principle",
+		repTags: [],
+		surfaceTerms: incomingSurface,
+		aliases: [...appended.aliases],
+		provenance: [...appended.provenance],
+		createdAt: appended.createdAt,
+		enrichmentStatus: bearerEntity !== "unknown" ? "complete" : "pending_enrichment",
+	};
+}
+
+/**
+ * Upgrade newly appended node lines in-place when any extracted proposition
+ * includes optional English-first / ScopedGraphNode metadata. Legacy batches
+ * without optional fields incur zero extra ledger writes.
+ */
+function persistStructuredPropositionMetadata(
+	graphStore: GraphStore,
+	findings: StructuredSessionFindings,
+	beforeNodes: ReadonlyArray<GraphNode>,
+): void {
+	if (!findings.propositions.some(hasStructuredMetadata)) return;
+
+	const seenPropIds = new Set<string>();
+	const uniqueProps: ExtractedStructuredProposition[] = [];
+	for (const p of findings.propositions) {
+		if (seenPropIds.has(p.id)) continue;
+		seenPropIds.add(p.id);
+		uniqueProps.push(p);
+	}
+
+	const afterNodes = graphStore.readNodes();
+	if (afterNodes.length < beforeNodes.length + uniqueProps.length) return;
+
+	const latestById = new Map<string, GraphNode | ScopedGraphNode>();
+	for (const node of beforeNodes) latestById.set(node.id, node);
+
+	const updatedNodes: Array<GraphNode | ScopedGraphNode> = [...afterNodes];
+	let changed = false;
+
+	for (let i = 0; i < uniqueProps.length; i++) {
+		const p = uniqueProps[i]!;
+		const lineIndex = beforeNodes.length + i;
+		const appended = afterNodes[lineIndex];
+		if (!appended) continue;
+		if (hasStructuredMetadata(p)) {
+			const scoped = buildScopedNodeFromExtraction(appended, p, latestById.get(appended.id));
+			updatedNodes[lineIndex] = scoped;
+			latestById.set(appended.id, scoped);
+			changed = true;
+		} else {
+			latestById.set(appended.id, appended);
+		}
+	}
+
+	if (!changed) return;
+	if ("rewriteHypergraphLedgers" in graphStore && typeof graphStore.rewriteHypergraphLedgers === "function") {
+		(graphStore as HypergraphStore).rewriteHypergraphLedgers({ nodes: updatedNodes });
+	} else {
+		graphStore.rewriteLedgers({ nodes: updatedNodes as GraphNode[] });
+	}
+}
+
 /** (chains-primary, owner 2026-09-30) the wire IS the pipeline shape
  *  now: propositions + chains, no translation — the stores keep the
  *  chains and the derived edge view is recomputed on read. The fill
@@ -357,10 +590,14 @@ function validateSessionAnchors(value: SessionFindingsSubmit, batchIds: Readonly
  *  anchor, 2026-10-13 — both doors lift through here). */
 const asSessionFindings = (
 	raw: {
-		propositions: Array<{ id: string; name: string; statement: string; aliases?: string[]; messageId?: string }>;
+		propositions: Array<
+			{ id: string; name: string; statement: string; aliases?: string[]; messageId?: string } & Partial<
+				Pick<ExtractedStructuredProposition, "canonicalKey" | "bearerEntity" | "regime" | "surfaceTerms" | "kliType">
+			>
+		>;
 		chains: Array<{ premises: string[]; conclusion: string }>;
 	},
-): SessionFindings => ({
+): StructuredSessionFindings => ({
 	propositions: raw.propositions.map((p) => ({ ...p, aliases: p.aliases ?? [] })),
 	chains: raw.chains,
 });
@@ -500,7 +737,7 @@ function runExtractor(
 	batchIds: ReadonlySet<string>,
 	signal: AbortSignal | undefined,
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void,
-): Promise<SessionFindings> {
+): Promise<StructuredSessionFindings> {
 	// Chains in (the wire), chains out (the store) — no translation seam
 	// since chains-primary. Validation runs at the submit seam (error-back)
 	// over the MIXED namespace: local ids + existing graph ids, plus the
@@ -511,7 +748,9 @@ function runExtractor(
 		// chat's chatId for chat runs, the src id for notes).
 		chatId: sourceId,
 		toolName: "submit_findings",
-		toolDescription: "Submit the session findings.",
+		toolDescription:
+			"Submit the session findings with English-first canonical proposition name/statement and optional " +
+			"structured metadata (canonicalKey, bearerEntity, regime, surfaceTerms, kliType).",
 		parameters: sessionFindingsSchema,
 		fill: fillFindings,
 		validate: (value) => validateSessionAnchors(value, batchIds) ?? validateFindingsChains(value, existingIds),
@@ -536,13 +775,15 @@ function runNotesExtractor(
 	existingIds: ReadonlySet<string>,
 	signal: AbortSignal | undefined,
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void,
-): Promise<NotesFindings> {
+): Promise<StructuredSessionFindings> {
 	return runSubmitAgent<FindingsSubmit>({
 		role: "extractor",
 		// Debug recorder key: the notes' source id (the ledger key).
 		chatId: sourceId,
 		toolName: "submit_findings",
-		toolDescription: "Submit the notes findings.",
+		toolDescription:
+			"Submit the notes findings with English-first canonical proposition name/statement and optional " +
+			"structured metadata (canonicalKey, bearerEntity, regime, surfaceTerms, kliType).",
 		parameters: findingsSchema,
 		fill: fillNotesFindings,
 		validate: (value) => validateFindingsChains(value, existingIds),
@@ -1095,7 +1336,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		sourceId: string,
 		view: string,
 		batchIds: ReadonlySet<string>,
-	): Promise<SessionFindings> {
+	): Promise<StructuredSessionFindings> {
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during a sync gap ends the job here
 		// THE DIGEST (owner, 2026-09-30 evening): the extractor continues a
@@ -1129,7 +1370,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		return findings;
 	}
 
-	async function audit(jobKey: string, sourceId: string, findings: SessionFindings): Promise<AuditVerdicts> {
+	async function audit(jobKey: string, sourceId: string, findings: StructuredSessionFindings): Promise<AuditVerdicts> {
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during the extract→audit gap ends here
 		const graph = getGraph(graphStore);
@@ -1157,6 +1398,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 							name: p.name,
 							statement: p.statement,
 							aliases: p.aliases,
+							...(p.canonicalKey ? { canonicalKey: p.canonicalKey } : {}),
+							...(p.bearerEntity ? { bearerEntity: p.bearerEntity } : {}),
+							...(p.regime?.length ? { regime: p.regime } : {}),
+							...(p.surfaceTerms?.length ? { surfaceTerms: p.surfaceTerms } : {}),
+							...(p.kliType ? { kliType: p.kliType } : {}),
 						})),
 						...review.initialCandidates,
 					},
@@ -1314,12 +1560,14 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								// Checkpoint the snapshotted messages. A later mutation changes
 								// the fingerprint and honestly makes the prose uncovered again.
 								const foldedAt = new Date().toISOString();
+								const beforeNodes = graphStore.readNodes();
 								const batchStats = mergeFindings(chatId, findings, auditResult, { chatStore, graphStore }, {
 									foldedAt,
 									coverage: batch
 										.filter((slot) => slot.tokens > 0)
 										.map((slot) => ({ chatId, fp: slot.fp, tokens: slot.tokens, foldedAt })),
 								});
+								persistStructuredPropositionMetadata(graphStore, findings, beforeNodes);
 								settleGraphLayout(graphStore);
 								console.info(
 									`[extraction ${jobKey}] merged: ${batchStats.nodes} nodes, ${batchStats.chains ?? 0} chains`,
@@ -1482,7 +1730,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	async function notesExtract(
 		jobKey: string,
 		input: { id: string; filePath: string; text: string; part?: { i: number; n: number } },
-	): Promise<NotesFindings> {
+	): Promise<StructuredSessionFindings> {
 		// jobKey (per-chunk jobs, owner 2026-09-28): the registry key —
 		// "src#i" for chunk jobs — so the abort signal reaches the call.
 		// input.id stays the SOURCE id for the view and store ledgers.
@@ -1570,6 +1818,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								setPhase(jobKey, "auditing", "notes", input.filePath, part);
 								const auditResult = await audit(jobKey, input.id, findings);
 								setPhase(jobKey, "merging", "notes", input.filePath, part);
+								const beforeNodes = graphStore.readNodes();
 								const merged = mergeFindings(
 									id,
 									findings,
@@ -1577,6 +1826,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 									{ chatStore, graphStore },
 									{ foldedAt: input.importedAt },
 								);
+								persistStructuredPropositionMetadata(graphStore, findings, beforeNodes);
 								// Capture the committed merge BEFORE layout/usage can fail.
 								mergedStats.nodes += merged.nodes;
 								mergedStats.chains! += merged.chains ?? 0;

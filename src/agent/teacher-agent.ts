@@ -16,10 +16,13 @@ import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
 import { effectivePromptSegments } from "./prompt-segments.ts";
 import {
 	askUserQuestionTool,
+	createCodeDefenseTools,
+	createFreeExploreTools,
 	createProberTools,
 	createTeacherTools,
 	type ProbeDoneContext,
 	type ProberToolContext,
+	type SidecarToolContext,
 	type TeacherToolContext,
 } from "./tools.ts";
 import { practiceTools, createPracticeGate, type PracticeGate, type PracticeToolContext } from "./tools/practice.ts";
@@ -30,7 +33,7 @@ import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE }
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
-import type { PluginToolContext } from "../core/plugins.ts";
+import type { PluginAgentKind, PluginToolContext } from "../core/plugins.ts";
 import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
@@ -61,15 +64,43 @@ import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./p
  */
 
 /** Which agent's prompt directory to compose. Practice (2026-10-04)
- *  composes ONLY its own directory — see prompt-segments.ts. */
-export type AgentKind = "prober" | "teacher" | "practice";
+ *  composes ONLY its own directory — see prompt-segments.ts.
+ *  Sidecar roles (`code_defense`, `free_explore`) reuse base + shared
+ *  instructions with dedicated role appendices without altering prompt-segments.ts. */
+export type AgentKind = "prober" | "teacher" | "practice" | "code_defense" | "free_explore";
 
 /** Reserve conversation builtins even when role/mechanics/settings gates hide them.
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
+	"plan_init", "list_sessions", "list_propositions",
+	"query_learner_anchors", "query_misconception_history", "promote_session_candidates",
+	"problem", "conclude", "run_lab_probe", sendToUserTool.name,
 ] as const);
+
+const SIDECAR_BASE_SEGMENT_PATHS = new Set([
+	"system-prompt.md",
+	"shared/10-voice.md",
+	"shared/15-accuracy.md",
+	"shared/16-mental-model.md",
+	"shared/30-learner-files.md",
+	"shared/40-formatting.md",
+]);
+
+const CODE_DEFENSE_ROLE_INSTRUCTIONS =
+	"# Code Defense (<= 5 min Oral Verification)\n\n" +
+	"You are running a focused, zero-disk-write Code Defense session over a learner's local project snapshot.\n" +
+	"- Focus on ONE selected hotspot symbol at a time: ask 1 primary question + at most 1 follow-up.\n" +
+	"- Use counterfactual mutation, concurrency/timing interleaving traces, uncovered boundary inputs, or design-constraint defense.\n" +
+	"- Never accept green tests or vague hand-waving as proof of understanding; require concrete invariant/input evidence.\n" +
+	"- Never modify user files or push new review cards into Today Queue mid-session. At session end, use `promote_session_candidates` to propose 1–3 candidate concepts for explicit learner confirmation.";
+
+const FREE_EXPLORE_ROLE_INSTRUCTIONS =
+	"# Free Explore (Sidecar Sandbox)\n\n" +
+	"You are running a sidecar Free Explore session decoupled from the Today Queue.\n" +
+	"- Explore the learner's question deeply while keeping the persistent Today Queue isolated.\n" +
+	"- You may inspect consolidated cross-course anchors (`query_learner_anchors`) and misconception history (`query_misconception_history`) read-only when graph context is available.\n" +
+	"- Never push new review tasks into Today Queue mid-conversation. At session end, use `promote_session_candidates` to propose 1–3 candidate propositions for explicit learner confirmation.";
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
 // canonical place now — src/store/prompt-overrides.ts (listSourceSegments
@@ -93,6 +124,17 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
  *  through config paths, not request state — the store import carries no
  *  chat/job machinery. */
 export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>): string {
+	if (kind === "code_defense" || kind === "free_explore") {
+		const baseSegments = effectivePromptSegments("teacher", switches ?? {}).filter((s) =>
+			SIDECAR_BASE_SEGMENT_PATHS.has(s.path),
+		);
+		const roleText =
+			kind === "code_defense" ? CODE_DEFENSE_ROLE_INSTRUCTIONS : FREE_EXPLORE_ROLE_INSTRUCTIONS;
+		return [
+			...baseSegments.map((s) => (s.enabled ? s.overrideText! : s.sourceText).trim()).filter(Boolean),
+			roleText,
+		].join("\n\n---\n\n");
+	}
 	const segments = effectivePromptSegments(kind, switches ?? {});
 	return segments
 		.map((s) => (s.enabled ? s.overrideText! : s.sourceText))
@@ -109,6 +151,8 @@ const composedInstructions: Record<AgentKind, string> = {
 	prober: composeInstructions("prober"),
 	teacher: composeInstructions("teacher"),
 	practice: composeInstructions("practice"),
+	code_defense: composeInstructions("code_defense"),
+	free_explore: composeInstructions("free_explore"),
 };
 
 // Money channel (wave 4): the chat-handler passes a per-turn collector;
@@ -156,6 +200,9 @@ export interface AgentBuildOptions {
 	 *  fresh per turn, honoring enabled overrides (switch on + file
 	 *  exists); absent → the cached pure-source composition. */
 	promptSwitches?: Record<string, boolean>;
+	/** Optional live turn-level context note (e.g., DAG-CAT probe hint or
+	 *  assessment allocator hint) appended to the base composed system prompt. */
+	dynamicContextNote?: string;
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents.
 	 * Debug: when set AND LH_PROVIDER_EVENTS=1, raw provider stream events
@@ -322,14 +369,19 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	// the session's conversation engine — practice rides the same
 	// conversation-spec resolution as teaching); the cast keeps AgentKind
 	// ("practice" is not a ModelRole) honest about that.
-	const engine = opts.engine ?? piEngineFor(kind as "prober" | "teacher");
+	const modelRole: "prober" | "teacher" = kind === "prober" ? "prober" : "teacher";
+	const engine = opts.engine ?? piEngineFor(modelRole);
 	const stopper = makeQuestionStopper(kind);
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
 	const composedPrompt = opts.promptSwitches
 		? composeInstructions(kind, opts.promptSwitches)
 		: composedInstructions[kind]!;
-	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
+	const dynamicNote = opts.dynamicContextNote?.trim();
+	const promptWithDynamicNote = dynamicNote
+		? `${composedPrompt}\n\n---\n\n${dynamicNote}`
+		: composedPrompt;
+	const builtinPrompt = narrationGuard ? `${promptWithDynamicNote}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : promptWithDynamicNote;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const builtinTools = [
@@ -340,8 +392,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			? [withArgumentHeal(sendToUserTool)]
 			: []),
 	];
+	const pluginAgent: PluginAgentKind =
+		kind === "prober" || kind === "teacher" || kind === "practice" ? kind : "teacher";
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
-		? opts.pluginContributions({ chatId: opts.chatId, agent: kind }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)])
+		? opts.pluginContributions({ chatId: opts.chatId, agent: pluginAgent }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)])
 		: undefined;
 	const questionLedger = contributions?.questionTypes?.length && opts.chatId
 		? new PluginQuestionLedger(contributions.questionTypes, opts.chatId, nodeExists) : undefined;
@@ -520,8 +574,28 @@ export function createPracticeAgent(ctx: PracticeToolContext, opts: AgentBuildOp
 	return baseAgentOptions("practice", opts, Object.values(practiceTools(ctx, gate)), undefined, { gate, graphNodes: ctx.graphNodes });
 }
 
+/**
+ * Sidecar CODE DEFENSE agent (<= 5 min oral verification over local snapshots).
+ * Bound to the `strong` model slot with read-only tools + `promote_session_candidates`.
+ */
+export function createCodeDefenseAgent(ctx: SidecarToolContext = {}, opts: AgentBuildOptions = {}) {
+	const tools = opts.tools ?? createCodeDefenseTools(ctx, opts.toolToggles);
+	return baseAgentOptions("code_defense", opts, Object.values(tools));
+}
+
+/**
+ * Sidecar FREE EXPLORE agent (sandbox exploration isolated from Today Queue).
+ * Bound to the `strong` model slot with read-only tools + `promote_session_candidates`.
+ */
+export function createFreeExploreAgent(ctx: SidecarToolContext = {}, opts: AgentBuildOptions = {}) {
+	const tools = opts.tools ?? createFreeExploreTools(ctx, opts.toolToggles);
+	return baseAgentOptions("free_explore", opts, Object.values(tools));
+}
+
 export type ProberAgent = ReturnType<typeof createProberAgent>;
 export type TeacherAgent = ReturnType<typeof createTeacherAgent>;
 export type PracticeAgent = ReturnType<typeof createPracticeAgent>;
-export type TeachingAgent = ProberAgent | TeacherAgent | PracticeAgent;
+export type CodeDefenseAgent = ReturnType<typeof createCodeDefenseAgent>;
+export type FreeExploreAgent = ReturnType<typeof createFreeExploreAgent>;
+export type TeachingAgent = ProberAgent | TeacherAgent | PracticeAgent | CodeDefenseAgent | FreeExploreAgent;
 

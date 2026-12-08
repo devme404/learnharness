@@ -14,9 +14,15 @@
  * (prompts/practice/10-doctrine.md).
  */
 
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { randomUUID } from "node:crypto";
 import { Type, type Static } from "typebox";
 import { practiceProblemInputSchema } from "../../core/practice-problems.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { LabExecutionSpec, LabLanguage } from "../../core/contracts/lab.ts";
+import type { LabRunnerPort } from "../../core/ports.ts";
 import { resolveTargetId } from "../../core/chains.ts";
 import { readTool } from "./read.ts";
 import { lsTool } from "./ls.ts";
@@ -26,7 +32,7 @@ import { jobTools, type JobToolContext } from "./jobs.ts";
 import { proberGraphTools, type GraphToolContext } from "./graph.ts";
 import { activeProblemOf } from "../../core/native-messages.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
-import { concludeResult, invalidInputResult, problemResult } from "../tool-execute.ts";
+import { concludeResult, invalidInputResult, problemResult, serverExecute } from "../tool-execute.ts";
 import { healEncodedArguments, healToolRecord } from "./heal.ts";
 
 
@@ -45,6 +51,8 @@ export interface PracticeToolContext {
 	 *  Each absent context (tests) = absent from the registry. */
 	graph?: GraphToolContext;
 	jobs?: JobToolContext;
+	/** Optional isolated Track A lab runner (`run_lab_probe` tool). */
+	labRunner?: LabRunnerPort;
 }
 
 /** TURN-SCOPED GATE STATE (the BKT incident, 2026-10-05): the gates used
@@ -70,7 +78,64 @@ export function createPracticeGate(ctx: PracticeToolContext): PracticeGate {
 
 // ─── problem: the pose ───────────────────────────────────────────────────────
 
-export const problemInputObject = practiceProblemInputSchema;
+export const problemInputObject = Type.Object({
+	...practiceProblemInputSchema.properties,
+	targetChainId: Type.Optional(
+		Type.String({
+			minLength: 1,
+			description: "Optional reasoning chain id locked for FIRe credit propagation upon conclusion.",
+		}),
+	),
+	decisionNodes: Type.Optional(
+		Type.Array(Type.String({ minLength: 1 }), {
+			description: "Optional decision/branching node ids exercised by this problem.",
+		}),
+	),
+	regimeCheckIds: Type.Optional(
+		Type.Array(Type.String({ minLength: 1 }), {
+			description: "Optional node ids whose applicability regime predicates must be explicitly checked.",
+		}),
+	),
+	essentialClaims: Type.Optional(
+		Type.Array(Type.String({ minLength: 1 }), {
+			minItems: 1,
+			description: "Optional atomic English causal/boundary claims required for mastery credit.",
+		}),
+	),
+	forbiddenConflations: Type.Optional(
+		Type.Array(Type.String({ minLength: 1 }), {
+			description: "Optional known misconceptions/conflations that must not be credited.",
+		}),
+	),
+	questionKind: Type.Optional(
+		Type.Union(
+			[
+				Type.Literal("Q1"),
+				Type.Literal("Q2"),
+				Type.Literal("Q3"),
+				Type.Literal("Q4"),
+				Type.Literal("Q5"),
+				Type.Literal("Q6"),
+				Type.Literal("Q7"),
+				Type.Literal("Q8"),
+				Type.Literal("Q9"),
+				Type.Literal("Q10"),
+			],
+			{ description: "Optional KLI x Tier x TAP question primitive (Q1–Q10)." },
+		),
+	),
+	parsonsItems: Type.Optional(
+		Type.Array(
+			Type.Object({
+				id: Type.String({ minLength: 1 }),
+				text: Type.String({ minLength: 1 }),
+				isDistractor: Type.Optional(Type.Boolean()),
+				orderIndex: Type.Optional(Type.Number()),
+			}),
+			{ description: "Optional Q4 Parsons problem steps and distractor items." },
+		),
+	),
+});
 
 export type ProblemInput = Static<typeof problemInputObject>;
 
@@ -163,6 +228,84 @@ export const concludeInputObject = Type.Object({
 		{ description: "REQUIRED — the miss classification: cue, discrimination, execution, careless, or structural — or null = no miss (bare, no quotes)." },
 	),
 	retest: Type.Boolean({ description: "REQUIRED — true marks the problem for a fresh-surface retest before the session ends." }),
+	nodeAttributions: Type.Optional(
+		Type.Array(
+			Type.Object({
+				nodeId: Type.String({ minLength: 1 }),
+				status: Type.Union([
+					Type.Literal("demonstrated"),
+					Type.Literal("bypassed"),
+					Type.Literal("slipped"),
+					Type.Literal("failed"),
+				]),
+				errorKind: Type.Optional(
+					Type.Union([
+						Type.Literal("cue_miss"),
+						Type.Literal("discrimination_error"),
+						Type.Literal("execution_slip"),
+						Type.Literal("careless"),
+						Type.Literal("structural"),
+						Type.Literal("regime_bypassed"),
+					]),
+				),
+				targetChainId: Type.Optional(Type.String({ minLength: 1 })),
+				tierEvaluated: Type.Optional(
+					Type.Union([Type.Literal(0), Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
+				),
+				repUsed: Type.Optional(
+					Type.Object({
+						input: Type.String(),
+						output: Type.String(),
+					}),
+				),
+				regimeTag: Type.Optional(Type.String()),
+				misconceptionTag: Type.Optional(Type.String()),
+			}),
+			{ description: "Optional per-node attribution outcomes for epistemic ledger synchronization." },
+		),
+	),
+	extractedClaims: Type.Optional(
+		Type.Array(Type.String({ minLength: 1 }), {
+			description: "Optional rhetoric-stripped core claims extracted from the learner submission.",
+		}),
+	),
+	auditPerEssentialClaim: Type.Optional(
+		Type.Array(
+			Type.Object({
+				claim: Type.String({ minLength: 1 }),
+				status: Type.Union([Type.Literal("met"), Type.Literal("partial"), Type.Literal("missing")]),
+				exactQuote: Type.String(),
+				evidenceSource: Type.Optional(
+					Type.Union([
+						Type.Literal("text"),
+						Type.Literal("image"),
+						Type.Literal("dictation"),
+						Type.Literal("code"),
+					]),
+				),
+			}),
+			{ description: "Optional per-essential-claim audit with verbatim exactQuote evidence." },
+		),
+	),
+	codeErrorPatterns: Type.Optional(
+		Type.Array(
+			Type.Object({
+				pattern: Type.String({ minLength: 1 }),
+				errorKind: Type.Optional(
+					Type.Union([
+						Type.Literal("cue_miss"),
+						Type.Literal("discrimination_error"),
+						Type.Literal("execution_slip"),
+						Type.Literal("careless"),
+						Type.Literal("structural"),
+						Type.Literal("regime_bypassed"),
+					]),
+				),
+				nodeId: Type.Optional(Type.String({ minLength: 1 })),
+			}),
+			{ description: "Optional recurring bug/error patterns observed during this attempt." },
+		),
+	),
 });
 
 export type ConcludeInput = Static<typeof concludeInputObject>;
@@ -187,6 +330,181 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 			gate.problemActive = false;
 			return concludeResult();
 		},
+	};
+}
+
+const DEFAULT_LAB_PROBE_TIMEOUT_MS = 5_000;
+const MAX_LAB_PROBE_TIMEOUT_MS = 10_000;
+const MAX_LAB_PROBE_OUTPUT_CHARS = 4_000;
+
+export const runLabProbeInputObject = Type.Object({
+	language: Type.Union(
+		[
+			Type.Literal("python"),
+			Type.Literal("c"),
+			Type.Literal("cpp"),
+			Type.Literal("rust"),
+			Type.Literal("node"),
+		],
+		{ description: "Language runtime/compiler for the isolated probe." },
+	),
+	code: Type.String({ minLength: 1, description: "Primary source code to execute or compile." }),
+	testCode: Type.Optional(Type.String({ description: "Optional test harness/assertions appended to code." })),
+	stdin: Type.Optional(Type.String({ description: "Optional stdin input fed to the executed process." })),
+	timeoutMs: Type.Optional(
+		Type.Number({ minimum: 100, maximum: MAX_LAB_PROBE_TIMEOUT_MS, description: "Timeout in ms (default 5000, max 10000)." }),
+	),
+});
+
+export type RunLabProbeInput = Static<typeof runLabProbeInputObject>;
+
+function truncateProbeOutput(text: string): { text: string; truncated: boolean } {
+	if (text.length <= MAX_LAB_PROBE_OUTPUT_CHARS) return { text, truncated: false };
+	return { text: text.slice(0, MAX_LAB_PROBE_OUTPUT_CHARS), truncated: true };
+}
+
+function stdinRunnerCommand(targetCommand: string[]): string[] {
+	return [
+		process.execPath,
+		"-e",
+		"const{spawnSync}=require('child_process'),fs=require('fs');" +
+			`const r=spawnSync(${JSON.stringify(targetCommand[0])},${JSON.stringify(targetCommand.slice(1))},` +
+			"{input:fs.readFileSync('stdin.txt'),stdio:['pipe','inherit','inherit']});process.exit(r.status??1);",
+	];
+}
+
+function buildLabProbeSpec(
+	input: RunLabProbeInput,
+	workspaceDir: string,
+	timeoutMs: number,
+): LabExecutionSpec {
+	const source = input.testCode?.trim() ? `${input.code}\n\n${input.testCode}\n` : input.code;
+	const files: Record<string, string> = {};
+	if (input.stdin !== undefined) {
+		files["stdin.txt"] = input.stdin;
+	}
+
+	let language: LabLanguage;
+	let compileCommand: string[] | undefined;
+	let testCommand: string[];
+
+	switch (input.language) {
+		case "python": {
+			language = "python";
+			files["probe.py"] = source;
+			testCommand =
+				input.stdin !== undefined
+					? [
+							"python3",
+							"-c",
+							"import sys, runpy; sys.stdin = open('stdin.txt', 'r', encoding='utf-8'); runpy.run_path('probe.py', run_name='__main__')",
+						]
+					: ["python3", "probe.py"];
+			break;
+		}
+		case "node": {
+			language = "other";
+			files["probe.js"] = source;
+			testCommand =
+				input.stdin !== undefined
+					? stdinRunnerCommand([process.execPath, "probe.js"])
+					: [process.execPath, "probe.js"];
+			break;
+		}
+		case "c": {
+			language = "c";
+			files["probe.c"] = source;
+			compileCommand = ["cc", "-O2", "-std=c11", "probe.c", "-o", "probe_bin", "-lm"];
+			testCommand =
+				input.stdin !== undefined ? stdinRunnerCommand(["./probe_bin"]) : ["./probe_bin"];
+			break;
+		}
+		case "cpp": {
+			language = "cpp";
+			files["probe.cpp"] = source;
+			compileCommand = ["c++", "-O2", "-std=c++17", "probe.cpp", "-o", "probe_bin"];
+			testCommand =
+				input.stdin !== undefined ? stdinRunnerCommand(["./probe_bin"]) : ["./probe_bin"];
+			break;
+		}
+		case "rust": {
+			language = "rust";
+			files["probe.rs"] = source;
+			compileCommand = ["rustc", "-O", "probe.rs", "-o", "probe_bin"];
+			testCommand =
+				input.stdin !== undefined ? stdinRunnerCommand(["./probe_bin"]) : ["./probe_bin"];
+			break;
+		}
+	}
+
+	return {
+		labId: `probe_${randomUUID().slice(0, 8)}`,
+		depHash: `probe_${input.language}`,
+		language,
+		workspaceDir,
+		editablePaths: Object.keys(files),
+		files,
+		...(compileCommand ? { compileCommand, compileTimeoutMs: timeoutMs } : {}),
+		testCommand,
+		testTimeoutMs: timeoutMs,
+	};
+}
+
+/** Isolated Track A code-probe execution tool for practice verification. */
+export function runLabProbeTool(labRunner: LabRunnerPort): AgentTool<typeof runLabProbeInputObject> {
+	return {
+		name: "run_lab_probe",
+		label: "run_lab_probe",
+		description:
+			"Run an isolated short code/test probe via the Track A lab runner (Python, C, C++, Rust, or Node; timeout capped at 10s, stdout/stderr truncated to 4000 chars).",
+		parameters: runLabProbeInputObject,
+		execute: serverExecute("run_lab_probe", runLabProbeInputObject, async (input, ctx) => {
+			const timeoutMs = Math.min(
+				MAX_LAB_PROBE_TIMEOUT_MS,
+				Math.max(100, Math.round(input.timeoutMs ?? DEFAULT_LAB_PROBE_TIMEOUT_MS)),
+			);
+			const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-lab-probe-"));
+			try {
+				const spec = buildLabProbeSpec(input, workspaceDir, timeoutMs);
+				const result = await labRunner.runLab(spec, ctx.signal);
+				const out = truncateProbeOutput(result.stdout);
+				const err = truncateProbeOutput(result.stderr);
+				return {
+					ok: result.ok,
+					language: input.language,
+					phase: result.phase,
+					exitCode: result.exitCode,
+					timedOut: result.timedOut,
+					oomKilled: result.oomKilled,
+					durationMs: result.durationMs,
+					timeoutMs,
+					stdout: out.text,
+					stderr: err.text,
+					...(out.truncated ? { stdoutTruncated: true } : {}),
+					...(err.truncated ? { stderrTruncated: true } : {}),
+					...(result.report ? { report: result.report } : {}),
+				};
+			} catch (error) {
+				if (ctx.signal?.aborted) throw error;
+				const msg = error instanceof Error ? error.message : String(error);
+				const err = truncateProbeOutput(msg);
+				return {
+					ok: false,
+					language: input.language,
+					phase: "test" as const,
+					exitCode: null,
+					timedOut: false,
+					oomKilled: false,
+					durationMs: 0,
+					timeoutMs,
+					stdout: "",
+					stderr: err.text,
+					...(err.truncated ? { stderrTruncated: true } : {}),
+				};
+			} finally {
+				fs.rmSync(workspaceDir, { recursive: true, force: true });
+			}
+		}),
 	};
 }
 
@@ -215,5 +533,6 @@ export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = cre
 		...(jobs?.research ? { research: jobs.research } : {}),
 		...(jobs ? { pdf: jobs.pdf! } : {}),
 		...(ctx.graph ? proberGraphTools(ctx.graph) : {}),
+		...(ctx.labRunner ? { run_lab_probe: runLabProbeTool(ctx.labRunner) } : {}),
 	});
 }

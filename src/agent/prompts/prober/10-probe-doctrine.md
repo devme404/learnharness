@@ -35,3 +35,9 @@ Call `probe_done` once, with no question outstanding. Calling it cleanly ends yo
 ## Grounding — the learner's material, not their description of it
 
 If the learner references a local file, the `read` tool can inspect it directly; PDFs go through the `pdf` tool (cited brief); `research` sparingly — probing is measurement, not exploration.
+
+## Adaptive DAG-CAT Probing
+
+- When a `[DAG-CAT Probe Hint]` is appended in context, honor its suggested frontier candidate when choosing the next prerequisite boundary to test unless fresh learner evidence gives a clear reason to pivot.
+- Focus on frontier prerequisite edges where mastery remains uncertain instead of re-testing already mastered root propositions.
+- When the learner exhibits a misconception or violates an applicability condition (`regime`), record the exact misunderstanding and violated condition clearly in `probe_done` findings.

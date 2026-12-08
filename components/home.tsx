@@ -3,9 +3,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
-import { CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
+import {
+	BookOpenIcon,
+	CalendarClockIcon,
+	CompassIcon,
+	CornerDownLeftIcon,
+	DumbbellIcon,
+	FolderGit2Icon,
+	LayersIcon,
+	ListTodoIcon,
+	NetworkIcon,
+	WrenchIcon,
+} from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
+import { TodayQueueHome, type CodeDefenseSummary, type TodayQueueData } from "@/components/harness/today-queue-home";
+import { ScheduleNegotiateDrawer } from "@/components/harness/schedule-negotiate-drawer";
+import { CurriculumManagerDrawer } from "@/components/harness/curriculum-manager-drawer";
+import { LocalProjectsDrawer } from "@/components/harness/local-projects-drawer";
+import { MaintenancePanelDrawer } from "@/components/harness/maintenance-panel-drawer";
+import { QuickDrillModal } from "@/components/harness/quick-drill-modal";
+import { useNotifyHub } from "@/components/server-events";
 import { SetupDialog } from "@/components/setup-dialog";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
@@ -19,7 +37,17 @@ import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
-import type { TurnUsage } from "@/src/core";
+import type { QueueItem, TurnUsage } from "@/src/core";
+
+function hasActiveQueueContent(q: TodayQueueData | null | undefined): boolean {
+	if (!q) return false;
+	return (
+		q.items.length > 0 ||
+		q.externalSyncPrompt !== null ||
+		q.triageProposal !== null ||
+		q.codeDefenseSummary.pendingHotspots > 0
+	);
+}
 
 /**
  * Home — the knowledge graph is the main view, full-bleed edge to edge
@@ -30,20 +58,68 @@ import type { TurnUsage } from "@/src/core";
 export function Home({
 	initialConfigured,
 	rendering = true,
+	initialQueue,
 }: {
 	initialConfigured: boolean;
 	/** GRAPH RENDERING off (owner, 2026-10-06): the home's main view is
 	 * the chains view, not the canvas. Read server-side per navigation —
 	 * changing the setting applies on the next visit home. */
 	rendering?: boolean;
+	/** Optional preloaded Today Queue (used by tests or SSR seeds). */
+	initialQueue?: TodayQueueData | null;
 }) {
 	const controller = useOptionalInteractionLayers();
+	const notifyHub = useNotifyHub();
 	const router = useRouter();
 	const pathname = usePathname();
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/", viewKey: "/", bodyRef });
 	const chromeStyle = useSurfaceChromeStyle(surfaceTarget);
 	const [folderFilterSlot, setFolderFilterSlot] = useState<HTMLElement | null>(null);
+	const [queueSnapshot, setQueueSnapshot] = useState<TodayQueueData | null>(initialQueue ?? null);
+	const [viewModeOverride, setViewModeOverride] = useState<"queue" | "canvas" | null>(null);
+	const [negotiateOpen, setNegotiateOpen] = useState(false);
+	const [curriculumOpen, setCurriculumOpen] = useState(false);
+	const [drillsOpen, setDrillsOpen] = useState(false);
+	const [maintenanceOpen, setMaintenanceOpen] = useState(false);
+	const [localProjectsOpen, setLocalProjectsOpen] = useState(false);
+	const [codeDefenseNotice, setCodeDefenseNotice] = useState<string | null>(null);
+
+	const fetchQueue = useCallback(async () => {
+		if (initialQueue !== undefined) return;
+		try {
+			const res = await fetch("/api/queue");
+			if (!res.ok) return;
+			const data = (await res.json()) as TodayQueueData;
+			if (data && Array.isArray(data.items)) {
+				setQueueSnapshot(data);
+			}
+		} catch {
+			/* Test / offline fallback: keep canvas view untouched */
+		}
+	}, [initialQueue]);
+
+	useEffect(() => {
+		void fetchQueue();
+	}, [fetchQueue]);
+
+	useEffect(() => {
+		if (!notifyHub || initialQueue !== undefined) return;
+		const offs = [
+			notifyHub.subscribe("queue-changed", () => void fetchQueue()),
+			notifyHub.subscribe("curriculum-changed", () => void fetchQueue()),
+			notifyHub.subscribe("epistemic-changed", () => void fetchQueue()),
+			notifyHub.subscribe("code-defense-changed", () => void fetchQueue()),
+		];
+		return () => {
+			for (const off of offs) off();
+		};
+	}, [notifyHub, initialQueue, fetchQueue]);
+
+	const showTodayQueue =
+		viewModeOverride !== null
+			? viewModeOverride === "queue"
+			: hasActiveQueueContent(queueSnapshot);
 	const [topic, setTopic] = useState("");
 	/* The topic MIRROR ("nothing gets lost" round, 2026-10-01 — same
 	 * mechanics as the chat composer, owner's consistency ruling): a
@@ -101,7 +177,7 @@ export function Home({
 	 *  may carry proposition picks from the chain table (the chip above
 	 *  the composer opens the picker; the picks seed the opening prompt).
 	 *  Not enforcing any input format — the picks are a convenience. */
-	const [mode, setMode] = useState<"teach" | "practice">("teach");
+	const [mode, setMode] = useState<"teach" | "practice" | "free_explore">("teach");
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
@@ -119,6 +195,46 @@ export function Home({
 		}
 		void dictation.finish().then(() => begin());
 	};
+	const launchSession = async (opts: {
+		title: string;
+		kind?: "practice" | "code_defense" | "free_explore";
+		graphContext?: { propositions: { id: string; name: string; statement: string }[] };
+	}) => {
+		const t = opts.title.trim();
+		if (!t || startingRef.current) return;
+		if (!configured || zeroKeys) {
+			setSetupOpen(true);
+			return;
+		}
+		const strong = catalog?.slots.strong?.model;
+		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+			openModelPicker();
+			return;
+		}
+		startingRef.current = true;
+		setBusy(true);
+		setStartError(false);
+		try {
+			const payload = {
+				title: t,
+				...(opts.kind ? { kind: opts.kind } : {}),
+				...(opts.graphContext && opts.graphContext.propositions.length > 0
+					? { graphContext: opts.graphContext }
+					: {}),
+			};
+			const target = await starterRef.current.start(
+				payload as Parameters<SessionStarter["start"]>[0],
+				fetch,
+				JSON.stringify(catalog?.slots.strong),
+			);
+			router.push(target);
+		} catch {
+			startingRef.current = false;
+			setBusy(false);
+			setStartError(true);
+		}
+	};
+
 	const begin = async () => {
 		const t = topicRef.current.trim();
 		if (!t || startingRef.current) return;
@@ -153,17 +269,115 @@ export function Home({
 			// graph-context marker as message[0] (a separate custom message
 			// before the learner's first user message, propositions + the
 			// chains among them); the prompt stays the learner's own words.
-			const target = await starterRef.current.start({
+			const payload = {
 				title: t,
-				...(mode === "practice" ? { kind: "practice" } : {}),
+				...(mode === "practice"
+					? { kind: "practice" }
+					: mode === "free_explore"
+						? { kind: "free_explore" }
+						: {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-			}, fetch, JSON.stringify(catalog?.slots.strong));
+			};
+			const target = await starterRef.current.start(
+				payload as Parameters<SessionStarter["start"]>[0],
+				fetch,
+				JSON.stringify(catalog?.slots.strong),
+			);
 			router.push(target);
 		} catch {
 			startingRef.current = false;
 			setBusy(false);
 			setStartError(true);
 		}
+	};
+
+	const startQueueItem = (item: QueueItem) => {
+		const isPractice =
+			item.actionKind === "practice_interleave" ||
+			item.actionKind === "review_recall" ||
+			item.actionKind === "micro_repair" ||
+			item.actionKind === "closed_book_drill" ||
+			item.actionKind === "warmup_review";
+		void launchSession({
+			title: `${item.title} (${item.actionKind.replace(/_/g, " ")})`,
+			...(isPractice ? { kind: "practice" as const } : {}),
+			graphContext: {
+				propositions: [{ id: item.nodeId, name: item.title, statement: item.title }],
+			},
+		});
+	};
+
+	const startCodeDefense = async (summary: CodeDefenseSummary) => {
+		setCodeDefenseNotice(null);
+		try {
+			const bodyPayload = {
+				...(summary.latestSnapshotId ? { snapshotId: summary.latestSnapshotId } : {}),
+				...(summary.projects[0]?.projectId
+					? { projectId: summary.projects[0].projectId }
+					: {}),
+			};
+			const res = await fetch("/api/local-projects/defend", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(bodyPayload),
+			});
+			if (res.ok) {
+				const data = (await res.json()) as {
+					chatId?: string;
+					chat?: { id?: string };
+					id?: string;
+				};
+				const targetId = data.chatId ?? data.chat?.id ?? data.id;
+				if (typeof targetId === "string" && targetId) {
+					router.push(`/chat/${targetId}`);
+					return;
+				}
+			}
+		} catch {
+			/* Fallback to sidecar session launch if local-project defend route fails */
+		}
+		setCodeDefenseNotice("No local snapshot found — launching sidecar Code Defense session.");
+		const projectNames = summary.projects.map((p) => p.name).join(", ");
+		await launchSession({
+			title: `Code Defense: ${projectNames || "Recent local project changes"}`,
+			kind: "code_defense",
+		});
+	};
+
+	const startSnapshotDefense = async (snapshotId: string, projectId: string) => {
+		setCodeDefenseNotice(null);
+		try {
+			const res = await fetch("/api/local-projects/defend", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ snapshotId, projectId }),
+			});
+			const data = (await res.json().catch(() => ({}))) as {
+				chatId?: string;
+				chat?: { id?: string };
+				id?: string;
+				error?: string;
+			};
+			if (!res.ok) {
+				throw new Error(data.error || `Failed to start code defense (${res.status})`);
+			}
+			const targetId = data.chatId ?? data.chat?.id ?? data.id;
+			if (typeof targetId === "string" && targetId) {
+				setLocalProjectsOpen(false);
+				router.push(`/chat/${targetId}`);
+				return;
+			}
+			throw new Error("Code defense session did not return a chatId");
+		} catch (err) {
+			setCodeDefenseNotice(
+				err instanceof Error ? err.message : "Failed to start local project defense session.",
+			);
+		}
+	};
+
+	const focusFreeComposer = () => {
+		setMode("free_explore");
+		topicInputRef.current?.focus();
 	};
 
 	return (
@@ -188,7 +402,22 @@ export function Home({
 			    untouched, and the chain table stays behind its button. */}
 			<div ref={bodyRef} className="absolute inset-0">
 			<main className="absolute inset-0">
-				{rendering ? (
+				{showTodayQueue ? (
+					<TodayQueueHome
+						queue={queueSnapshot}
+						canvasLabel={rendering ? "Graph Canvas" : "Chains Summary"}
+						onStartItem={startQueueItem}
+						onOpenNegotiate={() => setNegotiateOpen(true)}
+						onOpenCurriculum={() => setCurriculumOpen(true)}
+						onOpenDrills={() => setDrillsOpen(true)}
+						onOpenMaintenance={() => setMaintenanceOpen(true)}
+						onOpenLocalProjects={() => setLocalProjectsOpen(true)}
+						onSwitchToCanvas={() => setViewModeOverride("canvas")}
+						onFreeQuestion={focusFreeComposer}
+						onStartCodeDefense={(summary) => void startCodeDefense(summary)}
+						onQueueUpdated={(next) => setQueueSnapshot(next)}
+					/>
+				) : rendering ? (
 					<GraphView
 						folderFilterSlot={folderFilterSlot}
 						chainSelectOpen={chainSelectOpen}
@@ -243,6 +472,11 @@ export function Home({
 							)
 						)}
 					/>
+					{codeDefenseNotice && (
+						<p role="status" className="mb-2 text-xs text-muted-foreground">
+							{codeDefenseNotice}
+						</p>
+					)}
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 					<form
 						data-attachment-composer=""
@@ -277,7 +511,13 @@ export function Home({
 								void start();
 							}
 						}}
-						placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+						placeholder={
+							mode === "practice"
+								? "What do you want to practice?"
+								: mode === "free_explore"
+									? "Ask a free question (sidecar explore)…"
+									: "What do you want to learn?"
+						}
 						autoFocus
 						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 					/>
@@ -302,7 +542,7 @@ export function Home({
 						turns={[] as TurnUsage[]}
 						leadingSlot={
 							<div className="flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="home-mode-switch">
-								{(["teach", "practice"] as const).map((m) => (
+								{(["teach", "practice", "free_explore"] as const).map((m) => (
 									<button
 										key={m}
 										type="button"
@@ -315,8 +555,12 @@ export function Home({
 												: "text-muted-foreground hover:text-foreground")
 										}
 									>
-										{m === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" /> : null}
-										{m === "teach" ? "Teach" : "Practice"}
+										{m === "practice" ? (
+											<DumbbellIcon aria-hidden="true" className="size-3" />
+										) : m === "free_explore" ? (
+											<CompassIcon aria-hidden="true" className="size-3" />
+										) : null}
+										{m === "teach" ? "Teach" : m === "practice" ? "Practice" : "Free Explore"}
 									</button>
 								))}
 							</div>
@@ -340,7 +584,111 @@ export function Home({
 				{/* The graph's folder filter portals here (view only; graph
 				    rendering on). Empty when GraphView renders no control. */}
 				<div ref={setFolderFilterSlot} data-testid="graph-folder-filter-slot" className="pointer-events-auto empty:hidden" />
+				<div className="pointer-events-auto flex items-center gap-1.5" data-testid="home-harness-controls">
+					<button
+						type="button"
+						data-testid="home-view-toggle"
+						onClick={() => setViewModeOverride(showTodayQueue ? "canvas" : "queue")}
+						className="lh-no-drag flex h-7 items-center gap-1.5 rounded-lg border border-border/80 bg-card/85 px-2.5 text-xs text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+					>
+						{showTodayQueue ? (
+							<>
+								<NetworkIcon className="size-3" />
+								{rendering ? "Graph" : "Chains"}
+							</>
+						) : (
+							<>
+								<ListTodoIcon className="size-3" />
+								Today Queue
+								{queueSnapshot && queueSnapshot.items.length > 0 && (
+									<span className="rounded bg-primary/15 px-1 font-mono text-[10px] text-primary">
+										{queueSnapshot.items.length}
+									</span>
+								)}
+							</>
+						)}
+					</button>
+					<button
+						type="button"
+						data-testid="home-adjust-schedule"
+						onClick={() => setNegotiateOpen(true)}
+						className="lh-no-drag flex h-7 items-center gap-1.5 rounded-lg border border-border/80 bg-card/85 px-2.5 text-xs text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+					>
+						<CalendarClockIcon className="size-3" />
+						Adjust Schedule
+					</button>
+					<button
+						type="button"
+						data-testid="home-open-curriculum"
+						onClick={() => setCurriculumOpen(true)}
+						className="lh-no-drag flex h-7 items-center gap-1.5 rounded-lg border border-border/80 bg-card/85 px-2.5 text-xs text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+					>
+						<BookOpenIcon className="size-3" />
+						Curriculum
+					</button>
+					<button
+						type="button"
+						data-testid="home-open-drills"
+						onClick={() => setDrillsOpen(true)}
+						className="lh-no-drag flex h-7 items-center gap-1.5 rounded-lg border border-border/80 bg-card/85 px-2.5 text-xs text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+					>
+						<LayersIcon className="size-3" />
+						Drills
+					</button>
+					<button
+						type="button"
+						data-testid="home-open-maintenance"
+						onClick={() => setMaintenanceOpen(true)}
+						className="lh-no-drag flex h-7 items-center gap-1.5 rounded-lg border border-border/80 bg-card/85 px-2.5 text-xs text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+					>
+						<WrenchIcon className="size-3" />
+						Maintenance
+					</button>
+					<button
+						type="button"
+						data-testid="home-open-projects"
+						onClick={() => setLocalProjectsOpen(true)}
+						className="lh-no-drag flex h-7 items-center gap-1.5 rounded-lg border border-border/80 bg-card/85 px-2.5 text-xs text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+					>
+						<FolderGit2Icon className="size-3" />
+						Projects
+					</button>
+				</div>
 			</header>
+
+			<ScheduleNegotiateDrawer
+				open={negotiateOpen}
+				onClose={() => setNegotiateOpen(false)}
+				onApplied={() => {
+					void fetchQueue();
+				}}
+			/>
+
+			<CurriculumManagerDrawer
+				open={curriculumOpen}
+				onClose={() => setCurriculumOpen(false)}
+				onCurriculumUpdated={() => {
+					void fetchQueue();
+				}}
+			/>
+
+			<MaintenancePanelDrawer
+				open={maintenanceOpen}
+				onClose={() => setMaintenanceOpen(false)}
+			/>
+
+			<LocalProjectsDrawer
+				open={localProjectsOpen}
+				onClose={() => setLocalProjectsOpen(false)}
+				onStartDefense={(snapshotId, projectId) =>
+					void startSnapshotDefense(snapshotId, projectId)
+				}
+			/>
+
+			<QuickDrillModal
+				open={drillsOpen}
+				onClose={() => setDrillsOpen(false)}
+			/>
 
 			{/* First-run setup (unconfigured): the CTA's target and the send
 			    interception's landing surface — stage 1 is the self-contained

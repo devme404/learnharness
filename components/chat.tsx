@@ -71,8 +71,16 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
-import type { PlanBlockData } from "@/src/core";
+import { ArrowRightIcon, BookOpenIcon, DumbbellIcon, LockIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import type { ParsonsItem, PlanBlockData } from "@/src/core";
+import { ExamSimulationBar, type ExamItemTiming } from "@/components/harness/exam-simulation-bar";
+import { ParsonsOrderCard } from "@/components/harness/parsons-order-card";
+import { ReadingSummaryDrawer } from "@/components/harness/reading-summary-drawer";
+import {
+	SidecarPromoteCard,
+	extractPromoteCandidatesFromMessages,
+	type SidecarPromoteCandidate,
+} from "@/components/harness/sidecar-promote-card";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
 import { PluginQuestionPart } from "./plugin-question-part";
@@ -284,8 +292,9 @@ export function Chat({
 	initialError?: string;
 	/** The session kind (practice sessions, owner 2026-10-04): practice
 	 *  renders no phase chip (no probe→teach arc applies) and a Practice
-	 *  tag rides the header instead. */
-	kind?: "teach" | "practice";
+	 *  tag rides the header instead. Cognitive Harness 2.0 adds sidecar
+	 *  `free_explore` and `code_defense` session kinds. */
+	kind?: "teach" | "practice" | "free_explore" | "code_defense";
 	initialPrompt?: string;
 	/** A teacher turn is running server-side but attached to no client
 	 * (navigated away mid-turn, returned while in flight). */
@@ -369,6 +378,16 @@ export function Chat({
 	// the composer, shows the pre-first-chunk shimmer, and drives the 1500ms
 	// record poll that adopts at settle if the stream can't attach.
 	const [turnInFlight, setTurnInFlight] = useState(initiallyInFlight ?? false);
+
+	// Cognitive Harness 2.0: Closed-book exam simulation & per-item timing.
+	const [examActive, setExamActive] = useState(false);
+	const [examSubmitted, setExamSubmitted] = useState(false);
+	const [examDurationMinutes, setExamDurationMinutes] = useState(30);
+	const [examStartedAtMs, setExamStartedAtMs] = useState<number | null>(null);
+	const [examTimings, setExamTimings] = useState<ExamItemTiming[]>([]);
+	const activeExamItemRef = useRef<{ id: string; label: string; startedAtMs: number } | null>(null);
+	const examShieldActive = examActive && !examSubmitted;
+	const [readingSummaryOpen, setReadingSummaryOpen] = useState(false);
 
 	// Session title: click-to-rename (owner, 2026-09-17). Clicking the header
 	// title opens edit mode with everything selected — typing replaces, arrows
@@ -630,6 +649,148 @@ export function Chat({
 		},
 		[send],
 	);
+
+	// Track active exam item timing & sidecar candidate proposals.
+	const sidecarCandidates = useMemo(() => extractPromoteCandidatesFromMessages(messages), [messages]);
+	const sidecarKind: "free_explore" | "code_defense" | null =
+		kind === "free_explore" || kind === "code_defense"
+			? kind
+			: titleText.startsWith("Code Defense:")
+				? "code_defense"
+				: sidecarCandidates.length > 0
+					? "free_explore"
+					: null;
+
+	const readingDefaultNodeIds = useMemo(() => {
+		const ids = new Set<string>();
+		for (const msg of messages) {
+			for (const part of msg.parts) {
+				if (part.type === "data-graph-context" && part.data && typeof part.data === "object") {
+					const props = (part.data as { propositions?: Array<{ id?: unknown }> }).propositions;
+					if (Array.isArray(props)) {
+						for (const prop of props) {
+							if (typeof prop?.id === "string" && prop.id.trim()) ids.add(prop.id.trim());
+						}
+					}
+				} else if (part.type === "tool-quiz" && part.input && typeof part.input === "object") {
+					const nodeId = (part.input as { nodeId?: unknown }).nodeId;
+					if (typeof nodeId === "string" && nodeId.trim()) ids.add(nodeId.trim());
+				}
+			}
+		}
+		return [...ids];
+	}, [messages]);
+
+	const handleSidecarPromote = useCallback(
+		async (selected: SidecarPromoteCandidate[]) => {
+			if (!sidecarKind) return;
+			const res = await fetch("/api/graph/promote", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					chatId,
+					sessionKind: sidecarKind,
+					candidates: selected,
+				}),
+			});
+			if (!res.ok) {
+				const payload = (await res.json().catch(() => ({}))) as { error?: string };
+				throw new Error(payload.error || `Promotion failed (${res.status})`);
+			}
+		},
+		[chatId, sidecarKind],
+	);
+
+	const handleSidecarKeepAsRecord = useCallback(async () => {
+		// Local-only acknowledgment; knowledge graph remains unchanged.
+	}, []);
+
+	const currentExamItemKey = activeProblem
+		? activeProblem.toolCallId
+		: pending
+			? pending.toolCallId
+			: null;
+	const currentExamItemLabel = activeProblem
+		? ((activeProblem.input as { statement?: string })?.statement?.slice(0, 60) || "Practice problem")
+		: pending
+			? ((pending.input as { question?: string })?.question?.slice(0, 60) || "Question")
+			: null;
+
+	useEffect(() => {
+		if (!examShieldActive) return;
+		const now = Date.now();
+		const prev = activeExamItemRef.current;
+		if (prev && prev.id !== currentExamItemKey) {
+			const delta = Math.max(0, now - prev.startedAtMs);
+			setExamTimings((list) => {
+				const existingIdx = list.findIndex((x) => x.id === prev.id);
+				if (existingIdx !== -1) {
+					return list.map((x, idx) =>
+						idx === existingIdx ? { ...x, elapsedMs: x.elapsedMs + delta } : x,
+					);
+				}
+				return [...list, { id: prev.id, label: prev.label, elapsedMs: delta }];
+			});
+			activeExamItemRef.current = null;
+		}
+		if (currentExamItemKey && currentExamItemLabel && activeExamItemRef.current?.id !== currentExamItemKey) {
+			activeExamItemRef.current = {
+				id: currentExamItemKey,
+				label: currentExamItemLabel,
+				startedAtMs: now,
+			};
+		}
+	}, [examShieldActive, currentExamItemKey, currentExamItemLabel]);
+
+	const handleToggleExam = useCallback(
+		(next: boolean) => {
+			if (next) {
+				const now = Date.now();
+				setExamActive(true);
+				setExamSubmitted(false);
+				setExamStartedAtMs(now);
+				setExamTimings([]);
+				activeExamItemRef.current =
+					currentExamItemKey && currentExamItemLabel
+						? { id: currentExamItemKey, label: currentExamItemLabel, startedAtMs: now }
+						: null;
+			} else {
+				setExamActive(false);
+				setExamSubmitted(false);
+				setExamStartedAtMs(null);
+				setExamTimings([]);
+				activeExamItemRef.current = null;
+			}
+		},
+		[currentExamItemKey, currentExamItemLabel],
+	);
+
+	const handleSubmitExam = useCallback(() => {
+		const now = Date.now();
+		const prev = activeExamItemRef.current;
+		if (prev) {
+			const delta = Math.max(0, now - prev.startedAtMs);
+			setExamTimings((list) => {
+				const existingIdx = list.findIndex((x) => x.id === prev.id);
+				if (existingIdx !== -1) {
+					return list.map((x, idx) =>
+						idx === existingIdx ? { ...x, elapsedMs: x.elapsedMs + delta } : x,
+					);
+				}
+				return [...list, { id: prev.id, label: prev.label, elapsedMs: delta }];
+			});
+			activeExamItemRef.current = null;
+		}
+		setExamSubmitted(true);
+	}, []);
+
+	const handleResetExam = useCallback(() => {
+		setExamActive(false);
+		setExamSubmitted(false);
+		setExamStartedAtMs(null);
+		setExamTimings([]);
+		activeExamItemRef.current = null;
+	}, []);
 
 	// Teach-phase check (W5, vision §2): a pending QUIZ that lands once a
 	// plan node is OCCUPIED (phaseAt3 "teach") starts collapsed behind a
@@ -1765,11 +1926,66 @@ export function Chat({
 							<DumbbellIcon className="size-3" />
 							Practice
 						</span>
+					) : sidecarKind ? (
+						<span
+							data-testid="phase-chip"
+							data-phase={sidecarKind}
+							aria-hidden="true"
+							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground"
+						>
+							{sidecarKind === "code_defense" ? "Code Defense" : "Free Explore"}
+						</span>
 					) : (
 						<PhaseChip phase={phases.at(-1) ?? "probe"} />
 					)}
+					{(!kind || kind === "teach") && (
+						<button
+							type="button"
+							data-testid="reading-summary-toggle"
+							aria-expanded={readingSummaryOpen}
+							onClick={(e) => {
+								blurAfterPointerClick(e);
+								setReadingSummaryOpen((open) => !open);
+							}}
+							className={cn(
+								"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
+								readingSummaryOpen
+									? "border-border bg-accent text-foreground"
+									: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
+							)}
+						>
+							<BookOpenIcon className="size-3 text-primary" aria-hidden />
+							Reading Summary
+						</button>
+					)}
+					<button
+						type="button"
+						data-testid="exam-simulation-toggle"
+						onClick={() => handleToggleExam(!examActive)}
+						className={cn(
+							"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
+							examActive
+								? "border-warning/60 bg-warning/15 text-foreground"
+								: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
+						)}
+					>
+						<LockIcon className="size-3" aria-hidden />
+						{examActive ? "Exam On" : "Exam Mode"}
+					</button>
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
+
+				<ExamSimulationBar
+					active={examActive}
+					submitted={examSubmitted}
+					durationMinutes={examDurationMinutes}
+					startedAtMs={examStartedAtMs}
+					itemTimings={examTimings}
+					onDurationChange={setExamDurationMinutes}
+					onToggleActive={handleToggleExam}
+					onSubmitExam={handleSubmitExam}
+					onResetExam={handleResetExam}
+				/>
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
@@ -1777,7 +1993,14 @@ export function Chat({
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0">
-						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
+						<div
+							data-session-find-root=""
+							data-exam-shield={examShieldActive ? "active" : undefined}
+							className={cn(
+								`${COLUMN} flex flex-1 flex-col gap-4 pt-4`,
+								examShieldActive && "[&_[data-testid='metadata-toggle']]:hidden",
+							)}
+						>
 							{messages.length === 0 && !busy && (
 								<ConversationEmptyState
 									title="New session"
@@ -1981,8 +2204,29 @@ export function Chat({
 																void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
 															}} />;
 														// Pending/streaming questions live in the dock, not the
-														// transcript; answered ones render as graded records.
+														// transcript; answered ones render as graded records
+														// unless closed-book exam mode is active.
 														if (part.state === "output-available") {
+															if (examShieldActive) {
+																const ans = part.output as QuestionAnswerData | undefined;
+																return (
+																	<div
+																		key={pi}
+																		data-testid="exam-recorded-answer"
+																		className="rounded-xl border bg-card p-4 text-sm text-muted-foreground"
+																	>
+																		<div className="mb-1 text-xs font-medium uppercase tracking-wide">
+																			Closed-Book Response Recorded
+																		</div>
+																		<div className="font-medium text-foreground">
+																			{ans?.questionText ?? "Response recorded"}
+																		</div>
+																		<p className="mt-1 text-xs">
+																			Correctness, R0–R5 hints, and explanations are hidden until exam submission.
+																		</p>
+																	</div>
+																);
+															}
 															return (
 																<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
 															);
@@ -1990,6 +2234,26 @@ export function Chat({
 														return null;
 													}
 													default: {
+														if (part.type === "tool-promote_session_candidates") {
+															const rawCandidates = (part.input as { candidates?: unknown } | undefined)?.candidates;
+															const count = Array.isArray(rawCandidates) ? rawCandidates.length : 0;
+															return (
+																<SystemLine key={pi} testId="sidecar-candidates-proposed">
+																	Proposed {count || "candidate"} concept(s) below for confirmation.
+																</SystemLine>
+															);
+														}
+														if (part.type === "tool-conclude" && examShieldActive) {
+															return (
+																<div
+																	key={pi}
+																	data-testid="exam-recorded-conclude"
+																	className="my-1 rounded-xl border bg-card p-4 text-sm text-muted-foreground"
+																>
+																	Solution recorded — verdict, R0–R5 rung metadata, and model solution will be revealed after exam submission.
+																</div>
+															);
+														}
 														// Built-in presentation stays authoritative; plugin renderers
 														// extend only the generic native-tool fallback slot.
 														if (part.type.startsWith("tool-")) return <ToolPartRenderer key={pi} part={part} />;
@@ -2047,6 +2311,40 @@ export function Chat({
 									)}
 								</div>
 							)}
+							{sidecarKind && sidecarCandidates.length > 0 && !busy && (
+								<SidecarPromoteCard
+									chatId={chatId}
+									sessionKind={sidecarKind}
+									candidates={sidecarCandidates}
+									onPromote={handleSidecarPromote}
+									onKeepAsRecord={handleSidecarKeepAsRecord}
+								/>
+							)}
+							{(kind === "free_explore" || kind === "code_defense") &&
+								sidecarCandidates.length === 0 &&
+								messages.length > 0 &&
+								!busy && (
+									<div className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-card/60 px-4 py-2.5 text-xs text-muted-foreground">
+										<span>
+											Sidecar {kind === "code_defense" ? "code defense" : "exploration"} active —
+											wrap up when ready to review concepts for graph promotion.
+										</span>
+										<Button
+											type="button"
+											variant="outline"
+											size="xs"
+											data-testid="sidecar-wrap-btn"
+											onClick={() =>
+												void send({
+													type: "text",
+													text: "Wrap up this session and call promote_session_candidates with 1-3 key concepts for my review.",
+												})
+											}
+										>
+											Finish &amp; Review Candidates
+										</Button>
+									</div>
+								)}
 						</div>
 
 						{/* The dock's reserved tail (DockOverlay reports its height):
@@ -2097,6 +2395,7 @@ export function Chat({
 						prepareSubmission: preparePluginProblem, send, preparing: submissionRunner.occupied, compactionRunning: compacting, onEscape: dictation.cancel,
 					} : undefined}
 					compactionRunning={compacting}
+					examShieldActive={examShieldActive}
 					onSubmitThinking={submitThinking}
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
@@ -2270,6 +2569,12 @@ export function Chat({
 				// the learner sends it themselves.
 			}}
 		/>
+		<ReadingSummaryDrawer
+			open={readingSummaryOpen}
+			onClose={() => setReadingSummaryOpen(false)}
+			chatId={chatId}
+			defaultNodeIds={readingDefaultNodeIds}
+		/>
 		</ChatActionsContext.Provider>
 	);
 }
@@ -2435,6 +2740,7 @@ export function DockOverlay({
 	dictationCancel,
 	setupCta,
 	queuedSteers,
+	examShieldActive = false,
 }: {
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
@@ -2464,6 +2770,8 @@ export function DockOverlay({
 	/** Compaction running for this chat (round 14) — the docks' submit
 	 *  affordance gate (the server's registry is the real one). */
 	compactionRunning: boolean;
+	/** Closed-book exam simulation shield (Cognitive Harness 2.0). */
+	examShieldActive?: boolean;
 	/** The ACTIVE practice problem (practice sessions, 2026-10-04):
 	 *  {toolCallId, input} — dock ownership exactly like a pending
 	 *  question (the composer is replaced); null in teaching sessions. */
@@ -2958,6 +3266,14 @@ export function DockOverlay({
 						/>
 					)}
 					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
+						{examShieldActive && (
+							<div
+								data-testid="exam-dock-shield"
+								className="border-b border-warning/30 bg-warning/10 px-4 py-1.5 text-xs text-muted-foreground"
+							>
+								Closed-book mode: R0–R5 hints and instant explanations are disabled until submission.
+							</div>
+						)}
 						{preparationStatus}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
@@ -2999,22 +3315,48 @@ export function DockOverlay({
 							) : pluginPractice ? (
 								<PluginProblemDock {...pluginPractice} viewReader={customViewReader} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
 							) : practice ? (
-								<PracticeDock
-									viewReader={practiceViewReader}
-									problemCallId={practice.toolCallId}
-									input={practice.input as { statement: string }}
-									expanded={expanded}
-									onExpand={() => {
-										setExpanded(true);
-										void suppressFoldDuringReveal();
-									}}
-									onSubmit={onSubmitThinking}
-									onPrepareSubmission={onPrepareThinking}
-									hasPendingInput={pendingThinkingInput}
-									preparing={preparing}
-									onEscape={dictationCancel}
-									compactionRunning={compactionRunning}
-								/>
+								<>
+									{Array.isArray((practice.input as { parsonsItems?: unknown } | null | undefined)?.parsonsItems) &&
+										((practice.input as { parsonsItems: ParsonsItem[] }).parsonsItems.length > 0) && (
+											<ParsonsOrderCard
+												items={(practice.input as { parsonsItems: ParsonsItem[] }).parsonsItems}
+												examMode={examShieldActive}
+												disabled={compactionRunning || preparing}
+												onSubmit={({ submittedOrder, excludedIds, evaluation }) => {
+													const items = (practice.input as { parsonsItems: ParsonsItem[] }).parsonsItems;
+													const lines = [
+														"Parsons order submission:",
+														...submittedOrder.map((id, idx) => {
+															const text = items.find((p) => p.id === id)?.text ?? id;
+															return `${idx + 1}. [${id}] ${text}`;
+														}),
+														excludedIds.length > 0
+															? `Excluded distractors: ${excludedIds.join(", ")}`
+															: "Excluded distractors: none",
+														`Exact order match: ${evaluation.passed ? "yes" : "no"}`,
+													];
+													onSubmitThinking(lines.join("\n"));
+												}}
+												className="m-1.5"
+											/>
+										)}
+									<PracticeDock
+										viewReader={practiceViewReader}
+										problemCallId={practice.toolCallId}
+										input={practice.input as { statement: string }}
+										expanded={expanded}
+										onExpand={() => {
+											setExpanded(true);
+											void suppressFoldDuringReveal();
+										}}
+										onSubmit={onSubmitThinking}
+										onPrepareSubmission={onPrepareThinking}
+										hasPendingInput={pendingThinkingInput}
+										preparing={preparing}
+										onEscape={dictationCancel}
+										compactionRunning={compactionRunning}
+									/>
+								</>
 							) : (
 								composer
 							)}

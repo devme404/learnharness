@@ -3,7 +3,22 @@ import { randomUUID } from "node:crypto";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import { getGraph, graphSessionIndex, graphSessionPropositions } from "../../core/graph.ts";
-import type { ChatStore, GraphStore } from "../../core/ports.ts";
+import type {
+	ChatStore,
+	DerivedIndexPort,
+	EpistemicStore,
+	GraphStore,
+	HypergraphStore,
+} from "../../core/ports.ts";
+import type {
+	CrossScopeEdge,
+	DerivedNodeState,
+	RecurringErrorEntry,
+	ScopedGraphNode,
+	TombstoneEntry,
+} from "../../core/contracts.ts";
+import { resolveTombstoneChain, upgradeLegacyGraphNode } from "../../core/hypergraph/index.ts";
+import { replayEpistemicState } from "../../core/epistemic/replay.ts";
 import { createPropositionCandidateSearch, propositionCandidateBatch, type CandidateBatch, type CandidateProposition, type CandidateRequest } from "../../core/proposition-candidates.ts";
 
 /**
@@ -206,4 +221,340 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 		},
 	};
 	return { initialCandidates, tools };
+}
+
+// ─── teacher controlled read-only graph tools & sidecar candidate promotion ──
+
+export interface TeacherGraphToolContext {
+	graphStore: HypergraphStore | GraphStore;
+	epistemicStore?: EpistemicStore;
+	derivedIndex?: DerivedIndexPort;
+}
+
+function readCrossEdgesSafe(store: HypergraphStore | GraphStore): CrossScopeEdge[] {
+	if ("readCrossEdges" in store && typeof store.readCrossEdges === "function") {
+		return store.readCrossEdges();
+	}
+	return [];
+}
+
+function readTombstonesSafe(store: HypergraphStore | GraphStore): TombstoneEntry[] {
+	if ("readTombstones" in store && typeof store.readTombstones === "function") {
+		return store.readTombstones();
+	}
+	return [];
+}
+
+function readScopedNodesSafe(store: HypergraphStore | GraphStore): ScopedGraphNode[] {
+	if ("readScopedNodes" in store && typeof store.readScopedNodes === "function") {
+		return store.readScopedNodes();
+	}
+	return getGraph(store).nodes.map((node) => upgradeLegacyGraphNode(node));
+}
+
+async function resolveNodeStatesForIds(
+	ctx: TeacherGraphToolContext,
+	nodeIds: ReadonlyArray<string>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+	crossEdges: ReadonlyArray<CrossScopeEdge>,
+): Promise<Map<string, DerivedNodeState>> {
+	if (ctx.derivedIndex) {
+		const cached = await ctx.derivedIndex.getCachedNodeStates(nodeIds.length > 0 ? nodeIds : undefined);
+		const map = new Map<string, DerivedNodeState>();
+		for (const [id, st] of Object.entries(cached)) {
+			map.set(id, st);
+		}
+		if (map.size > 0 || !ctx.epistemicStore) return map;
+	}
+	if (ctx.epistemicStore) {
+		return replayEpistemicState(ctx.epistemicStore.readEvents(), tombstones, crossEdges);
+	}
+	return new Map<string, DerivedNodeState>();
+}
+
+function isConsolidatedAnchor(state: DerivedNodeState | undefined): boolean {
+	if (!state) return false;
+	if (state.schedulingPolicy === "dormant") return false;
+	if (state.grounding === "multiply_grounded") return true;
+	if (state.grounding === "derived_once" && (state.tier >= 2 || state.fsrs.stability >= 3)) {
+		return true;
+	}
+	return state.tier >= 2 && state.fsrs.stability >= 1;
+}
+
+function collectPrerequisiteIds(
+	targetId: string,
+	chains: ReadonlyArray<{ premises: string[]; conclusion: string }>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+): string[] {
+	const incomingByConclusion = new Map<string, string[]>();
+	for (const chain of chains) {
+		const conclusionId = resolveTombstoneChain(chain.conclusion, tombstones);
+		const list = incomingByConclusion.get(conclusionId) ?? [];
+		for (const p of chain.premises) {
+			const premiseId = resolveTombstoneChain(p, tombstones);
+			if (premiseId !== conclusionId && !list.includes(premiseId)) {
+				list.push(premiseId);
+			}
+		}
+		incomingByConclusion.set(conclusionId, list);
+	}
+
+	const visited = new Set<string>([targetId]);
+	const prereqs: string[] = [];
+	const queue: string[] = [targetId];
+	let head = 0;
+	while (head < queue.length) {
+		const cur = queue[head++]!;
+		for (const pId of incomingByConclusion.get(cur) ?? []) {
+			if (visited.has(pId)) continue;
+			visited.add(pId);
+			prereqs.push(pId);
+			queue.push(pId);
+		}
+	}
+	return prereqs;
+}
+
+const queryLearnerAnchorsInput = Type.Object({
+	nodeId: Type.Optional(
+		Type.String({
+			minLength: 1,
+			description: "Optional target proposition ID whose consolidated isomorphic_to anchors should be returned.",
+		}),
+	),
+	query: Type.Optional(
+		Type.String({
+			minLength: 1,
+			description: "Optional text filter matched against anchor node name, canonicalKey, or statement.",
+		}),
+	),
+	courseId: Type.Optional(
+		Type.String({
+			minLength: 1,
+			description: "Optional courseId filter on the anchor node.",
+		}),
+	),
+});
+
+const queryMisconceptionHistoryInput = Type.Object({
+	nodeId: Type.String({
+		minLength: 1,
+		description: "Target proposition ID to inspect for active misconceptions and recurring error patterns.",
+	}),
+	includePrerequisites: Type.Optional(
+		Type.Boolean({
+			description: "Default true — also include active misconceptions on upstream prerequisite nodes.",
+		}),
+	),
+});
+
+/**
+ * Controlled read-only graph tools for Teacher / sidecar sessions:
+ *  - `query_learner_anchors`: returns ONLY consolidated `isomorphic_to` cross-course anchors
+ *  - `query_misconception_history`: inspects target + prerequisite misconception & error history
+ */
+export function teacherGraphTools(ctx: TeacherGraphToolContext): Record<string, AgentTool<any>> {
+	return {
+		query_learner_anchors: {
+			name: "query_learner_anchors",
+			label: "query_learner_anchors",
+			description:
+				"Query the learner's consolidated cross-course analogy anchors connected via `isomorphic_to` edges. " +
+				"Only already-consolidated propositions are returned so you never analogize from unmastered material.",
+			parameters: queryLearnerAnchorsInput,
+			execute: serverExecute("query_learner_anchors", queryLearnerAnchorsInput, async (input): Promise<string> => {
+				const tombstones = readTombstonesSafe(ctx.graphStore);
+				const crossEdges = readCrossEdgesSafe(ctx.graphStore);
+				const isoEdges = crossEdges.filter((edge) => edge.kind === "isomorphic_to");
+				if (isoEdges.length === 0) {
+					return "No isomorphic_to cross-course anchors exist in the knowledge graph yet.";
+				}
+
+				const nodes = readScopedNodesSafe(ctx.graphStore);
+				const nodeById = new Map<string, ScopedGraphNode>();
+				for (const node of nodes) {
+					const activeId = resolveTombstoneChain(node.id, tombstones);
+					if (!nodeById.has(activeId) || node.id === activeId) {
+						nodeById.set(activeId, node);
+					}
+				}
+
+				const targetId = input.nodeId ? resolveTombstoneChain(input.nodeId, tombstones) : undefined;
+				const candidateAnchorPairs: Array<{ peerId: string; fromId: string; edge: CrossScopeEdge }> = [];
+				for (const edge of isoEdges) {
+					const fromId = resolveTombstoneChain(edge.fromNodeId, tombstones);
+					const toId = resolveTombstoneChain(edge.toNodeId, tombstones);
+					if (fromId === toId) continue;
+					if (targetId) {
+						if (fromId === targetId) candidateAnchorPairs.push({ peerId: toId, fromId, edge });
+						else if (toId === targetId) candidateAnchorPairs.push({ peerId: fromId, fromId: toId, edge });
+					} else {
+						candidateAnchorPairs.push({ peerId: fromId, fromId: toId, edge });
+						candidateAnchorPairs.push({ peerId: toId, fromId, edge });
+					}
+				}
+
+				const peerIds = [...new Set(candidateAnchorPairs.map((pair) => pair.peerId))];
+				const states = await resolveNodeStatesForIds(ctx, peerIds, tombstones, crossEdges);
+
+				const needle = input.query?.trim().toLowerCase();
+				const seenPeers = new Set<string>();
+				const lines: string[] = [];
+
+				for (const pair of candidateAnchorPairs) {
+					if (seenPeers.has(pair.peerId)) continue;
+					const peerState = states.get(pair.peerId);
+					if (!isConsolidatedAnchor(peerState)) continue;
+					const peerNode = nodeById.get(pair.peerId);
+					if (!peerNode) continue;
+					if (input.courseId && !peerNode.courseIds.includes(input.courseId)) continue;
+					if (
+						needle &&
+						!peerNode.name.toLowerCase().includes(needle) &&
+						!peerNode.canonicalKey.toLowerCase().includes(needle) &&
+						!peerNode.statement.toLowerCase().includes(needle)
+					) {
+						continue;
+					}
+					seenPeers.add(pair.peerId);
+					const mapping = pair.edge.mappingSpec?.length
+						? ` | mapping: ${pair.edge.mappingSpec.map((m) => `${m.fromRole}<->${m.toRole}`).join(", ")}`
+						: "";
+					lines.push(
+						`- [${peerNode.id}] ${peerNode.name} (bearer: ${peerNode.bearer.entity}, courses: ${peerNode.courseIds.join(", ") || "none"}, tier=${peerState!.tier}, stability=${peerState!.fsrs.stability.toFixed(1)}d)${mapping}\n  statement: ${peerNode.statement}`,
+					);
+				}
+
+				if (lines.length === 0) {
+					return "No consolidated isomorphic_to anchors matched the query.";
+				}
+				return `${lines.length} consolidated isomorphic_to anchor(s):\n${lines.join("\n")}`;
+			}),
+		},
+
+		query_misconception_history: {
+			name: "query_misconception_history",
+			label: "query_misconception_history",
+			description:
+				"Inspect active misconceptions, confusable-neighbor warnings, and recurring error patterns for a target node and its prerequisite nodes.",
+			parameters: queryMisconceptionHistoryInput,
+			execute: serverExecute("query_misconception_history", queryMisconceptionHistoryInput, async (input): Promise<string> => {
+				const tombstones = readTombstonesSafe(ctx.graphStore);
+				const crossEdges = readCrossEdgesSafe(ctx.graphStore);
+				const chains = ctx.graphStore.readChains();
+				const targetId = resolveTombstoneChain(input.nodeId, tombstones);
+				const prereqIds =
+					input.includePrerequisites === false ? [] : collectPrerequisiteIds(targetId, chains, tombstones);
+				const inspectIds = [targetId, ...prereqIds];
+
+				const nodes = readScopedNodesSafe(ctx.graphStore);
+				const nodeById = new Map(nodes.map((n) => [resolveTombstoneChain(n.id, tombstones), n]));
+				const states = await resolveNodeStatesForIds(ctx, inspectIds, tombstones, crossEdges);
+				const recurringErrors: RecurringErrorEntry[] = ctx.epistemicStore?.readRecurringErrors() ?? [];
+
+				const lines: string[] = [];
+				for (const id of inspectIds) {
+					const st = states.get(id);
+					const misconceptions = st?.activeMisconceptions ?? [];
+					const nodeRecurring = recurringErrors.filter(
+						(err) => err.nodeId && resolveTombstoneChain(err.nodeId, tombstones) === id,
+					);
+					const confusables = crossEdges.filter((edge) => {
+						if (edge.kind !== "confusable_with" && edge.kind !== "homonym_conflict") return false;
+						const a = resolveTombstoneChain(edge.fromNodeId, tombstones);
+						const b = resolveTombstoneChain(edge.toNodeId, tombstones);
+						return a === id || b === id;
+					});
+					if (misconceptions.length === 0 && nodeRecurring.length === 0 && confusables.length === 0) {
+						continue;
+					}
+					const node = nodeById.get(id);
+					const roleTag = id === targetId ? "target" : "prerequisite";
+					const parts: string[] = [];
+					if (misconceptions.length > 0) parts.push(`activeMisconceptions=[${misconceptions.join(", ")}]`);
+					if (nodeRecurring.length > 0) {
+						parts.push(
+							`recurringErrors=[${nodeRecurring.map((e) => `${e.pattern}(x${e.count})`).join(", ")}]`,
+						);
+					}
+					if (confusables.length > 0) {
+						parts.push(
+							`confusables=[${confusables.map((c) => c.separatingFeature ?? c.kind).join("; ")}]`,
+						);
+					}
+					lines.push(`- [${id}] (${roleTag}) ${node?.name ?? id}: ${parts.join(" | ")}`);
+				}
+
+				if (lines.length === 0) {
+					return `No active misconceptions or recurring error patterns recorded for ${targetId}${prereqIds.length ? ` or its ${prereqIds.length} prerequisite(s)` : ""}.`;
+				}
+				return `Misconception history for ${targetId} (${inspectIds.length} node(s) checked):\n${lines.join("\n")}`;
+			}),
+		},
+	};
+}
+
+export interface PromoteCandidatesContext {
+	onPropose?: (candidates: ReadonlyArray<SessionCandidateProposal>) => void;
+}
+
+export interface SessionCandidateProposal {
+	canonicalKey: string;
+	name: string;
+	statement: string;
+	bearerEntity?: string;
+	regime?: string[];
+	kliType?: "fact" | "procedure" | "principle" | "strategy";
+	reason?: string;
+}
+
+const promoteSessionCandidatesInput = Type.Object({
+	candidates: Type.Array(
+		Type.Object({
+			canonicalKey: Type.String({ minLength: 1, description: "English lowercase snake_case canonical key." }),
+			name: Type.String({ minLength: 1, description: "Standard English short title." }),
+			statement: Type.String({ minLength: 1, description: "Self-contained English proposition statement." }),
+			bearerEntity: Type.Optional(Type.String({ minLength: 1 })),
+			regime: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+			kliType: Type.Optional(
+				Type.Union([
+					Type.Literal("fact"),
+					Type.Literal("procedure"),
+					Type.Literal("principle"),
+					Type.Literal("strategy"),
+				]),
+			),
+			reason: Type.Optional(Type.String()),
+		}),
+		{
+			minItems: 1,
+			maxItems: 3,
+			description: "1–3 English-First candidate propositions proposed for learner confirmation at session end.",
+		},
+	),
+});
+
+/**
+ * Sidecar-only tool (`free_explore` / `code_defense`): proposes 1–3 candidate
+ * propositions for explicit learner confirmation without mutating the graph
+ * or pushing into Today Queue mid-session (§7.3).
+ */
+export function promoteSessionCandidatesTool(
+	ctx: PromoteCandidatesContext = {},
+): AgentTool<typeof promoteSessionCandidatesInput> {
+	return {
+		name: "promote_session_candidates",
+		label: "promote_session_candidates",
+		description:
+			"Propose 1–3 candidate propositions discovered during this sidecar session for explicit learner confirmation before entering the persistent knowledge graph or Today Queue.",
+		parameters: promoteSessionCandidatesInput,
+		execute: serverExecute("promote_session_candidates", promoteSessionCandidatesInput, async ({ candidates }) => {
+			ctx.onPropose?.(candidates);
+			return {
+				text: `Proposed ${candidates.length} candidate proposition(s) for learner confirmation: ${candidates.map((c) => c.canonicalKey).join(", ")}.`,
+				details: { ok: true, pendingConfirmation: true, candidates },
+			};
+		}),
+	};
 }

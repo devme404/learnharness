@@ -1,7 +1,7 @@
 import { chainsForSelection, formatChainLine } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
 import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
-import type { ChatListItem } from "@/src/core";
+import type { ChatKind, ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
  *  question) + live liveness — a running turn marks the session busy
@@ -22,9 +22,17 @@ export async function GET() {
 export async function POST(req: Request) {
 	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown };
 	const title = typeof body.title === "string" ? body.title : "";
-	// Practice sessions (owner, 2026-10-04): kind "practice" marks the
-	// record — the practice agent + its tools from turn 1, no extraction.
-	const kind = body.kind === "practice" ? ("practice" as const) : undefined;
+	// Non-teach sessions (practice, code_defense, free_explore) mark the
+	// record — routed to their dedicated agents from turn 1, no extraction.
+	const ALLOWED_NON_TEACH_KINDS: ReadonlySet<ChatKind> = new Set([
+		"practice",
+		"code_defense",
+		"free_explore",
+	]);
+	const kind =
+		typeof body.kind === "string" && ALLOWED_NON_TEACH_KINDS.has(body.kind as ChatKind)
+			? (body.kind as ChatKind)
+			: undefined;
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind);
 	// PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
 	// thinking level from birth — stamped verbatim from the STRONG slot,

@@ -18,7 +18,13 @@ import type { JobStore } from "../core/ports.ts";
 import { jobTools, type DemoInput, type PdfInput, type ResearchInput, type VisualInput } from "./tools/jobs.ts";
 import { planTools, type PlanToolContext } from "./tools/plan.ts";
 import { probeDoneTool, type ProbeDoneContext } from "./tools/probe.ts";
-import { proberGraphTools } from "./tools/graph.ts";
+import {
+	proberGraphTools,
+	promoteSessionCandidatesTool,
+	teacherGraphTools,
+	type PromoteCandidatesContext,
+	type TeacherGraphToolContext,
+} from "./tools/graph.ts";
 import { readTool } from "./tools/read.ts";
 import { lsTool } from "./tools/ls.ts";
 import { findTool } from "./tools/find.ts";
@@ -399,6 +405,9 @@ export interface TeacherToolContext extends PlanToolContext {
 	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput) => void;
 	/** Retained search-status seam; research dispatch is available keylessly. */
 	searchAvailable?: () => boolean;
+	/** Optional controlled read-only hypergraph + epistemic context for
+	 *  `query_learner_anchors` and `query_misconception_history`. */
+	graph?: TeacherGraphToolContext;
 }
 
 /**
@@ -461,8 +470,64 @@ export function createTeacherTools(
 			show_image: createShowImageTool(ctx),
 			...planTools(ctx),
 			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
+			...(ctx.graph ? teacherGraphTools(ctx.graph) : {}),
 		},
 		withoutMechanics(enabled),
+		),
+	);
+}
+
+export interface SidecarToolContext {
+	graph?: TeacherGraphToolContext;
+	promote?: PromoteCandidatesContext;
+}
+
+/**
+ * Toolset for `code_defense` sidecar sessions: read-only workspace inspection,
+ * controlled read-only graph queries (when wired), ask, and end-of-session
+ * `promote_session_candidates`. Zero disk-write tools by construction.
+ */
+export function createCodeDefenseTools(
+	ctx: SidecarToolContext = {},
+	enabled?: EnabledTools,
+): Record<string, AgentTool<any>> {
+	return healToolRecord(
+		filterEnabledTools(
+			{
+				ask_user_question: askUserQuestionTool,
+				read: readTool,
+				ls: lsTool,
+				find: findTool,
+				grep: grepTool,
+				...(ctx.graph ? teacherGraphTools(ctx.graph) : {}),
+				promote_session_candidates: promoteSessionCandidatesTool(ctx.promote),
+			},
+			withoutMechanics(enabled),
+		),
+	);
+}
+
+/**
+ * Toolset for `free_explore` sidecar sessions: read-only exploration,
+ * controlled read-only graph queries (when wired), ask, and end-of-session
+ * `promote_session_candidates` for explicit learner confirmation.
+ */
+export function createFreeExploreTools(
+	ctx: SidecarToolContext = {},
+	enabled?: EnabledTools,
+): Record<string, AgentTool<any>> {
+	return healToolRecord(
+		filterEnabledTools(
+			{
+				ask_user_question: askUserQuestionTool,
+				read: readTool,
+				ls: lsTool,
+				find: findTool,
+				grep: grepTool,
+				...(ctx.graph ? teacherGraphTools(ctx.graph) : {}),
+				promote_session_candidates: promoteSessionCandidatesTool(ctx.promote),
+			},
+			withoutMechanics(enabled),
 		),
 	);
 }
