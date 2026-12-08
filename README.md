@@ -64,6 +64,16 @@ All three platforms support in-app updates.
 - **External services.** Models run through your configured providers. Model requests send the context needed for the task; web research and dictation also contact external services. Local storage does not mean offline processing.
 - **Inspectable behavior.** System prompts are visible and editable. The app is open source under the AGPL-3.0 license.
 
+## Cognitive Harness 2.0 Extensions (Fork)
+
+This fork extends LearnHarness into a multi-course, long-term personal learning harness while keeping the original AGPL-3.0 local-first design:
+
+- **Curriculum & MPC Scheduling**: `L0/L1/L2` natural chapters, `.pdf`/`.md`/`.txt` syllabus import (`/api/curriculum/import-syllabus`), `Today Queue` home stage, overload `triage`, stateless AI `SchedulePatch` negotiation, and weekly external progress confirmation.
+- **Scoped Dual-Graph & Local Retrieval**: `bearer + regime` concept scoping, Tarjan `SCC`, `tombstones.jsonl`, `Intl.Segmenter` + `BM25` + SQLite `FTS5` + `RRF`, and night/idle local `llama.cpp` embedding batch (configurable with live probe in the Maintenance panel).
+- **Adaptive Assessment & Mastery**: `FSRS-6` + virtual-anchor `FIRe`, `language_semantic_rule` auto-retirement, `DAG-CAT` probing, Q1–Q10 question allocation, `Parsons` ordering card, verbatim `exactQuote` verification, 0-LLM `Q6` timed micro-drills, closed-book exam simulation bar, and section-end reading summary evaluation.
+- **Dual-Track Code Workflow**: Track A `LabRunner` incremental sandbox + 5s CPU numerical probes (`run_lab_probe`); Track B `npm run dtudy` CLI (`hook-install`, `capture`, `post-commit`, `defend`), zero-`tree-sitter` `git diff -W` hotspot slicing, local project manager drawer, and `code_defense` / `free_explore` sidecar sessions with explicit graph promotion.
+- **Automatic TeX Diagram Repair**: deterministic pre-cleaning and up to 2 silent cheap-model retries cached by source hash inside [`plugins/rich-code-blocks/`](plugins/rich-code-blocks/).
+
 ## Development and support
 
 ```bash

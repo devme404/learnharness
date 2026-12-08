@@ -29,3 +29,6 @@ xai-credentials.json*
 
 # dev-fresh launcher scratch (fresh-user sim): disposable per launch
 .fresh-data/
+
+# Local working design and planning docs (kept locally, not committed)
+docs/cognitive-harness-v2-*.md

@@ -70,6 +70,19 @@ export interface ServerEvents {
         topic: string;
         data?: unknown;
     };
+    "epistemic-changed": {
+        chatId?: string;
+        nodeIds?: string[];
+    };
+    "queue-changed": {
+        courseId?: string;
+    };
+    "curriculum-changed": {
+        courseId?: string;
+    };
+    "code-defense-changed": {
+        projectId?: string;
+    };
 }
 ```
 
@@ -98,6 +111,15 @@ export interface ServerEvents {
 - ["plugin-message".pluginId](#serverevents-plugin-messagepluginid)
 - ["plugin-message".topic](#serverevents-plugin-messagetopic)
 - ["plugin-message".data](#serverevents-plugin-messagedata)
+- ["epistemic-changed"](#serverevents-epistemic-changed)
+- ["epistemic-changed".chatId](#serverevents-epistemic-changedchatid)
+- ["epistemic-changed".nodeIds](#serverevents-epistemic-changednodeids)
+- ["queue-changed"](#serverevents-queue-changed)
+- ["queue-changed".courseId](#serverevents-queue-changedcourseid)
+- ["curriculum-changed"](#serverevents-curriculum-changed)
+- ["curriculum-changed".courseId](#serverevents-curriculum-changedcourseid)
+- ["code-defense-changed"](#serverevents-code-defense-changed)
+- ["code-defense-changed".projectId](#serverevents-code-defense-changedprojectid)
 
 ### ServerEvents "turn-started"
 
@@ -287,6 +309,77 @@ topic: string;
 
 ```ts
 data?: unknown;
+```
+
+### ServerEvents "epistemic-changed"
+
+Learner epistemic state changed after turn settlement or ledger sync.
+
+```ts
+"epistemic-changed": {
+    chatId?: string;
+    nodeIds?: string[];
+};
+```
+
+### ServerEvents "epistemic-changed".chatId
+
+```ts
+chatId?: string;
+```
+
+### ServerEvents "epistemic-changed".nodeIds
+
+```ts
+nodeIds?: string[];
+```
+
+### ServerEvents "queue-changed"
+
+Today queue ordering or deferred schedule changed.
+
+```ts
+"queue-changed": {
+    courseId?: string;
+};
+```
+
+### ServerEvents "queue-changed".courseId
+
+```ts
+courseId?: string;
+```
+
+### ServerEvents "curriculum-changed"
+
+Curriculum terms, courses, chapters, milestones, or patches changed.
+
+```ts
+"curriculum-changed": {
+    courseId?: string;
+};
+```
+
+### ServerEvents "curriculum-changed".courseId
+
+```ts
+courseId?: string;
+```
+
+### ServerEvents "code-defense-changed"
+
+Local-project snapshots or code-defense hotspot state changed.
+
+```ts
+"code-defense-changed": {
+    projectId?: string;
+};
+```
+
+### ServerEvents "code-defense-changed".projectId
+
+```ts
+projectId?: string;
 ```
 
 ## ServerEventType
