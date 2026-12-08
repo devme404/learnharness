@@ -14,9 +14,12 @@ const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url))
 const mainSource = readFileSync(mainFile, "utf8");
 const mainRequire = createRequire(mainFile);
 
-function fixture({ packaged = true, updaterMissing = false, platform = "darwin", home = "/fixture/home" } = {}) {
+function fixture({ packaged = true, updaterMissing = false, platform = "darwin", home = "/fixture/home", updatePolicy = null }: {
+	packaged?: boolean; updaterMissing?: boolean; platform?: string; home?: string; updatePolicy?: { updates?: unknown } | null;
+} = {}) {
 	let settings: string | Error = JSON.stringify({ version: 1, general: { autoUpdate: true } });
 	const settingsReads: string[] = [];
+	let updaterRequires = 0;
 	const order: string[] = [];
 	const intervals: { callback: () => void; delay: number }[] = [];
 	const handles = new Map<string, (event: unknown) => unknown>();
@@ -94,11 +97,13 @@ function fixture({ packaged = true, updaterMissing = false, platform = "darwin",
 			// updater shell fixture entirely offline and already ready.
 			if (id === "./dev-server-readiness.cjs") return { waitForDevServer: async () => {} };
 			if (id === "electron-updater") {
+				updaterRequires++;
 				if (updaterMissing) throw new Error("missing updater");
 				return { autoUpdater: updater };
 			}
 			if (id === "node:fs") return {
 				readFileSync: (file: string) => {
+					if (updatePolicy != null && file === "/fixture/resources/update-policy.json") return JSON.stringify(updatePolicy);
 					settingsReads.push(file);
 					if (settings instanceof Error) throw settings;
 					return settings;
@@ -106,7 +111,10 @@ function fixture({ packaged = true, updaterMissing = false, platform = "darwin",
 			};
 			return mainRequire(id);
 		},
-		process: { argv: [], env: { LH_DEV_URL: "http://127.0.0.1:9000" }, platform, on() {} },
+		process: {
+			argv: [], env: { LH_DEV_URL: "http://127.0.0.1:9000" }, platform, on() {},
+			...(updatePolicy != null ? { resourcesPath: "/fixture/resources" } : {}),
+		},
 		__dirname: path.dirname(mainFile), URL, AbortController,
 		setInterval: (callback: () => void, delay: number) => intervals.push({ callback, delay }),
 		setTimeout() {},
@@ -123,6 +131,8 @@ function fixture({ packaged = true, updaterMissing = false, platform = "darwin",
 		state: () => JSON.parse(JSON.stringify(run("updateState"))),
 		check: async (manual = false) => { run(`checkForUpdates({ manual: ${manual} })`); await Promise.resolve(); await Promise.resolve(); },
 		menuCheck: () => menu[0]!.submenu!.find(item => item.label === "Check for Updates…")!.click!(),
+		menuLabels: () => menu[0]!.submenu!.map(item => item.label),
+		updaterRequires: () => updaterRequires,
 	};
 }
 
@@ -177,6 +187,31 @@ describe("automatic-update preference gate", () => {
 			assert.equal(f.state().status, "disabled");
 		});
 	}
+});
+
+describe("fork update policy marker", () => {
+	it("disabled policy: no updater module, checks, timer, preference read, IPC or menu entry", async () => {
+		const f = fixture({ updatePolicy: { updates: false } });
+		f.setSettings({ general: { autoUpdate: true } });
+		await f.run("main()");
+		assert.equal(f.updaterRequires(), 0, "electron-updater is never required");
+		assert.equal(f.updater.checks, 0);
+		assert.equal(f.intervals.length, 0, "no 24h timer");
+		assert.equal(f.settingsReads.length, 0, "no update preference is read without an updater");
+		assert.equal(f.state().status, "disabled");
+		assert.ok(!f.menuLabels().includes("Check for Updates…"));
+		const sender = f.windows[0]!.webContents;
+		f.handles.get("lh:update:check")!({ sender, senderFrame: sender.mainFrame });
+		assert.equal(f.updater.checks, 0, "manual IPC cannot check either");
+	});
+
+	it("a policy without updates:false keeps the stock updater", async () => {
+		const f = fixture({ updatePolicy: { updates: true } });
+		f.run("setupAutoUpdater()");
+		await f.check();
+		assert.ok(f.updaterRequires() > 0);
+		assert.equal(f.updater.checks, 1);
+	});
 });
 
 describe("status observation never controls the updater", () => {

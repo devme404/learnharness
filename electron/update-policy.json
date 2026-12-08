@@ -1,0 +1,4 @@
+{
+	"updates": false,
+	"note": "Dtudy fork: locally built, self-managed installs. The packaged shell reads this marker from resources/ and never initializes electron-updater, so no update feed (upstream or otherwise) is contacted. Remove the marker or set updates to true only when this fork gains its own release channel."
+}

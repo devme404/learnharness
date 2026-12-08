@@ -73,6 +73,7 @@ This fork extends LearnHarness into a multi-course, long-term personal learning 
 - **Adaptive Assessment & Mastery**: `FSRS-6` + virtual-anchor `FIRe`, `language_semantic_rule` auto-retirement, `DAG-CAT` probing, Q1–Q10 question allocation, `Parsons` ordering card, verbatim `exactQuote` verification, 0-LLM `Q6` timed micro-drills, closed-book exam simulation bar, and section-end reading summary evaluation.
 - **Dual-Track Code Workflow**: Track A `LabRunner` incremental sandbox + 5s CPU numerical probes (`run_lab_probe`); Track B `npm run dtudy` CLI (`hook-install`, `capture`, `post-commit`, `defend`), zero-`tree-sitter` `git diff -W` hotspot slicing, local project manager drawer, and `code_defense` / `free_explore` sidecar sessions with explicit graph promotion.
 - **Automatic TeX Diagram Repair**: deterministic pre-cleaning and up to 2 silent cheap-model retries cached by source hash inside [`plugins/rich-code-blocks/`](plugins/rich-code-blocks/).
+- **Local-build update policy**: packaged desktop builds ship `electron/update-policy.json`, so the shell never initializes the updater and never contacts the upstream release feed; upgrades are manual rebuilds. Set `"updates": true` (or remove the marker) only when this fork gains its own release channel.
 
 ## Development and support
 

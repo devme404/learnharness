@@ -537,7 +537,28 @@ function installUpdateNow() {
 	autoUpdater?.quitAndInstall();
 }
 
+/** Dtudy fork policy (local-only installs): a packaged build that ships
+ *  resources/update-policy.json with {"updates": false} never initializes
+ *  electron-updater. No feed is contacted — startup, the 24h interval, the
+ *  menu entry, Settings and the update IPC all stay offline. Dev/tests have
+ *  no resourcesPath marker and upstream builds ship none, so both keep the
+ *  stock behavior. */
+function forkUpdatesDisabled() {
+	try {
+		if (typeof process.resourcesPath !== "string") return false;
+		const policy = JSON.parse(fs.readFileSync(path.join(process.resourcesPath, "update-policy.json"), "utf8"));
+		return policy?.updates === false;
+	} catch {
+		return false;
+	}
+}
+
 function setupAutoUpdater() {
+	if (forkUpdatesDisabled()) {
+		log("auto-update: disabled by fork update policy");
+		reportUpdateStatus("disabled");
+		return;
+	}
 	if (!app.isPackaged) {
 		log("auto-update: dev build — updater disabled");
 		reportUpdateStatus("disabled");
@@ -637,8 +658,9 @@ function installMenu() {
 			label: app.name,
 			submenu: [
 				{ role: "about" },
-				// Manual checks report their result in Settings → General.
-				{ label: "Check for Updates…", click: () => checkForUpdatesFromMenu() },
+				// Manual checks report their result in Settings → General. A fork
+				// policy build has no feed, so it gets no dead menu entry.
+				...(forkUpdatesDisabled() ? [] : [{ label: "Check for Updates…", click: () => checkForUpdatesFromMenu() }]),
 				{ type: "separator" },
 				{ role: "hide" },
 				{ role: "hideOthers" },

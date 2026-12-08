@@ -87,6 +87,12 @@ extraResources:
   # Attribution/license for the bounded local Pi cutoff-selector port.
   - from: docs/compaction-accounting.md
     to: licenses/pi-compaction.md
+  # Dtudy fork policy: packaged builds ship this marker so the shell never
+  # initializes electron-updater and never contacts the upstream feed (see
+  # electron/main.cjs forkUpdatesDisabled). It stays outside the asar and
+  # is absent in dev/tests, which keep the stock updater behavior there.
+  - from: electron/update-policy.json
+    to: update-policy.json
   # Copy from the PARENT dir (.next), not .next/standalone itself:
   # electron-builder hard-excludes a copy's root node_modules and the
   # default no-filter pattern is a literal path match (empirically both
