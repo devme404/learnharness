@@ -1,0 +1,885 @@
+/**
+ * Unified MPC Daily Queue Solver (Cognitive Harness 2.0, §3.3).
+ *
+ * Ranks candidate learning actions using the single scheduling currency:
+ *   Priority(a) = E[ΔMilestoneReadiness(a)] / E[Minutes(a)]
+ *
+ * Enforces:
+ *  - Prerequisite decay warmup: inserts a 5-minute `warmup_review` immediately
+ *    before a `new_encode` item when any prerequisite has R < 0.75.
+ *  - Encoding interference isolation: groups `new_encode` items contiguously by course.
+ *  - Practice cross-course interleaving: alternates practice/review items across courses.
+ *  - Lifecycle & policy filtering: excludes `archived`/`paused`/`planned` courses,
+ *    `shadow_retired`/`dormant` nodes, and triage-deferred nodes.
+ *  - Energy-level modulation: suppresses high-cost encoding/synthesis when energy is low.
+ */
+
+import type {
+	CourseScope,
+	Milestone,
+	NaturalChapter,
+	ScheduleConstraint,
+} from "../contracts/curriculum.ts";
+import type { DerivedNodeState } from "../contracts/epistemic.ts";
+import type { GraphChain, GraphNode } from "../contracts/graph.ts";
+import type { ScopedGraphNode, TombstoneEntry } from "../contracts/hypergraph.ts";
+import { isCourseSchedulable } from "../curriculum/model.ts";
+import { resolveTombstoneChain } from "../hypergraph/tombstones.ts";
+import {
+	computeOuterFringe,
+	DEFAULT_WARMUP_RETENTION_THRESHOLD,
+	estimateStateRetrievability,
+	isStateGrounded,
+	lookupNodeState,
+	type NodeStateLookup,
+} from "./outer-fringe.ts";
+
+const MS_PER_DAY = 86_400_000;
+export const WARMUP_REVIEW_MINUTES = 5;
+export const DEFAULT_DAILY_BUDGET_MINUTES = 60;
+
+export type EnergyLevel = "low" | "normal" | "high" | number;
+
+export type QueueActionKind =
+	| "warmup_review"
+	| "new_encode"
+	| "review_recall"
+	| "practice_interleave"
+	| "l2_probe"
+	| "micro_repair"
+	| "closed_book_drill";
+
+export type QueuePhase = "warmup" | "encode" | "interleave_practice";
+
+export interface QueueItem {
+	itemId: string;
+	nodeId: string;
+	title: string;
+	courseId?: string;
+	chapterId?: string;
+	actionKind: QueueActionKind;
+	phase: QueuePhase;
+	estimatedMinutes: number;
+	expectedReadinessGain: number;
+	priorityScore: number;
+	retrievability: number;
+	isWarmupForNodeId?: string;
+	milestoneIds: string[];
+	reasons: string[];
+	deferredByEnergy?: boolean;
+}
+
+export type SchedulableNode = Pick<GraphNode, "id" | "name"> &
+	Partial<Pick<ScopedGraphNode, "courseIds" | "kliType" | "nodeRole" | "statement">>;
+
+export interface DailyQueueInput {
+	nodes: ReadonlyArray<SchedulableNode>;
+	chains: ReadonlyArray<Pick<GraphChain, "id" | "premises" | "conclusion">>;
+	states?: NodeStateLookup;
+	courses?: ReadonlyArray<CourseScope>;
+	chapters?: ReadonlyArray<NaturalChapter>;
+	milestones?: ReadonlyArray<Milestone>;
+	constraints?: ReadonlyArray<ScheduleConstraint>;
+	tombstones?: ReadonlyArray<TombstoneEntry>;
+	deferredNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
+	budgetMinutes?: number;
+	energyLevel?: EnergyLevel;
+	nowMs?: number;
+	warmupRetentionThreshold?: number;
+}
+
+export interface DailyQueueResult {
+	items: QueueItem[];
+	totalMinutes: number;
+	budgetMinutes: number;
+	remainingMinutes: number;
+	energyLevel: number;
+	blockedByConstraints: string[];
+	outerFringeCount: number;
+	skippedNodeIds: string[];
+}
+
+interface CandidateBundle {
+	primary: QueueItem;
+	warmups: QueueItem[];
+	totalMinutes: number;
+	totalGain: number;
+	bundleScore: number;
+	courseKey: string;
+}
+
+export function normalizeEnergyLevel(energy: EnergyLevel | undefined): number {
+	if (typeof energy === "number" && Number.isFinite(energy)) {
+		return Math.min(1, Math.max(0, energy));
+	}
+	if (energy === "low") return 0.25;
+	if (energy === "high") return 1.0;
+	return 0.7;
+}
+
+function toIsoDate(ms: number): string {
+	return new Date(ms).toISOString().slice(0, 10);
+}
+
+function isConstraintActiveOnDate(constraint: ScheduleConstraint, dateIso: string): boolean {
+	if (!constraint.active) return false;
+	if (constraint.startDate && dateIso < constraint.startDate.slice(0, 10)) return false;
+	if (constraint.endDate && dateIso > constraint.endDate.slice(0, 10)) return false;
+	return true;
+}
+
+function resolveEffectiveBudget(
+	requestedBudget: number,
+	constraints: ReadonlyArray<ScheduleConstraint>,
+	dateIso: string,
+): { budgetMinutes: number; blocked: string[] } {
+	let budget = Math.max(0, Math.round(requestedBudget));
+	const blocked: string[] = [];
+
+	for (const c of constraints) {
+		if (!isConstraintActiveOnDate(c, dateIso)) continue;
+		if (c.kind === "blackout_dates" && !c.courseId) {
+			budget = 0;
+			blocked.push(c.id);
+		} else if (c.kind === "daily_budget" && !c.courseId) {
+			if (typeof c.maxMinutesPerDay === "number" && Number.isFinite(c.maxMinutesPerDay)) {
+				budget = Math.min(budget, Math.max(0, Math.round(c.maxMinutesPerDay)));
+			}
+			if (typeof c.minMinutesPerDay === "number" && Number.isFinite(c.minMinutesPerDay)) {
+				budget = Math.max(budget, Math.max(0, Math.round(c.minMinutesPerDay)));
+			}
+		}
+	}
+
+	return { budgetMinutes: budget, blocked };
+}
+
+function buildMilestoneLinkage(
+	milestones: ReadonlyArray<Milestone>,
+	chapters: ReadonlyArray<NaturalChapter>,
+	chains: ReadonlyArray<Pick<GraphChain, "premises" | "conclusion">>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+): {
+	directMilestonesByNode: Map<string, Milestone[]>;
+	ancestorMilestonesByNode: Map<string, Milestone[]>;
+} {
+	const chapterNodes = new Map<string, string[]>();
+	for (const ch of chapters) {
+		chapterNodes.set(
+			ch.chapterId,
+			ch.nodeIds.map((id) => resolveTombstoneChain(id, tombstones)),
+		);
+	}
+
+	const directMilestonesByNode = new Map<string, Milestone[]>();
+	const directNodeSetByMilestone = new Map<string, Set<string>>();
+
+	const addDirect = (nodeId: string, m: Milestone) => {
+		const list = directMilestonesByNode.get(nodeId);
+		if (list) {
+			if (!list.some((x) => x.milestoneId === m.milestoneId)) list.push(m);
+		} else {
+			directMilestonesByNode.set(nodeId, [m]);
+		}
+	};
+
+	for (const m of milestones) {
+		const set = new Set<string>();
+		for (const rawId of m.nodeIds ?? []) {
+			const id = resolveTombstoneChain(rawId, tombstones);
+			set.add(id);
+			addDirect(id, m);
+		}
+		for (const chId of m.chapterIds) {
+			for (const id of chapterNodes.get(chId) ?? []) {
+				set.add(id);
+				addDirect(id, m);
+			}
+		}
+		directNodeSetByMilestone.set(m.milestoneId, set);
+	}
+
+	// Reverse BFS from each milestone's direct nodes along chains to credit prerequisite ancestors.
+	const premisesByConclusion = new Map<string, string[]>();
+	for (const ch of chains) {
+		const conc = resolveTombstoneChain(ch.conclusion, tombstones);
+		const list = premisesByConclusion.get(conc) ?? [];
+		for (const rawP of ch.premises) {
+			const p = resolveTombstoneChain(rawP, tombstones);
+			if (p !== conc && !list.includes(p)) list.push(p);
+		}
+		premisesByConclusion.set(conc, list);
+	}
+
+	const ancestorMilestonesByNode = new Map<string, Milestone[]>();
+	for (const m of milestones) {
+		const directSet = directNodeSetByMilestone.get(m.milestoneId);
+		if (!directSet || directSet.size === 0) continue;
+		const visited = new Set<string>(directSet);
+		const queue = [...directSet];
+		let head = 0;
+		while (head < queue.length) {
+			const cur = queue[head++]!;
+			for (const p of premisesByConclusion.get(cur) ?? []) {
+				if (visited.has(p)) continue;
+				visited.add(p);
+				queue.push(p);
+				const list = ancestorMilestonesByNode.get(p);
+				if (list) {
+					if (!list.some((x) => x.milestoneId === m.milestoneId)) list.push(m);
+				} else {
+					ancestorMilestonesByNode.set(p, [m]);
+				}
+			}
+		}
+	}
+
+	return { directMilestonesByNode, ancestorMilestonesByNode };
+}
+
+function computeExpectedReadinessGain(params: {
+	nodeId: string;
+	courseIds: ReadonlyArray<string>;
+	currentR: number;
+	projectedR: number;
+	outDegree: number;
+	directMilestones: ReadonlyArray<Milestone>;
+	ancestorMilestones: ReadonlyArray<Milestone>;
+	courseById: ReadonlyMap<string, CourseScope>;
+	activeConstraints: ReadonlyArray<ScheduleConstraint>;
+	nowMs: number;
+}): { gain: number; milestoneIds: string[] } {
+	const {
+		courseIds,
+		currentR,
+		projectedR,
+		outDegree,
+		directMilestones,
+		ancestorMilestones,
+		courseById,
+		activeConstraints,
+		nowMs,
+	} = params;
+
+	let milestoneWeightSum = 0;
+	const milestoneIds: string[] = [];
+
+	const addMilestoneContribution = (m: Milestone, roleWeight: number) => {
+		const course = courseById.get(m.courseId);
+		if (course && !isCourseSchedulable(course)) return;
+		const dueMs = Date.parse(m.dueDate);
+		const daysToDue = Number.isFinite(dueMs) ? Math.max(0.5, (dueMs - nowMs) / MS_PER_DAY) : 30;
+		const urgency = 1 + 2.5 * Math.exp(-daysToDue / 14);
+		const targetR = m.targetRetention ?? course?.targetRetentionBand[1] ?? 0.85;
+		const effectiveDeltaR = Math.max(
+			0.05,
+			Math.min(targetR, projectedR) - Math.min(targetR, currentR),
+		);
+		milestoneWeightSum += roleWeight * urgency * effectiveDeltaR;
+		if (!milestoneIds.includes(m.milestoneId)) {
+			milestoneIds.push(m.milestoneId);
+		}
+	};
+
+	for (const m of directMilestones) addMilestoneContribution(m, 1.0);
+	for (const m of ancestorMilestones) addMilestoneContribution(m, 0.7);
+
+	if (milestoneWeightSum === 0) {
+		const deltaR = Math.max(0.05, Math.min(0.9, projectedR) - Math.min(0.9, currentR));
+		milestoneWeightSum = 0.4 * deltaR;
+	}
+
+	let courseMultiplier = 1.0;
+	if (courseIds.length > 0) {
+		let maxCourseWeight = 0;
+		for (const cid of courseIds) {
+			const c = courseById.get(cid);
+			const w = c?.dailyWeight ?? 1.0;
+			if (w > maxCourseWeight) maxCourseWeight = w;
+		}
+		if (maxCourseWeight > 0) courseMultiplier = maxCourseWeight;
+	}
+
+	for (const con of activeConstraints) {
+		if (con.kind !== "priority_boost") continue;
+		if (!con.courseId || courseIds.includes(con.courseId)) {
+			courseMultiplier *= Math.max(0.1, con.weightMultiplier ?? 1.5);
+		}
+	}
+
+	const hubLeverage = 1 + 0.15 * Math.min(6, outDegree);
+	return {
+		gain: Math.max(0.005, +(milestoneWeightSum * courseMultiplier * hubLeverage).toFixed(6)),
+		milestoneIds,
+	};
+}
+
+function isHighLoadTask(node: SchedulableNode, actionKind: QueueActionKind, state?: DerivedNodeState): boolean {
+	if (actionKind === "warmup_review" || actionKind === "review_recall" || actionKind === "l2_probe") {
+		return false;
+	}
+	if (actionKind === "new_encode") return true;
+	if (node.kliType === "strategy" || node.kliType === "principle") return true;
+	if (state && state.tier >= 2) return true;
+	return false;
+}
+
+function interleavePracticeItems(items: QueueItem[]): QueueItem[] {
+	if (items.length <= 2) return [...items];
+	const remaining = [...items].sort((a, b) =>
+		b.priorityScore !== a.priorityScore
+			? b.priorityScore - a.priorityScore
+			: a.nodeId < b.nodeId
+				? -1
+				: a.nodeId > b.nodeId
+					? 1
+					: 0,
+	);
+	const ordered: QueueItem[] = [];
+	let lastCourse: string | undefined;
+
+	while (remaining.length > 0) {
+		// Pick the highest-priority item whose course differs from `lastCourse` when possible.
+		let pickIdx = remaining.findIndex((item) => (item.courseId ?? "__none__") !== lastCourse);
+		if (pickIdx === -1) pickIdx = 0;
+		const [picked] = remaining.splice(pickIdx, 1);
+		ordered.push(picked!);
+		lastCourse = picked!.courseId ?? "__none__";
+	}
+
+	return ordered;
+}
+
+function groupEncodingBundles(
+	encodeUnits: Array<{ courseKey: string; priority: number; items: QueueItem[] }>,
+): QueueItem[] {
+	if (encodeUnits.length === 0) return [];
+	const byCourse = new Map<string, { maxPriority: number; items: QueueItem[] }>();
+	for (const unit of encodeUnits) {
+		const existing = byCourse.get(unit.courseKey);
+		if (existing) {
+			existing.maxPriority = Math.max(existing.maxPriority, unit.priority);
+			existing.items.push(...unit.items);
+		} else {
+			byCourse.set(unit.courseKey, {
+				maxPriority: unit.priority,
+				items: [...unit.items],
+			});
+		}
+	}
+
+	// Keep each course's encoding block contiguous to avoid cross-course encoding interference.
+	const blocks = [...byCourse.entries()].sort((a, b) =>
+		b[1].maxPriority !== a[1].maxPriority
+			? b[1].maxPriority - a[1].maxPriority
+			: a[0] < b[0]
+				? -1
+				: a[0] > b[0]
+					? 1
+					: 0,
+	);
+	return blocks.flatMap(([, block]) => block.items);
+}
+
+/**
+ * Solves today's budgeted learning queue using the unified MPC objective
+ * E[ΔMilestoneReadiness(a)] / E[Minutes(a)].
+ */
+export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
+	const nowMs = input.nowMs ?? Date.now();
+	const dateIso = toIsoDate(nowMs);
+	const energy = normalizeEnergyLevel(input.energyLevel);
+	const isLowEnergy = energy < 0.45;
+	const tombstones = input.tombstones ?? [];
+	const constraints = input.constraints ?? [];
+	const activeConstraints = constraints.filter((c) => isConstraintActiveOnDate(c, dateIso));
+
+	const { budgetMinutes, blocked: blockedByConstraints } = resolveEffectiveBudget(
+		input.budgetMinutes ?? DEFAULT_DAILY_BUDGET_MINUTES,
+		constraints,
+		dateIso,
+	);
+
+	const courses = input.courses ?? [];
+	const chapters = input.chapters ?? [];
+	const milestones = input.milestones ?? [];
+
+	const courseById = new Map<string, CourseScope>();
+	for (const c of courses) courseById.set(c.courseId, c);
+	const hasCourseCatalog = courseById.size > 0;
+
+	const chapterByNodeId = new Map<string, NaturalChapter>();
+	for (const ch of chapters) {
+		for (const rawId of ch.nodeIds) {
+			const id = resolveTombstoneChain(rawId, tombstones);
+			if (!chapterByNodeId.has(id)) chapterByNodeId.set(id, ch);
+		}
+	}
+
+	const nodeById = new Map<string, SchedulableNode>();
+	for (const n of input.nodes) {
+		const id = resolveTombstoneChain(n.id, tombstones);
+		const ch = chapterByNodeId.get(id);
+		const mergedCourseIds = [
+			...new Set([...(n.courseIds ?? []), ...(ch ? [ch.courseId] : [])]),
+		];
+		const existing = nodeById.get(id);
+		if (existing) {
+			nodeById.set(id, {
+				...existing,
+				courseIds: [...new Set([...(existing.courseIds ?? []), ...mergedCourseIds])],
+			});
+		} else {
+			nodeById.set(id, { ...n, id, courseIds: mergedCourseIds });
+		}
+	}
+
+	const deferredSet = new Set<string>();
+	if (input.deferredNodeIdsByCourse) {
+		for (const list of Object.values(input.deferredNodeIdsByCourse)) {
+			for (const rawId of list) deferredSet.add(resolveTombstoneChain(rawId, tombstones));
+		}
+	}
+
+	const fringe = computeOuterFringe({
+		nodes: [...nodeById.values()],
+		chains: input.chains,
+		tombstones,
+		states: input.states,
+		chapters,
+		courses,
+		deferredNodeIdsByCourse: input.deferredNodeIdsByCourse,
+		nowMs,
+		warmupRetentionThreshold: input.warmupRetentionThreshold ?? DEFAULT_WARMUP_RETENTION_THRESHOLD,
+	});
+
+	const outDegreeByNode = new Map<string, number>();
+	for (const node of nodeById.values()) {
+		const rep = fringe.folded.nodeToClique[node.id] ?? node.id;
+		const deg = fringe.folded.dagEdges.filter((e) => e.from === rep).length;
+		outDegreeByNode.set(node.id, deg);
+	}
+
+	const { directMilestonesByNode, ancestorMilestonesByNode } = buildMilestoneLinkage(
+		milestones,
+		chapters,
+		input.chains,
+		tombstones,
+	);
+
+	const blockedCourseIds = new Set<string>();
+	const frozenNewCourseIds = new Set<string>();
+	let globalFreezeNew = false;
+	const courseMinuteCaps = new Map<string, number>();
+
+	for (const con of activeConstraints) {
+		if (con.kind === "blackout_dates" && con.courseId) {
+			blockedCourseIds.add(con.courseId);
+			blockedByConstraints.push(con.id);
+		} else if (con.kind === "freeze_new") {
+			if (con.courseId) frozenNewCourseIds.add(con.courseId);
+			else globalFreezeNew = true;
+			blockedByConstraints.push(con.id);
+		} else if (
+			con.kind === "course_cap" &&
+			con.courseId &&
+			typeof con.maxMinutesPerDay === "number" &&
+			Number.isFinite(con.maxMinutesPerDay)
+		) {
+			courseMinuteCaps.set(con.courseId, Math.max(0, Math.round(con.maxMinutesPerDay)));
+		}
+	}
+
+	const isNodeCourseEligible = (courseIds: ReadonlyArray<string>): boolean => {
+		if (courseIds.length === 0) return true;
+		const schedulable = hasCourseCatalog
+			? courseIds.filter((cid) => {
+					const c = courseById.get(cid);
+					return c ? isCourseSchedulable(c) && !blockedCourseIds.has(cid) : false;
+				})
+			: courseIds.filter((cid) => !blockedCourseIds.has(cid));
+		return schedulable.length > 0;
+	};
+
+	const pickPrimaryCourse = (courseIds: ReadonlyArray<string>): string | undefined => {
+		if (courseIds.length === 0) return undefined;
+		if (!hasCourseCatalog) return courseIds.find((cid) => !blockedCourseIds.has(cid));
+		return courseIds.find((cid) => {
+			const c = courseById.get(cid);
+			return c && isCourseSchedulable(c) && !blockedCourseIds.has(cid);
+		});
+	};
+
+	const bundles: CandidateBundle[] = [];
+	const skippedNodeIds: string[] = [...fringe.retiredNodeIds];
+
+	const applyEnergyAndPriority = (
+		node: SchedulableNode,
+		actionKind: QueueActionKind,
+		baseGain: number,
+		minutes: number,
+		state?: DerivedNodeState,
+	): { priorityScore: number; deferredByEnergy: boolean } => {
+		let score = baseGain / Math.max(1, minutes);
+		let deferredByEnergy = false;
+		if (isLowEnergy) {
+			if (isHighLoadTask(node, actionKind, state)) {
+				score *= 0.35;
+				deferredByEnergy = true;
+			} else {
+				score *= 1.3;
+			}
+		} else if (energy >= 0.85 && isHighLoadTask(node, actionKind, state)) {
+			score *= 1.1;
+		}
+		return { priorityScore: +score.toFixed(6), deferredByEnergy };
+	};
+
+	// 1. Candidate bundles from Outer Fringe (`new_encode` + optional 5-min `warmup_review`).
+	const fringeNodeIds = new Set<string>();
+	for (const fNode of fringe.fringeNodes) {
+		fringeNodeIds.add(fNode.nodeId);
+		const node = nodeById.get(fNode.nodeId);
+		if (!node) continue;
+		const courseIds = fNode.courseIds;
+		if (!isNodeCourseEligible(courseIds)) {
+			skippedNodeIds.push(node.id);
+			continue;
+		}
+		const primaryCourseId = pickPrimaryCourse(courseIds);
+		if (globalFreezeNew || (primaryCourseId && frozenNewCourseIds.has(primaryCourseId))) {
+			continue;
+		}
+
+		const chapter = chapterByNodeId.get(node.id);
+		const estMinutes =
+			chapter?.estimatedMinutes && chapter.nodeIds.length > 0
+				? Math.min(25, Math.max(10, Math.round(chapter.estimatedMinutes / chapter.nodeIds.length)))
+				: 15;
+
+		const { gain, milestoneIds } = computeExpectedReadinessGain({
+			nodeId: node.id,
+			courseIds,
+			currentR: 0,
+			projectedR: 0.88,
+			outDegree: fNode.outDegree,
+			directMilestones: directMilestonesByNode.get(node.id) ?? [],
+			ancestorMilestones: ancestorMilestonesByNode.get(node.id) ?? [],
+			courseById,
+			activeConstraints,
+			nowMs,
+		});
+
+		const { priorityScore, deferredByEnergy } = applyEnergyAndPriority(
+			node,
+			"new_encode",
+			gain,
+			estMinutes,
+		);
+
+		const primary: QueueItem = {
+			itemId: `q:new_encode:${node.id}`,
+			nodeId: node.id,
+			title: node.name,
+			courseId: primaryCourseId,
+			chapterId: chapter?.chapterId,
+			actionKind: "new_encode",
+			phase: "encode",
+			estimatedMinutes: estMinutes,
+			expectedReadinessGain: gain,
+			priorityScore,
+			retrievability: 0,
+			milestoneIds,
+			reasons: ["outer_fringe_ready", ...(deferredByEnergy ? ["low_energy_suppressed"] : [])],
+			...(deferredByEnergy ? { deferredByEnergy: true } : {}),
+		};
+
+		const warmups: QueueItem[] = [];
+		for (const weakId of fNode.weakPremiseIds) {
+			const weakNode = nodeById.get(weakId);
+			const weakState = lookupNodeState(input.states, weakId);
+			if (!weakNode || weakState?.schedulingPolicy === "shadow_retired") continue;
+			const weakR = estimateStateRetrievability(weakState, nowMs);
+			const weakGain = computeExpectedReadinessGain({
+				nodeId: weakId,
+				courseIds: weakNode.courseIds ?? courseIds,
+				currentR: weakR,
+				projectedR: 0.9,
+				outDegree: outDegreeByNode.get(weakId) ?? 1,
+				directMilestones: directMilestonesByNode.get(weakId) ?? [],
+				ancestorMilestones: ancestorMilestonesByNode.get(weakId) ?? [],
+				courseById,
+				activeConstraints,
+				nowMs,
+			});
+			warmups.push({
+				itemId: `q:warmup:${weakId}:for:${node.id}`,
+				nodeId: weakId,
+				title: weakNode.name,
+				courseId: pickPrimaryCourse(weakNode.courseIds ?? []) ?? primaryCourseId,
+				chapterId: chapterByNodeId.get(weakId)?.chapterId,
+				actionKind: "warmup_review",
+				phase: "warmup",
+				estimatedMinutes: WARMUP_REVIEW_MINUTES,
+				expectedReadinessGain: weakGain.gain,
+				priorityScore: +(weakGain.gain / WARMUP_REVIEW_MINUTES).toFixed(6),
+				retrievability: +weakR.toFixed(4),
+				isWarmupForNodeId: node.id,
+				milestoneIds: weakGain.milestoneIds,
+				reasons: ["prerequisite_decay_warmup"],
+			});
+		}
+
+		const totalMinutes =
+			primary.estimatedMinutes + warmups.reduce((sum, w) => sum + w.estimatedMinutes, 0);
+		const totalGain =
+			primary.expectedReadinessGain +
+			warmups.reduce((sum, w) => sum + w.expectedReadinessGain, 0);
+		const bundleScore = isLowEnergy
+			? priorityScore
+			: +(totalGain / Math.max(1, totalMinutes)).toFixed(6);
+
+		bundles.push({
+			primary,
+			warmups,
+			totalMinutes,
+			totalGain,
+			bundleScore,
+			courseKey: primaryCourseId ?? "__general__",
+		});
+	}
+
+	// 2. Candidate bundles for already-grounded due / at-risk / misconception nodes.
+	for (const node of [...nodeById.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+		if (fringeNodeIds.has(node.id)) continue;
+		const state = lookupNodeState(input.states, node.id);
+		if (!state) continue;
+		if (
+			state.schedulingPolicy === "shadow_retired" ||
+			state.schedulingPolicy === "dormant" ||
+			deferredSet.has(node.id)
+		) {
+			if (!skippedNodeIds.includes(node.id)) skippedNodeIds.push(node.id);
+			continue;
+		}
+		if (!isStateGrounded(state)) continue;
+
+		const courseIds = node.courseIds ?? [];
+		if (!isNodeCourseEligible(courseIds)) {
+			if (!skippedNodeIds.includes(node.id)) skippedNodeIds.push(node.id);
+			continue;
+		}
+		const primaryCourseId = pickPrimaryCourse(courseIds);
+		const r = estimateStateRetrievability(state, nowMs);
+		const course = primaryCourseId ? courseById.get(primaryCourseId) : undefined;
+		const minBand = course?.targetRetentionBand[0] ?? 0.82;
+		const isDue = state.fsrs.due > 0 && state.fsrs.due <= nowMs + MS_PER_DAY;
+		const hasMisconception = state.activeMisconceptions.length > 0 || !state.regimeVerified;
+		const needsExternalProbe = state.grounding === "externally_covered" && state.tier === 0;
+
+		if (!isDue && r >= minBand && !hasMisconception && !needsExternalProbe) {
+			continue;
+		}
+
+		let actionKind: QueueActionKind;
+		let estMinutes: number;
+		const reasons: string[] = [];
+
+		if (needsExternalProbe) {
+			actionKind = "l2_probe";
+			estMinutes = 6;
+			reasons.push("external_coverage_probe");
+		} else if (hasMisconception) {
+			actionKind = "micro_repair";
+			estMinutes = 7;
+			reasons.push(
+				state.activeMisconceptions.length > 0 ? "active_misconception" : "unverified_regime",
+			);
+		} else if (state.tier >= 1 && state.fsrs.reps >= 1) {
+			actionKind = "practice_interleave";
+			estMinutes = 8;
+			reasons.push(isDue ? "fsrs_due" : "retention_below_band");
+		} else {
+			actionKind = "review_recall";
+			estMinutes = 6;
+			reasons.push(isDue ? "fsrs_due" : "retention_below_band");
+		}
+
+		const { gain, milestoneIds } = computeExpectedReadinessGain({
+			nodeId: node.id,
+			courseIds,
+			currentR: r,
+			projectedR: 0.92,
+			outDegree: outDegreeByNode.get(node.id) ?? 0,
+			directMilestones: directMilestonesByNode.get(node.id) ?? [],
+			ancestorMilestones: ancestorMilestonesByNode.get(node.id) ?? [],
+			courseById,
+			activeConstraints,
+			nowMs,
+		});
+
+		const repairBoost = hasMisconception ? 1.25 : 1.0;
+		const { priorityScore, deferredByEnergy } = applyEnergyAndPriority(
+			node,
+			actionKind,
+			gain * repairBoost,
+			estMinutes,
+			state,
+		);
+		if (deferredByEnergy) reasons.push("low_energy_suppressed");
+
+		const primary: QueueItem = {
+			itemId: `q:${actionKind}:${node.id}`,
+			nodeId: node.id,
+			title: node.name,
+			courseId: primaryCourseId,
+			chapterId: chapterByNodeId.get(node.id)?.chapterId,
+			actionKind,
+			phase: "interleave_practice",
+			estimatedMinutes: estMinutes,
+			expectedReadinessGain: +(gain * repairBoost).toFixed(6),
+			priorityScore,
+			retrievability: +r.toFixed(4),
+			milestoneIds,
+			reasons,
+			...(deferredByEnergy ? { deferredByEnergy: true } : {}),
+		};
+
+		bundles.push({
+			primary,
+			warmups: [],
+			totalMinutes: estMinutes,
+			totalGain: primary.expectedReadinessGain,
+			bundleScore: priorityScore,
+			courseKey: primaryCourseId ?? "__general__",
+		});
+	}
+
+	// 3. Budgeted knapsack selection ordered by unified Priority(a).
+	bundles.sort((a, b) =>
+		b.bundleScore !== a.bundleScore
+			? b.bundleScore - a.bundleScore
+			: a.primary.nodeId < b.primary.nodeId
+				? -1
+				: a.primary.nodeId > b.primary.nodeId
+					? 1
+					: 0,
+	);
+
+	let remainingMinutes = budgetMinutes;
+	const courseUsedMinutes = new Map<string, number>();
+	const scheduledWarmupNodeIds = new Set<string>();
+	const encodeUnits: Array<{ courseKey: string; priority: number; items: QueueItem[] }> = [];
+	const practiceItems: QueueItem[] = [];
+
+	for (const bundle of bundles) {
+		if (remainingMinutes <= 0 && practiceItems.length === 0) break;
+		if (
+			bundle.primary.actionKind !== "new_encode" &&
+			scheduledWarmupNodeIds.has(bundle.primary.nodeId)
+		) {
+			continue;
+		}
+
+		// Warmups for `new_encode` must precede the encoding item; if a weak premise
+		// was already tentatively placed in `practiceItems`, promote it to a 5-min warmup.
+		const neededWarmups = bundle.warmups.filter((w) => !scheduledWarmupNodeIds.has(w.nodeId));
+		const promotedFromPractice: QueueItem[] = [];
+		let refundedMinutes = 0;
+		if (bundle.primary.actionKind === "new_encode") {
+			for (const w of bundle.warmups) {
+				const pIdx = practiceItems.findIndex((p) => p.nodeId === w.nodeId);
+				if (pIdx !== -1) {
+					const removed = practiceItems[pIdx]!;
+					promotedFromPractice.push(removed);
+					refundedMinutes += removed.estimatedMinutes;
+					if (!neededWarmups.some((nw) => nw.nodeId === w.nodeId)) {
+						neededWarmups.push(w);
+					}
+				}
+			}
+		}
+
+		const netCost =
+			bundle.primary.estimatedMinutes +
+			neededWarmups.reduce((s, w) => s + w.estimatedMinutes, 0) -
+			refundedMinutes;
+
+		if (netCost > remainingMinutes) continue;
+
+		// Respect per-course daily cap constraints.
+		const cid = bundle.primary.courseId;
+		if (cid && courseMinuteCaps.has(cid)) {
+			const cap = courseMinuteCaps.get(cid)!;
+			const used = courseUsedMinutes.get(cid) ?? 0;
+			let sameCourseRefund = 0;
+			for (const removed of promotedFromPractice) {
+				if (removed.courseId === cid) sameCourseRefund += removed.estimatedMinutes;
+			}
+			if (used - sameCourseRefund + bundle.primary.estimatedMinutes + neededWarmups.filter((w) => w.courseId === cid).reduce((s, w) => s + w.estimatedMinutes, 0) > cap) {
+				continue;
+			}
+		}
+
+		for (const removed of promotedFromPractice) {
+			const idx = practiceItems.indexOf(removed);
+			if (idx !== -1) practiceItems.splice(idx, 1);
+			if (removed.courseId) {
+				courseUsedMinutes.set(
+					removed.courseId,
+					Math.max(0, (courseUsedMinutes.get(removed.courseId) ?? 0) - removed.estimatedMinutes),
+				);
+			}
+		}
+
+		for (const w of neededWarmups) {
+			scheduledWarmupNodeIds.add(w.nodeId);
+			if (w.courseId) {
+				courseUsedMinutes.set(
+					w.courseId,
+					(courseUsedMinutes.get(w.courseId) ?? 0) + w.estimatedMinutes,
+				);
+			}
+		}
+		if (bundle.primary.actionKind === "new_encode") {
+			encodeUnits.push({
+				courseKey: bundle.courseKey,
+				priority: bundle.bundleScore,
+				items: [...neededWarmups, bundle.primary],
+			});
+		} else {
+			scheduledWarmupNodeIds.add(bundle.primary.nodeId);
+			practiceItems.push(bundle.primary);
+		}
+
+		remainingMinutes -= netCost;
+		if (cid) {
+			courseUsedMinutes.set(
+				cid,
+				(courseUsedMinutes.get(cid) ?? 0) + bundle.primary.estimatedMinutes,
+			);
+		}
+	}
+
+	// 4. Sequence: encoding blocks grouped per course (interference isolation)
+	//    vs practice/review items interleaved across courses.
+	const orderedEncode = groupEncodingBundles(encodeUnits);
+	const orderedPractice = interleavePracticeItems(practiceItems);
+
+	const items = isLowEnergy
+		? [...orderedPractice, ...orderedEncode]
+		: [...orderedEncode, ...orderedPractice];
+
+	const totalMinutes = items.reduce((sum, item) => sum + item.estimatedMinutes, 0);
+
+	return {
+		items,
+		totalMinutes,
+		budgetMinutes,
+		remainingMinutes: Math.max(0, budgetMinutes - totalMinutes),
+		energyLevel: energy,
+		blockedByConstraints: [...new Set(blockedByConstraints)],
+		outerFringeCount: fringe.fringeNodes.length,
+		skippedNodeIds: [...new Set(skippedNodeIds)].sort(),
+	};
+}

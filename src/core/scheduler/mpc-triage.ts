@@ -1,0 +1,654 @@
+/**
+ * 14–28 Day MPC Horizon Feasibility Simulator & Triage Proposal Generator
+ * (Cognitive Harness 2.0, §3.3).
+ *
+ * Rolls the daily queue forward over a 14–28 day window. When full milestone
+ * coverage is infeasible under the budget/blackout constraints, emits a
+ * deterministic `TriageProposal` that suspends low-out-degree peripheral nodes
+ * while protecting high-out-degree conceptual hubs.
+ */
+
+import type {
+	CourseScope,
+	Milestone,
+	NaturalChapter,
+	ScheduleConstraint,
+	SchedulePatch,
+	SchedulePatchOp,
+} from "../contracts/curriculum.ts";
+import type { DerivedNodeState } from "../contracts/epistemic.ts";
+import type { GraphChain } from "../contracts/graph.ts";
+import type { TombstoneEntry } from "../contracts/hypergraph.ts";
+import { applySchedulePatch, isCourseSchedulable } from "../curriculum/model.ts";
+import { createInitialDerivedNodeState } from "../epistemic/replay.ts";
+import { foldSccEquivalenceCliques } from "../hypergraph/scc.ts";
+import { collectRetiredNodeIds, resolveTombstoneChain } from "../hypergraph/tombstones.ts";
+import {
+	DEFAULT_DAILY_BUDGET_MINUTES,
+	solveDailyQueue,
+	type EnergyLevel,
+	type QueueItem,
+	type SchedulableNode,
+} from "./daily-queue.ts";
+import {
+	estimateStateRetrievability,
+	isStateGrounded,
+	lookupNodeState,
+	type NodeStateLookup,
+} from "./outer-fringe.ts";
+
+const MS_PER_DAY = 86_400_000;
+export const MIN_MPC_HORIZON_DAYS = 14;
+export const MAX_MPC_HORIZON_DAYS = 28;
+export const DEFAULT_MPC_HORIZON_DAYS = 21;
+
+export interface MpcSimulationInput {
+	nodes: ReadonlyArray<SchedulableNode>;
+	chains: ReadonlyArray<Pick<GraphChain, "id" | "premises" | "conclusion">>;
+	states?: NodeStateLookup;
+	courses?: ReadonlyArray<CourseScope>;
+	chapters?: ReadonlyArray<NaturalChapter>;
+	milestones?: ReadonlyArray<Milestone>;
+	constraints?: ReadonlyArray<ScheduleConstraint>;
+	tombstones?: ReadonlyArray<TombstoneEntry>;
+	deferredNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
+	dailyBudgetMinutes?: number;
+	horizonDays?: number;
+	energyLevel?: EnergyLevel;
+	nowMs?: number;
+}
+
+export interface MilestoneForecast {
+	milestoneId: string;
+	courseId: string;
+	title: string;
+	dueDate: string;
+	targetRetention: number;
+	projectedReadiness: number;
+	coveredNodeCount: number;
+	totalActiveNodeCount: number;
+	deferredNodeCount: number;
+	feasible: boolean;
+}
+
+export interface TriageCandidate {
+	nodeId: string;
+	title: string;
+	courseId: string;
+	outDegree: number;
+	downstreamReach: number;
+	estimatedMinutes: number;
+	reason: string;
+}
+
+export interface TriageProposal {
+	proposalId: string;
+	reason: string;
+	horizonDays: number;
+	totalRequiredMinutes: number;
+	totalAvailableMinutes: number;
+	deficitMinutes: number;
+	atRiskMilestoneIds: string[];
+	preservedHubNodeIds: string[];
+	recommendedDeferrals: TriageCandidate[];
+	estimatedMinutesSaved: number;
+	projectedReadinessAfterTriage: number;
+	suggestedPatch: SchedulePatch;
+}
+
+export interface MpcSimulationResult {
+	feasible: boolean;
+	horizonDays: number;
+	nowMs: number;
+	horizonEndMs: number;
+	totalAvailableMinutes: number;
+	totalScheduledMinutes: number;
+	totalRequiredMinutes: number;
+	deficitMinutes: number;
+	milestoneForecasts: MilestoneForecast[];
+	forgettingRiskNodeIds: string[];
+	triageProposal: TriageProposal | null;
+	finalStates: Record<string, DerivedNodeState>;
+}
+
+function cloneStateMap(
+	nodes: ReadonlyArray<SchedulableNode>,
+	states: NodeStateLookup | undefined,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+): Map<string, DerivedNodeState> {
+	const map = new Map<string, DerivedNodeState>();
+	if (states instanceof Map) {
+		for (const [id, st] of states.entries()) {
+			const resolved = resolveTombstoneChain(id, tombstones);
+			map.set(resolved, {
+				...st,
+				nodeId: resolved,
+				fsrs: { ...st.fsrs },
+				repCoverage: { ...st.repCoverage },
+				activeMisconceptions: [...st.activeMisconceptions],
+			});
+		}
+	} else if (states) {
+		for (const [id, st] of Object.entries(states)) {
+			const resolved = resolveTombstoneChain(id, tombstones);
+			map.set(resolved, {
+				...st,
+				nodeId: resolved,
+				fsrs: { ...st.fsrs },
+				repCoverage: { ...st.repCoverage },
+				activeMisconceptions: [...st.activeMisconceptions],
+			});
+		}
+	}
+	for (const node of nodes) {
+		const id = resolveTombstoneChain(node.id, tombstones);
+		if (!map.has(id)) {
+			map.set(id, createInitialDerivedNodeState(id));
+		}
+	}
+	return map;
+}
+
+function advanceSimulatedState(
+	simStates: Map<string, DerivedNodeState>,
+	item: QueueItem,
+	dayMs: number,
+): void {
+	const prev = simStates.get(item.nodeId) ?? createInitialDerivedNodeState(item.nodeId);
+	if (item.actionKind === "new_encode") {
+		simStates.set(item.nodeId, {
+			...prev,
+			grounding: "derived_once",
+			tier: Math.max(prev.tier, 1) as 0 | 1 | 2 | 3,
+			regimeVerified: true,
+			fsrs: {
+				...prev.fsrs,
+				due: dayMs + 3 * MS_PER_DAY,
+				stability: 3.0,
+				difficulty: prev.fsrs.difficulty > 0 ? prev.fsrs.difficulty : 5.0,
+				lastAnchorMs: dayMs,
+				reps: prev.fsrs.reps + 1,
+				state: 2,
+			},
+			fluencyEma: Math.max(prev.fluencyEma, 0.75),
+		});
+		return;
+	}
+
+	const nextStability =
+		prev.fsrs.stability > 0 ? Math.max(3.5, prev.fsrs.stability * 2.1) : 4.0;
+	simStates.set(item.nodeId, {
+		...prev,
+		grounding: prev.grounding === "externally_covered" ? "derived_once" : "multiply_grounded",
+		tier: Math.max(prev.tier, 1) as 0 | 1 | 2 | 3,
+		regimeVerified: true,
+		fsrs: {
+			...prev.fsrs,
+			due: dayMs + nextStability * MS_PER_DAY,
+			stability: nextStability,
+			difficulty: prev.fsrs.difficulty > 0 ? prev.fsrs.difficulty : 5.0,
+			lastAnchorMs: dayMs,
+			reps: prev.fsrs.reps + 1,
+			state: 2,
+		},
+		fluencyEma: Math.max(prev.fluencyEma, 0.85),
+		activeMisconceptions: [],
+	});
+}
+
+function computeDagMetrics(
+	nodes: ReadonlyArray<SchedulableNode>,
+	chains: ReadonlyArray<Pick<GraphChain, "id" | "premises" | "conclusion">>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+): {
+	outDegreeByNode: Map<string, number>;
+	downstreamReachByNode: Map<string, number>;
+} {
+	const remappedChains = chains
+		.map((c) => {
+			const conclusion = resolveTombstoneChain(c.conclusion, tombstones);
+			const premises = [
+				...new Set(
+					c.premises
+						.map((p) => resolveTombstoneChain(p, tombstones))
+						.filter((p) => p !== conclusion),
+				),
+			];
+			return { id: c.id, premises, conclusion };
+		})
+		.filter((c) => c.premises.length > 0);
+
+	const folded = foldSccEquivalenceCliques(
+		nodes.map((n) => ({ id: resolveTombstoneChain(n.id, tombstones) })),
+		remappedChains,
+	);
+
+	const adj = new Map<string, string[]>();
+	for (const edge of folded.dagEdges) {
+		const list = adj.get(edge.from);
+		if (list) list.push(edge.to);
+		else adj.set(edge.from, [edge.to]);
+	}
+
+	const reachByRep = new Map<string, number>();
+	for (const rep of folded.dagNodeIds) {
+		const visited = new Set<string>([rep]);
+		const queue = [rep];
+		let head = 0;
+		while (head < queue.length) {
+			const cur = queue[head++]!;
+			for (const next of adj.get(cur) ?? []) {
+				if (!visited.has(next)) {
+					visited.add(next);
+					queue.push(next);
+				}
+			}
+		}
+		reachByRep.set(rep, visited.size - 1);
+	}
+
+	const outDegreeByNode = new Map<string, number>();
+	const downstreamReachByNode = new Map<string, number>();
+	for (const n of nodes) {
+		const id = resolveTombstoneChain(n.id, tombstones);
+		const rep = folded.nodeToClique[id] ?? id;
+		outDegreeByNode.set(id, (adj.get(rep) ?? []).length);
+		downstreamReachByNode.set(id, reachByRep.get(rep) ?? 0);
+	}
+
+	return { outDegreeByNode, downstreamReachByNode };
+}
+
+function runSimulationCore(
+	input: MpcSimulationInput,
+	includeTriage: boolean,
+): MpcSimulationResult {
+	const nowMs = input.nowMs ?? Date.now();
+	const rawHorizon = input.horizonDays ?? DEFAULT_MPC_HORIZON_DAYS;
+	const horizonDays = Math.min(
+		MAX_MPC_HORIZON_DAYS,
+		Math.max(MIN_MPC_HORIZON_DAYS, Math.round(rawHorizon)),
+	);
+	const horizonEndMs = nowMs + horizonDays * MS_PER_DAY;
+	const tombstones = input.tombstones ?? [];
+	const retiredIds = collectRetiredNodeIds(tombstones);
+	const courses = input.courses ?? [];
+	const chapters = input.chapters ?? [];
+	const milestones = input.milestones ?? [];
+	const constraints = input.constraints ?? [];
+	const dailyBudgetMinutes = input.dailyBudgetMinutes ?? DEFAULT_DAILY_BUDGET_MINUTES;
+
+	const courseById = new Map<string, CourseScope>();
+	for (const c of courses) courseById.set(c.courseId, c);
+	const hasCourseCatalog = courseById.size > 0;
+
+	const chapterById = new Map<string, NaturalChapter>();
+	const chapterByNodeId = new Map<string, NaturalChapter>();
+	for (const ch of chapters) {
+		chapterById.set(ch.chapterId, ch);
+		for (const rawId of ch.nodeIds) {
+			const id = resolveTombstoneChain(rawId, tombstones);
+			if (!chapterByNodeId.has(id)) chapterByNodeId.set(id, ch);
+		}
+	}
+
+	const activeNodeMap = new Map<string, SchedulableNode>();
+	for (const raw of input.nodes) {
+		const id = resolveTombstoneChain(raw.id, tombstones);
+		if (retiredIds.has(raw.id) && id === raw.id) continue;
+		const ch = chapterByNodeId.get(id);
+		const courseIds = [...new Set([...(raw.courseIds ?? []), ...(ch ? [ch.courseId] : [])])];
+		const existing = activeNodeMap.get(id);
+		if (existing) {
+			activeNodeMap.set(id, {
+				...existing,
+				courseIds: [...new Set([...(existing.courseIds ?? []), ...courseIds])],
+			});
+		} else {
+			activeNodeMap.set(id, { ...raw, id, courseIds });
+		}
+	}
+	const activeNodes = [...activeNodeMap.values()];
+
+	const deferredSet = new Set<string>();
+	if (input.deferredNodeIdsByCourse) {
+		for (const list of Object.values(input.deferredNodeIdsByCourse)) {
+			for (const rawId of list) deferredSet.add(resolveTombstoneChain(rawId, tombstones));
+		}
+	}
+
+	const simStates = cloneStateMap(activeNodes, input.states, tombstones);
+
+	let totalAvailableMinutes = 0;
+	let totalScheduledMinutes = 0;
+
+	for (let d = 0; d < horizonDays; d++) {
+		const dayMs = nowMs + d * MS_PER_DAY;
+		const dayResult = solveDailyQueue({
+			nodes: activeNodes,
+			chains: input.chains,
+			states: simStates,
+			courses,
+			chapters,
+			milestones,
+			constraints,
+			tombstones,
+			deferredNodeIdsByCourse: input.deferredNodeIdsByCourse,
+			budgetMinutes: dailyBudgetMinutes,
+			energyLevel: input.energyLevel,
+			nowMs: dayMs,
+		});
+		totalAvailableMinutes += dayResult.budgetMinutes;
+		totalScheduledMinutes += dayResult.totalMinutes;
+		for (const item of dayResult.items) {
+			advanceSimulatedState(simStates, item, dayMs);
+		}
+	}
+
+	// Estimate total minutes required for remaining unlearned or at-risk active nodes.
+	let unscheduledMinutes = 0;
+	const forgettingRiskNodeIds: string[] = [];
+
+	for (const node of activeNodes) {
+		const st = simStates.get(node.id);
+		if (!st) continue;
+		if (
+			st.schedulingPolicy === "shadow_retired" ||
+			st.schedulingPolicy === "dormant" ||
+			deferredSet.has(node.id)
+		) {
+			continue;
+		}
+		if (hasCourseCatalog && (node.courseIds ?? []).length > 0) {
+			const anyActive = (node.courseIds ?? []).some((cid) => {
+				const c = courseById.get(cid);
+				return c ? isCourseSchedulable(c) : false;
+			});
+			if (!anyActive) continue;
+		}
+
+		const ch = chapterByNodeId.get(node.id);
+		if (ch?.materializationStatus === "skipped") continue;
+
+		if (!isStateGrounded(st)) {
+			const estMin =
+				ch?.estimatedMinutes && ch.nodeIds.length > 0
+					? Math.min(25, Math.max(10, Math.round(ch.estimatedMinutes / ch.nodeIds.length)))
+					: 15;
+			unscheduledMinutes += estMin;
+			forgettingRiskNodeIds.push(node.id);
+		} else {
+			const endR = estimateStateRetrievability(st, horizonEndMs);
+			if (endR < 0.75) {
+				unscheduledMinutes += 7;
+				forgettingRiskNodeIds.push(node.id);
+			}
+		}
+	}
+
+	const totalRequiredMinutes = totalScheduledMinutes + unscheduledMinutes;
+	const deficitMinutes = Math.max(0, totalRequiredMinutes - totalAvailableMinutes);
+
+	const milestoneForecasts: MilestoneForecast[] = [];
+	const atRiskMilestoneIds: string[] = [];
+
+	for (const m of milestones) {
+		const course = courseById.get(m.courseId);
+		if (course && !isCourseSchedulable(course)) continue;
+		const dueMs = Date.parse(m.dueDate);
+		const evalMs = Number.isFinite(dueMs) ? Math.min(horizonEndMs, Math.max(nowMs, dueMs)) : horizonEndMs;
+
+		const rawTargetIds = new Set<string>();
+		for (const rawId of m.nodeIds ?? []) {
+			rawTargetIds.add(resolveTombstoneChain(rawId, tombstones));
+		}
+		for (const chId of m.chapterIds) {
+			const ch = chapterById.get(chId);
+			if (!ch || ch.materializationStatus === "skipped") continue;
+			for (const rawId of ch.nodeIds) {
+				rawTargetIds.add(resolveTombstoneChain(rawId, tombstones));
+			}
+		}
+
+		let deferredNodeCount = 0;
+		const activeTargets: string[] = [];
+		for (const nid of rawTargetIds) {
+			const st = simStates.get(nid);
+			if (st?.schedulingPolicy === "shadow_retired" || st?.schedulingPolicy === "dormant") continue;
+			if (deferredSet.has(nid)) {
+				deferredNodeCount += 1;
+				continue;
+			}
+			activeTargets.push(nid);
+		}
+
+		const targetRetention = m.targetRetention ?? course?.targetRetentionBand[0] ?? 0.8;
+		let sumR = 0;
+		let coveredCount = 0;
+		for (const nid of activeTargets) {
+			const st = simStates.get(nid);
+			if (isStateGrounded(st)) coveredCount += 1;
+			sumR += estimateStateRetrievability(st, evalMs);
+		}
+		const projectedReadiness =
+			activeTargets.length > 0 ? +(sumR / activeTargets.length).toFixed(4) : 1;
+		const milestoneFeasible =
+			activeTargets.length === 0 ||
+			(coveredCount === activeTargets.length && projectedReadiness >= targetRetention);
+
+		if (!milestoneFeasible) {
+			atRiskMilestoneIds.push(m.milestoneId);
+		}
+
+		milestoneForecasts.push({
+			milestoneId: m.milestoneId,
+			courseId: m.courseId,
+			title: m.title,
+			dueDate: m.dueDate,
+			targetRetention,
+			projectedReadiness,
+			coveredNodeCount: coveredCount,
+			totalActiveNodeCount: activeTargets.length,
+			deferredNodeCount,
+			feasible: milestoneFeasible,
+		});
+	}
+
+	const feasible = atRiskMilestoneIds.length === 0 && deficitMinutes === 0;
+	let triageProposal: TriageProposal | null = null;
+
+	if (!feasible && includeTriage) {
+		const { outDegreeByNode, downstreamReachByNode } = computeDagMetrics(
+			activeNodes,
+			input.chains,
+			tombstones,
+		);
+
+		const preservedHubNodeIds: string[] = [];
+		const deferrableCandidates: TriageCandidate[] = [];
+
+		for (const node of activeNodes) {
+			const st = lookupNodeState(input.states, node.id);
+			if (
+				st?.schedulingPolicy === "shadow_retired" ||
+				st?.schedulingPolicy === "dormant" ||
+				deferredSet.has(node.id)
+			) {
+				continue;
+			}
+			if (hasCourseCatalog && (node.courseIds ?? []).length > 0) {
+				const anyActive = (node.courseIds ?? []).some((cid) => {
+					const c = courseById.get(cid);
+					return c ? isCourseSchedulable(c) : false;
+				});
+				if (!anyActive) continue;
+			}
+
+			const outDegree = outDegreeByNode.get(node.id) ?? 0;
+			const downstreamReach = downstreamReachByNode.get(node.id) ?? 0;
+			const ch = chapterByNodeId.get(node.id);
+			const primaryCourseId =
+				(node.courseIds ?? []).find((cid) => {
+					const c = courseById.get(cid);
+					return !c || isCourseSchedulable(c);
+				}) ??
+				ch?.courseId ??
+				courses.find((c) => isCourseSchedulable(c))?.courseId ??
+				"default";
+
+			if (outDegree >= 2 || downstreamReach >= 2) {
+				preservedHubNodeIds.push(node.id);
+				continue;
+			}
+
+			// Prefer deferring unlearned peripheral nodes first; allow ungrounded or low-out-degree leaves.
+			const simState = simStates.get(node.id);
+			const ungroundedNow = !isStateGrounded(st);
+			const ungroundedAtEnd = !isStateGrounded(simState);
+			if (!ungroundedNow && !ungroundedAtEnd && outDegree > 0) continue;
+
+			const estMin =
+				ch?.estimatedMinutes && ch.nodeIds.length > 0
+					? Math.min(25, Math.max(10, Math.round(ch.estimatedMinutes / ch.nodeIds.length)))
+					: 15;
+
+			deferrableCandidates.push({
+				nodeId: node.id,
+				title: node.name,
+				courseId: primaryCourseId,
+				outDegree,
+				downstreamReach,
+				estimatedMinutes: estMin,
+				reason:
+					outDegree === 0
+						? "Low-out-degree peripheral leaf node; deferring preserves conceptual hubs."
+						: "Minimal downstream fanout; deferring frees budget for core milestone hubs.",
+			});
+		}
+
+		// Sort peripheral candidates: lowest outDegree, lowest downstreamReach, unlearned first, largest time saved.
+		deferrableCandidates.sort((a, b) => {
+			if (a.outDegree !== b.outDegree) return a.outDegree - b.outDegree;
+			if (a.downstreamReach !== b.downstreamReach) return a.downstreamReach - b.downstreamReach;
+			if (b.estimatedMinutes !== a.estimatedMinutes) return b.estimatedMinutes - a.estimatedMinutes;
+			return a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0;
+		});
+
+		const targetSavings = Math.max(deficitMinutes, 15);
+		const recommendedDeferrals: TriageCandidate[] = [];
+		let estimatedMinutesSaved = 0;
+
+		for (const cand of deferrableCandidates) {
+			if (estimatedMinutesSaved >= targetSavings && recommendedDeferrals.length > 0) break;
+			recommendedDeferrals.push(cand);
+			estimatedMinutesSaved += cand.estimatedMinutes;
+		}
+
+		const byCourse = new Map<string, string[]>();
+		for (const cand of recommendedDeferrals) {
+			const list = byCourse.get(cand.courseId);
+			if (list) list.push(cand.nodeId);
+			else byCourse.set(cand.courseId, [cand.nodeId]);
+		}
+
+		const operations: SchedulePatchOp[] = [...byCourse.entries()]
+			.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+			.map(([courseId, nodeIds]) => ({
+				op: "triage_defer_nodes",
+				courseId,
+				nodeIds,
+				reason: "MPC horizon triage: defer peripheral nodes to protect core hubs.",
+			}));
+
+		const suggestedPatch: SchedulePatch = {
+			patchId: `triage_${horizonDays}d_${Math.round(nowMs)}`,
+			summary: `Defer ${recommendedDeferrals.length} peripheral node(s) (~${estimatedMinutesSaved} min) to protect ${preservedHubNodeIds.length} core hub(s).`,
+			reason:
+				atRiskMilestoneIds.length > 0
+					? `Milestone(s) at risk under ${horizonDays}-day budget: ${atRiskMilestoneIds.join(", ")}`
+					: `Horizon budget deficit of ${deficitMinutes} minutes`,
+			operations,
+			estimatedDeltaMinutes: -estimatedMinutesSaved,
+			createdAt: new Date(nowMs).toISOString(),
+		};
+
+		let projectedReadinessAfterTriage = 1;
+		if (operations.length > 0) {
+			const nextCurriculum = applySchedulePatch(
+				{
+					terms: [],
+					courses: [...courses],
+					chapters: [...chapters],
+					milestones: [...milestones],
+					constraints: [...constraints],
+					deferredNodeIdsByCourse: input.deferredNodeIdsByCourse
+						? Object.fromEntries(
+								Object.entries(input.deferredNodeIdsByCourse).map(([k, v]) => [k, [...v]]),
+							)
+						: {},
+				},
+				suggestedPatch,
+			);
+			const afterSim = runSimulationCore(
+				{
+					...input,
+					courses: nextCurriculum.courses,
+					chapters: nextCurriculum.chapters,
+					milestones: nextCurriculum.milestones,
+					constraints: nextCurriculum.constraints,
+					deferredNodeIdsByCourse: nextCurriculum.deferredNodeIdsByCourse,
+				},
+				false,
+			);
+			if (afterSim.milestoneForecasts.length > 0) {
+				projectedReadinessAfterTriage = +(
+					afterSim.milestoneForecasts.reduce((s, f) => s + f.projectedReadiness, 0) /
+					afterSim.milestoneForecasts.length
+				).toFixed(4);
+			}
+		}
+
+		triageProposal = {
+			proposalId: suggestedPatch.patchId,
+			reason: suggestedPatch.reason ?? "Horizon capacity exceeded",
+			horizonDays,
+			totalRequiredMinutes,
+			totalAvailableMinutes,
+			deficitMinutes,
+			atRiskMilestoneIds,
+			preservedHubNodeIds: preservedHubNodeIds.sort(),
+			recommendedDeferrals,
+			estimatedMinutesSaved,
+			projectedReadinessAfterTriage,
+			suggestedPatch,
+		};
+	}
+
+	const finalStates: Record<string, DerivedNodeState> = {};
+	for (const [k, v] of simStates.entries()) {
+		finalStates[k] = v;
+	}
+
+	return {
+		feasible,
+		horizonDays,
+		nowMs,
+		horizonEndMs,
+		totalAvailableMinutes,
+		totalScheduledMinutes,
+		totalRequiredMinutes,
+		deficitMinutes,
+		milestoneForecasts,
+		forgettingRiskNodeIds: [...new Set(forgettingRiskNodeIds)].sort(),
+		triageProposal,
+		finalStates,
+	};
+}
+
+/**
+ * Runs a 14–28 day MPC forward rolling feasibility simulation and produces a
+ * `TriageProposal` when full milestone readiness is infeasible.
+ */
+export function simulateHorizonFeasibility(input: MpcSimulationInput): MpcSimulationResult {
+	return runSimulationCore(input, true);
+}
