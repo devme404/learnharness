@@ -12,6 +12,7 @@
 ## Development and maintenance
 
 - [Development](development.md) — setup, configuration, safe local work, debugging, and checks.
+- [Local Linux build and install](local-linux-install.md) — self-built AppImage, desktop integration, and the fork update policy.
 - [Architecture](architecture.md) — runtime flows, storage, and integration boundaries.
 - [Prompt composition](../src/agent/prompts/README.md) — source fragments and user overrides.
 - [Tool-content recovery](tool-content-recovery.md) — display-only recovery of model-authored escaping defects.
