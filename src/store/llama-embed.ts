@@ -421,7 +421,7 @@ export function createLlamaEmbedClient(
 				...(options.extraArgs ?? []),
 			];
 
-			const child = spawn(resolvedBinary, args, {
+			const child = spawn(/*turbopackIgnore: true*/ resolvedBinary, args, {
 				stdio: ["ignore", "ignore", "pipe"],
 				windowsHide: true,
 			});
