@@ -183,6 +183,8 @@ interface WakeState {
   lastSweepAt: number;
   stopConnectionWatch?: () => void;
   automaticDeferred: WeakSet<Agent>;
+  /** Chats whose probe-handoff wake failed; suppressed on poll until a foreground run, delivery, or restart. */
+  failedHandoffs: Set<string>;
 }
 
 interface LhWakeGlobal {
@@ -191,14 +193,17 @@ interface LhWakeGlobal {
 
 function state(): WakeState {
   const g = globalThis as typeof globalThis & LhWakeGlobal;
-  return (g.__lhWakePipeline ??= {
+  const s = (g.__lhWakePipeline ??= {
     queues: new Map(),
     liveAgents: new Map(),
     userSteers: new Map(),
     pumping: new Set(),
     lastSweepAt: 0,
     automaticDeferred: new WeakSet(),
+    failedHandoffs: new Set(),
   });
+  s.failedHandoffs ??= new Set();
+  return s;
 }
 
 /** chat-handler wires this at module init: its adapter around handleChatRequest. */
@@ -249,7 +254,10 @@ export function noteSteersDurable(
   persisted: readonly LhMessage[],
 ): void {
   for (const message of persisted) {
-    if (message.role === "custom") finalizeSteer(message);
+    if (message.role === "custom") {
+      if (message.customType === "probe-handoff") state().failedHandoffs.delete(chatId);
+      finalizeSteer(message);
+    }
   }
   for (const entry of [...(state().queues.get(chatId) ?? [])]) {
     if (persisted.some((message) => message.id === entry.steer.id))
@@ -266,6 +274,7 @@ function removeEntry(chatId: string, entry: QueuedSteer): void {
 }
 
 function completeEntry(chatId: string, entry: QueuedSteer): void {
+  if (entry.steer.customType === "probe-handoff") state().failedHandoffs.delete(chatId);
   finalizeSteer(entry.steer);
   removeEntry(chatId, entry);
   entry.resolve();
@@ -277,6 +286,7 @@ export function discardChatDeliveries(chatId: string): void {
   const queue = s.queues.get(chatId) ?? [];
   s.queues.delete(chatId);
   s.userSteers.delete(chatId);
+  s.failedHandoffs.delete(chatId);
   for (const entry of queue) entry.resolve();
 }
 
@@ -292,6 +302,7 @@ function finalizeSteer(steer: SteerMessage): void {
  * wake-acceptance/error semantics. Workers never await this promise. */
 export function deliverJobResult(steer: SteerMessage): Promise<void> {
   const chatId = chatIdOf(steer);
+  if (steer.customType === "probe-handoff") state().failedHandoffs.delete(chatId);
   const entry = queueSteer(chatId, steer);
   void pump(chatId);
   return entry.promise;
@@ -389,6 +400,7 @@ export function registerLiveAgent(
 ): void {
   state().liveAgents.set(chatId, agent);
   restorePendingDeliveries(chatId);
+  if (allowDeferred) state().failedHandoffs.delete(chatId);
   for (const entry of state().queues.get(chatId) ?? []) {
     if (allowDeferred) entry.deferred = false;
     if (entry.waking && wakeSteerIds?.has(entry.steer.id))
@@ -528,6 +540,7 @@ export function settleSteers(
   const remaining: QueuedSteer[] = [];
   for (const entry of queue) {
     if (deliveredIds.has(entry.steer.id)) {
+      if (entry.steer.customType === "probe-handoff") state().failedHandoffs.delete(chatId);
       finalizeSteer(entry.steer);
       entry.resolve();
     } else {
@@ -636,6 +649,7 @@ async function pump(chatId: string): Promise<void> {
       const record = stores.chatStore.getChat(chatId);
       if (!record) {
         s.queues.delete(chatId);
+        s.failedHandoffs.delete(chatId);
         for (const entry of queue) {
           entry.reject(
             new Error(
@@ -751,7 +765,7 @@ async function pump(chatId: string): Promise<void> {
       // An actual pending delivery is about to wake this chat. Recover
       // a lost planning handoff first, so no job wake can plan without
       // it. A durable job marker above would leave no wake to recover.
-      const handoff = restoreProbeHandoff(chatId, fresh.messages);
+      const handoff = restoreProbeHandoff(chatId, fresh.messages, true);
       if (handoff) fire.unshift(handoff);
       // Keep ownership through the wake. The flag excludes cargo from
       // its own live-agent handoff while duplicate callers share it.
@@ -861,6 +875,7 @@ function deferOrReject(chatId: string, entry: QueuedSteer, error: Error): void {
       error.message,
     );
   } else {
+    if (entry.steer.customType === "probe-handoff") state().failedHandoffs.add(chatId);
     removeEntry(chatId, entry);
     entry.reject(error);
   }
@@ -1040,8 +1055,9 @@ export function recoverStaleJobs(): void {
 function restoreProbeHandoff(
   chatId: string,
   messages: LhMessage[],
+  ignoreFailed = false,
 ): QueuedSteer | undefined {
-  if (isTurnRunning(chatId) || !probeHandoffOwed(messages)) return;
+  if (isTurnRunning(chatId) || (!ignoreFailed && state().failedHandoffs.has(chatId)) || !probeHandoffOwed(messages)) return;
   const steer = buildProbeHandoffSteer(chatId);
   if (steerDelivered(messages, steer.id)) return;
   if (
@@ -1061,10 +1077,12 @@ function restoreProbeHandoff(
 
 /** The /api/jobs entry: job list for the client poll (+ lazy recovery). */
 export function listJobs(chatId: string): JobRecord[] {
-  const record = stores.chatStore.getChat(chatId);
-  if (record && restoreProbeHandoff(chatId, record.messages)) {
-    restorePendingDeliveries(chatId);
-    void pump(chatId);
+  if (!isTurnRunning(chatId) && !state().failedHandoffs.has(chatId)) {
+    const record = stores.chatStore.getChat(chatId);
+    if (record && restoreProbeHandoff(chatId, record.messages)) {
+      restorePendingDeliveries(chatId);
+      void pump(chatId);
+    }
   }
   if (process.env.NODE_ENV !== "test") recoverStaleJobs();
   return stores.jobStore.listJobs(chatId);
