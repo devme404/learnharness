@@ -111,3 +111,67 @@ export * from "./plugin-submissions.ts";
 export type * from "./plugin-ui.ts";
 export type * from "./plugin-tree.ts";
 export * from "./plugin-agents.ts";
+
+// Cognitive Harness 2.0 pure browser-safe helpers & types.
+export {
+	upgradeLegacyGraphNode,
+	resolveTombstoneChain,
+	resolveTombstoneTargets,
+	collectRetiredNodeIds,
+	foldSccEquivalenceCliques,
+	validateGraphProposal,
+	projectHypergraphView,
+	type EquivalenceClique,
+	type FoldedChain,
+	type FoldedHypergraph,
+	type GraphCiViolationCode,
+	type GraphCiViolation,
+	type GraphCiValidationResult,
+	type GraphProposal,
+	type TombstoneResolution,
+	type ProjectedHypergraph,
+	type UpgradeLegacyNodeDefaults,
+} from "./hypergraph/index.ts";
+export {
+	createInitialDerivedNodeState,
+	replayEpistemicState,
+	applyIncrementalEvent,
+	computeCalibrationStats,
+	type IncrementalApplyOptions,
+	type FireAncestorTarget,
+	type CalibrationBucket,
+	type CalibrationSummary,
+	type CalibrationOptions,
+} from "./epistemic/index.ts";
+export {
+	MIN_LAZY_WINDOW_DAYS,
+	MAX_LAZY_WINDOW_DAYS,
+	DEFAULT_LAZY_WINDOW_DAYS,
+	isCourseSchedulable,
+	upcomingMilestones,
+	applySchedulePatch,
+	computeLazyMaterializationWindow,
+	type CurriculumState,
+	type LazyWindowInput,
+	type LazyWindowPlan,
+	type PrerequisiteProbeTarget,
+} from "./curriculum/index.ts";
+export {
+	ENGLISH_STOP_WORDS,
+	tokenizeMultilingual,
+	createBm25Index,
+	rankBm25,
+	cosineSimilarity,
+	rankByCosine,
+	reciprocalRankFusion,
+	fuseBm25AndVectorRankings,
+	type TokenizeOptions,
+	type Bm25Options,
+	type Bm25Hit,
+	type RankedCandidate,
+	type RrfRankingInput,
+	type RrfOptions,
+	type RrfHit,
+} from "./search/index.ts";
+export * from "./scheduler/index.ts";
+export * from "./assessment/index.ts";

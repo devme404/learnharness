@@ -34,10 +34,12 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
+import { HYPERGRAPH_FILES, LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { upgradeLegacyGraphNode } from "../core/hypergraph/projection.ts";
 import type {
+	CrossScopeEdge,
 	GraphChain,
 	GraphNode,
 	ExtractionRunUsage,
@@ -45,9 +47,11 @@ import type {
 	Position,
 	ProvenancePoint,
 	CoverageEntry,
+	ScopedGraphNode,
 	SessionCheckpoint,
+	TombstoneEntry,
 } from "../core/contracts.ts";
-import type { GraphStore } from "../core/ports.ts";
+import type { HypergraphLedgerRewriteInput, HypergraphStore } from "../core/ports.ts";
 
 // ─── JSONL primitives ────────────────────────────────────────────────────────
 
@@ -127,9 +131,48 @@ const isCheckpoint = (v: unknown): v is SessionCheckpoint =>
 const isCoverageEntry = (v: unknown): v is CoverageEntry =>
 	isRecord(v) && isString(v.chatId) && isString(v.fp) && typeof v.tokens === "number" && isString(v.foldedAt);
 
+const CROSS_EDGE_KINDS = new Set(["refines", "isomorphic_to", "confusable_with", "homonym_conflict"]);
+
+const isCrossScopeEdge = (v: unknown): v is CrossScopeEdge => {
+	if (
+		!isRecord(v) ||
+		!isString(v.id) ||
+		!isString(v.kind) ||
+		!CROSS_EDGE_KINDS.has(v.kind) ||
+		!isString(v.fromNodeId) ||
+		!isString(v.toNodeId) ||
+		!isString(v.createdAt)
+	) {
+		return false;
+	}
+	if (v.separatingFeature !== undefined && !isString(v.separatingFeature)) return false;
+	if (
+		v.mappingSpec !== undefined &&
+		(!Array.isArray(v.mappingSpec) ||
+			!v.mappingSpec.every((item) => isRecord(item) && isString(item.fromRole) && isString(item.toRole)))
+	) {
+		return false;
+	}
+	return true;
+};
+
+const isTombstoneEntry = (v: unknown): v is TombstoneEntry => {
+	if (!isRecord(v) || !isString(v.id) || !isString(v.kind) || !isString(v.createdAt)) return false;
+	if (v.kind === "merge_into") {
+		return Array.isArray(v.fromIds) && v.fromIds.every(isString) && isString(v.toId) && isString(v.reason);
+	}
+	if (v.kind === "split_into") {
+		return isString(v.fromId) && isString(v.coreId) && isString(v.deltaId) && isString(v.reason);
+	}
+	if (v.kind === "regime_narrowed") {
+		return isString(v.nodeId) && Array.isArray(v.addedRegimes) && v.addedRegimes.every(isString);
+	}
+	return false;
+};
+
 // ─── the port implementation ────────────────────────────────────────────────
 
-export const graphStore: GraphStore = {
+export const graphStore: HypergraphStore = {
 	appendNode(node: GraphNode): void {
 		appendLine(LEDGER_FILES.nodes, node);
 	},
@@ -138,6 +181,12 @@ export const graphStore: GraphStore = {
 	 *  derivation (core/graph.ts getGraph) merges lines by id. */
 	readNodes(): GraphNode[] {
 		return readValid(LEDGER_FILES.nodes, isGraphNode);
+	},
+	appendScopedNode(node: ScopedGraphNode): void {
+		appendLine(LEDGER_FILES.nodes, node);
+	},
+	readScopedNodes(): ScopedGraphNode[] {
+		return readValid(LEDGER_FILES.nodes, isGraphNode).map((node) => upgradeLegacyGraphNode(node));
 	},
 
 	/** Append one chain ASSERTION; readers merge lines by (premises,
@@ -161,6 +210,20 @@ export const graphStore: GraphStore = {
 	},
 	readCoverage(): CoverageEntry[] {
 		return readValid(LEDGER_FILES.coverage, isCoverageEntry);
+	},
+
+	appendCrossEdge(edge: CrossScopeEdge): void {
+		appendLine(HYPERGRAPH_FILES.crossEdges, edge);
+	},
+	readCrossEdges(): CrossScopeEdge[] {
+		return readValid(HYPERGRAPH_FILES.crossEdges, isCrossScopeEdge);
+	},
+
+	appendTombstone(entry: TombstoneEntry): void {
+		appendLine(HYPERGRAPH_FILES.tombstones, entry);
+	},
+	readTombstones(): TombstoneEntry[] {
+		return readValid(HYPERGRAPH_FILES.tombstones, isTombstoneEntry);
 	},
 
 	// ── imported-notes bookkeeping (config.SOURCES_FILE — a JSON map) ──
@@ -215,23 +278,33 @@ export const graphStore: GraphStore = {
 		coverage?: CoverageEntry[];
 		checkpoints?: SessionCheckpoint[];
 	}): void {
-		const files = {
-			nodes: LEDGER_FILES.nodes,
-			chains: LEDGER_FILES.chains,
-			coverage: LEDGER_FILES.coverage,
-			checkpoints: LEDGER_FILES.sessions,
-		} as const;
-		for (const [key, records] of Object.entries(next) as [keyof typeof files, unknown[]][]) {
-			const file = files[key];
-			fs.mkdirSync(path.dirname(file), { recursive: true });
-			// JSONL: one record per line, trailing newline — the reader
-			// must see exactly what appendLine would have written.
-			const body = records.map((record) => JSON.stringify(record)).join("\n") + (records.length > 0 ? "\n" : "");
-			writeFileAtomicSync(file, body);
-			removeLeftoverTemps(file); // crash leftovers would still hold the purged records
-		}
+		rewriteHypergraphLedgersImpl(next);
+	},
+	rewriteHypergraphLedgers(next: HypergraphLedgerRewriteInput): void {
+		rewriteHypergraphLedgersImpl(next);
 	},
 };
+
+function rewriteHypergraphLedgersImpl(next: HypergraphLedgerRewriteInput): void {
+	const files = {
+		nodes: LEDGER_FILES.nodes,
+		chains: LEDGER_FILES.chains,
+		coverage: LEDGER_FILES.coverage,
+		checkpoints: LEDGER_FILES.sessions,
+		crossEdges: HYPERGRAPH_FILES.crossEdges,
+		tombstones: HYPERGRAPH_FILES.tombstones,
+	} as const;
+	for (const [key, records] of Object.entries(next) as [keyof typeof files, unknown[] | undefined][]) {
+		if (!records) continue;
+		const file = files[key];
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		// JSONL: one record per line, trailing newline — the reader
+		// must see exactly what appendLine would have written.
+		const body = records.map((record) => JSON.stringify(record)).join("\n") + (records.length > 0 ? "\n" : "");
+		writeFileAtomicSync(file, body);
+		removeLeftoverTemps(file); // crash leftovers would still hold the purged records
+	}
+}
 
 /** positions.json — { positions, updatedAt }. Read-modify-write, NOT
  *  append-only: the settle is a full-graph computation, so it replaces the

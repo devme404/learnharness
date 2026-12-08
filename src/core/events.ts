@@ -41,6 +41,14 @@ export interface ServerEvents {
 	"plugins-changed": { communityEnabled?: boolean };
 	/** Live-only, plugin-scoped notifications. Reconnect requires snapshot resync. */
 	"plugin-message": { pluginId: string; topic: string; data?: unknown };
+	/** Learner epistemic state changed after turn settlement or ledger sync. */
+	"epistemic-changed": { chatId?: string; nodeIds?: string[] };
+	/** Today queue ordering or deferred schedule changed. */
+	"queue-changed": { courseId?: string };
+	/** Curriculum terms, courses, chapters, milestones, or patches changed. */
+	"curriculum-changed": { courseId?: string };
+	/** Local-project snapshots or code-defense hotspot state changed. */
+	"code-defense-changed": { projectId?: string };
 }
 
 export type ServerEventType = keyof ServerEvents;
@@ -61,6 +69,10 @@ export const SERVER_EVENT_TYPES = [
 	"side-chats-changed",
 	"plugins-changed",
 	"plugin-message",
+	"epistemic-changed",
+	"queue-changed",
+	"curriculum-changed",
+	"code-defense-changed",
 ] as const satisfies readonly ServerEventType[];
 
 /** One notification: distribute over the vocabulary so narrowing `type`

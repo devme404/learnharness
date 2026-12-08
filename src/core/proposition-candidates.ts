@@ -1,4 +1,5 @@
 import type { GraphNode } from "./contracts/graph.ts";
+import { tokenizeMultilingual } from "./search/tokenize.ts";
 
 /** Retrieval only: scores rank lexical candidates, never decide identity. */
 export interface CandidateProposition {
@@ -34,19 +35,8 @@ export interface CandidateBatch {
 
 export const CANDIDATE_PAGE_SIZE = 5;
 
-// Keep negation and domain vocabulary. These are only common English function
-// words; Unicode words (including mathematical symbols expressed as letters)
-// remain searchable, with no English-only stemming or substring/glob syntax.
-const STOP_WORDS = new Set((
-	"a an the and or of to in on at by for from with as is are was were be been being " +
-	"it its this that these those which who whose their them they we our you your " +
-	"can could may might must will would should has have had does do did " +
-	"such than then when where each every any all also into through"
-).split(" "));
-
 function words(text: string): string[] {
-	return (text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
-		.filter((word) => !STOP_WORDS.has(word));
+	return tokenizeMultilingual(text);
 }
 
 interface TextIndex {

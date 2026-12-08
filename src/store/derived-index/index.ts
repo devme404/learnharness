@@ -1,0 +1,187 @@
+/**
+ * Worker-backed `DerivedIndexPort` facade (`src/store/derived-index/index.ts`).
+ *
+ * Every public method executes off the main Next.js event loop inside a
+ * dedicated `node:worker_threads` Worker and returns a `Promise`.
+ */
+
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
+import { INDEX_FILES } from "../../../config.ts";
+import type { DerivedNodeState } from "../../core/contracts/epistemic.ts";
+import type {
+	DerivedIndexDriverLevel,
+	DerivedIndexPort,
+	DerivedIndexRebuildInput,
+	DerivedIndexStatus,
+	DerivedIndexSyncInput,
+	DerivedIndexSyncResult,
+	NodeCandidateHit,
+	NodeCandidateQuery,
+	PassageCandidateHit,
+	PassageCandidateQuery,
+	VectorTargetRecord,
+	VectorUpsertEntry,
+} from "../../core/ports.ts";
+import type {
+	DerivedIndexWorkerConfig,
+	DerivedIndexWorkerRequest,
+	DerivedIndexWorkerResponse,
+} from "./worker.ts";
+
+export interface DerivedIndexOptions {
+	indexDir?: string;
+	derivedSqlite?: string;
+	forceLevel?: DerivedIndexDriverLevel;
+}
+
+interface PendingCall {
+	resolve: (value: unknown) => void;
+	reject: (reason: Error) => void;
+}
+
+function resolveWorkerPath(): string {
+	try {
+		const candidate = fileURLToPath(new URL("./worker.ts", import.meta.url));
+		if (fs.existsSync(/* turbopackIgnore: true */ candidate)) {
+			return candidate;
+		}
+	} catch {
+		// Fall back to workspace-relative path when bundled.
+	}
+	return path.join(/* turbopackIgnore: true */ process.cwd(), "src", "store", "derived-index", "worker.ts");
+}
+
+/**
+ * Creates a `DerivedIndexPort` instance backed by a dedicated `worker_threads` worker.
+ */
+export function createDerivedIndex(options: DerivedIndexOptions = {}): DerivedIndexPort {
+	const indexDir = options.indexDir ?? INDEX_FILES.indexDir;
+	const derivedSqlite =
+		options.derivedSqlite ??
+		(options.indexDir
+			? path.join(/* turbopackIgnore: true */ options.indexDir, "derived.sqlite")
+			: INDEX_FILES.derivedSqlite);
+
+	const workerConfig: DerivedIndexWorkerConfig = {
+		indexDir,
+		derivedSqlite,
+		forceLevel: options.forceLevel,
+	};
+
+	let worker: Worker | null = null;
+	let nextRequestId = 1;
+	const pending = new Map<number, PendingCall>();
+
+	function rejectAllPending(error: Error): void {
+		for (const call of pending.values()) {
+			call.reject(error);
+		}
+		pending.clear();
+	}
+
+	function ensureWorker(): Worker {
+		if (worker) return worker;
+		const workerPath = resolveWorkerPath();
+		const spawned = new Worker(workerPath, {
+			workerData: workerConfig,
+		});
+		spawned.on("message", (msg: DerivedIndexWorkerResponse) => {
+			const call = pending.get(msg.id);
+			if (!call) return;
+			pending.delete(msg.id);
+			if (pending.size === 0) spawned.unref();
+			if (msg.ok) {
+				call.resolve(msg.result);
+			} else {
+				call.reject(new Error(msg.error ?? "DerivedIndex worker error"));
+			}
+		});
+		spawned.on("error", (err) => {
+			if (worker === spawned) worker = null;
+			rejectAllPending(err instanceof Error ? err : new Error(String(err)));
+		});
+		spawned.on("exit", (code) => {
+			if (worker === spawned) worker = null;
+			if (pending.size > 0) {
+				rejectAllPending(new Error(`DerivedIndex worker exited unexpectedly with code ${code}`));
+			}
+		});
+		spawned.unref();
+		worker = spawned;
+		return spawned;
+	}
+
+	function invoke<T>(method: DerivedIndexWorkerRequest["method"], payload?: unknown): Promise<T> {
+		const activeWorker = ensureWorker();
+		const id = nextRequestId++;
+		return new Promise<T>((resolve, reject) => {
+			pending.set(id, {
+				resolve: (value) => resolve(value as T),
+				reject,
+			});
+			activeWorker.ref();
+			const request: DerivedIndexWorkerRequest = { id, method, payload };
+			activeWorker.postMessage(request);
+		});
+	}
+
+	return {
+		getStatus(): Promise<DerivedIndexStatus> {
+			return invoke("getStatus");
+		},
+
+		syncIncremental(input: DerivedIndexSyncInput): Promise<DerivedIndexSyncResult> {
+			return invoke("syncIncremental", input);
+		},
+
+		searchNodeCandidates(query: NodeCandidateQuery): Promise<NodeCandidateHit[]> {
+			return invoke("searchNodeCandidates", query);
+		},
+
+		searchPassageCandidates(query: PassageCandidateQuery): Promise<PassageCandidateHit[]> {
+			return invoke("searchPassageCandidates", query);
+		},
+
+		getCachedNodeStates(nodeIds?: ReadonlyArray<string>): Promise<Record<string, DerivedNodeState>> {
+			return invoke("getCachedNodeStates", { nodeIds });
+		},
+
+		upsertNodeStateDelta(states: ReadonlyArray<DerivedNodeState>): Promise<number> {
+			return invoke("upsertNodeStateDelta", states);
+		},
+
+		upsertVectors(entries: ReadonlyArray<VectorUpsertEntry>): Promise<number> {
+			return invoke("upsertVectors", entries);
+		},
+
+		getMissingVectorTargets(
+			model: string,
+			targetKind?: "node" | "passage",
+			limit?: number,
+		): Promise<VectorTargetRecord[]> {
+			return invoke("getMissingVectorTargets", { model, targetKind, limit });
+		},
+
+		rebuildAll(input: DerivedIndexRebuildInput): Promise<DerivedIndexStatus> {
+			return invoke("rebuildAll", input);
+		},
+
+		async close(): Promise<void> {
+			const active = worker;
+			if (!active) return;
+			try {
+				await invoke<void>("close");
+			} catch {
+				// Ignore errors while tearing down worker.
+			} finally {
+				worker = null;
+				await active.terminate().catch(() => undefined);
+			}
+		},
+	};
+}
+
+export const derivedIndex: DerivedIndexPort = createDerivedIndex();

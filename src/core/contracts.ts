@@ -12,6 +12,10 @@
 
 export * from "./contracts/plan.ts";
 export * from "./contracts/graph.ts";
+export * from "./contracts/hypergraph.ts";
+export * from "./contracts/epistemic.ts";
+export * from "./contracts/curriculum.ts";
+export * from "./contracts/lab.ts";
 export * from "./contracts/chat.ts";
 export * from "./contracts/jobs.ts";
 export * from "./contracts/probe.ts";

@@ -32,6 +32,18 @@ export const PATHS = {
 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl
 	 * raw provider stream recordings (src/agent/provider-events.ts). */
 	debug: path.join(/* turbopackIgnore: true */ DATA_ROOT, "debug"),
+	/** Append-only learner epistemic ledger and recurring error log. */
+	epistemic: path.join(/* turbopackIgnore: true */ DATA_ROOT, "epistemic"),
+	/** L0 curriculum skeleton, milestones, and active schedule constraints. */
+	curriculum: path.join(/* turbopackIgnore: true */ DATA_ROOT, "curriculum"),
+	/** Offline pre-compiled & verified drill bank. */
+	drills: path.join(/* turbopackIgnore: true */ DATA_ROOT, "drills"),
+	/** Local IDE project registrations, snapshots, and atomic inbox queue. */
+	localProjects: path.join(/* turbopackIgnore: true */ DATA_ROOT, "local-projects"),
+	/** Rebuildable derived index artifacts (SQLite / fallback vector bins). */
+	index: path.join(/* turbopackIgnore: true */ DATA_ROOT, "index"),
+	/** Rebuildable Mini-Lab incremental compilation caches. */
+	labCache: path.join(/* turbopackIgnore: true */ DATA_ROOT, "lab-cache"),
 } as const;
 
 // ─── Models ────────────────────────────────────────────────────────────────
@@ -72,6 +84,48 @@ export const LEDGER_FILES = {
 	 *  sessions.jsonl, whole-file as they are). */
 	coverage: path.join(/* turbopackIgnore: true */ PATHS.graph, "coverage.jsonl"),
 } as const;
+
+/** Hypergraph extension ledgers under data/graph/ (kept separate from v1 LEDGER_FILES). */
+export const HYPERGRAPH_FILES = {
+	crossEdges: path.join(/* turbopackIgnore: true */ PATHS.graph, "cross-edges.jsonl"),
+	tombstones: path.join(/* turbopackIgnore: true */ PATHS.graph, "tombstones.jsonl"),
+} as const;
+
+/** Epistemic source-of-truth ledger files under data/epistemic/. */
+export const EPISTEMIC_FILES = {
+	events: path.join(/* turbopackIgnore: true */ PATHS.epistemic, "events.jsonl"),
+	errorLog: path.join(/* turbopackIgnore: true */ PATHS.epistemic, "error-log.jsonl"),
+	archiveDir: PATHS.epistemic,
+	archivePrefix: "events-archive-",
+} as const;
+
+/** Curriculum & scheduling files under data/curriculum/. */
+export const CURRICULUM_FILES = {
+	terms: path.join(/* turbopackIgnore: true */ PATHS.curriculum, "terms.json"),
+	courses: path.join(/* turbopackIgnore: true */ PATHS.curriculum, "courses.json"),
+	constraints: path.join(/* turbopackIgnore: true */ PATHS.curriculum, "constraints.json"),
+} as const;
+
+/** Compiled drill bank files under data/drills/. */
+export const DRILL_FILES = {
+	compiled: path.join(/* turbopackIgnore: true */ PATHS.drills, "compiled.jsonl"),
+} as const;
+
+/** Local project integration files under data/local-projects/. */
+export const LOCAL_PROJECT_FILES = {
+	registry: path.join(/* turbopackIgnore: true */ PATHS.localProjects, "registry.json"),
+	snapshots: path.join(/* turbopackIgnore: true */ PATHS.localProjects, "snapshots.jsonl"),
+	inboxDir: path.join(/* turbopackIgnore: true */ PATHS.localProjects, "inbox"),
+} as const;
+
+/** Rebuildable derived index paths under data/index/. */
+export const INDEX_FILES = {
+	indexDir: PATHS.index,
+	derivedSqlite: path.join(/* turbopackIgnore: true */ PATHS.index, "derived.sqlite"),
+} as const;
+
+/** Rebuildable Mini-Lab incremental compile cache root under data/lab-cache/. */
+export const LAB_CACHE_DIR = PATHS.labCache;
 
 /**
  * Notes-import bookkeeping (NOT a ledger): one JSON map, src-id → NotesSource
