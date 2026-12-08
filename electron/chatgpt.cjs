@@ -32,6 +32,8 @@ const publicError = (err) => ({
 	expired: "The ChatGPT session expired. Reconnect in Providers.",
 	network: "ChatGPT could not be reached. Check your connection and try again.",
 	pending: "A ChatGPT sign-in is already pending.",
+	link: "No ChatGPT sign-in link is ready. Start sign-in again.",
+	copy: "The ChatGPT sign-in link could not be copied. Continue with the default browser instead.",
 	unavailable: "ChatGPT sign-in is unavailable in browser-only mode.",
 }[err?.code] || "ChatGPT sign-in failed. Try again; no API-key fallback was used.");
 
@@ -99,7 +101,7 @@ function allowedAuthEndpoint(value) {
 	} catch { return false; }
 }
 
-function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch, onChange = () => {}, timeoutMs = 180000 }) {
+function createChatGPT({ store, openExternal, copyText = null, fetch: request = globalThis.fetch, onChange = () => {}, timeoutMs = 180000 }) {
 	let state;
 	let init;
 	let queue = Promise.resolve();
@@ -262,7 +264,12 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		return json(TOKEN, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body: new URLSearchParams({ ...fields, resource: RESOURCE }), signal });
 	}
 
-	async function login(accountId) {
+	/** `mode: "copy"` hands the authorization link to the clipboard instead of a
+	 * browser, for learners whose default browser is not the one they sign in
+	 * with. Both modes keep the same loopback listener and transaction; the
+	 * caller (IPC/preload/contracts) is the only place the mode is restricted. */
+	async function login(accountId, mode = "open") {
+		const deliver = mode === "copy" ? "copy" : "open";
 		await ready();
 		if (pending) throw fail("pending");
 		if (paused) throw fail("disconnected");
@@ -358,12 +365,37 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 				state: expectedState, nonce, code_challenge_method: "S256",
 				code_challenge: crypto.createHash("sha256").update(verifier).digest("base64url"),
 			}).toString();
-			await openExternal(url.toString()); // Trusted main only. Never return this URL to the renderer.
+			// The authorization URL carries state, nonce and the PKCE challenge — never
+			// the verifier or credentials. It stays in this process and leaves only
+			// through the browser handoff below or an explicit learner copy, and is
+			// released with the attempt.
+			const target = url.toString();
+			if (pending?.abort !== abort) throw fail("cancelled");
+			pending.url = target;
+			if (deliver === "copy") {
+				if (!copyText) throw fail("copy");
+				try { copyText(target); } catch { throw fail("copy"); }
+			} else await openExternal(target); // Trusted main only. Never return this URL to the renderer.
 		} catch (err) { cancel(err.code || "network"); }
 		void completion;
 		return snapshot();
 	}
 	function cancelLogin() { pending?.cancel(); return snapshot(); }
+	/** The pending sign-in link never crosses the process boundary: main copies
+	 * it itself, and the renderer only ever learns the resulting status. */
+	async function copyLink() {
+		const target = pending?.url;
+		if (!target) throw fail("link");
+		if (!copyText) throw fail("copy");
+		try { copyText(target); } catch { throw fail("copy"); }
+		return snapshot();
+	}
+	async function openLink() {
+		const target = pending?.url;
+		if (!target) throw fail("link");
+		await openExternal(target);
+		return snapshot();
+	}
 
 	function authorized(background, expected, capturedEpoch) {
 		const account = active();
@@ -564,7 +596,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 	function close() { closed = true; pending?.cancel(); stop(); }
 	function pause() { paused = true; pending?.cancel(); stop(); notify(); }
 	function resume() { paused = false; if (!storageDenied) suspended = false; notify(); }
-	return { status, login, cancelLogin, lease, models, select, consent, disconnect, logout, close, pause, resume, stamp };
+	return { status, login, cancelLogin, copyLink, openLink, lease, models, select, consent, disconnect, logout, close, pause, resume, stamp };
 }
 
 module.exports = { createChatGPT, fileStore, publicError, allowedAuthEndpoint, SCOPES, validateState };

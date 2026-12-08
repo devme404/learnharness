@@ -57,8 +57,10 @@ contextBridge.exposeInMainWorld("lh", {
 	} : {}),
 	chatgpt: {
 		status: () => ipcRenderer.invoke("lh:chatgpt:control", { op: "status" }),
-		login: (id) => ipcRenderer.invoke("lh:chatgpt:control", { op: "login", id }),
+		login: (id, mode) => ipcRenderer.invoke("lh:chatgpt:control", { op: "login", id, mode }),
 		cancel: () => ipcRenderer.invoke("lh:chatgpt:control", { op: "cancel" }),
+		copyLink: () => ipcRenderer.invoke("lh:chatgpt:control", { op: "copy-link" }),
+		openLink: () => ipcRenderer.invoke("lh:chatgpt:control", { op: "open-link" }),
 		select: (id) => ipcRenderer.invoke("lh:chatgpt:control", { op: "select", id }),
 		disconnect: (id) => ipcRenderer.invoke("lh:chatgpt:control", { op: "disconnect", id }),
 		logout: (id) => ipcRenderer.invoke("lh:chatgpt:control", { op: "logout", id }),

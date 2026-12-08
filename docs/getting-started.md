@@ -11,6 +11,8 @@ Open **Settings → Providers** and configure a connection:
 - **[Claude Code](claude-code.md):** use a separately installed and authenticated CLI. Its own configuration controls routing and billing; this is not a subscription-only guarantee.
 - **[Custom endpoint](custom-providers.md):** connect one OpenAI-compatible server, including a local model server. LearnHarness does not install or download models.
 
+For ChatGPT in the desktop app, **Connect** can either open the system default browser or, with **Copy link instead**, copy the sign-in link so you can paste it into any browser or browser profile on the same machine. The link completes through a loopback address, so it only works where LearnHarness is running; the authorization URL stays in the desktop process and leaves it only through your explicit copy (or the browser handoff).
+
 Choose **Strong**, **Cheap**, and **Vision** models in Settings. There are no factory model selections. New sessions start with Strong; background roles use their assigned slots or role overrides. A model selected inside an existing session belongs to that session and does not change background-role choices.
 
 In the desktop setup dialog, a connected ChatGPT account can still have an unavailable model catalog. If setup reports that error, use **Retry** to reload the catalog once the connection recovers.

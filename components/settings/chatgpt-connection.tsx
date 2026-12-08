@@ -11,6 +11,7 @@ import type { CloseOutcome } from "@/components/interaction-layers";
 export const CHATGPT_NOTICE = "LearnHarness stores your ChatGPT account details and credentials in an unencrypted local file on this device. When this connection is used, relevant conversation context, learning material, and tool results are sent directly to OpenAI. ChatGPT plan limits apply; any additional credits are authorized and managed in ChatGPT, not LearnHarness.";
 export function chatGPTNotice(web = false): string { return web ? `${CHATGPT_NOTICE.replace("on this device", "on the machine running LearnHarness")} Complete ChatGPT sign-in in a browser on that same machine.` : CHATGPT_NOTICE; }
 export const CHATGPT_BACKGROUND_HINT = "Background work counts toward your ChatGPT plan usage.";
+const LINK_COPIED = "Link copied to clipboard. Paste it into a browser on this machine.";
 const BACKGROUND_LABEL = "Allow background use for all ChatGPT accounts";
 const REVOCATION_WARNING = "Account disconnected locally. Remote revocation could not be confirmed.";
 export const CHATGPT_DISCONNECT_COPY = { title: "Disconnect account?", body: "This removes the saved account and its credentials from this device." };
@@ -54,6 +55,8 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 	const [background, setBackground] = useState(true);
 	const [backgroundDirty, setBackgroundDirty] = useState(false);
 	const [registration, setRegistration] = useState("");
+	const [linkBusy, setLinkBusy] = useState(false);
+	const [linkCopied, setLinkCopied] = useState(false);
 	const operation = useRef<"login" | "cancel" | "change" | "disconnect" | null>(null);
 	const generation = useRef(0);
 	const statusSequence = useRef(0);
@@ -146,6 +149,7 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 		setBackground(statusRef.current.allowBackgroundUse);
 		setBackgroundDirty(false);
 		setRegistration(accountId);
+		setLinkCopied(false);
 		setError(null);
 		setDismissedError(status.error);
 		showDialog({ kind: "connect" });
@@ -158,6 +162,7 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 		const intent = ++generation.current;
 		const owner = dialogRef.current;
 		loginAttempt.current = null;
+		setLinkCopied(false);
 		if (!cancel) showDialog(null);
 		setError(null);
 		setDismissedError(status.error);
@@ -219,15 +224,15 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 		} catch { if (mounted.current && intent === generation.current) setError(CONTROL_ERROR); }
 		finally { if (intent === generation.current) { operation.current = null; if (mounted.current) setBusy(false); } }
 	}
-	async function login() {
+	async function login(mode: "open" | "copy" = "open") {
 		const owner = dialogRef.current;
 		if (!bridge || operation.current || !status.available || status.pending || owner?.kind !== "connect") return;
 		const attempt: LoginAttempt = { generation: ++generation.current, dialog: owner, registration, background, backgroundDirty, pending: false, phase: "starting" };
 		loginAttempt.current = attempt; operation.current = "login";
 		const request = ++statusSequence.current;
-		setBusy(true); setError(null); setDismissedError(null);
+		setBusy(true); setError(null); setDismissedError(null); setLinkCopied(false);
 		try {
-			let value: unknown = await bridge.login(registration || undefined);
+			let value: unknown = await bridge.login(registration || undefined, mode);
 			if (!owns(attempt) || attempt.phase === "consent") return;
 			// Never publish an old acknowledgement over a newer event. If events
 			// coalesced past pending before the acknowledgement arrived, read the
@@ -241,10 +246,23 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 			}
 			const next = publishStatus(value);
 			if (!next) { finish(attempt); return; }
+			if (mode === "copy" && next.pending && !next.error) setLinkCopied(true);
 			reconcile(next, true);
 		} catch { if (owns(attempt)) { setError(CONTROL_ERROR); finish(attempt); } }
 		// No finally: pending OAuth outlives this IPC promise. Only its status
 		// completion, failure, or explicit cancellation releases the attempt.
+	}
+	/** Clipboard/explicit-browser handoff for the pending sign-in. Main owns the
+	 * URL; this only asks for the effect and republishes the resulting status. */
+	async function link(op: "copy" | "open") {
+		if (!bridge || linkBusy || operation.current === "cancel") return;
+		setLinkBusy(true); setError(null);
+		try {
+			const value: unknown = await (op === "copy" ? bridge.copyLink() : bridge.openLink());
+			const next = publishStatus(value);
+			if (next && op === "copy" && !next.error) setLinkCopied(true);
+		} catch { setError(CONTROL_ERROR); }
+		finally { if (mounted.current) setLinkBusy(false); }
 	}
 	const context = {
 		status, busy, error: warning ? null : visibleError, inlineError: dialog || warning ? null : visibleError, warning: dialog?.kind === "warning" ? null : warning,
@@ -296,6 +314,7 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 				</div>
 				{!status.available && <p className="mt-3 text-xs text-muted-foreground">ChatGPT sign-in is available only in the desktop app. API-key connections remain available here.</p>}
 				{status.pending && <p role="status" className="mt-3 text-xs text-muted-foreground">Waiting for browser sign-in…</p>}
+				{status.pending && linkCopied && <p role="status" data-testid="chatgpt-link-copied" className="mt-1 text-xs text-muted-foreground">{LINK_COPIED}</p>}
 				{context.error && <p role="alert" className="mt-3 text-xs text-error">{context.error}</p>}
 				{dialog.kind === "manage" && managed && <div className="mt-4 flex flex-wrap items-center justify-between gap-3" data-testid="chatgpt-account-strip">
 					<div data-testid="chatgpt-managed-identity" className="flex min-w-0 items-center gap-2 text-xs text-foreground">
@@ -310,7 +329,14 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 				</div>}>
 					{dialog.kind === "manage" && managedPresent && managed && !managed.connected && managed.canSignInAgain === true && status.available && <Button variant="outline" size="sm" disabled={busy || status.pending || !status.available} onClick={() => openConnect(managed.id)}>Sign in again</Button>}
 					<Button variant={dialog.kind === "manage" ? "outline" : "ghost"} size="sm" onClick={close} disabled={busy && operation.current !== "login"}>{dialog.kind === "connect" ? "Cancel" : "Close"}</Button>
-					{dialog.kind === "connect" && <ContinueButton onClick={() => void login()} disabled={!status.available || busy || status.pending} testid="chatgpt-proceed" />}
+					{dialog.kind === "connect" && <>
+						{!web && status.pending && <>
+							<Button type="button" variant="ghost" size="sm" data-testid="chatgpt-copy-link" disabled={linkBusy || operation.current === "cancel"} onClick={() => void link("copy")}>Copy link again</Button>
+							<Button type="button" variant="ghost" size="sm" data-testid="chatgpt-open-link" disabled={linkBusy || operation.current === "cancel"} onClick={() => void link("open")}>Open in default browser</Button>
+						</>}
+						{!web && !status.pending && <Button type="button" variant="ghost" size="sm" data-testid="chatgpt-copy-link" disabled={!status.available || busy || status.pending} onClick={() => void login("copy")}>Copy link instead</Button>}
+						<ContinueButton onClick={() => void login()} disabled={!status.available || busy || status.pending} testid="chatgpt-proceed" />
+					</>}
 				</ConnectionFooter>
 			</>}
 		</AccountDialog>}

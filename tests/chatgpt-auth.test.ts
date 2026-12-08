@@ -18,15 +18,17 @@ async function signed(client: string, nonce: string, subject = "scratch-user", o
 	return new SignJWT({ nonce, email: "dummy@example.invalid", ...overrides }).setProtectedHeader({ alg: "RS256", kid: "scratch-key" }).setIssuer("https://auth.openai.com").setSubject(subject).setAudience(client).setIssuedAt().setExpirationTime("1h").sign(privateKey);
 }
 function deferred<T = void>() { let resolve!: (value: T) => void; const promise = new Promise<T>((done) => { resolve = done; }); return { resolve, promise }; }
-function fixture(options: { state?: any; expires?: number; timeoutMs?: number; token?: (form: URLSearchParams, url: URL) => Promise<Response>; write?: (next: any) => Promise<void>; read?: () => void; change?: (push: any) => void; provider?: (target: string, init: RequestInit) => Promise<Response | undefined> } = {}) {
+function fixture(options: { state?: any; expires?: number; timeoutMs?: number; token?: (form: URLSearchParams, url: URL) => Promise<Response>; write?: (next: any) => Promise<void>; read?: () => void; change?: (push: any) => void; provider?: (target: string, init: RequestInit) => Promise<Response | undefined>; copyText?: (value: string) => void } = {}) {
 	let saved = structuredClone(options.state ?? initial());
 	let url!: URL;
 	let writeCount = 0;
 	const changed = deferred();
+	const copied: string[] = [];
 	const requests: { url: string; form?: URLSearchParams }[] = [];
 	const service = createChatGPT({
 		store: { async read() { options.read?.(); return structuredClone(saved); }, async write(next: any) { writeCount++; await options.write?.(next); saved = structuredClone(next); } },
 		openExternal: async (value: string) => { url = new URL(value); },
+		copyText: (value: string) => { copied.push(value); options.copyText?.(value); },
 		timeoutMs: options.timeoutMs ?? 5000,
 		onChange: (push: any) => { options.change?.(push); if (!push.status.pending) changed.resolve(); },
 		fetch: async (target: string, init: RequestInit = {}) => {
@@ -51,7 +53,7 @@ function fixture(options: { state?: any; expires?: number; timeoutMs?: number; t
 		const catalog = await discovered;
 		return rawLease(background, { expectedAccountId: catalog.accountId ?? saved.activeId ?? "scratch-missing", expectedAuthorityRevision: catalog.authorityRevision, selectedModelId: "gpt-5" });
 	};
-	return { service, rawLease, requests, changed, get url() { return url; }, get saved() { return saved; }, get writeCount() { return writeCount; }, async callback(params: Record<string, string> = {}) {
+	return { service, rawLease, requests, changed, copied, get url() { return url; }, get saved() { return saved; }, get writeCount() { return writeCount; }, async callback(params: Record<string, string> = {}) {
 		const callback = new URL(url.searchParams.get("redirect_uri")!);
 		callback.search = new URLSearchParams({ state: url.searchParams.get("state")!, code: "scratch-code", client_id: "oaiapp_scratch", ...params }).toString();
 		return fetch(callback);
@@ -791,5 +793,56 @@ test("private leases bind active account, authority revision and raw visible mod
 		await assert.rejects(f.rawLease(false));
 		for (const mutation of [{ expectedAccountId: "another" }, { expectedAuthorityRevision: catalog.authorityRevision - 1 }, { selectedModelId: "hidden" }]) await assert.rejects(f.rawLease(false, { ...expected, ...mutation }));
 		assert.equal((await f.rawLease(false, expected)).accountId, catalog.accountId);
+	} finally { f.service.close(); }
+});
+
+test("copy-mode sign-in delivers the link to the clipboard instead of a browser, and the URL never enters status", async () => {
+	const f = fixture({ timeoutMs: 5000 });
+	try {
+		const status = await f.service.login(undefined, "copy");
+		assert.equal(status.pending, true);
+		assert.equal(f.copied.length, 1, "the authorization link is handed to the clipboard");
+		const link = new URL(f.copied[0]!);
+		assert.equal(link.origin, "https://auth.openai.com");
+		assert.equal(link.pathname, "/api/accounts/authorize");
+		assert.equal(link.searchParams.get("code_challenge_method"), "S256");
+		assert.equal(new URL(link.searchParams.get("redirect_uri")!).hostname, "127.0.0.1");
+		// Widen first: assert.equal would narrow following reads of the same getter.
+		const opened = (value: unknown) => value;
+		assert.equal(opened(f.url), undefined, "copy mode never opens the default browser");
+		// Whatever the renderer can read must not carry the authorization URL.
+		assert(!JSON.stringify(await f.service.status()).includes("authorize?"));
+		assert(!JSON.stringify(await f.service.status()).includes("code_challenge"));
+		// Another browser or profile can be handed the same transaction on demand.
+		await f.service.copyLink();
+		assert.deepEqual(f.copied, [f.copied[0], f.copied[0]]);
+		await f.service.openLink();
+		assert.equal(f.url.toString(), f.copied[0], "explicit open reuses the pending transaction, not a new one");
+		await f.callback(); await f.changed.promise;
+		assert.equal((await f.service.status()).pending, false);
+		await assert.rejects(f.service.copyLink(), { code: "link" });
+		await assert.rejects(f.service.openLink(), { code: "link" });
+	} finally { f.service.close(); }
+});
+
+test("link handoff without a pending transaction fails closed; IPC restricts the delivery mode", async () => {
+	const { chatGPTControl } = require("../electron/chatgpt-ipc.cjs");
+	const f = fixture();
+	try {
+		await assert.rejects(f.service.copyLink(), { code: "link" });
+		await assert.rejects(f.service.openLink(), { code: "link" });
+		assert.equal((await chatGPTControl({ op: "copy-link" }, f.service)).error, "No ChatGPT sign-in link is ready. Start sign-in again.");
+		assert.equal((await chatGPTControl({ op: "open-link" }, f.service)).error, "No ChatGPT sign-in link is ready. Start sign-in again.");
+		for (const mode of ["bogus", null, 7]) assert.equal((await chatGPTControl({ op: "login", mode }, f.service)).error, "Unsupported ChatGPT control.");
+	} finally { f.service.close(); }
+});
+
+test("a clipboard failure cancels the copy-mode attempt rather than leaving a silent pending sign-in", async () => {
+	const f = fixture({ copyText: () => { throw new Error("no clipboard owner"); } });
+	try {
+		const status = await f.service.login(undefined, "copy");
+		assert.equal(status.pending, false);
+		assert.equal(status.error, "The ChatGPT sign-in link could not be copied. Continue with the default browser instead.");
+		assert.equal(f.url, undefined, "no browser is opened when the clipboard handoff fails");
 	} finally { f.service.close(); }
 });

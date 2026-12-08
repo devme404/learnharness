@@ -45,10 +45,14 @@ async function withBrowser<T>(action: () => Promise<Reply<T>>): Promise<T> {
 }
 export function createWebChatGPTBridge(hub: Hub): ChatGPTControlBridge {
 	const call = async (op: string, fields?: Record<string, unknown>) => (await control<ChatGPTStatus>("chatgpt", op, fields)).value;
+	// Browser-only mode has no local clipboard owner for the sign-in transaction:
+	// the URL deliberately stays in the desktop main process.
+	const desktopOnly = async (): Promise<ChatGPTStatus> => { throw new Error("ChatGPT sign-in link handoff is available only in the desktop app."); };
 	return {
 		status: async () => (await status()).chatgpt,
-		login: (id) => withBrowser(() => control<ChatGPTStatus>("chatgpt", "login", { id })),
+		login: (id, mode) => withBrowser(() => control<ChatGPTStatus>("chatgpt", "login", { id, mode })),
 		cancel: () => call("cancel"), select: (id) => call("select", { id }),
+		copyLink: desktopOnly, openLink: desktopOnly,
 		disconnect: (id) => call("disconnect", { id }), logout: (id) => call("logout", { id }),
 		consent: (enabled) => call("consent", { enabled }),
 		onChange: (listener) => onChange(hub, listener),

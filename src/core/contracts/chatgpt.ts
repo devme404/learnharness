@@ -16,8 +16,15 @@ export interface ChatGPTStatus {
 }
 export interface ChatGPTControlBridge {
 	status(): Promise<ChatGPTStatus>;
-	login(id?: string): Promise<ChatGPTStatus>;
+	/** `mode: "copy"` starts the same transaction but hands the authorization link
+	 * to the local clipboard instead of opening the default browser. */
+	login(id?: string, mode?: "open" | "copy"): Promise<ChatGPTStatus>;
 	cancel(): Promise<ChatGPTStatus>;
+	/** Desktop only: main copies the pending sign-in link itself. The URL is never
+	 * returned here, so no provider authorization URL ever enters application JS. */
+	copyLink(): Promise<ChatGPTStatus>;
+	/** Desktop only: open the same pending sign-in link in the default browser. */
+	openLink(): Promise<ChatGPTStatus>;
 	select(id: string): Promise<ChatGPTStatus>;
 	/** Explicitly forget every local registration/credential for this verified identity. */
 	disconnect(id: string): Promise<ChatGPTStatus>;

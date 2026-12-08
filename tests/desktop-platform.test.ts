@@ -235,6 +235,25 @@ describe("desktop window chrome", () => {
 		(bridge.setAppearance as (a: unknown) => void)(appearance);
 		assert.deepEqual(sent, [["lh:appearance", appearance]]);
 		assert.deepEqual(Object.keys(bridge.subscriptions as object).sort(), ["cancel", "consent", "disconnect", "login", "onChange", "open", "respond", "retry", "status"]);
+		assert.deepEqual(Object.keys(bridge.chatgpt as object).sort(), ["cancel", "consent", "copyLink", "disconnect", "login", "logout", "onChange", "openLink", "select", "status"]);
+	});
+
+	it("chatgpt link handoff crosses IPC as opaque operations, never as a URL", async () => {
+		let bridge!: { chatgpt: { login(id?: string, mode?: string): Promise<unknown>; copyLink(): Promise<unknown>; openLink(): Promise<unknown> } };
+		const invoked: unknown[][] = [];
+		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), {
+			process: { platform: "linux", argv: [] },
+			require: () => ({ contextBridge: { exposeInMainWorld: (_: string, value: typeof bridge) => { bridge = value; } }, ipcRenderer: { on() {}, send() {}, invoke: async (...args: unknown[]) => { invoked.push(args); return { available: true, pending: true, allowBackgroundUse: true, activeId: null, accounts: [], error: null }; } } }),
+		});
+		await bridge.chatgpt.copyLink();
+		await bridge.chatgpt.openLink();
+		await bridge.chatgpt.login("saved-account", "copy");
+		// The preload ran in another VM realm; normalize before comparing.
+		assert.deepEqual(JSON.parse(JSON.stringify(invoked)), [
+			["lh:chatgpt:control", { op: "copy-link" }],
+			["lh:chatgpt:control", { op: "open-link" }],
+			["lh:chatgpt:control", { op: "login", id: "saved-account", mode: "copy" }],
+		]);
 	});
 });
 

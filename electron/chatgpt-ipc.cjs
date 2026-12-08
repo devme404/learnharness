@@ -31,8 +31,10 @@ function trustedSender(event, origin, BrowserWindow) {
 async function chatGPTControl(command, connection) {
 	try {
 		if (command?.op === "status") return await connection.status();
-		if (command?.op === "login" && (command.id === undefined || typeof command.id === "string")) return await connection.login(command.id);
+		if (command?.op === "login" && (command.id === undefined || typeof command.id === "string") && (command.mode === undefined || command.mode === "open" || command.mode === "copy")) return await connection.login(command.id, command.mode ?? "open");
 		if (command?.op === "cancel") return connection.cancelLogin();
+		if (command?.op === "copy-link") return await connection.copyLink();
+		if (command?.op === "open-link") return await connection.openLink();
 		if (command?.op === "select" && typeof command.id === "string") return await connection.select(command.id);
 		if (command?.op === "disconnect" && typeof command.id === "string") return await connection.disconnect(command.id);
 		if (command?.op === "logout" && typeof command.id === "string") return await connection.logout(command.id);

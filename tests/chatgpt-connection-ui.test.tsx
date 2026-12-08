@@ -30,12 +30,14 @@ const errorReply = () => ({ error: storageError } as ChatGPTStatus);
 function deferred<T>() { let resolve!: (v: T) => void; let reject!: (error: unknown) => void; const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; }); return { promise, resolve, reject }; }
 function fixture(initial = disconnected(), overrides: Partial<ChatGPTControlBridge> = {}) {
  let status = initial;
- const calls = { login: [] as (string | undefined)[], cancel: 0, consent: [] as boolean[], disconnect: [] as string[], select: [] as string[], logout: 0 };
+ const calls = { login: [] as (string | undefined)[], modes: [] as (string | undefined)[], cancel: 0, consent: [] as boolean[], disconnect: [] as string[], select: [] as string[], logout: 0, copy: 0, open: 0 };
  const listeners = new Set<() => void>();
  function push(next: ChatGPTStatus) { status = next; for (const cb of listeners) cb(); }
  const bridge: ChatGPTControlBridge = {
   status: async () => status,
-  login: async (id) => { calls.login.push(id); push({ ...status, pending: true, error: null }); return status; },
+  login: async (id, mode) => { calls.login.push(id); calls.modes.push(mode); push({ ...status, pending: true, error: null }); return status; },
+  copyLink: async () => { calls.copy++; push({ ...status, pending: true, error: null }); return status; },
+  openLink: async () => { calls.open++; return status; },
   cancel: async () => { calls.cancel++; push({ ...status, pending: false, error: null }); return status; },
   select: async (id) => { calls.select.push(id); push({ ...status, activeId: id }); return status; },
   disconnect: async (id) => { calls.disconnect.push(id); push({ ...status, activeId: status.activeId === id ? null : status.activeId, accounts: status.accounts.filter((a) => a.id !== id) }); return status; },
@@ -53,7 +55,7 @@ function recoveryController({ writeFails = false, tokens = "valid" }: { writeFai
  let saved = { version: 1, hostId: "urn:uuid:offline-recovery", activeId: "fixture", allowBackgroundUse: true, registrations: [registration] };
  let browserAttempts = 0, tokenRequests = 0; const listeners = new Set<() => void>();
  const service = createChatGPT({ store: { read: async () => structuredClone(saved), write: async (next: typeof saved) => { if (writeFails) throw Object.assign(new Error("fake-storage-failure"), { code: "storage" }); saved = structuredClone(next); } }, openExternal: () => { browserAttempts++; throw new Error("No real browser"); }, fetch: async (url: string) => { tokenRequests++; assert.equal(tokens, "expired"); assert.equal(url, "https://auth.openai.com/api/accounts/oauth/token"); return Response.json({ error: "invalid_grant" }, { status: 401 }); }, onChange: () => { for (const cb of listeners) cb(); } });
- window.lh = { expandWindow() {}, chatgpt: { status: () => chatGPTControl({ op: "status" }, service), consent: (enabled) => chatGPTControl({ op: "consent", enabled }, service), login: (id) => chatGPTControl({ op: "login", id }, service), cancel: () => chatGPTControl({ op: "cancel" }, service), select: (id) => chatGPTControl({ op: "select", id }, service), disconnect: (id) => chatGPTControl({ op: "disconnect", id }, service), logout: (id) => chatGPTControl({ op: "logout", id }, service), onChange: (cb) => { listeners.add(cb); return () => listeners.delete(cb); } } };
+ window.lh = { expandWindow() {}, chatgpt: { status: () => chatGPTControl({ op: "status" }, service), consent: (enabled) => chatGPTControl({ op: "consent", enabled }, service), copyLink: () => chatGPTControl({ op: "copy-link" }, service), openLink: () => chatGPTControl({ op: "open-link" }, service), login: (id, mode) => chatGPTControl({ op: "login", id, mode }, service), cancel: () => chatGPTControl({ op: "cancel" }, service), select: (id) => chatGPTControl({ op: "select", id }, service), disconnect: (id) => chatGPTControl({ op: "disconnect", id }, service), logout: (id) => chatGPTControl({ op: "logout", id }, service), onChange: (cb) => { listeners.add(cb); return () => listeners.delete(cb); } } };
  return { service, get saved() { return saved; }, get browserAttempts() { return browserAttempts; }, get tokenRequests() { return tokenRequests; } };
 }
 async function mount(children: React.ReactNode = <ChatGPTConnection />) {
@@ -522,7 +524,7 @@ for (const holdSave of [false, true]) test(`real main/control bridge: immediate 
   const jwt = await new SignJWT({ nonce: authorize.searchParams.get("nonce"), email: "fixture@example.invalid" }).setProtectedHeader({ alg: "RS256", kid: "ui-fixture" }).setIssuer("https://auth.openai.com").setSubject("fixture-subject").setAudience(form.get("client_id")!).setIssuedAt().setExpirationTime("1h").sign(privateKey);
   return Response.json({ access_token: "fixture-access", refresh_token: "fixture-refresh", id_token: jwt, token_type: "Bearer", expires_in: 3600, scope: SCOPES.join(" ") });
  } });
- window.lh = { expandWindow() {}, chatgpt: { status: () => chatGPTControl({ op: "status" }, service), login: (id) => chatGPTControl({ op: "login", id }, service), cancel: () => chatGPTControl({ op: "cancel" }, service), select: (id) => chatGPTControl({ op: "select", id }, service), disconnect: (id) => chatGPTControl({ op: "disconnect", id }, service), logout: (id) => chatGPTControl({ op: "logout", id }, service), consent: (enabled) => {
+ window.lh = { expandWindow() {}, chatgpt: { status: () => chatGPTControl({ op: "status" }, service), login: (id, mode) => chatGPTControl({ op: "login", id, mode }, service), copyLink: () => chatGPTControl({ op: "copy-link" }, service), openLink: () => chatGPTControl({ op: "open-link" }, service), cancel: () => chatGPTControl({ op: "cancel" }, service), select: (id) => chatGPTControl({ op: "select", id }, service), disconnect: (id) => chatGPTControl({ op: "disconnect", id }, service), logout: (id) => chatGPTControl({ op: "logout", id }, service), consent: (enabled) => {
   const reply = chatGPTControl({ op: "consent", enabled }, service);
   void reply.then(consentCompleted.resolve, consentCompleted.reject);
   return reply;
@@ -567,4 +569,41 @@ test("browser-only sign-in is disabled; foreground toolbar has no plan badge or 
  };
  fixture(connected(false)); await mount(<ModelControl />); assert.match(byTest("stats-model").textContent!, /gpt/i);
  assert(!document.body.textContent?.includes("Using ChatGPT plan")); assert(!document.body.textContent?.includes("Enable background use"));
+});
+
+test("Connect offers a clipboard handoff: copy-mode starts without a browser, then re-copies or explicitly opens the pending link", async () => {
+ const f = fixture(); await mount(); await click(byTest("chatgpt-login"));
+ assert.equal(byTest("chatgpt-copy-link").textContent, "Copy link instead");
+ assert(!document.querySelector('[data-testid="chatgpt-open-link"]'), "nothing is pending until sign-in starts");
+ await click(byTest("chatgpt-copy-link"));
+ assert.deepEqual(f.calls.login, [undefined], "same saved-account selection rules as Continue");
+ assert.deepEqual(f.calls.modes, ["copy"], "the copy path never asks main to open the default browser");
+ assert.equal(byTest("chatgpt-copy-link").textContent, "Copy link again");
+ assert.equal(byTest("chatgpt-open-link").textContent, "Open in default browser");
+ assert.equal(byTest("chatgpt-link-copied").textContent, "Link copied to clipboard. Paste it into a browser on this machine.");
+ assert(!document.body.textContent?.includes("https://"), "the authorization URL never reaches the renderer");
+ await click(byTest("chatgpt-copy-link")); assert.equal(f.calls.copy, 1);
+ await click(byTest("chatgpt-open-link")); assert.equal(f.calls.open, 1);
+ await act(async () => f.complete()); assert(!document.querySelector('[data-testid="chatgpt-account-dialog"]'));
+});
+
+test("Continue with ChatGPT keeps the default-browser path and shows no copy confirmation until one actually happens", async () => {
+ const f = fixture(); await mount(); await begin();
+ assert.deepEqual(f.calls.modes, ["open"]);
+ assert(!document.querySelector('[data-testid="chatgpt-link-copied"]'));
+ await click(byTest("chatgpt-copy-link")); assert.equal(f.calls.copy, 1);
+ assert(byTest("chatgpt-link-copied").textContent?.startsWith("Link copied to clipboard."));
+});
+
+test("browser-only mode never offers the clipboard handoff: the link stays in the desktop main process", async () => {
+ window.lh = { expandWindow() {}, subscriptionTransport: "web", openSubscriptionBrowser: async () => {} };
+ const web: ChatGPTStatus = { ...disconnected(), available: true };
+ globalThis.fetch = async (input) => {
+  assert.equal(String(input), "/api/subscriptions");
+  return Response.json({ chatgpt: web, native: [] });
+ };
+ await mount(); await click(byTest("chatgpt-login"));
+ assert.equal(byTest("chatgpt-proceed").textContent, "Continue with ChatGPT");
+ assert(!document.querySelector('[data-testid="chatgpt-copy-link"]'));
+ assert(!document.querySelector('[data-testid="chatgpt-open-link"]'));
 });
