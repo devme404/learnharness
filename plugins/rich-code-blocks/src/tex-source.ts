@@ -2,9 +2,12 @@
  * Keep line breaks intact so TeX's input line numbers still identify the saved
  * source. This scans literal preamble commands, not expanded TeX/macros. */
 export function prepareTexSource(source: string): string {
-  const removals: { start: number; end: number }[] = [];
+  const replacements: { start: number; end: number; text: string }[] = [];
+  const declaredPackages = new Set<string>();
+  let sawPgfplotsset = false;
   let depth = 0, brackets = 0;
   let documentStart: number | undefined;
+  let documentBodyStart: number | undefined;
   for (let i = 0; i < source.length;) {
     const char = source[i];
     if (char === "%") { i = commentEnd(source, i); continue; }
@@ -29,9 +32,38 @@ export function prepareTexSource(source: string): string {
     // These primitives can change tokenization or consume an unbraced command
     // as data. Do not guess at their expansion or rewrite what follows them.
     if (["catcode", "def", "gdef", "edef", "xdef", "let", "futurelet", "csname", "string", "verb", "begingroup", "bgroup"].includes(name!)) break;
+    if (name === "usepackage" || name === "RequirePackage") {
+      let at = whitespace(source, i);
+      if (source[at] === "[") {
+        const options = group(source, at, "[", "]");
+        if (!options) break;
+        at = whitespace(source, options.end);
+      }
+      const argument = group(source, at, "{", "}");
+      if (!argument) break;
+      for (const pkg of argument.value.split(",")) {
+        const trimmed = pkg.trim();
+        if (trimmed) declaredPackages.add(trimmed);
+      }
+      i = argument.end;
+      continue;
+    }
+    if (name === "pgfplotsset") {
+      sawPgfplotsset = true;
+      const at = whitespace(source, i);
+      const argument = group(source, at, "{", "}");
+      if (!argument) break;
+      collectPgfplotsCompatDowngrades(source, at, argument.end, replacements);
+      i = argument.end;
+      continue;
+    }
     if (name === "begin") {
       const argument = group(source, whitespace(source, i), "{", "}");
-      if (argument && argument.value === "document") { documentStart = start; break; }
+      if (argument && argument.value === "document") {
+        documentStart = start;
+        documentBodyStart = argument.end;
+        break;
+      }
       // Do not inspect literal/verbatim content or other environments.
       break;
     }
@@ -51,21 +83,160 @@ export function prepareTexSource(source: string): string {
       if (!release) break;
       end = release.end;
     }
-    removals.push({ start, end }); i = end;
+    replacements.push({ start, end, text: source.slice(start, end).replace(/[^\r\n]/g, " ") });
+    i = end;
   }
-  // Work backwards: original offsets remain valid. No change to the caller's
-  // source, cache key, transcript, or raw-source fallback.
-  let prepared = source;
+
+  let injectedPreamble = "";
+  if (documentStart !== undefined && documentBodyStart !== undefined) {
+    const endDocumentStart = findEndDocument(source, documentBodyStart);
+    const bodyRegion = endDocumentStart !== undefined
+      ? source.slice(documentBodyStart, endDocumentStart)
+      : source.slice(documentBodyStart);
+
+    // Strip outermost mistaken \[...\] or $$...$$ wrapping the diagram.
+    if (endDocumentStart !== undefined) {
+      collectOuterDisplayMathStrips(source, documentBodyStart, endDocumentStart, replacements);
+    }
+
+    // Supply missing common packages without introducing extra newlines.
+    const missingPackages: string[] = [];
+    if ((/\\begin\{circuitikz\}|\\ctikzset\b/.test(bodyRegion)) && !declaredPackages.has("circuitikz")) {
+      missingPackages.push("circuitikz");
+    }
+    if (
+      (sawPgfplotsset || /\\begin\{(?:axis|semilogxaxis|loglogaxis|semilogyaxis|polaraxis|groupplot)\}|\\pgfplotsset\b/.test(bodyRegion))
+      && !declaredPackages.has("pgfplots")
+    ) {
+      missingPackages.push("pgfplots");
+    }
+    if (/\\begin\{tikzcd\}/.test(bodyRegion) && !declaredPackages.has("tikz-cd")) {
+      missingPackages.push("tikz-cd");
+    }
+    injectedPreamble = missingPackages.map(pkg => `\\usepackage{${pkg}}`).join("") + "\\usepackage{amsmath}";
+  }
+
+  // Apply replacements from back to front so earlier offsets stay valid.
   if (documentStart !== undefined) {
-    // Load AFTER authored package declarations, so e.g. amsmath[fleqn] or
-    // mathtools keeps its options. Requiring an already loaded package with no
-    // options is harmless. No extra newline means no diagnostic line drift.
-    prepared = prepared.slice(0, documentStart) + "\\usepackage{amsmath}" + prepared.slice(documentStart);
+    replacements.push({ start: documentStart, end: documentStart, text: injectedPreamble });
   }
-  for (const { start, end } of removals.reverse()) {
-    prepared = prepared.slice(0, start) + source.slice(start, end).replace(/[^\r\n]/g, " ") + prepared.slice(end);
+  replacements.sort((a, b) => b.start - a.start || b.end - a.end);
+
+  let prepared = source;
+  for (const { start, end, text } of replacements) {
+    prepared = prepared.slice(0, start) + text + prepared.slice(end);
   }
   return prepared;
+}
+
+function collectPgfplotsCompatDowngrades(
+  source: string,
+  openBrace: number,
+  closeBraceEnd: number,
+  replacements: { start: number; end: number; text: string }[],
+): void {
+  const slice = source.slice(openBrace, closeBraceEnd);
+  const compatPattern = /\bcompat\s*=\s*(newest|1\.(\d+)|[2-9]\.\d+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = compatPattern.exec(slice)) !== null) {
+    const absStart = openBrace + match.index;
+    const lineStart = Math.max(source.lastIndexOf("\n", absStart), source.lastIndexOf("\r", absStart)) + 1;
+    if (hasUnescapedCommentBefore(source.slice(lineStart, absStart))) continue;
+    const version = match[1]!;
+    if (version !== "newest" && match[2] !== undefined && Number(match[2]) <= 16) continue;
+    const valueOffset = match[0].indexOf(version);
+    const valStart = absStart + valueOffset;
+    replacements.push({ start: valStart, end: valStart + version.length, text: "1.16" });
+  }
+}
+
+function hasUnescapedCommentBefore(prefix: string): boolean {
+  for (let i = 0; i < prefix.length; i++) {
+    if (prefix[i] === "\\") { i++; continue; }
+    if (prefix[i] === "%") return true;
+  }
+  return false;
+}
+
+function findEndDocument(source: string, from: number): number | undefined {
+  for (let i = from; i < source.length;) {
+    const char = source[i];
+    if (char === "%") { i = commentEnd(source, i); continue; }
+    if (char !== "\\") { i++; continue; }
+    const cmd = /^\\([a-zA-Z@]+|[^\r\n])/.exec(source.slice(i));
+    if (!cmd) { i++; continue; }
+    if (cmd[1] === "verb") {
+      const delim = source[i + cmd[0].length];
+      if (delim) {
+        const close = source.indexOf(delim, i + cmd[0].length + 1);
+        i = close >= 0 ? close + 1 : source.length;
+        continue;
+      }
+    }
+    if (cmd[1] === "end") {
+      const arg = group(source, whitespace(source, i + cmd[0].length), "{", "}");
+      if (arg && arg.value === "document") return i;
+    }
+    i += cmd[0].length;
+  }
+  return undefined;
+}
+
+function collectOuterDisplayMathStrips(
+  source: string,
+  bodyStart: number,
+  endDocumentStart: number,
+  replacements: { start: number; end: number; text: string }[],
+): void {
+  const firstTokenAt = whitespace(source, bodyStart);
+  let openDelim: "\\[" | "$$" | undefined;
+  let closeDelim: "\\]" | "$$" | undefined;
+  if (source.startsWith("\\[", firstTokenAt)) {
+    openDelim = "\\[";
+    closeDelim = "\\]";
+  } else if (source.startsWith("$$", firstTokenAt)) {
+    openDelim = "$$";
+    closeDelim = "$$";
+  }
+  if (!openDelim || !closeDelim) return;
+
+  const afterOpen = whitespace(source, firstTokenAt + openDelim.length);
+  const envMatch = /^\\begin\{(tikzpicture|circuitikz|tikzcd)\}/.exec(source.slice(afterOpen));
+  if (!envMatch) return;
+  const envName = envMatch[1]!;
+
+  // Walk matching \begin{envName} ... \end{envName} to find the outer diagram end.
+  let envDepth = 0;
+  let envEnd: number | undefined;
+  for (let i = afterOpen; i < endDocumentStart;) {
+    const ch = source[i];
+    if (ch === "%") { i = commentEnd(source, i); continue; }
+    if (ch !== "\\") { i++; continue; }
+    const cmd = /^\\([a-zA-Z@]+|[^\r\n])/.exec(source.slice(i));
+    if (!cmd) { i++; continue; }
+    if (cmd[1] === "begin") {
+      const arg = group(source, whitespace(source, i + cmd[0].length), "{", "}");
+      if (arg && arg.value === envName) { envDepth++; i = arg.end; continue; }
+    } else if (cmd[1] === "end") {
+      const arg = group(source, whitespace(source, i + cmd[0].length), "{", "}");
+      if (arg && arg.value === envName) {
+        envDepth--;
+        i = arg.end;
+        if (envDepth === 0) { envEnd = i; break; }
+        continue;
+      }
+    }
+    i += cmd[0].length;
+  }
+  if (envEnd === undefined) return;
+
+  const closeAt = whitespace(source, envEnd);
+  if (!source.startsWith(closeDelim, closeAt)) return;
+  const tailAt = whitespace(source, closeAt + closeDelim.length);
+  if (tailAt !== endDocumentStart) return;
+
+  replacements.push({ start: firstTokenAt, end: firstTokenAt + openDelim.length, text: "  " });
+  replacements.push({ start: closeAt, end: closeAt + closeDelim.length, text: "  " });
 }
 
 function commentEnd(source: string, at: number): number {

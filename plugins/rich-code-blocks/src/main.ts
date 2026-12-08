@@ -1,9 +1,27 @@
 import type { PluginFrontendContext, PluginSettingsSchema, PluginWidgetHandle } from "learnharness-plugin-api";
 import { FAMILIES, LABELS, LANGUAGES, parseSettings, type Family, type Settings } from "./contract.ts";
-import { RenderService } from "./render.ts";
+import { RenderService, type TexRepairOutput } from "./render.ts";
+
+function parseRepairsDictionary(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof k === "string" && typeof v === "string") out[k] = v;
+  }
+  return out;
+}
 
 export async function activate(ctx: PluginFrontendContext): Promise<() => void> {
-  const rendering = new RenderService();
+  const rendering = new RenderService({
+    loadRepairs: async () => parseRepairsDictionary(await ctx.call("get-repairs")),
+    repairTex: async input => {
+      const result = await ctx.call<TexRepairOutput>("repair-tex", input);
+      if (!result || typeof result.source !== "string") {
+        throw new Error("Invalid TeX repair response.");
+      }
+      return result;
+    },
+  });
   let current: Settings | undefined;
   let registration: PluginWidgetHandle<PluginSettingsSchema> | undefined;
   const renderers = new Map<Family, () => void>();

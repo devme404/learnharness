@@ -48,3 +48,65 @@ test("malformed declarations and token-changing primitives are left for honest T
     assert.equal(prepareTexSource(source), source);
   }
 });
+
+function lineCount(text: string): number {
+  return text.split(/\r\n|[\r\n]/).length;
+}
+
+test("prepareTexSource downgrades pgfplots compat>=1.17/newest to 1.16 while preserving line counts", () => {
+  for (const compat of ["1.17", "1.18", "1.19", "1.20", "newest"]) {
+    const source = [
+      String.raw`\usepackage{pgfplots}`,
+      `\\pgfplotsset{compat=${compat}, width=8cm}`,
+      String.raw`\begin{document}`,
+      String.raw`\begin{tikzpicture}\begin{axis}\addplot {x^2};\end{axis}\end{tikzpicture}`,
+      String.raw`\end{document}`,
+    ].join("\n");
+    const prepared = prepareTexSource(source);
+    assert.match(prepared, /\\pgfplotsset\{compat=1\.16, width=8cm\}/);
+    assert.equal(lineCount(prepared), lineCount(source));
+  }
+  const commented = "% \\pgfplotsset{compat=1.19}\n\\pgfplotsset{compat=1.16}\n\\begin{document}\\end{document}";
+  assert.match(prepareTexSource(commented), /% \\pgfplotsset\{compat=1\.19\}/);
+});
+
+test("prepareTexSource strips outermost display math \\[...\\] and $$...$$ around diagram without changing line numbers", () => {
+  const bracketSource = [
+    String.raw`\usepackage{tikz}`,
+    String.raw`\begin{document}`,
+    String.raw`\[`,
+    String.raw`\begin{tikzpicture}`,
+    String.raw`\node {$a + b$};`,
+    String.raw`\end{tikzpicture}`,
+    String.raw`\]`,
+    String.raw`\end{document}`,
+  ].join("\n");
+  const bracketPrepared = prepareTexSource(bracketSource);
+  assert.equal(lineCount(bracketPrepared), lineCount(bracketSource));
+  assert.match(bracketPrepared, /\\node \{\$a \+ b\$\};/);
+  assert.equal(/\\\[|\\\]/.test(bracketPrepared), false);
+
+  const dollarSource = String.raw`\usepackage{tikz}\begin{document}$$\begin{tikzcd} A \arrow[r] & B \end{tikzcd}$$\end{document}`;
+  const dollarPrepared = prepareTexSource(dollarSource);
+  assert.equal(/\$\$/.test(dollarPrepared), false);
+  assert.match(dollarPrepared, /\\usepackage\{tikz-cd\}/);
+});
+
+test("prepareTexSource injects missing circuitikz, pgfplots, and tikz-cd packages without duplicates", () => {
+  const circuit = String.raw`\begin{document}\begin{circuitikz}\draw (0,0) to[R] (2,0);\end{circuitikz}\end{document}`;
+  assert.equal(
+    prepareTexSource(circuit),
+    String.raw`\usepackage{circuitikz}\usepackage{amsmath}` + circuit,
+  );
+
+  const plot = "\\pgfplotsset{compat=1.18}\n\\begin{document}\\begin{axis}\\end{axis}\\end{document}";
+  const preparedPlot = prepareTexSource(plot);
+  assert.match(preparedPlot, /\\pgfplotsset\{compat=1\.16\}/);
+  assert.match(preparedPlot, /\\usepackage\{pgfplots\}\\usepackage\{amsmath\}\\begin\{document\}/);
+
+  const alreadyLoaded = "\\usepackage{tikz, circuitikz}\n" + circuit;
+  assert.equal(
+    prepareTexSource(alreadyLoaded),
+    "\\usepackage{tikz, circuitikz}\n\\usepackage{amsmath}" + circuit,
+  );
+});

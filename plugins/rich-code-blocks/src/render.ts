@@ -3,6 +3,93 @@ import { CACHE_BYTES, CACHE_ENTRIES, LABELS, checkSource, checkSvgSize, type Lan
 import { sanitizeSvg } from "./svg.ts";
 import { TexRunner } from "./tex-runner.ts";
 
+const MAX_TEX_REPAIR_ATTEMPTS = 2;
+
+export interface TexRepairInput {
+  hash: string;
+  source: string;
+  stderr: string;
+  previousSource?: string;
+  attempt: number;
+}
+
+export interface TexRepairOutput {
+  hash?: string;
+  source: string;
+}
+
+export type TexRunnerLike = Pick<TexRunner, "render" | "dispose">;
+
+export interface RenderServiceOptions {
+  initialRepairs?: Record<string, string>;
+  loadRepairs?: () => Promise<Record<string, string>>;
+  repairTex?: (input: TexRepairInput) => Promise<TexRepairOutput>;
+  createTexRunner?: () => TexRunnerLike;
+  sanitizeOutput?: (output: string, label: string, language: Language) => Node;
+}
+
+/** Browser-safe SHA-256 hex digest using WebCrypto with a pure-JS fallback. */
+export async function sha256HexBrowser(text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(text);
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle) {
+    const digest = await subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+  }
+  return sha256PureJs(bytes);
+}
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+function sha256PureJs(bytes: Uint8Array): string {
+  const h = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]);
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  const w = new Uint32Array(64);
+  const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15]!, 7) ^ rotr(w[i - 15]!, 18) ^ (w[i - 15]! >>> 3);
+      const s1 = rotr(w[i - 2]!, 17) ^ rotr(w[i - 2]!, 19) ^ (w[i - 2]! >>> 10);
+      w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, hh] = [h[0]!, h[1]!, h[2]!, h[3]!, h[4]!, h[5]!, h[6]!, h[7]!];
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (hh + S1 + ch + SHA256_K[i]! + w[i]!) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      hh = g; g = f; f = e; e = (d + temp1) >>> 0;
+      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+    }
+    h[0] = (h[0]! + a) >>> 0; h[1] = (h[1]! + b) >>> 0; h[2] = (h[2]! + c) >>> 0; h[3] = (h[3]! + d) >>> 0;
+    h[4] = (h[4]! + e) >>> 0; h[5] = (h[5]! + f) >>> 0; h[6] = (h[6]! + g) >>> 0; h[7] = (h[7]! + hh) >>> 0;
+  }
+  return Array.from(h, x => x.toString(16).padStart(8, "0")).join("");
+}
+
 export class RenderCache {
   private entries = new Map<string, { svg: string; bytes: number }>();
   private bytes = 0;
@@ -66,9 +153,113 @@ async function abc(source: string, signal: AbortSignal): Promise<string> {
 
 export class RenderService {
   private readonly cache = new RenderCache();
-  private tex?: TexRunner;
+  private readonly repairs = new Map<string, string>();
+  private readonly loadRepairsFn?: () => Promise<Record<string, string>>;
+  private readonly repairTexFn?: (input: TexRepairInput) => Promise<TexRepairOutput>;
+  private readonly createTexRunnerFn: () => TexRunnerLike;
+  private readonly sanitizeOutputFn: (output: string, label: string, language: Language) => Node;
+  private repairsLoadPromise?: Promise<void>;
+  private tex?: TexRunnerLike;
   private disposed = false;
   private readonly lifetimes = new Set<() => void>();
+
+  constructor(options: RenderServiceOptions = {}) {
+    if (options.initialRepairs) this.setRepairs(options.initialRepairs);
+    this.loadRepairsFn = options.loadRepairs;
+    this.repairTexFn = options.repairTex;
+    this.createTexRunnerFn = options.createTexRunner ?? (() =>
+      new TexRunner(new URL("./assets/tex-worker.js", import.meta.url), new URL("./assets/tex/", import.meta.url)));
+    this.sanitizeOutputFn = options.sanitizeOutput ?? sanitizeSvg;
+  }
+
+  setRepairs(repairs: Record<string, string>): void {
+    for (const [hash, repairedSource] of Object.entries(repairs)) {
+      if (typeof hash === "string" && hash.length > 0 && typeof repairedSource === "string" && repairedSource.trim().length > 0) {
+        this.repairs.set(hash, repairedSource);
+      }
+    }
+  }
+
+  getCachedRepair(hash: string): string | undefined {
+    return this.repairs.get(hash);
+  }
+
+  private ensureRepairsLoaded(): Promise<void> {
+    if (!this.loadRepairsFn) return Promise.resolve();
+    if (!this.repairsLoadPromise) {
+      this.repairsLoadPromise = this.loadRepairsFn()
+        .then(map => {
+          if (!this.disposed && map && typeof map === "object") {
+            this.setRepairs(map);
+          }
+        })
+        .catch(() => {
+          // Allow rendering even if the repair dictionary cannot be loaded.
+        });
+    }
+    return this.repairsLoadPromise;
+  }
+
+  private async renderTikzWithSilentRepair(
+    source: string,
+    root: HTMLElement,
+    signal: AbortSignal,
+  ): Promise<string> {
+    this.tex ??= this.createTexRunnerFn();
+    const hash = await sha256HexBrowser(source);
+    if (this.disposed || signal.aborted) throw new DOMException("Rendering cancelled.", "AbortError");
+    await this.ensureRepairsLoaded();
+    if (this.disposed || signal.aborted) throw new DOMException("Rendering cancelled.", "AbortError");
+
+    const knownRepair = this.repairs.get(hash);
+    let currentSource = knownRepair ?? source;
+
+    try {
+      return await this.tex.render(currentSource, signal);
+    } catch (initialError) {
+      if (this.disposed || signal.aborted || !this.repairTexFn) {
+        throw initialError;
+      }
+
+      const status = document.createElement("p");
+      status.className = "rich-code-blocks__status";
+      status.setAttribute("role", "status");
+      status.textContent = "正在修复图表语法…";
+      root.prepend(status);
+
+      let lastError: unknown = initialError;
+      for (let attempt = 1; attempt <= MAX_TEX_REPAIR_ATTEMPTS; attempt++) {
+        if (this.disposed || signal.aborted) {
+          throw new DOMException("Rendering cancelled.", "AbortError");
+        }
+        try {
+          const stderr = lastError instanceof Error ? lastError.message : String(lastError);
+          const repaired = await this.repairTexFn({
+            hash,
+            source,
+            stderr,
+            ...(attempt > 1 ? { previousSource: currentSource } : {}),
+            attempt,
+          });
+          if (this.disposed || signal.aborted) {
+            throw new DOMException("Rendering cancelled.", "AbortError");
+          }
+          checkSource("tikz", repaired.source);
+          currentSource = repaired.source;
+          const svg = await this.tex.render(currentSource, signal);
+          this.repairs.set(hash, currentSource);
+          return svg;
+        } catch (retryError) {
+          if (this.disposed || signal.aborted) throw retryError;
+          lastError = retryError;
+        }
+      }
+
+      // After exhausting silent retries, rethrow the original error for honest fallback.
+      throw initialError;
+    }
+  }
+
   stopTex(): void { this.tex?.dispose(); this.tex = undefined; }
   clearCache(): void { this.cache.clear(); }
 
@@ -100,14 +291,13 @@ export class RenderService {
         if (language === "smiles") output = await smiles(block.source, controller.signal);
         else if (language === "abc") output = await abc(block.source, controller.signal);
         else if (language === "tikz") {
-          this.tex ??= new TexRunner(new URL("./assets/tex-worker.js", import.meta.url), new URL("./assets/tex/", import.meta.url));
-          output = await this.tex.render(block.source, controller.signal);
+          output = await this.renderTikzWithSilentRepair(block.source, root, controller.signal);
         } else throw new Error("Unsupported code-block language.");
       }
       if (this.disposed || controller.signal.aborted) { dispose(); return dispose; }
       checkSvgSize(output);
       const label = language === "smiles" ? LABELS.chemicalStructures : language === "abc" ? LABELS.musicalNotation : LABELS.technicalDiagrams;
-      const safe = sanitizeSvg(output, label, language);
+      const safe = this.sanitizeOutputFn(output, label, language);
       this.cache.set(key, output);
       root.classList.add("rich-code-blocks--rendered");
       root.replaceChildren(safe);
