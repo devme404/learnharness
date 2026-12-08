@@ -69,6 +69,7 @@ import { PROBE_DONE_ACK_TEXT } from "./contracts/probe.ts";
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
 import { expandCitationsForModel } from "./citations.ts";
+import { randomHex } from "./random-id.ts";
 import {
   readPluginQuestionMessageAnnotation,
   readPluginQuestionAnswer,
@@ -255,7 +256,7 @@ export function failedOutputCallIds(
 
 /** The app-wide message id shape (same as the UIMessage-era mint). */
 export function newMessageId(): string {
-  return `msg_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`;
+	return `msg_${Date.now().toString(36)}_${randomHex(4)}`;
 }
 
 // ─── constructors (the input-event → native append mapping lives in
@@ -376,15 +377,15 @@ export function newPlanBlockMessage(
   planCallId: string,
   block: unknown,
 ): LhMarkerMessage {
-  return {
-    id: `pb_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
-    role: "custom",
-    customType: "plan-block",
-    content: "",
-    display: true,
-    details: { planCallId, block },
-    timestamp: Date.now(),
-  };
+	return {
+		id: `pb_${Date.now().toString(36)}_${randomHex(4)}`,
+		role: "custom",
+		customType: "plan-block",
+		content: "",
+		display: true,
+		details: { planCallId, block },
+		timestamp: Date.now(),
+	};
 }
 
 // ─── practice sessions (owner, 2026-10-04) ───────────────────────────────────
@@ -641,7 +642,7 @@ export function concludedByDismissalPair(
 export function probeSkippedPair(
   topicLabel: string,
 ): [LhMessage & AssistantMessage, LhMessage & ToolResultMessage] {
-  const callId = `call_skip_probe_${crypto.randomUUID().slice(0, 8)}`;
+  const callId = `call_skip_probe_${randomHex(4)}`;
   const now = Date.now();
   const strand = topicLabel.trim() || "Session target";
   const syntheticStamps = {
