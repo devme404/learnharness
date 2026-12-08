@@ -148,11 +148,16 @@ export const BUILTIN_THEMES: readonly Theme[] = [
 		mode: "dark",
 		builtin: true,
 		colors: {
-			background: "#141414", surface: "#1c1c1c", border: "#434343", text: "#e6e6e6", textMuted: "#8d8d8d",
-			accent: "#8d8d8d", bold: "#e6e6e6", italic: "#e6e6e6", code: "#e6e6e6",
-			error: "#ef4444", success: "#22c55e", warning: "#f59e0b",
+			background: "#0b0d12", surface: "#12151e", border: "#232838", text: "#edf0f7", textMuted: "#8790a8",
+			accent: "#7c8cff", bold: "#f7f9fc", italic: "#c9d1e4", code: "#7dd3fc",
+			error: "#f06470", success: "#3ecf8e", warning: "#f2b84b",
 		},
 	},
+	builtin("Editorial Paper", "light", {
+		background: "#f8f9fc", surface: "#eef1f6", border: "#dce1ec", text: "#141824", textMuted: "#606a80",
+		accent: "#5462f6", bold: "#0b0d12", italic: "#333c52", code: "#0369a1",
+		error: "#dc3e4c", success: "#16a066", warning: "#c98512",
+	}),
 	builtin("Catppuccin Latte", "light", {
 		background: "#eff1f5", surface: "#e6e9ef", border: "#ccd0da", text: "#4c4f69", textMuted: "#6c6f85",
 		accent: "#8839ef", bold: "#7287fd", italic: "#ea76cb", code: "#fe640b",

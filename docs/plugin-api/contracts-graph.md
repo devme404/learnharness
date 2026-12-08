@@ -10,6 +10,7 @@
 - [GraphChain](#graphchain)
 - [GraphEdge](#graphedge) — supporting declaration
 - [GraphNode](#graphnode)
+- [GraphNodeTelemetry](#graphnodetelemetry) — supporting declaration
 - [GraphSnapshot](#graphsnapshot)
 - [NotesSource](#notessource)
 - [Position](#position)
@@ -349,6 +350,60 @@ Every (chat, message) point where this proposition came up.
 provenance: ProvenancePoint[];
 ```
 
+## GraphNodeTelemetry
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+Epistemic and curriculum telemetry attached per proposition node on read.
+
+```ts
+export interface GraphNodeTelemetry {
+    retrievability: number;
+    stability: number;
+    grounding: string;
+    courseId?: string;
+    isOuterFringe?: boolean;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [retrievability](#graphnodetelemetry-retrievability)
+- [stability](#graphnodetelemetry-stability)
+- [grounding](#graphnodetelemetry-grounding)
+- [courseId](#graphnodetelemetry-courseid)
+- [isOuterFringe](#graphnodetelemetry-isouterfringe)
+
+### GraphNodeTelemetry retrievability
+
+```ts
+retrievability: number;
+```
+
+### GraphNodeTelemetry stability
+
+```ts
+stability: number;
+```
+
+### GraphNodeTelemetry grounding
+
+```ts
+grounding: string;
+```
+
+### GraphNodeTelemetry courseId
+
+```ts
+courseId?: string;
+```
+
+### GraphNodeTelemetry isOuterFringe
+
+```ts
+isOuterFringe?: boolean;
+```
+
 ## GraphSnapshot
 
 Public SDK type, exported as `GraphSnapshot`. Import with `import type`; the SDK has no runtime exports.
@@ -373,10 +428,11 @@ export interface GraphSnapshot {
     nodeSessions: Record<string, string[]>;
     clusters: Cluster[];
     positions?: Record<string, Position>;
+    nodeTelemetry?: Record<string, GraphNodeTelemetry>;
 }
 ```
 
-**Related types:** [Cluster](contracts-graph.md#cluster), [GraphChain](contracts-graph.md#graphchain), [GraphEdge](contracts-graph.md#graphedge), [GraphNode](contracts-graph.md#graphnode), [Position](contracts-graph.md#position).
+**Related types:** [Cluster](contracts-graph.md#cluster), [GraphChain](contracts-graph.md#graphchain), [GraphEdge](contracts-graph.md#graphedge), [GraphNode](contracts-graph.md#graphnode), [GraphNodeTelemetry](contracts-graph.md#graphnodetelemetry), [Position](contracts-graph.md#position).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -391,6 +447,7 @@ export interface GraphSnapshot {
 - [nodeSessions](#graphsnapshot-nodesessions)
 - [clusters](#graphsnapshot-clusters)
 - [positions](#graphsnapshot-positions)
+- [nodeTelemetry](#graphsnapshot-nodetelemetry)
 
 ### GraphSnapshot nodes
 
@@ -500,6 +557,15 @@ the view then falls back to its own one-shot forceAtlas2 pass.
 
 ```ts
 positions?: Record<string, Position>;
+```
+
+### GraphSnapshot nodeTelemetry
+
+Optional per-node epistemic & curriculum telemetry (retrievability,
+stability, grounding, course membership, outer-fringe readiness).
+
+```ts
+nodeTelemetry?: Record<string, GraphNodeTelemetry>;
 ```
 
 ## NotesSource

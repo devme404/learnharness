@@ -193,6 +193,18 @@ describe("parseAppearanceSettingsBody", () => {
 		assert.equal(parseAppearanceSettingsBody([1]).ok, false);
 		assert.equal(parseAppearanceSettingsBody({ mdRendering: "big" }).ok, false);
 	});
+
+	it("validates telemetryMode as an optional boolean", () => {
+		const on = parseAppearanceSettingsBody({ telemetryMode: true });
+		assert.ok(on.ok);
+		assert.deepEqual(on.settings, { telemetryMode: true });
+		const off = parseAppearanceSettingsBody({ telemetryMode: false });
+		assert.ok(off.ok);
+		assert.deepEqual(off.settings, { telemetryMode: false });
+		const bad = parseAppearanceSettingsBody({ telemetryMode: "yes" });
+		assert.equal(bad.ok, false);
+		if (!bad.ok) assert.match(bad.error, /telemetryMode must be a boolean/);
+	});
 });
 
 describe("parseGraphSettingsBody", () => {

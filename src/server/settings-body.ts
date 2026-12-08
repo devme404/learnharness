@@ -240,7 +240,8 @@ function parseHexOrNull(value: unknown, field: string): { color?: string | null;
 }
 
 /** appearance: { theme?, background?, colors?, fontFamily?,
- *  proseFontSize?, codeLigatures?, sessionNameSerif?, compactSessionList?, mdRendering?,
+ *  proseFontSize?, codeLigatures?, sessionNameSerif?, compactSessionList?,
+ *  transcriptMaxWidth?, adaptiveQuestions?, telemetryMode?, mdRendering?,
  *  expandByDefault? } —
  *  `theme` is shape-checked here (slug); whether it EXISTS is the route's check. */
 export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<AppearanceSettings> {
@@ -319,6 +320,12 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 			return { ok: false, error: "adaptiveQuestions must be a boolean" };
 		}
 		settings.adaptiveQuestions = raw.adaptiveQuestions;
+	}
+	if (raw.telemetryMode !== undefined) {
+		if (typeof raw.telemetryMode !== "boolean") {
+			return { ok: false, error: "telemetryMode must be a boolean" };
+		}
+		settings.telemetryMode = raw.telemetryMode;
 	}
 	if (raw.mdRendering !== undefined) {
 		const md = asRecord(raw.mdRendering);

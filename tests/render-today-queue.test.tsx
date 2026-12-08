@@ -281,7 +281,7 @@ describe("TodayQueueHome — SSR & interactive actions", () => {
 		assert.equal(html.split('data-testid="code-defense-entry"').length - 1, 1, "one daily Code Defense entry");
 		assert.ok(html.includes('data-testid="triage-proposal-banner"'));
 		assert.ok(html.includes("Bode Asymptote Corner Tweaks"));
-		assert.ok(html.includes('data-testid="today-queue-switch-canvas"'));
+		assert.ok(!html.includes('data-testid="today-queue-switch-canvas"'));
 		assert.ok(html.includes('data-testid="today-queue-free-ask"'));
 		assert.ok(html.includes('data-testid="today-queue-adjust-schedule"'));
 	});
@@ -380,7 +380,7 @@ describe("ScheduleNegotiateDrawer — preview diff before apply", () => {
 	});
 });
 
-describe("Home — backward compatibility and queue/canvas toggle", () => {
+describe("Home — Today Focus Brief & ScheduleNegotiateDrawer", () => {
 	function wrapHome(node: React.ReactNode) {
 		const router = {
 			bfcacheId: "fixture",
@@ -413,33 +413,20 @@ describe("Home — backward compatibility and queue/canvas toggle", () => {
 		);
 	}
 
-	it("preserves GraphView and MinimalHome default rendering when no active queue is present", () => {
-		const graphHtml = renderToStaticMarkup(wrapHome(<Home initialConfigured rendering />));
-		assert.ok(graphHtml.includes('data-testid="home-mode-switch"'));
-		assert.ok(!graphHtml.includes('data-testid="today-queue-home"'));
-
-		const minimalHtml = renderToStaticMarkup(wrapHome(<Home initialConfigured rendering={false} />));
-		assert.ok(minimalHtml.includes('data-testid="open-chain-table"'));
-		assert.ok(!minimalHtml.includes('data-testid="today-queue-home"'));
+	it("always renders Today Focus Brief empty state when no active queue is present (no legacy mode switches)", () => {
+		const html = renderToStaticMarkup(wrapHome(<Home initialConfigured initialQueue={null} />));
+		assert.ok(html.includes('data-testid="today-queue-home"'));
+		assert.ok(html.includes('data-testid="today-queue-empty"'));
+		assert.ok(!html.includes('data-testid="home-mode-switch"'));
+		assert.ok(!html.includes('data-testid="home-view-toggle"'));
+		assert.ok(!html.includes('data-testid="home-adjust-schedule"'));
 	});
 
-	it("renders TodayQueueHome when active queue is seeded and toggles cleanly to GraphView and Adjust Schedule drawer", async () => {
+	it("renders TodayQueueHome when active queue is seeded and opens ScheduleNegotiateDrawer from today-queue-adjust-schedule", async () => {
 		globalThis.fetch = async (input) => {
 			const url = String(input);
 			if (url.includes("/api/models")) {
 				return Response.json({ providers: [], models: [], slots: { strong: null, cheap: null, vision: null } });
-			}
-			if (url.includes("/api/graph/costs")) {
-				return Response.json({ runs: [], totalCost: 0 });
-			}
-			if (url.includes("/api/graph/sources")) {
-				return Response.json({ organization: { version: 1, folders: [], placements: {} }, sources: [] });
-			}
-			if (url.includes("/api/graph/status")) {
-				return Response.json({ runs: [] });
-			}
-			if (url.includes("/api/graph")) {
-				return Response.json({ nodes: [], edges: [], propositions: [], chains: [], sessions: {}, fileSources: {} });
 			}
 			if (url.includes("/api/chats")) {
 				return Response.json({ chats: [] });
@@ -450,14 +437,14 @@ describe("Home — backward compatibility and queue/canvas toggle", () => {
 			return Response.json({});
 		};
 
-		await mountNode(wrapHome(<Home initialConfigured rendering initialQueue={sampleQueue()} />));
+		await mountNode(wrapHome(<Home initialConfigured initialQueue={sampleQueue()} />));
 		assert.ok(document.querySelector('[data-testid="today-queue-home"]'));
-		assert.ok(document.querySelector('[data-testid="home-mode-switch"]'), "floating composer stays mounted");
+		assert.ok(document.querySelector('[data-testid="today-queue-hero"]'));
+		assert.equal(document.querySelector('[data-testid="home-mode-switch"]'), null);
+		assert.equal(document.querySelector('[data-testid="home-view-toggle"]'), null);
+		assert.equal(document.querySelector('[data-testid="home-adjust-schedule"]'), null);
 
-		await clickEl('[data-testid="home-view-toggle"]');
-		assert.equal(document.querySelector('[data-testid="today-queue-home"]'), null);
-
-		await clickEl('[data-testid="home-adjust-schedule"]');
+		await clickEl('[data-testid="today-queue-adjust-schedule"]');
 		assert.ok(document.querySelector('[data-testid="schedule-negotiate-drawer"]'));
 	});
 });

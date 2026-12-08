@@ -369,12 +369,12 @@ export function CurriculumManagerDrawer({
 	const milestonesList = curriculum?.milestones ?? [];
 
 	return (
-		<div className="fixed inset-0 z-50 flex justify-end">
+		<div className="fixed inset-0 z-50 flex justify-end font-ui">
 			<div
 				aria-hidden="true"
 				data-testid="curriculum-backdrop"
 				onClick={onClose}
-				className="fixed inset-0 bg-background/60 backdrop-blur-xs"
+				className="fixed inset-0 bg-background/70 backdrop-blur-xs"
 			/>
 			<aside
 				ref={drawerRef}
@@ -382,12 +382,14 @@ export function CurriculumManagerDrawer({
 				aria-modal="true"
 				aria-label="Curriculum & Syllabus Manager"
 				data-testid="curriculum-manager-drawer"
-				className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-border bg-card text-card-foreground shadow-2xl"
+				className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-border/80 bg-card text-card-foreground shadow-2xl"
 			>
-				<div className="flex items-center justify-between border-b border-border px-4 py-3">
-					<div className="flex items-center gap-2">
-						<BookOpenIcon className="size-4 text-primary" />
-						<h2 className="text-sm font-semibold">Curriculum &amp; Syllabus</h2>
+				<div className="flex items-center justify-between border-b border-border/80 px-5 py-3.5">
+					<div className="flex items-center gap-2.5">
+						<BookOpenIcon className="size-4 text-[var(--lh-accent)]" />
+						<h2 className="font-title text-lg tracking-tight text-foreground">
+							Curriculum &amp; Syllabus
+						</h2>
 					</div>
 					<div className="flex items-center gap-1">
 						<Button
@@ -415,16 +417,16 @@ export function CurriculumManagerDrawer({
 				</div>
 
 				{/* Tab Bar */}
-				<div className="flex items-center gap-1 border-b border-border px-4 py-2">
+				<div className="flex items-center gap-1 border-b border-border/70 bg-background/30 px-5 py-2">
 					<button
 						type="button"
 						data-testid="curriculum-tab-courses"
 						onClick={() => setActiveTab("courses")}
 						className={cn(
-							"flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+							"flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
 							activeTab === "courses"
-								? "bg-accent text-foreground"
-								: "text-muted-foreground hover:text-foreground",
+								? "border border-border/80 bg-card text-foreground shadow-xs"
+								: "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
 						)}
 					>
 						<LayersIcon className="size-3.5" />
@@ -435,10 +437,10 @@ export function CurriculumManagerDrawer({
 						data-testid="curriculum-tab-import"
 						onClick={() => setActiveTab("import")}
 						className={cn(
-							"flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+							"flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
 							activeTab === "import"
-								? "bg-accent text-foreground"
-								: "text-muted-foreground hover:text-foreground",
+								? "border border-border/80 bg-card text-foreground shadow-xs"
+								: "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
 						)}
 					>
 						<FileUpIcon className="size-3.5" />
@@ -446,7 +448,7 @@ export function CurriculumManagerDrawer({
 					</button>
 				</div>
 
-				<div className="flex-1 overflow-y-auto p-4">
+				<div className="flex-1 overflow-y-auto px-5 py-4">
 					{error && (
 						<p
 							role="alert"
@@ -468,22 +470,22 @@ export function CurriculumManagerDrawer({
 					)}
 
 					{activeTab === "courses" ? (
-						<div data-testid="curriculum-courses-view" className="flex flex-col gap-4">
+						<div data-testid="curriculum-courses-view" className="flex flex-col gap-5">
 							{/* Terms Overview */}
 							{curriculum && curriculum.terms.length > 0 && (
 								<section>
-									<h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-										Terms ({curriculum.terms.length})
+									<h3 className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+										Terms <span className="font-mono">({curriculum.terms.length})</span>
 									</h3>
 									<div className="flex flex-wrap gap-2">
 										{curriculum.terms.map((term) => (
 											<div
 												key={term.termId}
 												data-testid={`term-card-${term.termId}`}
-												className="flex items-center gap-2 rounded-lg border border-border bg-background/60 px-3 py-1.5 text-xs"
+												className="flex items-center gap-2 rounded-xl border border-border/75 bg-background/50 px-3 py-1.5 text-xs"
 											>
 												<span className="font-medium text-foreground">{term.name}</span>
-												<span className="font-mono text-muted-foreground">
+												<span className="font-mono text-[11px] text-muted-foreground">
 													{term.startDate.slice(0, 10)} → {term.endDate.slice(0, 10)}
 												</span>
 												{term.active && (
@@ -496,15 +498,15 @@ export function CurriculumManagerDrawer({
 							)}
 
 							{loading && !curriculum ? (
-								<p className="rounded-lg border border-border bg-background/40 p-4 text-xs text-muted-foreground">
+								<p className="rounded-xl border border-border/70 bg-background/40 p-4 text-xs text-muted-foreground">
 									Loading curriculum skeleton…
 								</p>
 							) : courses.length === 0 ? (
 								<div
 									data-testid="curriculum-empty"
-									className="rounded-xl border border-border bg-background/40 p-5 text-center"
+									className="rounded-xl border border-dashed border-border/80 bg-background/40 p-6 text-center"
 								>
-									<p className="text-sm font-medium text-foreground">
+									<p className="font-title text-base text-foreground">
 										No courses imported yet.
 									</p>
 									<p className="mt-1 text-xs text-muted-foreground">
@@ -535,12 +537,12 @@ export function CurriculumManagerDrawer({
 											<section
 												key={course.courseId}
 												data-testid={`course-card-${course.courseId}`}
-												className="rounded-xl border border-border bg-background/60 p-3.5"
+												className="rounded-xl border border-border/80 bg-background/50 p-4"
 											>
-												<div className="flex flex-wrap items-center justify-between gap-2">
+												<div className="flex flex-wrap items-start justify-between gap-2">
 													<div>
 														<div className="flex flex-wrap items-center gap-2">
-															<h4 className="text-sm font-semibold text-foreground">
+															<h4 className="font-title text-base tracking-tight text-foreground">
 																{course.title || course.courseId}
 															</h4>
 															<StatusBadge
@@ -554,19 +556,19 @@ export function CurriculumManagerDrawer({
 															{` · pool: ${course.memoryPoolId}`}
 														</p>
 													</div>
-													<span className="font-mono text-xs text-muted-foreground">
+													<span className="rounded-md border border-border/60 bg-card px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
 														{courseChapters.length} chapter(s)
 													</span>
 												</div>
 
 												{/* Milestones */}
 												{courseMilestones.length > 0 && (
-													<div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-border/60 pt-2">
+													<div className="mt-3 flex flex-wrap gap-1.5 border-t border-border/60 pt-2.5">
 														{courseMilestones.map((ms) => (
 															<span
 																key={ms.milestoneId}
 																data-testid={`milestone-chip-${ms.milestoneId}`}
-																className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-0.5 text-[11px]"
+																className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2 py-0.5 text-[11px]"
 															>
 																<StatusBadge text={ms.kind} color="var(--lh-accent)" />
 																<span className="font-medium text-foreground">{ms.title}</span>
@@ -592,7 +594,7 @@ export function CurriculumManagerDrawer({
 																<li
 																	key={ch.chapterId}
 																	data-testid={`chapter-row-${ch.chapterId}`}
-																	className="rounded-lg border border-border/80 bg-card p-2.5 text-xs"
+																	className="rounded-xl border border-border/75 bg-card p-3 text-xs transition-colors"
 																>
 																	<div className="flex flex-wrap items-center justify-between gap-2">
 																		<div className="min-w-0 flex-1">
@@ -707,7 +709,7 @@ export function CurriculumManagerDrawer({
 						<form
 							data-testid="curriculum-import-form"
 							onSubmit={(e) => void handleImportSubmit(e)}
-							className="flex flex-col gap-3"
+							className="flex flex-col gap-3.5"
 						>
 							{importSummary && (
 								<div

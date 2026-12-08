@@ -25,8 +25,16 @@
    session lit up when the quiz's ←/→ were pressed). Surfaces carry their
    own hover/active/selected affordances; the dock's keyboard walk uses
    its own ring utilities, unaffected by an outline reset. */
-*:focus,
-*:focus-visible {
+*:focus {
+	outline: none;
+}
+:focus-visible {
+	outline: 2px solid color-mix(in oklab, var(--lh-accent) 70%, transparent);
+	outline-offset: 2px;
+}
+input:focus-visible,
+textarea:focus-visible,
+[contenteditable]:focus-visible {
 	outline: none;
 }
 
@@ -42,38 +50,39 @@
 .dark {
 	color-scheme: dark;
 	--radius: 8px;
-	--background: #141414;
-	--foreground: #e6e6e6;
-	--card: #1c1c1c;
-	--card-foreground: #e6e6e6;
-	--popover: #1c1c1c;
-	--popover-foreground: #e6e6e6;
-	--primary: #e6e6e6;
-	--primary-foreground: #141414;
-	--secondary: #1c1c1c;
-	--secondary-foreground: #e6e6e6;
-	--muted: #1c1c1c;
-	--muted-foreground: #8d8d8d;
-	--accent: #2a2a2a;
-	--accent-foreground: #e6e6e6;
-	--destructive: #ef4444;
-	--border: #434343;
-	--input: #434343;
-	--ring: #8d8d8d;
+	--background: #0b0d12;
+	--foreground: #edf0f7;
+	--card: #12151e;
+	--card-foreground: #edf0f7;
+	--popover: #12151e;
+	--popover-foreground: #edf0f7;
+	--primary: #edf0f7;
+	--primary-foreground: #0b0d12;
+	--secondary: #12151e;
+	--secondary-foreground: #edf0f7;
+	--muted: #12151e;
+	--muted-foreground: #8790a8;
+	--accent: #20232c;
+	--accent-foreground: #edf0f7;
+	--destructive: #f06470;
+	--border: #232838;
+	--border-subtle: color-mix(in oklab, var(--border) 60%, transparent);
+	--input: #232838;
+	--ring: #7c8cff;
 	/* The theme accent (rings, toggles, the selected theme card). The
 	   shadcn --accent above is the HOVER surface, not this. */
-	--lh-accent: #8d8d8d;
+	--lh-accent: #7c8cff;
 	/* The strong line ink: plan-map outlines, callout borders, the LH mark. */
-	--lh-line-strong: #e6e6e6;
+	--lh-line-strong: #edf0f7;
 	/* Emphasis inks default to the REGULAR TEXT COLOR (owner ruling,
 	   appearance wave 2026-09-26); themes give them their own colors. */
-	--lh-ink-strong: #e6e6e6;
-	--lh-ink-italic: #e6e6e6;
-	--lh-ink-code: #e6e6e6;
+	--lh-ink-strong: #f7f9fc;
+	--lh-ink-italic: #c9d1e4;
+	--lh-ink-code: #7dd3fc;
 	/* Status inks (text-error, bg-success/15, border-warning/40, …). */
-	--lh-error: #ef4444;
-	--lh-success: #22c55e;
-	--lh-warning: #f59e0b;
+	--lh-error: #f06470;
+	--lh-success: #3ecf8e;
+	--lh-warning: #f2b84b;
 	/* THE READING SIZE = the ladder's 16px rung (--text-lg). Can't be
 	   var()-linked: @theme inline inlines literals into utilities without
 	   emitting runtime vars — so this is the one documented duplication:
@@ -120,9 +129,9 @@
 	   (Source Sans 3 by default). The loading-face variables attach in
 	   app/layout.tsx. Keep the sans alias pointed at the RUNTIME prose token,
 	   not the loading face, so font-sans also honors Appearance changes. */
-	--font-ui: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+	--font-ui: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
 	--font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
-	--font-sans: var(--font-prose);
+	--font-sans: var(--font-ui);
 	/* The modular type ladder — each size carries its own line-height.
 	   Component sizes must pull from this ladder. (owner, typography
 	   round 4: the 10px rung is merged into 11 — one pixel apart was a
@@ -185,6 +194,54 @@ body {
 	background: var(--color-background);
 	color: var(--color-foreground);
 	font-family: var(--font-ui);
+}
+
+/* Editorial Instrument surface helpers: hairline borders and tactile surface depth. */
+.editorial-card {
+	border: 1px solid var(--border-subtle);
+	background: var(--card);
+	border-radius: var(--radius-lg);
+	box-shadow:
+		inset 0 1px 0 color-mix(in oklab, var(--foreground) 6%, transparent),
+		0 1px 2px rgba(0, 0, 0, 0.28),
+		0 8px 24px -12px rgba(0, 0, 0, 0.45);
+}
+
+.editorial-panel {
+	border: 1px solid var(--border-subtle);
+	background: color-mix(in oklab, var(--card) 80%, var(--background));
+	border-radius: var(--radius-md);
+	box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 4%, transparent);
+}
+
+.editorial-pill {
+	border: 1px solid var(--border-subtle);
+	background: color-mix(in oklab, var(--muted) 75%, transparent);
+	border-radius: 9999px;
+	box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+
+.editorial-hero {
+	background-image: radial-gradient(
+		640px 260px at 0% 0%,
+		color-mix(in oklab, var(--lh-accent) 9%, transparent),
+		transparent 70%
+	);
+}
+
+.light .editorial-card {
+	box-shadow:
+		inset 0 1px 0 color-mix(in oklab, #ffffff 70%, transparent),
+		0 1px 2px rgba(15, 23, 42, 0.05),
+		0 6px 18px -10px rgba(15, 23, 42, 0.08);
+}
+
+.light .editorial-panel {
+	box-shadow: inset 0 1px 0 color-mix(in oklab, #ffffff 60%, transparent);
+}
+
+.light .editorial-pill {
+	box-shadow: inset 0 1px 0 color-mix(in oklab, #ffffff 60%, transparent);
 }
 
 /* Teaching prose (the markdown renderer's container gets .lh-prose):
@@ -749,11 +806,14 @@ body {
 	--lh-traffic-lights-width: 92px;
 	--lh-traffic-lights-height: 60px;
 }
+.lh-electron[data-lh-platform="darwin"] .lh-rail-top-clearance {
+	height: calc(var(--lh-traffic-lights-height) / var(--lh-zoom));
+}
 .lh-electron[data-lh-platform="darwin"] .lh-lights-gutter {
-	padding-left: calc(var(--lh-traffic-lights-width) / var(--lh-zoom));
+	padding-left: max(1rem, calc(var(--lh-traffic-lights-width) / var(--lh-zoom) - 3.5rem));
 }
 .lh-electron[data-lh-platform="darwin"] .lh-closed-toggle {
-	margin-left: calc(var(--lh-traffic-lights-width) / var(--lh-zoom));
+	margin-left: max(0px, calc(var(--lh-traffic-lights-width) / var(--lh-zoom) - 3.5rem));
 }
 /* Picker headers have no sidebar-reopen control. Clear only the portion of
    the physical traffic-light gutter that actually overlaps their pane;

@@ -179,9 +179,10 @@ export function QuickDrillModal({
 	}, [open, initialDrills, loadDrills]);
 
 	const currentDrill = drills[currentIndex] ?? null;
+	const currentDrillId = currentDrill?.drillId;
 
 	useEffect(() => {
-		if (!open || loading || !currentDrill || feedback) return;
+		if (!open || loading || !currentDrillId || feedback) return;
 		const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
 		startPerfRef.current = startedAt;
 		setElapsedMs(0);
@@ -192,7 +193,7 @@ export function QuickDrillModal({
 			}
 		}, 100);
 		return () => window.clearInterval(intervalId);
-	}, [open, loading, currentDrill?.drillId, currentIndex, feedback]);
+	}, [open, loading, currentDrillId, currentIndex, feedback]);
 
 	useEffect(() => {
 		if (!open) return;
@@ -341,20 +342,22 @@ export function QuickDrillModal({
 				aria-hidden="true"
 				data-testid="quick-drill-backdrop"
 				onClick={onClose}
-				className="fixed inset-0 bg-background/60 backdrop-blur-xs"
+				className="fixed inset-0 bg-background/70 backdrop-blur-xs"
 			/>
 			<section
 				role="dialog"
 				aria-modal="true"
 				aria-label="Quick Micro-Drill"
 				data-testid="quick-drill-modal"
-				className="relative z-10 flex w-full max-w-xl flex-col rounded-2xl border border-border bg-card text-card-foreground shadow-2xl"
+				className="relative z-10 flex w-full max-w-xl flex-col rounded-2xl border border-border/80 bg-card text-card-foreground shadow-2xl"
 			>
-				<div className="flex items-center justify-between border-b border-border px-4 py-3">
-					<div className="flex items-center gap-2">
-						<ZapIcon className="size-4 text-primary" aria-hidden />
-						<h2 className="text-sm font-semibold">Quick Micro-Drill</h2>
-						{courseId && <StatusBadge text={courseId} />}
+				<div className="flex items-center justify-between border-b border-border/70 px-5 py-3.5">
+					<div className="flex items-center gap-2.5">
+						<ZapIcon className="size-4 text-[var(--lh-accent)]" aria-hidden />
+						<h2 className="font-title text-lg tracking-tight text-foreground">
+							Quick Micro-Drill
+						</h2>
+						{courseId && <StatusBadge text={courseId} color="var(--lh-accent)" />}
 					</div>
 					<Button
 						type="button"
@@ -370,38 +373,40 @@ export function QuickDrillModal({
 
 				<div
 					data-testid="quick-drill-stats"
-					className="grid grid-cols-4 gap-2 border-b border-border/70 bg-background/50 px-4 py-2 text-xs"
+					className="grid grid-cols-4 gap-3 border-b border-border/60 bg-background/40 px-5 py-2.5 text-xs"
 				>
 					<div>
 						<span className="text-muted-foreground">Answered</span>
-						<div className="font-mono font-semibold text-foreground">{stats.answered}</div>
+						<div className="font-mono font-semibold tabular-nums text-foreground">
+							{stats.answered}
+						</div>
 					</div>
 					<div>
 						<span className="text-muted-foreground">Streak</span>
-						<div className="flex items-center gap-1 font-mono font-semibold text-foreground">
-							<FlameIcon className="size-3 text-primary" aria-hidden />
+						<div className="flex items-center gap-1 font-mono font-semibold tabular-nums text-foreground">
+							<FlameIcon className="size-3.5 text-[var(--lh-warning)]" aria-hidden />
 							{stats.streak}
 						</div>
 					</div>
 					<div>
 						<span className="text-muted-foreground">Accuracy</span>
-						<div className="font-mono font-semibold text-foreground">
+						<div className="font-mono font-semibold tabular-nums text-foreground">
 							{stats.accuracyPct !== null ? `${stats.accuracyPct}%` : "—"}
 						</div>
 					</div>
 					<div>
 						<span className="text-muted-foreground">Median</span>
-						<div className="font-mono font-semibold text-foreground">
+						<div className="font-mono font-semibold tabular-nums text-foreground">
 							{stats.medianLatencyMs !== null ? `${stats.medianLatencyMs} ms` : "—"}
 						</div>
 					</div>
 				</div>
 
-				<div className="flex flex-col gap-3 p-4">
+				<div className="flex flex-col gap-3.5 p-5">
 					{loading ? (
 						<div
 							data-testid="quick-drill-loading"
-							className="rounded-xl border border-border/70 bg-background/50 px-4 py-8 text-center text-sm text-muted-foreground"
+							className="editorial-panel px-4 py-10 text-center text-sm text-muted-foreground"
 						>
 							Loading compiled drills…
 						</div>
@@ -420,13 +425,13 @@ export function QuickDrillModal({
 					) : !currentDrill ? (
 						<div
 							data-testid="quick-drill-empty"
-							className="rounded-xl border border-dashed border-border bg-background/50 px-4 py-8 text-center"
+							className="editorial-panel border-dashed px-5 py-9 text-center"
 						>
-							<p className="text-sm font-medium text-foreground">
+							<p className="font-title text-base tracking-tight text-foreground">
 								No compiled drills available yet.
 							</p>
-							<p className="mt-1 text-xs text-muted-foreground">
-								0-LLM micro-drills are compiled from your active courses and due review items.
+							<p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+								Instant recall drills are compiled from your active courses and due review items.
 							</p>
 							{generateError && (
 								<p
@@ -440,12 +445,12 @@ export function QuickDrillModal({
 							{generateMessage && (
 								<p
 									data-testid="quick-drill-generate-message"
-									className="mx-auto mt-3 max-w-md rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground"
+									className="mx-auto mt-3 max-w-md rounded-lg border border-[var(--lh-warning)]/40 bg-[var(--lh-warning)]/10 px-3 py-2 text-xs text-foreground"
 								>
 									{generateMessage}
 								</p>
 							)}
-							<div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+							<div className="mt-5 flex flex-wrap items-center justify-center gap-2">
 								<Button
 									type="button"
 									size="sm"
@@ -454,7 +459,7 @@ export function QuickDrillModal({
 									onClick={() => void handleGenerateDrills()}
 								>
 									<SparklesIcon className="size-3.5" aria-hidden />
-									{generatingDrills ? "Generating Q6 Drills…" : "Generate Q6 Drills Now"}
+									{generatingDrills ? "Generating Drills…" : "Precompile Timed Drills"}
 								</Button>
 								<Button
 									type="button"
@@ -472,15 +477,15 @@ export function QuickDrillModal({
 								<div className="flex flex-wrap items-center gap-1.5">
 									<StatusBadge text={currentDrill.questionType} />
 									{currentDrill.repTag && <StatusBadge text={currentDrill.repTag} />}
-									<span className="text-xs text-muted-foreground">
+									<span className="font-mono text-xs text-muted-foreground">
 										Drill {currentIndex + 1} of {drills.length}
 									</span>
 								</div>
 								<div
 									data-testid="quick-drill-timer"
-									className="flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-0.5 font-mono text-xs text-foreground"
+									className="editorial-pill flex items-center gap-1.5 px-2.5 py-0.5 font-mono text-xs tabular-nums text-foreground"
 								>
-									<ClockIcon className="size-3 text-primary" aria-hidden />
+									<ClockIcon className="size-3 text-[var(--lh-accent)]" aria-hidden />
 									<span>{feedback ? feedback.latencyMs : elapsedMs} ms</span>
 									{typeof currentDrill.expectedTimeLimitMs === "number" && (
 										<span className="text-muted-foreground">
@@ -492,7 +497,7 @@ export function QuickDrillModal({
 
 							<div
 								data-testid="quick-drill-prompt"
-								className="rounded-xl border border-border bg-background/60 p-3.5 text-sm leading-relaxed text-foreground"
+								className="editorial-panel p-4 font-prose text-base leading-relaxed text-foreground"
 							>
 								{currentDrill.prompt}
 							</div>
@@ -515,8 +520,8 @@ export function QuickDrillModal({
 												className={cn(
 													"size-7 cursor-pointer rounded-md border font-mono text-xs transition-colors disabled:cursor-default disabled:opacity-60",
 													selected
-														? "border-primary bg-primary/15 font-semibold text-foreground"
-														: "border-border bg-background text-muted-foreground hover:border-primary/50 hover:text-foreground",
+														? "border-[var(--lh-accent)] bg-[var(--lh-accent)]/15 font-semibold text-foreground"
+														: "border-border/70 bg-background/80 text-muted-foreground hover:border-[var(--lh-accent)]/50 hover:text-foreground",
 												)}
 											>
 												{level}
@@ -537,7 +542,7 @@ export function QuickDrillModal({
 											disabled={Boolean(feedback) || submitting}
 											data-testid={`quick-drill-option-${opt.id}`}
 											onClick={() => void submitAnswer(opt.id)}
-											className="h-auto justify-start whitespace-normal px-3 py-2 text-left text-sm"
+											className="h-auto justify-start whitespace-normal px-3.5 py-2.5 text-left text-sm"
 										>
 											{opt.label}
 										</Button>
@@ -559,7 +564,7 @@ export function QuickDrillModal({
 											}
 										}}
 										placeholder="Type your answer and press Enter…"
-										className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-primary disabled:opacity-60"
+										className="h-9 min-w-0 flex-1 rounded-lg border border-border/80 bg-background/80 px-3 text-sm text-foreground outline-none transition-colors focus:border-[var(--lh-accent)] disabled:opacity-60"
 									/>
 									<Button
 										type="button"
@@ -586,26 +591,29 @@ export function QuickDrillModal({
 							{feedback && (
 								<div
 									data-testid="quick-drill-feedback"
-									className={cn(
-										"flex flex-col gap-2 rounded-xl border p-3 text-xs",
-										feedback.correct
-											? "border-success/40 bg-success/10 text-foreground"
-											: "border-border bg-muted/60 text-foreground",
-									)}
+									className="flex flex-col gap-2.5 rounded-xl border p-3.5 text-xs"
+									style={{
+										borderColor: feedback.correct
+											? "color-mix(in oklab, var(--lh-success) 45%, transparent)"
+											: "color-mix(in oklab, var(--lh-error) 45%, transparent)",
+										backgroundColor: feedback.correct
+											? "color-mix(in oklab, var(--lh-success) 10%, transparent)"
+											: "color-mix(in oklab, var(--lh-error) 10%, transparent)",
+									}}
 								>
 									<div className="flex flex-wrap items-center justify-between gap-2">
 										<div className="flex items-center gap-1.5 font-medium">
 											{feedback.correct ? (
-												<CheckCircle2Icon className="size-4 text-success" aria-hidden />
+												<CheckCircle2Icon className="size-4 text-[var(--lh-success)]" aria-hidden />
 											) : (
-												<XCircleIcon className="size-4 text-destructive" aria-hidden />
+												<XCircleIcon className="size-4 text-[var(--lh-error)]" aria-hidden />
 											)}
 											<StatusBadge
 												text={feedback.correct ? "Correct" : "Incorrect"}
-												color={feedback.correct ? "var(--lh-success)" : "var(--lh-warning)"}
+												color={feedback.correct ? "var(--lh-success)" : "var(--lh-error)"}
 											/>
 										</div>
-										<span className="font-mono text-muted-foreground">
+										<span className="font-mono tabular-nums text-muted-foreground">
 											{feedback.latencyMs} ms
 										</span>
 									</div>

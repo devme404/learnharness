@@ -29,10 +29,10 @@ function rules(selector: string): string[] {
 }
 
 it("reading utilities consume the live appearance variable, not a baked Source Sans 3 stack", () => {
-	for (const selector of [".font-prose", ".font-sans"]) {
-		assert.equal(rules(selector).length, 1, selector);
-		assert.match(rules(selector)[0]!, /font-family:\s*var\(--font-prose\);/);
-	}
+	assert.equal(rules(".font-prose").length, 1, ".font-prose");
+	assert.match(rules(".font-prose")[0]!, /font-family:\s*var\(--font-prose\);/);
+	assert.equal(rules(".font-sans").length, 1, ".font-sans");
+	assert.match(rules(".font-sans")[0]!, /font-family:\s*var\(--font-ui\);/);
 	assert.match(css, /--font-prose:\s*var\(--font-sans3\), ui-sans-serif, system-ui, sans-serif;/,
 		"reset/unset retains the bundled default and its fallback stack");
 });
@@ -41,10 +41,9 @@ it("no compiled font-family declaration bypasses the reading setting via the loa
 	assert.doesNotMatch(css, /(?:^|[;{])\s*font-family:[^;{}]*var\(--font-sans3\)/m);
 });
 
-it("mono chrome/code and the independent serif title remain separate font contracts", () => {
-	for (const selector of [".font-ui", ".font-mono"]) {
-		assert.match(rules(selector)[0]!, /font-family:\s*var\(--font-jetbrains\), ui-monospace, SFMono-Regular, monospace;/);
-	}
+it("UI chrome, mono code, and the independent serif title remain separate font contracts", () => {
+	assert.match(rules(".font-ui")[0]!, /font-family:\s*var\(--font-inter\), ui-sans-serif, system-ui, -apple-system, sans-serif;/);
+	assert.match(rules(".font-mono")[0]!, /font-family:\s*var\(--font-jetbrains\), ui-monospace, SFMono-Regular, monospace;/);
 	assert.match(rules("body")[0]!, /font-family:\s*var\(--font-ui\);/);
 	assert.match(rules(".font-title").join("\n"), /font-family:\s*var\(--font-title\);/);
 	assert.match(css, /--font-title:\s*"lh-cmu", serif;/);

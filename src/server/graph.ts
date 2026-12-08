@@ -1,9 +1,17 @@
 import * as fs from "node:fs";
 import { LEDGER_FILES, POSITIONS_FILE } from "../../config.ts";
-import type { GraphSnapshot } from "../core/contracts.ts";
+import type {
+	CrossScopeEdge,
+	GraphNodeTelemetry,
+	GraphSnapshot,
+	ScopedGraphNode,
+	TombstoneEntry,
+} from "../core/contracts.ts";
 import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
+import { replayEpistemicState } from "../core/epistemic/index.ts";
 import { graphSnapshot } from "../core/graph.ts";
+import { estimateStateRetrievability, isStateGrounded } from "../core/scheduler/outer-fringe.ts";
 import { birthSessionPartition } from "../core/session-clusters.ts";
 import {
 	deleteNodeTraces,
@@ -12,6 +20,26 @@ import {
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
 import { callCost } from "./pricing.ts";
+
+function readHypergraphTelemetryInputs(graphStore: typeof stores.graphStore): {
+	scopedNodes: ScopedGraphNode[];
+	crossEdges: CrossScopeEdge[];
+	tombstones: TombstoneEntry[];
+} {
+	const scopedNodes =
+		"readScopedNodes" in graphStore && typeof graphStore.readScopedNodes === "function"
+			? graphStore.readScopedNodes()
+			: [];
+	const crossEdges =
+		"readCrossEdges" in graphStore && typeof graphStore.readCrossEdges === "function"
+			? graphStore.readCrossEdges()
+			: [];
+	const tombstones =
+		"readTombstones" in graphStore && typeof graphStore.readTombstones === "function"
+			? graphStore.readTombstones()
+			: [];
+	return { scopedNodes, crossEdges, tombstones };
+}
 
 /**
  * Server-side graph entry for the home view (GET /api/graph). A PURE READ:
@@ -22,7 +50,77 @@ import { callCost } from "./pricing.ts";
 export function graphView(): GraphSnapshot {
 	const organization = stores.sourceOrganizationStore.read();
 	const names = Object.fromEntries(Object.entries(organization.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
-	return graphSnapshot(stores, names);
+	const snapshot = graphSnapshot(stores, names);
+	try {
+		const nowMs = Date.now();
+		const { scopedNodes, crossEdges, tombstones } = readHypergraphTelemetryInputs(stores.graphStore);
+		const events = stores.epistemicStore?.readEvents?.() ?? [];
+		const states = replayEpistemicState(events, tombstones, crossEdges, nowMs);
+		const curriculum = stores.curriculumStore?.readState?.();
+
+		const activeCourseIds = new Set<string>();
+		const courseIdByNode = new Map<string, string>();
+		const inActiveCourse = new Set<string>();
+
+		if (curriculum) {
+			for (const course of curriculum.courses ?? []) {
+				if (course.lifecycle === "active") activeCourseIds.add(course.courseId);
+			}
+			for (const chapter of curriculum.chapters ?? []) {
+				const isActive = activeCourseIds.has(chapter.courseId);
+				for (const nodeId of chapter.nodeIds ?? []) {
+					if (!courseIdByNode.has(nodeId)) {
+						courseIdByNode.set(nodeId, chapter.courseId);
+					}
+					if (isActive) inActiveCourse.add(nodeId);
+				}
+			}
+		}
+
+		for (const scopedNode of scopedNodes) {
+			if (scopedNode.courseIds.length > 0 && !courseIdByNode.has(scopedNode.id)) {
+				courseIdByNode.set(scopedNode.id, scopedNode.courseIds[0]!);
+			}
+			if (scopedNode.courseIds.some((cid) => activeCourseIds.has(cid))) {
+				inActiveCourse.add(scopedNode.id);
+			}
+		}
+
+		const premisesByNode = new Map<string, string[]>();
+		for (const edge of snapshot.logicalEdges) {
+			const list = premisesByNode.get(edge.to);
+			if (list) list.push(edge.from);
+			else premisesByNode.set(edge.to, [edge.from]);
+		}
+
+		const nodeTelemetry: Record<string, GraphNodeTelemetry> = {};
+		for (const prop of snapshot.propositions) {
+			const state = states.get(prop.id);
+			const grounding = state?.grounding ?? "unseen";
+			const stability = state?.fsrs.stability ?? 0;
+			const retrievability = estimateStateRetrievability(state, nowMs);
+			const courseId = courseIdByNode.get(prop.id);
+			const premises = premisesByNode.get(prop.id) ?? [];
+			const isUnseen = grounding === "unseen" || grounding === "imported_only";
+			const allPremisesGrounded =
+				premises.length > 0
+					? premises.every((pid) => isStateGrounded(states.get(pid)))
+					: inActiveCourse.has(prop.id);
+			const isOuterFringe = isUnseen && allPremisesGrounded;
+			nodeTelemetry[prop.id] = {
+				retrievability,
+				stability,
+				grounding,
+				...(courseId !== undefined ? { courseId } : {}),
+				...(isOuterFringe ? { isOuterFringe: true } : {}),
+			};
+		}
+
+		return { ...snapshot, nodeTelemetry };
+	} catch {
+		/* partial/mock store fallback */
+		return snapshot;
+	}
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost

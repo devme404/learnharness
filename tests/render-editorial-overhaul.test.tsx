@@ -1,0 +1,631 @@
+import React, { act } from "react";
+(globalThis as Record<string, unknown>).React = React;
+
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import { parseHTML } from "linkedom";
+import { installModalDom } from "./modal-dom.ts";
+
+const dom = parseHTML("<html><body></body></html>");
+Object.defineProperty(dom.document, "oninput", { configurable: true, value: null });
+const inputType = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "type")!;
+Object.defineProperty(dom.window.HTMLInputElement.prototype, "type", {
+	...inputType,
+	get() {
+		return inputType.get!.call(this) ?? "text";
+	},
+});
+Object.defineProperty(dom.window.HTMLTextAreaElement.prototype, "defaultValue", {
+	configurable: true,
+	get() {
+		return this.textContent;
+	},
+	set(text) {
+		this.textContent = text;
+	},
+});
+dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+dom.window.HTMLElement.prototype.getBoundingClientRect = () =>
+	({ top: 0, bottom: 36, left: 0, right: 48, width: 48, height: 36, x: 0, y: 0, toJSON() {} }) as DOMRect;
+
+const storageMap = new Map<string, string>();
+Object.assign(globalThis, {
+	window: dom.window,
+	self: dom.window,
+	document: dom.document,
+	Element: dom.window.Element,
+	HTMLElement: dom.window.HTMLElement,
+	KeyboardEvent: dom.window.Event,
+	MouseEvent: dom.window.MouseEvent,
+	localStorage: {
+		getItem: (k: string) => storageMap.get(k) ?? null,
+		setItem: (k: string, v: string) => {
+			storageMap.set(k, v);
+		},
+		removeItem: (k: string) => {
+			storageMap.delete(k);
+		},
+	},
+	ResizeObserver: class {
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	},
+	IS_REACT_ACT_ENVIRONMENT: true,
+});
+installModalDom(dom);
+
+const { createRoot } = await import("react-dom/client");
+type Root = import("react-dom/client").Root;
+const { renderToStaticMarkup } = await import("react-dom/server");
+const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
+const { PathnameContext } = await import("next/dist/shared/lib/hooks-client-context.shared-runtime.js");
+const { AppRail } = await import("../components/workspace/app-rail.tsx");
+const { CommandPalette } = await import("../components/workspace/command-palette.tsx");
+const { CoursesWorkspace } = await import("../components/workspace/courses-workspace.tsx");
+const { GraphWorkspace } = await import("../components/workspace/graph-workspace.tsx");
+const { DrillsWorkspace } = await import("../components/workspace/drills-workspace.tsx");
+const { CodeWorkspace } = await import("../components/workspace/code-workspace.tsx");
+const { SessionStudioPanel } = await import("../components/workspace/session-studio-panel.tsx");
+const { CodeDefenseDiffPane } = await import("../components/workspace/code-defense-diff-pane.tsx");
+const { TodayQueueHome } = await import("../components/harness/today-queue-home.tsx");
+type TodayQueueData = import("../components/harness/today-queue-home.tsx").TodayQueueData;
+type CurriculumOverviewData = import("../components/harness/curriculum-manager-drawer.tsx").CurriculumOverviewData;
+type LocalProjectsOverviewData = import("../components/harness/local-projects-drawer.tsx").LocalProjectsOverviewData;
+const { InteractionLayersProvider } = await import("../components/interaction-layers.tsx");
+const { ServerEventsProvider } = await import("../components/server-events.tsx");
+const { SidebarProvider } = await import("../components/sidebar.tsx");
+const { ActivityProvider } = await import("../components/activity-dock.tsx");
+const { PluginsProvider } = await import("../components/plugins.tsx");
+const { AppearanceProvider } = await import("../components/settings/appearance.tsx");
+const { SettingsDialogProvider } = await import("../components/settings/settings-dialog.tsx");
+const { DEFAULT_THEME } = await import("../src/core/themes.ts");
+
+const originalFetch = globalThis.fetch;
+let root: Root | null = null;
+let host: HTMLDivElement | null = null;
+
+afterEach(async () => {
+	await act(async () => {
+		root?.unmount();
+	});
+	root = null;
+	host?.remove();
+	host = null;
+	globalThis.fetch = originalFetch;
+});
+
+function stubRouter() {
+	return {
+		bfcacheId: "fixture",
+		back() {},
+		forward() {},
+		refresh() {},
+		hmrRefresh() {},
+		push() {},
+		replace() {},
+		async prefetch() {},
+	};
+}
+
+function wrapApp(
+	node: React.ReactNode,
+	opts: { pathname?: string; telemetryMode?: boolean } = {},
+) {
+	return (
+		<AppRouterContext.Provider value={stubRouter()}>
+			<PathnameContext.Provider value={opts.pathname ?? "/"}>
+				<ServerEventsProvider connect={() => ({ close() {}, onOpen() {}, onEvent() {} })}>
+					<PluginsProvider>
+						<AppearanceProvider
+							initialAppearance={
+								opts.telemetryMode !== undefined ? { telemetryMode: opts.telemetryMode } : undefined
+							}
+							initialTheme={DEFAULT_THEME}
+						>
+							<SidebarProvider>
+								<ActivityProvider>
+									<InteractionLayersProvider>
+										<SettingsDialogProvider>{node}</SettingsDialogProvider>
+									</InteractionLayersProvider>
+								</ActivityProvider>
+							</SidebarProvider>
+						</AppearanceProvider>
+					</PluginsProvider>
+				</ServerEventsProvider>
+			</PathnameContext.Provider>
+		</AppRouterContext.Provider>
+	);
+}
+
+async function mountNode(node: React.ReactNode) {
+	host = document.createElement("div");
+	document.body.appendChild(host);
+	root = createRoot(host);
+	await act(async () => {
+		root!.render(node);
+	});
+}
+
+async function clickEl(selector: string) {
+	const el = document.querySelector<HTMLElement>(selector);
+	assert.ok(el, `expected element ${selector}`);
+	await act(async () => {
+		el.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
+	});
+}
+
+function sampleCurriculum(): CurriculumOverviewData {
+	return {
+		terms: [
+			{
+				termId: "term_fall_2026",
+				name: "Fall 2026",
+				startDate: "2026-09-01",
+				endDate: "2026-12-20",
+				active: true,
+			},
+		],
+		courses: [
+			{
+				courseId: "ee201",
+				termId: "term_fall_2026",
+				title: "Signals & Systems",
+				lifecycle: "active",
+				memoryPoolId: "formal_derivation",
+				targetRetentionBand: [0.85, 0.92],
+				prerequisiteCourseIds: [],
+				assessmentProfile: { formats: ["exam"] },
+			},
+		],
+		chapters: [
+			{
+				chapterId: "ch_laplace",
+				courseId: "ee201",
+				order: 1,
+				title: "Laplace Transform",
+				targetDate: "2026-12-10",
+				materializationStatus: "materialized",
+				nodeIds: ["n_roc", "n_poles"],
+				estimatedMinutes: 35,
+			},
+			{
+				chapterId: "ch_z",
+				courseId: "ee201",
+				order: 2,
+				title: "Z-Transform",
+				targetDate: "2026-12-16",
+				materializationStatus: "skeleton",
+				nodeIds: [],
+				estimatedMinutes: 40,
+			},
+		],
+		milestones: [
+			{
+				milestoneId: "ms_midterm",
+				courseId: "ee201",
+				title: "Signals Midterm",
+				dueDate: "2026-12-20",
+				kind: "exam",
+				targetRetention: 0.9,
+				chapterIds: ["ch_laplace", "ch_z"],
+				nodeIds: ["n_roc"],
+			},
+		],
+		deferredNodeIdsByCourse: {},
+		constraints: [],
+		patches: [],
+	};
+}
+
+function sampleCodeOverview(): LocalProjectsOverviewData {
+	return {
+		projects: [
+			{
+				projectId: "proj_raft",
+				name: "raft-kv",
+				repoPath: "/home/user/projects/raft-kv",
+				courseId: "cs162",
+				registeredAt: "2026-12-01T00:00:00.000Z",
+				lastSnapshotAt: "2026-12-08T02:00:00.000Z",
+			},
+		],
+		snapshots: [
+			{
+				snapshotId: "snap_01",
+				projectId: "proj_raft",
+				courseId: "cs162",
+				capturedAt: "2026-12-08T02:00:00.000Z",
+				source: "post_commit",
+				commitSha: "abcdef1234567890",
+				branch: "feat/election-timer",
+				diffSlices: [
+					{
+						filePath: "src/raft/election.rs",
+						diffText: "@@ -10,2 +10,3 @@\n+ reset_election_timeout();",
+						addedLines: 1,
+						removedLines: 0,
+					},
+				],
+			},
+		],
+		dailySummary: {
+			date: "2026-12-08",
+			hasRecommendation: true,
+			projectId: "proj_raft",
+			projectName: "raft-kv",
+			snapshotId: "snap_01",
+			primarySymbol: "reset_election_timeout",
+			questionMode: "interleaving_walkthrough",
+			suspicionScore: 0.82,
+			commitCount: 1,
+			snapshotCount: 1,
+			hotspotCount: 2,
+			recommendationText: "Defend the election timer reset across leader heartbeats.",
+		},
+		cliCommands: {
+			hookInstall: "npm run dtudy -- hook-install <repoPath>",
+			capture: "npm run dtudy -- capture -- <command>",
+		},
+	};
+}
+
+function sampleQueue(): TodayQueueData {
+	return {
+		items: [
+			{
+				itemId: "q:review_recall:n_roc",
+				nodeId: "n_roc",
+				title: "Laplace Region of Convergence",
+				courseId: "ee201",
+				chapterId: "ch_laplace",
+				actionKind: "review_recall",
+				phase: "encode",
+				estimatedMinutes: 15,
+				expectedReadinessGain: 0.31,
+				priorityScore: 0.042,
+				retrievability: 0.72,
+				milestoneIds: ["ms_midterm"],
+				reasons: ["fsrs_due"],
+			},
+		],
+		totalMinutes: 15,
+		budgetMinutes: 60,
+		remainingMinutes: 45,
+		energyLevel: 0.7,
+		blockedByConstraints: [],
+		outerFringeCount: 1,
+		skippedNodeIds: [],
+		triageProposal: null,
+		externalSyncPrompt: null,
+		codeDefenseSummary: {
+			pendingHotspots: 0,
+			recentSnapshots: 0,
+			projects: [],
+			message: null,
+		},
+		horizonFeasible: true,
+		milestoneForecasts: [],
+	};
+}
+
+describe("Editorial Overhaul — AppRail", () => {
+	it("renders all 5 workspace links, active indicator state, and rail utility triggers", () => {
+		const html = renderToStaticMarkup(wrapApp(<AppRail />, { pathname: "/courses" }));
+		const doc = parseHTML(html).document;
+		for (const [id, href] of [
+			["today", "/"],
+			["courses", "/courses"],
+			["graph", "/graph"],
+			["drills", "/drills"],
+			["code", "/code"],
+		] as const) {
+			const link = doc.querySelector(`[data-testid="rail-nav-${id}"]`);
+			assert.ok(link, `missing rail-nav-${id}`);
+			assert.equal(link.getAttribute("href"), href, `missing href ${href}`);
+		}
+		assert.equal(
+			doc.querySelector('[data-testid="rail-nav-courses"]')?.getAttribute("aria-current"),
+			"page",
+		);
+		assert.equal(
+			doc.querySelector('[data-testid="rail-nav-today"]')?.getAttribute("aria-current"),
+			null,
+		);
+		assert.ok(doc.querySelector('[data-testid="rail-command-palette"]'));
+		assert.ok(doc.querySelector('[data-testid="rail-sidebar-toggle"]'));
+		assert.ok(doc.querySelector('[data-testid="rail-activity-trigger"]'));
+		assert.ok(doc.querySelector('[data-testid="settings-entry"]'));
+	});
+});
+
+function installMockFetch(
+	handler?: (url: string, init?: RequestInit) => Response | Promise<Response> | null,
+) {
+	globalThis.fetch = async (input, init) => {
+		const url = String(input);
+		if (handler) {
+			const handled = await handler(url, init);
+			if (handled) return handled;
+		}
+		if (url.includes("/api/plugins")) return Response.json({ plugins: [] });
+		if (url.includes("/api/chats")) return Response.json({ chats: [] });
+		if (url.includes("/api/curriculum")) return Response.json({ courses: [] });
+		if (url.includes("/api/models")) {
+			return Response.json({ providers: [], models: [], slots: { strong: null, cheap: null, vision: null } });
+		}
+		if (url.includes("/api/local-projects")) {
+			return Response.json({ projects: [], snapshots: [], dailySummary: { pendingHotspots: 0 } });
+		}
+		return Response.json({});
+	};
+}
+
+describe("Editorial Overhaul — CommandPalette", () => {
+	it("mounts via HostDialog/InteractionLayers on lh:kbd-open-command-palette, renders cmdk items, and closes on Escape", async () => {
+		installMockFetch();
+
+		await mountNode(wrapApp(<CommandPalette />));
+		assert.ok(
+			!document.querySelector('[data-testid="command-palette"]'),
+			"expected command palette to be closed initially",
+		);
+
+		await act(async () => {
+			window.dispatchEvent(new dom.window.CustomEvent("lh:kbd-open-command-palette"));
+		});
+
+		const palette = document.querySelector('[data-testid="command-palette"]');
+		assert.ok(palette, "expected command palette dialog to mount");
+		assert.ok(document.querySelector('[data-testid="command-palette-input"]'));
+		assert.ok(palette.textContent?.includes("Today"));
+		assert.ok(palette.textContent?.includes("Courses"));
+		assert.ok(palette.textContent?.includes("Cognitive Graph"));
+
+		await act(async () => {
+			const escapeEvent = Object.assign(
+				new dom.window.Event("keydown", { bubbles: true, cancelable: true }),
+				{ key: "Escape" },
+			);
+			document.dispatchEvent(escapeEvent);
+		});
+		assert.ok(
+			!document.querySelector('[data-testid="command-palette"]'),
+			"expected command palette dialog to close on Escape",
+		);
+	});
+});
+
+describe("Editorial Overhaul — CoursesWorkspace", () => {
+	it("renders Milestone Horizon bar, Course cards, human vs telemetry chapter badges, and Syllabus Importer view", () => {
+		const curriculum = sampleCurriculum();
+
+		const defaultHtml = renderToStaticMarkup(
+			wrapApp(<CoursesWorkspace initialCurriculum={curriculum} />, { telemetryMode: false }),
+		);
+		assert.ok(defaultHtml.includes('data-testid="milestone-horizon-bar"'));
+		assert.ok(defaultHtml.includes('data-testid="workspace-course-ee201"'));
+		assert.ok(defaultHtml.includes('data-testid="workspace-chapter-ch_laplace"'));
+		assert.ok(defaultHtml.includes("Ready"));
+		assert.ok(defaultHtml.includes("Outline"));
+		assert.ok(!defaultHtml.includes("L1 · Materialized"));
+		assert.ok(!defaultHtml.includes("L0 · Skeleton"));
+
+		const telemetryHtml = renderToStaticMarkup(
+			wrapApp(<CoursesWorkspace initialCurriculum={curriculum} />, { telemetryMode: true }),
+		);
+		assert.ok(telemetryHtml.includes("L1 · Materialized"));
+		assert.ok(telemetryHtml.includes("L0 · Skeleton"));
+
+		const importHtml = renderToStaticMarkup(
+			wrapApp(<CoursesWorkspace initialCurriculum={curriculum} initialTab="import" />),
+		);
+		assert.ok(importHtml.includes('data-testid="courses-import-view"'));
+		assert.ok(importHtml.includes('data-testid="ws-import-course-title"'));
+	});
+});
+
+describe("Editorial Overhaul — GraphWorkspace", () => {
+	it("renders Canvas/Table mode switch, Clusters/Memory/Frontier color lenses, and KnowledgeTableContent in table mode", async () => {
+		installMockFetch((url) => {
+			if (url.includes("/api/graph/costs")) return Response.json({ runs: [], totalCost: 0 });
+			if (url.includes("/api/graph/sources")) {
+				return Response.json({ organization: { version: 1, folders: [], placements: {} }, sources: [] });
+			}
+			if (url.includes("/api/graph/status")) return Response.json({ runs: [] });
+			if (url.includes("/api/graph")) {
+				return Response.json({
+					nodes: [],
+					propositions: [],
+					edges: [],
+					logicalEdges: [],
+					impLinks: [],
+					chains: [],
+					sessions: {},
+					fileSources: {},
+					nodeSessions: {},
+					clusters: [],
+				});
+			}
+			return null;
+		});
+
+		await mountNode(wrapApp(<GraphWorkspace initialRendering={true} />, { pathname: "/graph" }));
+		assert.ok(document.querySelector('[data-testid="graph-mode-canvas"]'));
+		assert.ok(document.querySelector('[data-testid="graph-mode-table"]'));
+		assert.ok(document.querySelector('[data-testid="graph-lens-clusters"]'));
+		assert.ok(document.querySelector('[data-testid="graph-lens-memory"]'));
+		assert.ok(document.querySelector('[data-testid="graph-lens-frontier"]'));
+
+		await clickEl('[data-testid="graph-lens-memory"]');
+		assert.ok(document.querySelector('[data-testid="graph-lens-legend"]'));
+
+		await clickEl('[data-testid="graph-mode-table"]');
+		assert.ok(document.querySelector('[data-testid="chain-table"]'));
+	});
+});
+
+describe("Editorial Overhaul — DrillsWorkspace & CodeWorkspace", () => {
+	it("renders DrillsWorkspace empty state and active timed drill arena", async () => {
+		let mode: "empty" | "active" = "empty";
+		installMockFetch((url) => {
+			if (url.startsWith("/api/drills")) {
+				if (mode === "empty") return Response.json({ drills: [], total: 0 });
+				return Response.json({
+					drills: [
+						{
+							drillId: "drill_1",
+							nodeId: "n_roc",
+							courseId: "ee201",
+							questionType: "short_answer",
+							prompt: "State the ROC property for a causal right-sided signal.",
+							correctAnswer: "Re(s) > sigma_max",
+							expectedTimeLimitMs: 15000,
+							verifiedBy: "manual",
+							createdAt: "2026-12-08T00:00:00.000Z",
+						},
+					],
+					total: 1,
+				});
+			}
+			return null;
+		});
+
+		await mountNode(wrapApp(<DrillsWorkspace />, { pathname: "/drills" }));
+		assert.ok(document.querySelector('[data-testid="drills-empty"]'));
+		assert.ok(document.querySelector('[data-testid="drills-empty-precompile-btn"]'));
+
+		mode = "active";
+		await act(async () => {
+			root?.unmount();
+		});
+		await mountNode(wrapApp(<DrillsWorkspace />, { pathname: "/drills" }));
+		assert.ok(document.querySelector('[data-testid="drills-prompt-card"]'));
+		assert.ok(
+			document.querySelector('[data-testid="drills-prompt-text"]')?.textContent?.includes(
+				"State the ROC property",
+			),
+		);
+	});
+
+	it("renders CodeWorkspace daily recommendation hero and snapshot diff list", () => {
+		const html = renderToStaticMarkup(
+			wrapApp(<CodeWorkspace initialData={sampleCodeOverview()} />, { pathname: "/code" }),
+		);
+		assert.ok(html.includes('data-testid="code-daily-hero"'));
+		assert.ok(html.includes("Defend reset_election_timeout"));
+		assert.ok(html.includes('data-testid="code-snapshot-snap_01"'));
+		assert.ok(html.includes('data-testid="code-snapshot-diff-snap_01"'));
+		assert.ok(html.includes("src/raft/election.rs"));
+		assert.ok(html.includes("reset_election_timeout();"));
+	});
+});
+
+describe("Editorial Overhaul — SessionStudioPanel & CodeDefenseDiffPane", () => {
+	it("renders Plan, Recall Summary, and Promote tabs in SessionStudioPanel", async () => {
+		await mountNode(
+			wrapApp(
+				<SessionStudioPanel
+					open={true}
+					activeTab="plan"
+					onTabChange={() => {}}
+					onClose={() => {}}
+					chatId="chat_1"
+					sessionKind="code_defense"
+					sidecarKind="code_defense"
+					planTree={{
+						nodes: [
+							{ id: "p1", title: "Inspect Commit Diff" },
+							{ id: "p2", title: "Verify Timer Invariant" },
+						],
+						edges: [{ from: "p1", to: "p2" }],
+						version: 1,
+					}}
+					messages={[]}
+					onOpenPlan={() => {}}
+					readingDefaultNodeIds={["n_roc"]}
+					sidecarCandidates={[
+						{
+							canonicalKey: "heartbeat_preemption_guard",
+							name: "Heartbeat Preemption Guard",
+							statement: "Resetting the timer requires a valid higher-term leader heartbeat.",
+						},
+					]}
+				/>,
+			),
+		);
+		assert.ok(document.querySelector('[data-testid="session-studio-panel"]'));
+		assert.ok(document.querySelector('[data-testid="studio-tab-plan"]'));
+		assert.ok(document.querySelector('[data-testid="studio-plan-view"]'));
+		assert.ok(document.querySelector('[data-testid="studio-tab-promote"]'));
+
+		const recallHtml = renderToStaticMarkup(
+			wrapApp(
+				<SessionStudioPanel
+					open={true}
+					activeTab="recall"
+					onTabChange={() => {}}
+					onClose={() => {}}
+					chatId="chat_1"
+					sessionKind="teach"
+					sidecarKind={null}
+					planTree={null}
+					messages={[]}
+					onOpenPlan={() => {}}
+					readingDefaultNodeIds={["n_roc"]}
+					sidecarCandidates={[]}
+				/>,
+			),
+		);
+		assert.ok(recallHtml.includes('data-testid="studio-tab-recall"'));
+		assert.ok(recallHtml.includes('data-testid="studio-recall-view"'));
+	});
+
+	it("renders repository, branch, SHA, and diff lines in CodeDefenseDiffPane", () => {
+		const html = renderToStaticMarkup(
+			<CodeDefenseDiffPane
+				context={{
+					projectName: "raft-kv",
+					branch: "feat/election-timer",
+					commitSha: "abcdef1234567890",
+					questionMode: "counterfactual_mutation",
+					selectedSymbols: ["reset_election_timeout"],
+					diffSlices: [
+						{
+							filePath: "src/raft/election.rs",
+							diffText: "@@ -10,2 +10,3 @@\n- old_reset();\n+ reset_election_timeout();",
+							addedLines: 1,
+							removedLines: 1,
+						},
+					],
+				}}
+			/>,
+		);
+		assert.ok(html.includes('data-testid="code-defense-diff-pane"'));
+		assert.ok(html.includes("raft-kv"));
+		assert.ok(html.includes("feat/election-timer"));
+		assert.ok(html.includes("abcdef1"));
+		assert.ok(html.includes("reset_election_timeout();"));
+		assert.ok(html.includes("old_reset();"));
+	});
+});
+
+describe("Editorial Overhaul — TodayQueueHome telemetryMode", () => {
+	it("hides raw R=xx% telemetry by default and reveals raw telemetry when telemetryMode is true", () => {
+		const queue = sampleQueue();
+
+		const defaultHtml = renderToStaticMarkup(
+			wrapApp(<TodayQueueHome queue={queue} />, { telemetryMode: false }),
+		);
+		assert.ok(!defaultHtml.includes("R=72%"));
+		assert.ok(!defaultHtml.includes("+0.31 readiness"));
+		assert.ok(defaultHtml.includes("Settling (72%)"));
+
+		const telemetryHtml = renderToStaticMarkup(
+			wrapApp(<TodayQueueHome queue={queue} />, { telemetryMode: true }),
+		);
+		assert.ok(telemetryHtml.includes("R=72%"));
+		assert.ok(telemetryHtml.includes("+0.31 readiness"));
+		assert.ok(telemetryHtml.includes("priority=0.042"));
+	});
+});

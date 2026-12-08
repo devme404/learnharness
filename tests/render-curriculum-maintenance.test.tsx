@@ -407,23 +407,32 @@ describe("MaintenancePanelDrawer — SSR & interactions", () => {
 	});
 });
 
-describe("TodayQueueHome — optional toolbar callbacks", () => {
-	it("omits Curriculum/Quick Drills/Maintenance buttons when callbacks are not provided and renders them when provided", () => {
-		const minimalHtml = renderToStaticMarkup(<TodayQueueHome queue={sampleQueue()} />);
-		assert.ok(!minimalHtml.includes('data-testid="today-queue-curriculum"'));
-		assert.ok(!minimalHtml.includes('data-testid="today-queue-drills"'));
-		assert.ok(!minimalHtml.includes('data-testid="today-queue-maintenance"'));
+describe("TodayQueueHome — Focus Brief actions (no duplicate workspace rail buttons)", () => {
+	it("omits legacy Curriculum/Quick Drills/Maintenance/Canvas buttons and invokes Focus Brief actions when clicked", async () => {
+		const html = renderToStaticMarkup(<TodayQueueHome queue={sampleQueue()} />);
+		assert.ok(!html.includes('data-testid="today-queue-curriculum"'));
+		assert.ok(!html.includes('data-testid="today-queue-drills"'));
+		assert.ok(!html.includes('data-testid="today-queue-maintenance"'));
+		assert.ok(!html.includes('data-testid="today-queue-switch-canvas"'));
+		assert.ok(html.includes('data-testid="today-queue-adjust-schedule"'));
+		assert.ok(html.includes('data-testid="today-queue-free-ask"'));
 
-		const fullHtml = renderToStaticMarkup(
+		let negotiated = 0;
+		let asked = 0;
+		await mountNode(
 			<TodayQueueHome
 				queue={sampleQueue()}
-				onOpenCurriculum={() => {}}
-				onOpenDrills={() => {}}
-				onOpenMaintenance={() => {}}
+				onOpenNegotiate={() => {
+					negotiated += 1;
+				}}
+				onFreeQuestion={() => {
+					asked += 1;
+				}}
 			/>,
 		);
-		assert.ok(fullHtml.includes('data-testid="today-queue-curriculum"'));
-		assert.ok(fullHtml.includes('data-testid="today-queue-drills"'));
-		assert.ok(fullHtml.includes('data-testid="today-queue-maintenance"'));
+		await clickEl('[data-testid="today-queue-adjust-schedule"]');
+		await clickEl('[data-testid="today-queue-free-ask"]');
+		assert.equal(negotiated, 1);
+		assert.equal(asked, 1);
 	});
 });

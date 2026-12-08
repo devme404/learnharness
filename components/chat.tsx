@@ -71,16 +71,23 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, BookOpenIcon, DumbbellIcon, LockIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, BookOpenIcon, Code2Icon, DumbbellIcon, LockIcon, MessageCircleQuestionIcon, PanelRightIcon, SparklesIcon, WaypointsIcon } from "lucide-react";
 import type { ParsonsItem, PlanBlockData } from "@/src/core";
 import { ExamSimulationBar, type ExamItemTiming } from "@/components/harness/exam-simulation-bar";
 import { ParsonsOrderCard } from "@/components/harness/parsons-order-card";
-import { ReadingSummaryDrawer } from "@/components/harness/reading-summary-drawer";
 import {
 	SidecarPromoteCard,
 	extractPromoteCandidatesFromMessages,
 	type SidecarPromoteCandidate,
 } from "@/components/harness/sidecar-promote-card";
+import {
+	CodeDefenseDiffPane,
+	type CodeDefenseContext,
+} from "@/components/workspace/code-defense-diff-pane";
+import {
+	SessionStudioPanel,
+	type StudioTab,
+} from "@/components/workspace/session-studio-panel";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
 import { PluginQuestionPart } from "./plugin-question-part";
@@ -284,6 +291,7 @@ export function Chat({
 	initiallyCompacting = false,
 	initialConfigured = false,
 	kind = "teach",
+	codeDefenseContext,
 }: {
 	chatId: string;
 	title: string;
@@ -308,6 +316,8 @@ export function Chat({
 	 *  it (BYOK, owner 2026-09-22). The server gate stays the truth; this
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
+	/** Optional hydrated code defense snapshot context for split-pane diff viewing. */
+	codeDefenseContext?: CodeDefenseContext;
 }) {
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
@@ -387,7 +397,10 @@ export function Chat({
 	const [examTimings, setExamTimings] = useState<ExamItemTiming[]>([]);
 	const activeExamItemRef = useRef<{ id: string; label: string; startedAtMs: number } | null>(null);
 	const examShieldActive = examActive && !examSubmitted;
-	const [readingSummaryOpen, setReadingSummaryOpen] = useState(false);
+	const [diffOpen, setDiffOpen] = useState(() => Boolean(codeDefenseContext));
+	const [diffUserToggled, setDiffUserToggled] = useState(false);
+	const [studioOpen, setStudioOpen] = useState(false);
+	const [studioTab, setStudioTab] = useState<StudioTab>("plan");
 
 	// Session title: click-to-rename (owner, 2026-09-17). Clicking the header
 	// title opens edit mode with everything selected — typing replaces, arrows
@@ -1444,6 +1457,17 @@ export function Chat({
 	// The session's live plan (drives the top-bar chip; the marginalia
 	// derives its own from the same transcript).
 	const planTree = useMemo(() => latestTree(messages), [messages]);
+	const availableStudioTabs = useMemo<StudioTab[]>(() => {
+		const tabs: StudioTab[] = [];
+		if (hasPlan) tabs.push("plan");
+		if (!sidecarKind && kind !== "practice") tabs.push("recall");
+		if (sidecarKind === "free_explore" || sidecarKind === "code_defense") tabs.push("promote");
+		return tabs;
+	}, [hasPlan, sidecarKind, kind]);
+	const effectiveStudioTab: StudioTab = availableStudioTabs.includes(studioTab)
+		? studioTab
+		: (availableStudioTabs[0] ?? "recall");
+	const studioHasIndicator = Boolean(planTree || sidecarCandidates.length > 0);
 
 	// ── Session usage (wave-4 stats bar) ──
 	// The money channel: the record's turns log and read-time server Pi
@@ -1801,7 +1825,14 @@ export function Chat({
 		    dock overlays the column bottom (outside the scroller); a spacer in
 		    the transcript reserves its height. data-session-surface scopes the
 		    session's reading rules (no-wrap inline code/math, globals.css). */}
-		<div data-session-surface="" className="flex h-dvh">
+		<div
+			data-session-surface=""
+			className={cn(
+				"flex h-dvh transition-colors",
+				examActive &&
+					"border-t-2 border-t-warning shadow-[inset_0_1px_0_0_color-mix(in_oklab,var(--lh-warning)_45%,transparent)]",
+			)}
+		>
 			<div className="flex min-w-0 flex-1 flex-col">
 				{/* The top bar is its own block (owner, top-fade round 4): in flow
 				    above the scroller on the plain page background — no gradient. Its
@@ -1876,6 +1907,31 @@ export function Chat({
 							{titleText}
 							</button>
 						</Hint>
+							{kind === "practice" ? (
+								<span
+									data-testid="phase-chip"
+									data-phase="practice"
+									aria-hidden="true"
+									className="pointer-events-none flex shrink-0 select-none items-center gap-1 rounded-full border border-border/75 bg-card/70 px-2 py-0.5 font-ui text-[11px] font-medium uppercase tracking-wide text-muted-foreground"
+								>
+									<DumbbellIcon className="size-3" />
+									Practice
+								</span>
+							) : sidecarKind ? (
+								<span
+									data-testid="phase-chip"
+									data-phase={sidecarKind}
+									aria-hidden="true"
+									className="pointer-events-none flex shrink-0 select-none items-center gap-1 rounded-full border border-border/75 bg-card/70 px-2 py-0.5 font-ui text-[11px] font-medium uppercase tracking-wide text-muted-foreground"
+								>
+									{sidecarKind === "code_defense" ? (
+										<Code2Icon className="size-3 text-primary" />
+									) : (
+										<SparklesIcon className="size-3 text-primary" />
+									)}
+									{sidecarKind === "code_defense" ? "Code Defense" : "Free Explore"}
+								</span>
+							) : null}
 							{/* flex-1 spacer: keeps the chips at the right edge AND stays a
 							    drag surface (no carve-out) — the freed bar is grippable. */}
 							<div className="min-w-4 flex-1" aria-hidden="true" />
@@ -1895,7 +1951,7 @@ export function Chat({
 									setPlanOpen((open) => !open);
 								}}
 								className={cn(
-									"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
+									"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 font-ui text-xs font-medium uppercase tracking-wide transition-colors",
 									planOpen
 										? "border-border bg-accent text-foreground"
 										: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
@@ -1914,48 +1970,30 @@ export function Chat({
 				    practice never extracts, so an ever-filling ring with no
 				    run behind it would lie. */}
 					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
-					{/* Practice sessions: no phase arc — a quiet Practice tag
-					    instead of the phase chip. */}
-					{kind === "practice" ? (
-						<span
-							data-testid="phase-chip"
-							data-phase="practice"
-							aria-hidden="true"
-							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground"
-						>
-							<DumbbellIcon className="size-3" />
-							Practice
-						</span>
-					) : sidecarKind ? (
-						<span
-							data-testid="phase-chip"
-							data-phase={sidecarKind}
-							aria-hidden="true"
-							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground"
-						>
-							{sidecarKind === "code_defense" ? "Code Defense" : "Free Explore"}
-						</span>
-					) : (
-						<PhaseChip phase={phases.at(-1) ?? "probe"} />
-					)}
-					{(!kind || kind === "teach") && (
+					{kind !== "practice" && !sidecarKind && <PhaseChip phase={phases.at(-1) ?? "probe"} />}
+					{!sidecarKind && (!kind || kind === "teach") && (
 						<button
 							type="button"
 							data-testid="reading-summary-toggle"
-							aria-expanded={readingSummaryOpen}
+							aria-expanded={studioOpen && effectiveStudioTab === "recall"}
 							onClick={(e) => {
 								blurAfterPointerClick(e);
-								setReadingSummaryOpen((open) => !open);
+								if (studioOpen && effectiveStudioTab === "recall") {
+									setStudioOpen(false);
+								} else {
+									setStudioTab("recall");
+									setStudioOpen(true);
+								}
 							}}
 							className={cn(
-								"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
-								readingSummaryOpen
+								"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 font-ui text-xs font-medium uppercase tracking-wide transition-colors",
+								studioOpen && effectiveStudioTab === "recall"
 									? "border-border bg-accent text-foreground"
 									: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
 							)}
 						>
 							<BookOpenIcon className="size-3 text-primary" aria-hidden />
-							Reading Summary
+							Recall
 						</button>
 					)}
 					<button
@@ -1963,7 +2001,7 @@ export function Chat({
 						data-testid="exam-simulation-toggle"
 						onClick={() => handleToggleExam(!examActive)}
 						className={cn(
-							"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors",
+							"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 font-ui text-xs font-medium uppercase tracking-wide transition-colors",
 							examActive
 								? "border-warning/60 bg-warning/15 text-foreground"
 								: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
@@ -1971,6 +2009,51 @@ export function Chat({
 					>
 						<LockIcon className="size-3" aria-hidden />
 						{examActive ? "Exam On" : "Exam Mode"}
+					</button>
+					{codeDefenseContext && (
+						<button
+							type="button"
+							data-testid="code-diff-toggle"
+							aria-expanded={diffOpen}
+							onClick={(e) => {
+								blurAfterPointerClick(e);
+								setDiffUserToggled(true);
+								setDiffOpen((open) => !open);
+							}}
+							className={cn(
+								"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 font-ui text-xs font-medium uppercase tracking-wide transition-colors",
+								diffOpen
+									? "border-primary/50 bg-primary/10 text-foreground"
+									: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
+							)}
+						>
+							<Code2Icon className="size-3 text-primary" aria-hidden />
+							Code Diff
+						</button>
+					)}
+					<button
+						type="button"
+						data-testid="studio-panel-toggle"
+						aria-expanded={studioOpen}
+						onClick={(e) => {
+							blurAfterPointerClick(e);
+							setStudioOpen((open) => !open);
+						}}
+						className={cn(
+							"lh-no-drag relative flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-ui text-xs font-medium uppercase tracking-wide transition-colors",
+							studioOpen
+								? "border-border bg-accent text-foreground"
+								: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
+						)}
+					>
+						<PanelRightIcon className="size-3.5 text-primary" aria-hidden />
+						Studio
+						{studioHasIndicator && (
+							<span
+								aria-hidden="true"
+								className="size-1.5 rounded-full bg-primary"
+							/>
+						)}
 					</button>
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
@@ -1989,6 +2072,16 @@ export function Chat({
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
+				{codeDefenseContext && diffOpen && (
+					<CodeDefenseDiffPane
+						context={codeDefenseContext}
+						mobileOpen={diffUserToggled}
+						onClose={() => {
+							setDiffOpen(false);
+							setDiffUserToggled(false);
+						}}
+					/>
+				)}
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
@@ -2311,7 +2404,10 @@ export function Chat({
 									)}
 								</div>
 							)}
-							{sidecarKind && sidecarCandidates.length > 0 && !busy && (
+							{sidecarKind &&
+								sidecarCandidates.length > 0 &&
+								!busy &&
+								!(studioOpen && effectiveStudioTab === "promote") && (
 								<SidecarPromoteCard
 									chatId={chatId}
 									sessionKind={sidecarKind}
@@ -2399,7 +2495,11 @@ export function Chat({
 					onSubmitThinking={submitThinking}
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
-					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
+					plan={
+						hasPlan && !(studioOpen && effectiveStudioTab === "plan") ? (
+							<PlanMarginalia messages={messages} />
+						) : undefined
+					}
 					onOpenPlan={() => setPlanOpen(true)}
 					requiresReveal={requiresReveal}
 					readingThinking={readingThinkingSeed.value}
@@ -2516,6 +2616,23 @@ export function Chat({
 					/>
 				)}
 
+				<SessionStudioPanel
+					open={studioOpen}
+					activeTab={effectiveStudioTab}
+					onTabChange={setStudioTab}
+					onClose={() => setStudioOpen(false)}
+					chatId={chatId}
+					sessionKind={kind}
+					sidecarKind={sidecarKind}
+					planTree={planTree}
+					messages={messages}
+					onOpenPlan={() => setPlanOpen(true)}
+					readingDefaultNodeIds={readingDefaultNodeIds}
+					sidecarCandidates={sidecarCandidates}
+					onPromote={handleSidecarPromote}
+					onKeepAsRecord={handleSidecarKeepAsRecord}
+				/>
+
 				{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
 				    INSIDE the session area — absolute inset-0 siblings of the scroller,
 				    so they own the area below the drag bar, right of the sidebar, and
@@ -2568,12 +2685,6 @@ export function Chat({
 				// home into the composer at refusal time and STAYS there —
 				// the learner sends it themselves.
 			}}
-		/>
-		<ReadingSummaryDrawer
-			open={readingSummaryOpen}
-			onClose={() => setReadingSummaryOpen(false)}
-			chatId={chatId}
-			defaultNodeIds={readingDefaultNodeIds}
 		/>
 		</ChatActionsContext.Provider>
 	);

@@ -209,7 +209,7 @@ export function LocalProjectsDrawer({
 				aria-hidden="true"
 				data-testid="local-projects-backdrop"
 				onClick={onClose}
-				className="fixed inset-0 bg-background/60 backdrop-blur-xs"
+				className="fixed inset-0 bg-background/70 backdrop-blur-xs"
 			/>
 			<aside
 				ref={drawerRef}
@@ -217,12 +217,14 @@ export function LocalProjectsDrawer({
 				aria-modal="true"
 				aria-label="Local Projects & Code Defense"
 				data-testid="local-projects-drawer"
-				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border bg-card text-card-foreground shadow-2xl"
+				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border/80 bg-card text-card-foreground shadow-2xl"
 			>
-				<div className="flex items-center justify-between border-b border-border px-4 py-3">
-					<div className="flex items-center gap-2">
-						<FolderGit2Icon className="size-4 text-primary" />
-						<h2 className="text-sm font-semibold">Local Projects &amp; Code Defense</h2>
+				<div className="flex items-center justify-between border-b border-border/70 px-5 py-3.5">
+					<div className="flex items-center gap-2.5">
+						<FolderGit2Icon className="size-4 text-[var(--lh-accent)]" aria-hidden />
+						<h2 className="font-title text-lg tracking-tight text-foreground">
+							Local Projects &amp; Code Defense
+						</h2>
 					</div>
 					<div className="flex items-center gap-1">
 						<Button
@@ -249,12 +251,12 @@ export function LocalProjectsDrawer({
 					</div>
 				</div>
 
-				<div className="flex-1 overflow-y-auto p-4">
+				<div className="flex-1 overflow-y-auto p-5">
 					{error && (
 						<p
 							role="alert"
 							data-testid="local-projects-error"
-							className="mb-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+							className="mb-3.5 rounded-xl border border-destructive/50 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
 						>
 							{error}
 						</p>
@@ -263,9 +265,9 @@ export function LocalProjectsDrawer({
 					{notice && (
 						<div
 							data-testid="local-projects-notice"
-							className="mb-3 flex items-center gap-2 rounded-lg border border-border bg-muted/60 px-3 py-2 text-xs text-foreground"
+							className="mb-3.5 flex items-center gap-2 rounded-xl border border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 px-3.5 py-2.5 text-xs text-foreground"
 						>
-							<CheckCircle2Icon className="size-4 shrink-0 text-primary" />
+							<CheckCircle2Icon className="size-4 shrink-0 text-[var(--lh-success)]" aria-hidden />
 							<span>{notice}</span>
 						</div>
 					)}
@@ -274,20 +276,20 @@ export function LocalProjectsDrawer({
 					<form
 						data-testid="local-projects-register-form"
 						onSubmit={(e) => void handleRegisterProject(e)}
-						className="mb-4 rounded-xl border border-border bg-background/60 p-3.5 text-xs"
+						className="editorial-panel mb-5 p-4 text-xs"
 					>
-						<div className="mb-2.5 flex items-center gap-2">
-							<PlusIcon className="size-3.5 text-primary" />
-							<h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+						<div className="mb-3 flex items-center gap-2">
+							<PlusIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
+							<h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
 								Register Local Repo
 							</h3>
 						</div>
 
-						<div className="grid gap-2">
+						<div className="grid gap-2.5">
 							<div>
 								<label
 									htmlFor="local-project-repo-path"
-									className="mb-1 block text-[11px] text-muted-foreground"
+									className="mb-1 block text-xs text-muted-foreground"
 								>
 									Repository Path
 								</label>
@@ -299,14 +301,14 @@ export function LocalProjectsDrawer({
 									value={repoPath}
 									onChange={(e) => setRepoPath(e.target.value)}
 									placeholder="/home/user/projects/my-repo"
-									className="h-8 w-full rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-primary"
+									className="h-8 w-full rounded-md border border-border/80 bg-background/80 px-2.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
 								/>
 							</div>
 
 							<div>
 								<label
 									htmlFor="local-project-name"
-									className="mb-1 block text-[11px] text-muted-foreground"
+									className="mb-1 block text-xs text-muted-foreground"
 								>
 									Display Name (optional)
 								</label>
@@ -317,7 +319,7 @@ export function LocalProjectsDrawer({
 									value={projectName}
 									onChange={(e) => setProjectName(e.target.value)}
 									placeholder="Auto-detected from directory name"
-									className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
+									className="h-8 w-full rounded-md border border-border/80 bg-background/80 px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
 								/>
 							</div>
 
@@ -338,14 +340,14 @@ export function LocalProjectsDrawer({
 					</form>
 
 					{/* Registered Projects */}
-					<section data-testid="local-projects-list" className="mb-4">
-						<div className="mb-2 flex items-center justify-between">
-							<h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+					<section data-testid="local-projects-list" className="mb-5">
+						<div className="mb-2.5 flex items-center justify-between">
+							<h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
 								Registered Projects ({projects.length})
 							</h3>
 						</div>
 						{projects.length === 0 ? (
-							<p className="rounded-xl border border-border bg-background/60 p-3 text-xs text-muted-foreground">
+							<p className="editorial-panel p-3.5 text-xs text-muted-foreground">
 								No local repositories registered yet. Add a repository path above to track
 								commits and test runs.
 							</p>
@@ -355,17 +357,19 @@ export function LocalProjectsDrawer({
 									<li
 										key={project.projectId}
 										data-testid={`local-project-${project.projectId}`}
-										className="rounded-xl border border-border bg-background/60 p-3 text-xs"
+										className="editorial-panel p-3.5 text-xs"
 									>
 										<div className="flex flex-wrap items-center justify-between gap-2">
 											<span className="font-semibold text-foreground">{project.name}</span>
-											{project.courseId && <StatusBadge text={project.courseId} />}
+											{project.courseId && (
+												<StatusBadge text={project.courseId} color="var(--lh-accent)" />
+											)}
 										</div>
-										<p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
+										<p className="mt-1 truncate font-mono text-xs text-muted-foreground">
 											{project.repoPath}
 										</p>
 										{project.lastSnapshotAt && (
-											<p className="mt-1 font-mono text-[11px] text-muted-foreground">
+											<p className="mt-1 font-mono text-xs text-muted-foreground">
 												Last snapshot: {formatTimestamp(project.lastSnapshotAt)}
 											</p>
 										)}
@@ -376,14 +380,14 @@ export function LocalProjectsDrawer({
 					</section>
 
 					{/* Recent Snapshots */}
-					<section data-testid="local-snapshots-list" className="mb-4">
-						<div className="mb-2 flex items-center justify-between">
-							<h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+					<section data-testid="local-snapshots-list" className="mb-5">
+						<div className="mb-2.5 flex items-center justify-between">
+							<h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
 								Recent Snapshots ({snapshots.length})
 							</h3>
 						</div>
 						{snapshots.length === 0 ? (
-							<p className="rounded-xl border border-border bg-background/60 p-3 text-xs text-muted-foreground">
+							<p className="editorial-panel p-3.5 text-xs text-muted-foreground">
 								No snapshots captured yet. Use the CLI commands below to capture a build or
 								git hook snapshot.
 							</p>
@@ -399,7 +403,7 @@ export function LocalProjectsDrawer({
 										<li
 											key={snapshot.snapshotId}
 											data-testid={`local-snapshot-${snapshot.snapshotId}`}
-											className="rounded-xl border border-border bg-background/60 p-3 text-xs"
+											className="editorial-panel p-3.5 text-xs"
 										>
 											<div className="flex items-start justify-between gap-2">
 												<div className="min-w-0 flex-1">
@@ -408,13 +412,13 @@ export function LocalProjectsDrawer({
 															{resolvedName}
 														</span>
 														{snapshot.branch && (
-															<span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+															<span className="editorial-pill inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-muted-foreground">
 																<GitBranchIcon className="size-3" />
 																{snapshot.branch}
 															</span>
 														)}
 														{sha && (
-															<span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+															<span className="editorial-pill px-2 py-0.5 font-mono text-xs text-foreground">
 																{sha}
 															</span>
 														)}
@@ -427,7 +431,7 @@ export function LocalProjectsDrawer({
 															}
 														/>
 													</div>
-													<p className="mt-1 font-mono text-[11px] text-muted-foreground">
+													<p className="mt-1 font-mono text-xs text-muted-foreground">
 														{formatTimestamp(snapshot.capturedAt)}
 													</p>
 												</div>
@@ -455,17 +459,16 @@ export function LocalProjectsDrawer({
 					{/* CLI Quick Setup */}
 					<section
 						data-testid="local-projects-cli-setup"
-						className="rounded-xl border border-border bg-background/60 p-3.5 text-xs"
+						className="editorial-panel p-4 text-xs"
 					>
 						<div className="mb-2 flex items-center gap-2">
-							<TerminalIcon className="size-3.5 text-primary" />
-							<h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+							<TerminalIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
+							<h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
 								CLI Quick Setup
 							</h3>
 						</div>
-						<p className="mb-2.5 text-[11px] text-muted-foreground">
-							Drop zero-write-disk snapshots into LearnHarness via post-commit hooks or
-							wrapped test/build runs:
+						<p className="mb-3 leading-relaxed text-muted-foreground">
+							Capture zero-write-disk snapshots via git post-commit hooks or wrapped test/build runs:
 						</p>
 						<div className="flex flex-col gap-2">
 							{(
@@ -484,10 +487,10 @@ export function LocalProjectsDrawer({
 							).map((item) => (
 								<div
 									key={item.key}
-									className="rounded-lg border border-border bg-muted/50 px-2.5 py-2"
+									className="rounded-lg border border-border/70 bg-background/60 px-3 py-2"
 								>
 									<div className="mb-1 flex items-center justify-between gap-2">
-										<span className="text-[11px] font-medium text-muted-foreground">
+										<span className="font-medium text-muted-foreground">
 											{item.label}
 										</span>
 										<Button
@@ -499,7 +502,7 @@ export function LocalProjectsDrawer({
 										>
 											{copiedKey === item.key ? (
 												<>
-													<CheckIcon className="size-3" />
+													<CheckIcon className="size-3 text-[var(--lh-success)]" />
 													Copied
 												</>
 											) : (
@@ -510,7 +513,7 @@ export function LocalProjectsDrawer({
 											)}
 										</Button>
 									</div>
-									<code className="block overflow-x-auto font-mono text-[11px] text-foreground">
+									<code className="block overflow-x-auto font-mono text-xs text-foreground">
 										{item.cmd}
 									</code>
 								</div>

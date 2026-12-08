@@ -1,0 +1,282 @@
+"use client";
+
+import { useMemo } from "react";
+import {
+	BookOpenIcon,
+	GitBranchPlusIcon,
+	Maximize2Icon,
+	SparklesIcon,
+	WaypointsIcon,
+	XIcon,
+} from "lucide-react";
+import { PlanBlock } from "@/components/plan-block";
+import { ReadingSummaryForm } from "@/components/harness/reading-summary-drawer";
+import {
+	SidecarPromoteCard,
+	type SidecarPromoteCandidate,
+} from "@/components/harness/sidecar-promote-card";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import {
+	derivedNodeStatus,
+	derivePlanStatuses,
+	type LhViewMessage,
+	type PlanBlockData,
+	type PlanTree,
+} from "@/src/core";
+
+export type StudioTab = "plan" | "recall" | "promote";
+
+export interface SessionStudioPanelProps {
+	open: boolean;
+	activeTab: StudioTab;
+	onTabChange: (tab: StudioTab) => void;
+	onClose: () => void;
+	chatId: string;
+	sessionKind?: "teach" | "practice" | "free_explore" | "code_defense";
+	sidecarKind: "free_explore" | "code_defense" | null;
+	planTree: PlanTree | null;
+	messages: ReadonlyArray<LhViewMessage>;
+	onOpenPlan: () => void;
+	readingDefaultNodeIds: string[];
+	sidecarCandidates: ReadonlyArray<SidecarPromoteCandidate>;
+	onPromote?: (selected: SidecarPromoteCandidate[]) => Promise<void> | void;
+	onKeepAsRecord?: () => Promise<void> | void;
+	className?: string;
+}
+
+/**
+ * Unified collapsible right Studio Inspector inside `<Chat />`, consolidating
+ * the live Lesson Plan DAG, Recall Summary form, and Sidecar Concept Promotion.
+ */
+export function SessionStudioPanel({
+	open,
+	activeTab,
+	onTabChange,
+	onClose,
+	chatId,
+	sessionKind = "teach",
+	sidecarKind,
+	planTree,
+	messages,
+	onOpenPlan,
+	readingDefaultNodeIds,
+	sidecarCandidates,
+	onPromote,
+	onKeepAsRecord,
+	className,
+}: SessionStudioPanelProps) {
+	const hasPlan = Boolean(planTree && planTree.nodes.length > 0);
+	const showRecall = !sidecarKind && sessionKind !== "practice";
+	const showPromote = sidecarKind === "free_explore" || sidecarKind === "code_defense";
+
+	const availableTabs = useMemo<StudioTab[]>(() => {
+		const tabs: StudioTab[] = [];
+		if (hasPlan) tabs.push("plan");
+		if (showRecall) tabs.push("recall");
+		if (showPromote) tabs.push("promote");
+		return tabs;
+	}, [hasPlan, showRecall, showPromote]);
+
+	const resolvedTab: StudioTab | null = availableTabs.includes(activeTab)
+		? activeTab
+		: (availableTabs[0] ?? null);
+
+	const statuses = useMemo(
+		() =>
+			planTree && planTree.nodes.length > 0
+				? derivePlanStatuses(planTree, messages as Parameters<typeof derivePlanStatuses>[1])
+				: null,
+		[planTree, messages],
+	);
+
+	const livePlanData = useMemo<PlanBlockData | null>(() => {
+		if (!planTree || planTree.nodes.length === 0 || !statuses) return null;
+		return {
+			kind: "full",
+			at: "",
+			current: statuses.current,
+			nodes: planTree.nodes.map((node) => ({
+				id: node.id,
+				title: node.title,
+				status: derivedNodeStatus(statuses, node.id),
+			})),
+			edges: planTree.edges,
+		};
+	}, [planTree, statuses]);
+
+	const visitedCount = useMemo(() => {
+		if (!livePlanData) return 0;
+		return livePlanData.nodes.filter((n) => n.status === "visited").length;
+	}, [livePlanData]);
+
+	if (!open) return null;
+
+	return (
+		<aside
+			aria-label="Session Studio"
+			data-testid="session-studio-panel"
+			className={cn(
+				"flex min-h-0 w-88 shrink-0 flex-col border-l border-border/70 bg-card/35 xl:w-96",
+				className,
+			)}
+		>
+			{/* Studio tab bar */}
+			<div className="flex items-center justify-between gap-2 border-b border-border/70 bg-card/60 px-3 py-2">
+				<div role="tablist" aria-label="Studio tools" className="flex min-w-0 items-center gap-1">
+					{hasPlan && (
+						<button
+							type="button"
+							role="tab"
+							aria-selected={resolvedTab === "plan"}
+							data-testid="studio-tab-plan"
+							onClick={() => onTabChange("plan")}
+							className={cn(
+								"flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-ui text-xs transition-colors",
+								resolvedTab === "plan"
+									? "border-border bg-background font-medium text-foreground shadow-xs"
+									: "border-transparent text-muted-foreground hover:bg-background/50 hover:text-foreground",
+							)}
+						>
+							<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
+							<span>Plan</span>
+						</button>
+					)}
+					{showRecall && (
+						<button
+							type="button"
+							role="tab"
+							aria-selected={resolvedTab === "recall"}
+							data-testid="studio-tab-recall"
+							onClick={() => onTabChange("recall")}
+							className={cn(
+								"flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-ui text-xs transition-colors",
+								resolvedTab === "recall"
+									? "border-border bg-background font-medium text-foreground shadow-xs"
+									: "border-transparent text-muted-foreground hover:bg-background/50 hover:text-foreground",
+							)}
+						>
+							<BookOpenIcon className="size-3.5 text-primary" aria-hidden />
+							<span>Recall Summary</span>
+						</button>
+					)}
+					{showPromote && (
+						<button
+							type="button"
+							role="tab"
+							aria-selected={resolvedTab === "promote"}
+							data-testid="studio-tab-promote"
+							onClick={() => onTabChange("promote")}
+							className={cn(
+								"flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-ui text-xs transition-colors",
+								resolvedTab === "promote"
+									? "border-border bg-background font-medium text-foreground shadow-xs"
+									: "border-transparent text-muted-foreground hover:bg-background/50 hover:text-foreground",
+							)}
+						>
+							<GitBranchPlusIcon className="size-3.5 text-primary" aria-hidden />
+							<span>Promote</span>
+							{sidecarCandidates.length > 0 && (
+								<span className="rounded-full bg-primary/15 px-1.5 py-0.2 font-mono text-[10px] font-medium text-primary">
+									{sidecarCandidates.length}
+								</span>
+							)}
+						</button>
+					)}
+				</div>
+
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-xs"
+					aria-label="Close studio panel"
+					data-testid="studio-panel-close"
+					onClick={onClose}
+				>
+					<XIcon className="size-3.5" />
+				</Button>
+			</div>
+
+			{/* Active tab body */}
+			<div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+				{resolvedTab === "plan" && livePlanData && (
+					<div data-testid="studio-plan-view" className="flex flex-col gap-3 p-4">
+						<div className="flex items-center justify-between gap-2">
+							<div className="flex items-center gap-2">
+								<span className="font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+									Lesson Plan
+								</span>
+								<span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+									{visitedCount}/{livePlanData.nodes.length} visited
+								</span>
+							</div>
+							<Button
+								type="button"
+								variant="outline"
+								size="xs"
+								data-testid="studio-plan-popout"
+								onClick={onOpenPlan}
+							>
+								<Maximize2Icon className="size-3" aria-hidden />
+								Pop out
+							</Button>
+						</div>
+
+						<div className="rounded-xl border border-border/75 bg-background/50 p-3">
+							<PlanBlock data={livePlanData} onOpen={onOpenPlan} />
+						</div>
+					</div>
+				)}
+
+				{resolvedTab === "recall" && (
+					<div data-testid="studio-recall-view" className="flex min-h-0 flex-1 flex-col">
+						<div className="border-b border-border/60 bg-background/30 px-4 py-2.5">
+							<p className="font-ui text-xs text-muted-foreground">
+								Pause for 30–60s to summarize what you just learned without looking back.
+							</p>
+						</div>
+						<ReadingSummaryForm
+							chatId={chatId}
+							defaultNodeIds={readingDefaultNodeIds}
+							collapsibleAdvanced
+						/>
+					</div>
+				)}
+
+				{resolvedTab === "promote" && (
+					<div data-testid="studio-promote-view" className="flex flex-col gap-3 p-4">
+						{sidecarCandidates.length > 0 && sidecarKind ? (
+							<SidecarPromoteCard
+								chatId={chatId}
+								sessionKind={sidecarKind}
+								candidates={sidecarCandidates}
+								onPromote={onPromote}
+								onKeepAsRecord={onKeepAsRecord}
+								className="my-0"
+							/>
+						) : (
+							<div
+								data-testid="studio-promote-empty"
+								className="rounded-xl border border-dashed border-border/75 bg-background/40 p-5 text-center"
+							>
+								<SparklesIcon className="mx-auto mb-2 size-4 text-muted-foreground/75" aria-hidden />
+								<p className="font-ui text-xs font-medium text-foreground">
+									No concepts proposed yet
+								</p>
+								<p className="mt-1 font-ui text-xs leading-relaxed text-muted-foreground">
+									When you finish exploring, ask to review candidate concepts to promote them into your knowledge graph.
+								</p>
+							</div>
+						)}
+					</div>
+				)}
+
+				{resolvedTab === null && (
+					<div className="flex flex-1 items-center justify-center p-6 text-center font-ui text-xs text-muted-foreground">
+						Session tools appear here when a lesson plan or promotion candidates are active.
+					</div>
+				)}
+			</div>
+		</aside>
+	);
+}

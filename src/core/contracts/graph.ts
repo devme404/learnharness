@@ -280,6 +280,15 @@ export interface Cluster {
 	members: string[];
 }
 
+/** Epistemic and curriculum telemetry attached per proposition node on read. */
+export interface GraphNodeTelemetry {
+	retrievability: number;
+	stability: number;
+	grounding: string;
+	courseId?: string;
+	isOuterFringe?: boolean;
+}
+
 /** Graph projection containing stored propositions/chains and derived rendering,
  * layout and provenance data. Derived arrows/junctions are not stored arguments. */
 export interface GraphSnapshot {
@@ -323,6 +332,9 @@ export interface GraphSnapshot {
 	 *  exists (core/layout.ts settle writes it). Absent on a fresh graph —
 	 *  the view then falls back to its own one-shot forceAtlas2 pass. */
 	positions?: Record<string, Position>;
+	/** Optional per-node epistemic & curriculum telemetry (retrievability,
+	 *  stability, grounding, course membership, outer-fringe readiness). */
+	nodeTelemetry?: Record<string, GraphNodeTelemetry>;
 }
 
 /** A node's resting position in layout space (the positions ledger). */

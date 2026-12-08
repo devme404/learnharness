@@ -67,7 +67,7 @@ import {
 	XIcon,
 } from "lucide-react";
 import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
-import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection } from "@/src/core";
+import type { GraphChain, GraphNode, GraphNodeTelemetry, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection } from "@/src/core";
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
 import { chainRow, useChainNavigation } from "./chain-navigation";
 import { useServerEvent, useServerResync } from "./server-events";
@@ -98,6 +98,27 @@ interface ClusterGroup {
 	newestCreatedAt: string;
 }
 
+function memoryStrengthBadge(telemetry: GraphNodeTelemetry | undefined): {
+	label: string;
+	color: string;
+} {
+	if (!telemetry || telemetry.grounding === "unseen" || telemetry.grounding === "imported_only") {
+		return telemetry?.isOuterFringe
+			? { label: "Ready", color: "#6366f1" }
+			: { label: "Unseen", color: "#666a73" };
+	}
+	const pct = Math.round(telemetry.retrievability * 100);
+	const color =
+		telemetry.retrievability >= 0.8
+			? "#34b37e"
+			: telemetry.retrievability >= 0.55
+				? "#6366f1"
+				: telemetry.retrievability >= 0.3
+					? "#e5a03d"
+					: "#e55353";
+	return { label: `${pct}%`, color };
+}
+
 /** The table's pure body — exported for SSR pins (the render-suite
  *  discipline). All state (query, sort, selection, expansion) arrives
  *  via props; the overlay wrapper below owns it. */
@@ -106,6 +127,7 @@ export function ChainTableBody({
 	chains: storedChains,
 	sessions,
 	fileSources,
+	nodeTelemetry,
 	query,
 	onQuery,
 	sort,
@@ -121,6 +143,11 @@ export function ChainTableBody({
 	onClose,
 	selectMode,
 	onSelect,
+	onPracticeSelected,
+	onTeachSelected,
+	sessionLaunching = false,
+	inline = false,
+	leadingBarControls,
 	directory: fullDirectory,
 	onOrganizationChange,
 	selectedFolders = new Set<string>(),
@@ -134,6 +161,9 @@ export function ChainTableBody({
 	sourceInventoryPending?: boolean;
 	pickerChrome?: boolean;
 	keyboardActive?: boolean;
+	inline?: boolean;
+	leadingBarControls?: React.ReactNode;
+	nodeTelemetry?: Record<string, GraphNodeTelemetry>;
 	directory?: SourceDirectory;
 	onOrganizationChange?: OrganizationChange;
 	selectedFolders?: ReadonlySet<string>;
@@ -166,6 +196,9 @@ export function ChainTableBody({
 	 *  selection becomes. */
 	selectMode?: boolean;
 	onSelect?: () => void;
+	onPracticeSelected?: (selectedNodes: GraphNode[]) => void;
+	onTeachSelected?: (selectedNodes: GraphNode[]) => void;
+	sessionLaunching?: boolean;
 }) {
 	const [creatingFolder, setCreatingFolder] = useState(false);
 	const tableRef = useRef<HTMLDivElement>(null);
@@ -319,6 +352,7 @@ export function ChainTableBody({
 			    close only. Search + close carve out with lh-no-drag (the mask
 			    law: later in the DOM). */}
 			<TopBar sidebarToggle={!pickerChrome}>
+				{inline && leadingBarControls}
 				<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
 					{chains.length} {chains.length === 1 ? "chain" : "chains"} · {nodes.length} {nodes.length === 1 ? "node" : "nodes"}
 				</span>
@@ -337,15 +371,17 @@ export function ChainTableBody({
 						className="lh-no-drag h-8 w-56 rounded-lg border bg-background pl-8 pr-3 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
 					/>
 				</div>
-			<button
-					type="button"
-					data-testid="chain-table-close"
-					onClick={onClose}
-					aria-label="Close chains"
-					className="lh-no-drag flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-card/80 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-				>
-					<XIcon className="size-4" />
-				</button>
+				{!inline && (
+					<button
+						type="button"
+						data-testid="chain-table-close"
+						onClick={onClose}
+						aria-label="Close chains"
+						className="lh-no-drag flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-card/80 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					>
+						<XIcon className="size-4" />
+					</button>
+				)}
 			</TopBar>
 
 			{/* The list: NO per-row lines (owner ruling) — the ONLY horizontal
@@ -506,6 +542,7 @@ export function ChainTableBody({
 												<span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-0.5 gap-y-1 text-[13px] leading-tight">
 													{memberIds.map((id, i) => {
 														const isConclusion = i === memberIds.length - 1;
+														const badge = nodeTelemetry ? memoryStrengthBadge(nodeTelemetry[id]) : null;
 														return (
 															<span key={id} className="flex items-center">
 																{i > 0 && (isConclusion ? (
@@ -527,6 +564,14 @@ export function ChainTableBody({
 																>
 																	{nameOf(id)}
 																</span>
+																{badge && (
+																	<span
+																		aria-hidden="true"
+																		title={`Memory strength: ${badge.label}`}
+																		className="ml-1 inline-block size-1.5 shrink-0 rounded-full"
+																		style={{ backgroundColor: badge.color }}
+																	/>
+																)}
 															</span>
 														);
 													})}
@@ -548,6 +593,7 @@ export function ChainTableBody({
 												memberIds.map((id) => {
 													const node = byId.get(id);
 													if (!node) return null;
+													const badge = nodeTelemetry ? memoryStrengthBadge(nodeTelemetry[id]) : null;
 													return (
 														<div
 															key={id}
@@ -569,7 +615,19 @@ export function ChainTableBody({
 																{node.statement}
 															</ToolContentResponse>
 															<TreeCell widthClassName="w-14" />
-															<TreeCell widthClassName="w-20" />
+															{badge ? (
+																<TreeCell widthClassName="w-20" align="right">
+																	<span
+																		data-testid={`prop-memory-${id}`}
+																		className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-card/70 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground"
+																	>
+																		<span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: badge.color }} />
+																		<span>{badge.label}</span>
+																	</span>
+																</TreeCell>
+															) : (
+																<TreeCell widthClassName="w-20" />
+															)}
 														</div>
 													);
 												})}
@@ -604,15 +662,52 @@ export function ChainTableBody({
 							Clear
 						</button>
 						{selectMode ? (
-							<button
-								type="button"
-								data-testid="chain-practice-done"
-								onClick={onSelect}
-								aria-label={`Done picking — ${selection.size} ${selection.size === 1 ? "proposition" : "propositions"} selected`}
-								className="flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/80"
-							>
-								Done
-							</button>
+							onPracticeSelected || onTeachSelected ? (
+								<div className="flex items-center gap-1.5">
+									{onPracticeSelected && (
+										<button
+											type="button"
+											data-testid="chain-practice-selected"
+											disabled={sessionLaunching}
+											onClick={() => {
+												const picked = [...selection]
+													.map((id) => byId.get(id))
+													.filter((n): n is GraphNode => n !== undefined);
+												onPracticeSelected(picked);
+											}}
+											className="flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/80 disabled:opacity-50"
+										>
+											Practice Selected ({selection.size})
+										</button>
+									)}
+									{onTeachSelected && (
+										<button
+											type="button"
+											data-testid="chain-teach-selected"
+											disabled={sessionLaunching}
+											onClick={() => {
+												const picked = [...selection]
+													.map((id) => byId.get(id))
+													.filter((n): n is GraphNode => n !== undefined);
+												onTeachSelected(picked);
+											}}
+											className="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+										>
+											Teach Selected ({selection.size})
+										</button>
+									)}
+								</div>
+							) : (
+								<button
+									type="button"
+									data-testid="chain-practice-done"
+									onClick={onSelect}
+									aria-label={`Done picking — ${selection.size} ${selection.size === 1 ? "proposition" : "propositions"} selected`}
+									className="flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/80"
+								>
+									Done
+								</button>
+							)
 						) : (
 							<>
 							{/* The danger fence (owner ruling): a divider quarantines
@@ -668,47 +763,52 @@ function RowCheckbox({
 	);
 }
 
-/** The graph view's overlay wrapper: owns query + sort + selection +
- *  expansion; mounts ABSOLUTE INSIDE the
- *  graph area, full-bleed (owner ruling: the translucent blurred surface
- *  IS the overlay — no inner card). Esc + the top-bar X dismiss (there
- *  is no backdrop margin to click anymore). Read-only toward the graph. */
-export function ChainTableOverlay({
-	open,
-	nodes,
-	chains: storedChains,
-	sessions,
-	fileSources,
-	onClose,
-	/** PRACTICE SELECT (owner vision, 2026-10-04): the selection is
-	 *  PERSISTENT and caller-owned — when these props are present the
-	 *  table is CONTROLLED (every check/clear/delete-prune reports up
-	 *  immediately; the composer-side chip reflects it live). selectMode
-	 *  only changes the floating bar: Done instead of the delete fence
-	 *  (deleting while picking is a footgun). */
-	selectMode,
-	controlledSelection,
-	onSelectionChange,
-	keyboardActive = true,
-	registerInteraction = true,
-	pickerChrome = false,
-}: {
-	open: boolean;
-	/** Host knowledge picker has clearance, but no sidebar-reopen action. */
-	pickerChrome?: boolean;
-	/** A host knowledge picker registers once through its pane or modal shell. */
-	registerInteraction?: boolean;
-	/** Internal host ownership; ordinary practice keeps the existing default. */
-	keyboardActive?: boolean;
+export interface KnowledgeTableContentProps {
 	nodes: GraphNode[];
 	chains: GraphChain[];
 	sessions: Record<string, string>;
 	fileSources: Record<string, string>;
-	onClose: () => void;
+	nodeTelemetry?: Record<string, GraphNodeTelemetry>;
+	/** Active flag pauses directory reads/subscriptions when embedded in a closed overlay. */
+	active?: boolean;
+	/** Inline workspace mode removes the Close button and renders inside the page flow. */
+	inline?: boolean;
+	/** Optional leading controls placed inside the TopBar (e.g. view mode switch). */
+	leadingBarControls?: React.ReactNode;
+	onClose?: () => void;
 	selectMode?: boolean;
 	controlledSelection?: ReadonlySet<string>;
 	onSelectionChange?: (next: ReadonlySet<string>) => void;
-}) {
+	onPracticeSelected?: (selectedNodes: GraphNode[]) => void;
+	onTeachSelected?: (selectedNodes: GraphNode[]) => void;
+	sessionLaunching?: boolean;
+	keyboardActive?: boolean;
+	pickerChrome?: boolean;
+}
+
+/**
+ * Shared stateful Knowledge Table view (used both inline on `/graph` Table mode
+ * and inside `ChainTableOverlay` on canvas/picker surfaces).
+ */
+export function KnowledgeTableContent({
+	nodes,
+	chains: storedChains,
+	sessions,
+	fileSources,
+	nodeTelemetry,
+	active = true,
+	inline = false,
+	leadingBarControls,
+	onClose = () => {},
+	selectMode,
+	controlledSelection,
+	onSelectionChange,
+	onPracticeSelected,
+	onTeachSelected,
+	sessionLaunching = false,
+	keyboardActive = true,
+	pickerChrome = false,
+}: KnowledgeTableContentProps) {
 	const [query, setQuery] = useState("");
 	const [sort, setSort] = useState<ChainSort>({ col: "name", dir: 1 });
 	const [internalSelection, setInternalSelection] = useState<ReadonlySet<string>>(() => new Set());
@@ -746,7 +846,7 @@ export function ChainTableOverlay({
 		} catch (error) { if (!request.signal.aborted && version === requestVersion.current) setDirectoryFailure(error instanceof Error ? error.message : String(error)); }
 	}, []);
 	useEffect(() => {
-		if (open) void readDirectory();
+		if (active) void readDirectory();
 		return () => {
 			requestVersion.current++;
 			directoryOpening.current++;
@@ -755,10 +855,10 @@ export function ChainTableOverlay({
 			// Keep cached organization, but require fresh source kinds on EACH opening.
 			setDirectoryPending(true);
 		};
-	}, [open, readDirectory]);
-	useServerEvent("sources-changed", () => { if (open) void readDirectory(); });
-	useServerEvent("chats-changed", () => { if (open) void readDirectory(); });
-	useServerResync(() => { if (open) void readDirectory(); });
+	}, [active, readDirectory]);
+	useServerEvent("sources-changed", () => { if (active) void readDirectory(); });
+	useServerEvent("chats-changed", () => { if (active) void readDirectory(); });
+	useServerResync(() => { if (active) void readDirectory(); });
 	const changeOrganization: OrganizationChange = (action) => {
 		const opening = directoryOpening.current;
 		// Serialize this page's edits, and invalidate older notify-then-fetch reads.
@@ -796,15 +896,6 @@ export function ChainTableOverlay({
 		else setInternalSelection(next);
 	};
 
-	const rootRef = useRef<HTMLDivElement>(null);
-	const inheritedOwner = useContext(InteractionLayerOwner);
-	const layer = useInteractionLayer({
-		kind: "view", enabled: open && keyboardActive && registerInteraction, rootRef,
-		onClose: () => { onClose(); return "closed"; },
-	});
-
-	if (!open) return null;
-
 	const toggleNodes = (ids: string[], next: boolean) => {
 		const s = new Set(selection);
 		for (const id of ids) {
@@ -821,55 +912,54 @@ export function ChainTableOverlay({
 	};
 
 	return (
-		<InteractionLayerOwner.Provider value={registerInteraction && keyboardActive ? layer.id : inheritedOwner}>
-			<div
-				ref={rootRef}
-				data-testid="chain-table-overlay"
-				className="absolute inset-0 z-40 flex flex-col bg-background/80 backdrop-blur-sm"
-				style={registerInteraction ? { zIndex: 100 + layer.order } : undefined}
-			>
-				{directoryFailure && <p role="alert" className="px-3 py-1 text-xs text-error">{directoryFailure}</p>}
-				<ChainTableBody
-					pickerChrome={pickerChrome}
-					keyboardActive={keyboardActive && !deleteOpen}
-					directory={directory}
-					onOrganizationChange={directory ? changeOrganization : undefined}
-					selectedFolders={selectedFolders}
-					selectedSources={selectedSources}
-					onToggleSource={(id, next) => toggleEntries("source", id, next)}
-					onToggleFolder={(id, next) => toggleEntries("folder", id, next)}
-					sourceInventoryPending={directoryPending}
-					nodes={nodes}
-					chains={storedChains}
-					sessions={sessions}
-					fileSources={fileSources}
-					query={query}
-					onQuery={setQuery}
-					sort={sort}
-					onSort={(col) =>
-						setSort((prev) =>
-							prev.col === col
-								? { col, dir: prev.dir === 1 ? -1 : 1 }
-								: { col, dir: col === "name" ? 1 : -1 },
-						)
-					}
-					selection={selection}
-					expandedClusters={expandedClusters}
-					expandedChains={expandedChains}
-					onToggleCluster={(key, open) => setExpandedClusters((prev) =>
-						open !== undefined && prev.has(key) === open ? prev : toggleIn(prev, key))}
-					onToggleChain={(id) => setExpandedChains((prev) => toggleIn(prev, id))}
-					onToggleNodes={toggleNodes}
-					onClear={() => { if (selectMode) applySelection(new Set()); else setEntrySelection({ sources: new Set(), folders: new Set() }); }}
-					onDelete={() => setDeletion({
-						sources: directory?.sources.filter((s) => selectedSources.has(s.id)) ?? [],
-						folders: directory?.organization.folders.filter((f) => fullySelectedFolders.has(f.id)) ?? [],
-					})}
-					onClose={onClose}
-					selectMode={selectMode}
-					onSelect={onClose}
-				/>
-			</div>
+		<>
+			{directoryFailure && <p role="alert" className="px-3 py-1 text-xs text-error">{directoryFailure}</p>}
+			<ChainTableBody
+				inline={inline}
+				leadingBarControls={leadingBarControls}
+				pickerChrome={pickerChrome}
+				keyboardActive={keyboardActive && !deleteOpen}
+				directory={directory}
+				onOrganizationChange={directory ? changeOrganization : undefined}
+				selectedFolders={selectedFolders}
+				selectedSources={selectedSources}
+				onToggleSource={(id, next) => toggleEntries("source", id, next)}
+				onToggleFolder={(id, next) => toggleEntries("folder", id, next)}
+				sourceInventoryPending={directoryPending}
+				nodes={nodes}
+				chains={storedChains}
+				sessions={sessions}
+				fileSources={fileSources}
+				nodeTelemetry={nodeTelemetry}
+				query={query}
+				onQuery={setQuery}
+				sort={sort}
+				onSort={(col) =>
+					setSort((prev) =>
+						prev.col === col
+							? { col, dir: prev.dir === 1 ? -1 : 1 }
+							: { col, dir: col === "name" ? 1 : -1 },
+					)
+				}
+				selection={selection}
+				expandedClusters={expandedClusters}
+				expandedChains={expandedChains}
+				onToggleCluster={(key, open) => setExpandedClusters((prev) =>
+					open !== undefined && prev.has(key) === open ? prev : toggleIn(prev, key))}
+				onToggleChain={(id) => setExpandedChains((prev) => toggleIn(prev, id))}
+				onToggleNodes={toggleNodes}
+				onClear={() => { if (selectMode) applySelection(new Set()); else setEntrySelection({ sources: new Set(), folders: new Set() }); }}
+				onDelete={() => setDeletion({
+					sources: directory?.sources.filter((s) => selectedSources.has(s.id)) ?? [],
+					folders: directory?.organization.folders.filter((f) => fullySelectedFolders.has(f.id)) ?? [],
+				})}
+				onClose={onClose}
+				selectMode={selectMode}
+				onSelect={onClose}
+				onPracticeSelected={onPracticeSelected}
+				onTeachSelected={onTeachSelected}
+				sessionLaunching={sessionLaunching}
+			/>
 			{!selectMode && <DeleteSourceDialog open={deleteOpen}
 				sources={deletion?.sources ?? []}
 				folders={deletion?.folders ?? []}
@@ -898,6 +988,85 @@ export function ChainTableOverlay({
 					mutationTail.current = operation; return operation;
 				}}
 			/>}
+		</>
+	);
+}
+
+/** The graph view's overlay wrapper: owns query + sort + selection +
+ *  expansion; mounts ABSOLUTE INSIDE the
+ *  graph area, full-bleed (owner ruling: the translucent blurred surface
+ *  IS the overlay — no inner card). Esc + the top-bar X dismiss (there
+ *  is no backdrop margin to click anymore). Read-only toward the graph. */
+export function ChainTableOverlay({
+	open,
+	nodes,
+	chains: storedChains,
+	sessions,
+	fileSources,
+	nodeTelemetry,
+	onClose,
+	/** PRACTICE SELECT (owner vision, 2026-10-04): the selection is
+	 *  PERSISTENT and caller-owned — when these props are present the
+	 *  table is CONTROLLED (every check/clear/delete-prune reports up
+	 *  immediately; the composer-side chip reflects it live). selectMode
+	 *  only changes the floating bar: Done instead of the delete fence
+	 *  (deleting while picking is a footgun). */
+	selectMode,
+	controlledSelection,
+	onSelectionChange,
+	keyboardActive = true,
+	registerInteraction = true,
+	pickerChrome = false,
+}: {
+	open: boolean;
+	/** Host knowledge picker has clearance, but no sidebar-reopen action. */
+	pickerChrome?: boolean;
+	/** A host knowledge picker registers once through its pane or modal shell. */
+	registerInteraction?: boolean;
+	/** Internal host ownership; ordinary practice keeps the existing default. */
+	keyboardActive?: boolean;
+	nodes: GraphNode[];
+	chains: GraphChain[];
+	sessions: Record<string, string>;
+	fileSources: Record<string, string>;
+	nodeTelemetry?: Record<string, GraphNodeTelemetry>;
+	onClose: () => void;
+	selectMode?: boolean;
+	controlledSelection?: ReadonlySet<string>;
+	onSelectionChange?: (next: ReadonlySet<string>) => void;
+}) {
+	const rootRef = useRef<HTMLDivElement>(null);
+	const inheritedOwner = useContext(InteractionLayerOwner);
+	const layer = useInteractionLayer({
+		kind: "view", enabled: open && keyboardActive && registerInteraction, rootRef,
+		onClose: () => { onClose(); return "closed"; },
+	});
+
+	if (!open) return null;
+
+	return (
+		<InteractionLayerOwner.Provider value={registerInteraction && keyboardActive ? layer.id : inheritedOwner}>
+			<div
+				ref={rootRef}
+				data-testid="chain-table-overlay"
+				className="absolute inset-0 z-40 flex flex-col bg-background/80 backdrop-blur-sm"
+				style={registerInteraction ? { zIndex: 100 + layer.order } : undefined}
+			>
+				<KnowledgeTableContent
+					active={open}
+					nodes={nodes}
+					chains={storedChains}
+					sessions={sessions}
+					fileSources={fileSources}
+					nodeTelemetry={nodeTelemetry}
+					onClose={onClose}
+					selectMode={selectMode}
+					controlledSelection={controlledSelection}
+					onSelectionChange={onSelectionChange}
+					keyboardActive={keyboardActive}
+					pickerChrome={pickerChrome}
+				/>
+			</div>
 		</InteractionLayerOwner.Provider>
 	);
 }

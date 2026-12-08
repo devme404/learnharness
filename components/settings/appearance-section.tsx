@@ -518,6 +518,17 @@ export function AppearanceSection({
 					onChange={(on) => onSectionChange({ ...appearance, adaptiveQuestions: on })}
 				/>
 			</SettingsRow>
+			<SettingsRow
+				label="Telemetry Mode"
+				hint="Show raw FSRS/MPC metrics alongside human-readable labels"
+				testid="row-telemetry-mode"
+			>
+				<Toggle
+					checked={resolved.telemetryMode}
+					label="Telemetry Mode"
+					onChange={(on) => onSectionChange({ ...appearance, telemetryMode: on })}
+				/>
+			</SettingsRow>
 		</>
 	);
 }

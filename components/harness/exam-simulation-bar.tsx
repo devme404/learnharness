@@ -110,6 +110,8 @@ export function ExamSimulationBar({
 	const budgetMs = Math.max(1, durationMinutes) * 60_000;
 	const elapsedMs = startedAtMs !== null ? Math.max(0, tickNow - startedAtMs) : 0;
 	const remainingMs = Math.max(0, budgetMs - elapsedMs);
+	const remainingPct = Math.max(0, Math.min(100, Math.round((remainingMs / budgetMs) * 100)));
+	const isLowTime = active && !submitted && startedAtMs !== null && remainingMs > 0 && remainingMs <= budgetMs * 0.2;
 	const isTimeUp = active && !submitted && startedAtMs !== null && remainingMs === 0;
 
 	const summary = useMemo(
@@ -131,7 +133,7 @@ export function ExamSimulationBar({
 			<div
 				data-testid="exam-summary-panel"
 				className={cn(
-					"border-b border-border bg-card/95 px-4 py-3 text-sm text-card-foreground",
+					"border-b border-border/75 bg-card/95 px-4 py-3 text-sm text-card-foreground",
 					className,
 				)}
 			>
@@ -139,12 +141,12 @@ export function ExamSimulationBar({
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<div className="flex flex-wrap items-center gap-2">
 							<CheckCircle2Icon className="size-4 text-success" />
-							<span className="font-medium">Exam Submitted — Time Allocation</span>
+							<span className="font-ui font-semibold">Exam Submitted — Time Allocation</span>
 							<StatusBadge
 								text={summary.overBudget ? "Over budget" : "Within budget"}
 								color={summary.overBudget ? "var(--lh-warning)" : "var(--lh-success)"}
 							/>
-							<span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+							<span className="inline-flex items-center gap-1 font-ui text-xs text-muted-foreground">
 								<UnlockIcon className="size-3" />
 								R0–R5 hints &amp; explanations unlocked
 							</span>
@@ -161,21 +163,21 @@ export function ExamSimulationBar({
 					</div>
 
 					<div className="grid gap-2 text-xs sm:grid-cols-3">
-						<div className="rounded-lg border border-border/70 bg-background/60 px-3 py-2">
-							<div className="text-muted-foreground">Total Time Used</div>
-							<div data-testid="exam-total-elapsed" className="mt-0.5 font-mono text-sm font-medium">
+						<div className="rounded-lg border border-border/75 bg-background/65 px-3 py-2">
+							<div className="font-ui text-[11px] uppercase tracking-wide text-muted-foreground">Total Time Used</div>
+							<div data-testid="exam-total-elapsed" className="mt-0.5 font-mono text-sm font-semibold tabular-nums">
 								{formatExamCountdown(summary.totalElapsedMs)} / {formatExamCountdown(summary.budgetMs)}
 							</div>
 						</div>
-						<div className="rounded-lg border border-border/70 bg-background/60 px-3 py-2">
-							<div className="text-muted-foreground">Items Attempted</div>
-							<div className="mt-0.5 font-mono text-sm font-medium">
+						<div className="rounded-lg border border-border/75 bg-background/65 px-3 py-2">
+							<div className="font-ui text-[11px] uppercase tracking-wide text-muted-foreground">Items Attempted</div>
+							<div className="mt-0.5 font-mono text-sm font-semibold tabular-nums">
 								{summary.items.length}
 							</div>
 						</div>
-						<div className="rounded-lg border border-border/70 bg-background/60 px-3 py-2">
-							<div className="text-muted-foreground">Avg Time / Item</div>
-							<div className="mt-0.5 font-mono text-sm font-medium">
+						<div className="rounded-lg border border-border/75 bg-background/65 px-3 py-2">
+							<div className="font-ui text-[11px] uppercase tracking-wide text-muted-foreground">Avg Time / Item</div>
+							<div className="mt-0.5 font-mono text-sm font-semibold tabular-nums">
 								{summary.items.length > 0 ? formatExamCountdown(summary.averageMsPerItem) : "—"}
 							</div>
 						</div>
@@ -189,19 +191,22 @@ export function ExamSimulationBar({
 									<li
 										key={item.id}
 										data-testid="exam-timing-item"
-										className="flex items-center gap-3 rounded-md border border-border/60 bg-background/50 px-2.5 py-1.5 text-xs"
+										className="flex items-center gap-3 rounded-md border border-border/70 bg-background/55 px-2.5 py-1.5 text-xs"
 									>
-										<span className="min-w-0 flex-1 truncate font-medium">{item.label}</span>
-										<div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted">
+										<span className="min-w-0 flex-1 truncate font-ui font-medium">{item.label}</span>
+										<div className="h-1.5 w-28 overflow-hidden rounded-full bg-muted">
 											<div
-												className="h-full rounded-full bg-primary"
-												style={{ width: `${Math.max(4, pct)}%` }}
+												className="h-full rounded-full transition-all"
+												style={{
+													width: `${Math.max(4, pct)}%`,
+													backgroundColor: "var(--lh-accent)",
+												}}
 											/>
 										</div>
-										<span className="w-16 text-right font-mono text-muted-foreground">
+										<span className="w-16 text-right font-mono tabular-nums text-muted-foreground">
 											{formatExamCountdown(item.elapsedMs)}
 										</span>
-										<span className="w-9 text-right font-mono text-muted-foreground">
+										<span className="w-9 text-right font-mono tabular-nums text-muted-foreground">
 											{pct}%
 										</span>
 									</li>
@@ -218,23 +223,25 @@ export function ExamSimulationBar({
 		<div
 			data-testid="exam-simulation-bar"
 			className={cn(
-				"border-b border-border bg-warning/10 px-4 py-2 text-xs text-foreground",
+				"border-b border-warning/35 bg-warning/10 text-xs text-foreground",
 				className,
 			)}
 		>
-			<div className="mx-auto flex flex-wrap items-center justify-between gap-2">
+			<div className="mx-auto flex flex-wrap items-center justify-between gap-2 px-4 py-2">
 				<div className="flex flex-wrap items-center gap-2.5">
-					<span className="inline-flex items-center gap-1.5 font-medium uppercase tracking-wide">
+					<span className="inline-flex items-center gap-1.5 font-ui font-semibold uppercase tracking-wide">
 						<LockIcon className="size-3.5 text-warning" />
 						Closed-Book Exam Mode
 					</span>
 					<span
 						data-testid="exam-countdown"
 						className={cn(
-							"inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-sm font-semibold tabular-nums",
+							"inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 font-mono text-base font-bold tabular-nums",
 							isTimeUp
-								? "border-destructive/60 bg-destructive/15 text-destructive"
-								: "border-border bg-background/80 text-foreground",
+								? "border-error/60 bg-error/15 text-error"
+								: isLowTime
+									? "border-warning/60 bg-warning/15 text-warning"
+									: "border-border/75 bg-card text-foreground",
 						)}
 					>
 						<ClockIcon className="size-3.5" />
@@ -242,7 +249,7 @@ export function ExamSimulationBar({
 					</span>
 					<span
 						data-testid="exam-restrictions-badge"
-						className="inline-flex items-center gap-1 text-muted-foreground"
+						className="inline-flex items-center gap-1 font-ui text-muted-foreground"
 					>
 						<ShieldAlertIcon className="size-3.5 text-warning" />
 						R0–R5 hints &amp; instant explanations suppressed
@@ -251,7 +258,7 @@ export function ExamSimulationBar({
 
 				<div className="flex flex-wrap items-center gap-1.5">
 					{onDurationChange && (
-						<div className="mr-1 flex items-center gap-0.5 rounded-md border border-border/70 bg-background/70 p-0.5">
+						<div className="mr-1 flex items-center gap-0.5 rounded-md border border-border/75 bg-card/80 p-0.5">
 							{DURATION_PRESETS.map((mins) => (
 								<button
 									key={mins}
@@ -259,7 +266,7 @@ export function ExamSimulationBar({
 									data-testid={`exam-duration-${mins}`}
 									onClick={() => onDurationChange(mins)}
 									className={cn(
-										"rounded px-1.5 py-0.5 font-mono text-[11px] transition-colors",
+										"cursor-pointer rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors",
 										durationMinutes === mins
 											? "bg-primary text-primary-foreground"
 											: "text-muted-foreground hover:text-foreground",
@@ -288,6 +295,20 @@ export function ExamSimulationBar({
 						Exit
 					</Button>
 				</div>
+			</div>
+			{/* Time budget progress bar */}
+			<div className="h-1 w-full bg-warning/15" aria-hidden="true">
+				<div
+					className="h-full transition-all duration-500"
+					style={{
+						width: `${remainingPct}%`,
+						backgroundColor: isTimeUp
+							? "var(--lh-error)"
+							: isLowTime
+								? "var(--lh-warning)"
+								: "var(--lh-accent)",
+					}}
+				/>
 			</div>
 		</div>
 	);

@@ -438,21 +438,34 @@ describe("LocalProjectsDrawer — SSR & interactions", () => {
 	});
 });
 
-describe("TodayQueueHome — Projects toolbar button", () => {
-	it("omits Projects button when onOpenLocalProjects is absent and invokes it when clicked", async () => {
-		const minimalHtml = renderToStaticMarkup(<TodayQueueHome queue={sampleQueue()} />);
-		assert.ok(!minimalHtml.includes('data-testid="today-queue-projects"'));
+describe("TodayQueueHome — Code Defense link to /code (no duplicate Projects button)", () => {
+	it("omits legacy today-queue-projects button and links Code Defense card to /code", async () => {
+		const queueWithDefense: TodayQueueData = {
+			...sampleQueue(),
+			codeDefenseSummary: {
+				pendingHotspots: 2,
+				recentSnapshots: 1,
+				projects: [{ projectId: "proj_dtudy_1", name: "Dtudy Workspace", pendingHotspots: 2 }],
+				message: "2 hotspot(s) ready for oral defense.",
+			},
+		};
+		const html = renderToStaticMarkup(<TodayQueueHome queue={queueWithDefense} />);
+		assert.ok(!html.includes('data-testid="today-queue-projects"'));
+		assert.ok(html.includes('data-testid="code-defense-entry"'));
+		assert.ok(html.includes('href="/code"'));
 
-		let opened = 0;
+		let launched = 0;
 		await mountNode(
 			<TodayQueueHome
-				queue={sampleQueue()}
-				onOpenLocalProjects={() => {
-					opened += 1;
+				queue={queueWithDefense}
+				onStartCodeDefense={() => {
+					launched += 1;
 				}}
 			/>,
 		);
-		await clickEl('[data-testid="today-queue-projects"]');
-		assert.equal(opened, 1);
+		const codeLink = document.querySelector('[data-testid="code-defense-entry"] a[href="/code"]');
+		assert.ok(codeLink, "expected Code Lab link to /code inside code-defense-entry");
+		await clickEl('[data-testid="start-code-defense"]');
+		assert.equal(launched, 1);
 	});
 });

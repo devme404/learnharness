@@ -195,7 +195,7 @@ describe("Wave 6B — CurriculumManagerDrawer PDF syllabus upload", () => {
 });
 
 describe("Wave 6B — QuickDrillModal empty-state Q6 generation", () => {
-	it("renders Generate Q6 Drills Now in empty state and explains when 0 drills are created", async () => {
+	it("renders Precompile Timed Drills in empty state and explains when 0 drills are created", async () => {
 		const maintenancePosts: Array<Record<string, unknown>> = [];
 		globalThis.fetch = async (input, init) => {
 			const url = String(input);
@@ -217,8 +217,8 @@ describe("Wave 6B — QuickDrillModal empty-state Q6 generation", () => {
 		await mountNode(<QuickDrillModal open={true} onClose={() => {}} courseId="cs162" />);
 
 		const genBtn = document.querySelector('[data-testid="quick-drill-generate-btn"]');
-		assert.ok(genBtn, "expected Generate Q6 Drills Now button");
-		assert.ok(genBtn.textContent?.includes("Generate Q6 Drills Now"));
+		assert.ok(genBtn, "expected Precompile Timed Drills button");
+		assert.ok(genBtn.textContent?.includes("Precompile Timed Drills"));
 
 		await clickEl('[data-testid="quick-drill-generate-btn"]');
 
@@ -234,7 +234,7 @@ describe("Wave 6B — QuickDrillModal empty-state Q6 generation", () => {
 		assert.ok(msg.includes("Scoped concepts in the knowledge graph are needed first"));
 	});
 
-	it("reloads GET /api/drills when Generate Q6 Drills Now creates drills", async () => {
+	it("reloads GET /api/drills when Precompile Timed Drills creates drills", async () => {
 		let drillFetchCount = 0;
 		const generatedDrill: CompiledDrillItem = {
 			drillId: "drill_gen_1",

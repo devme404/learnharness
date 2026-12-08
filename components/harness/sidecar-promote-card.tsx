@@ -174,19 +174,19 @@ export function SidecarPromoteCard({
 		<section
 			data-testid="sidecar-promote-card"
 			className={cn(
-				"my-3 rounded-xl border border-border bg-card p-4 text-card-foreground shadow-sm",
+				"my-3 rounded-xl border border-border/75 bg-card p-4 text-card-foreground shadow-sm",
 				className,
 			)}
 		>
 			<div className="mb-2 flex flex-wrap items-center justify-between gap-2">
 				<div className="flex items-center gap-2">
 					<GitBranchPlusIcon className="size-4 text-primary" />
-					<h3 className="text-sm font-semibold">
+					<h3 className="font-ui text-sm font-semibold">
 						End-of-Session Concept Promotion
 					</h3>
-					<StatusBadge text={kindLabel} />
+					<StatusBadge text={kindLabel} color="var(--lh-accent)" />
 				</div>
-				<span className="text-xs text-muted-foreground">
+				<span className="font-mono text-xs tabular-nums text-muted-foreground">
 					{visibleCandidates.length} candidate{visibleCandidates.length === 1 ? "" : "s"}
 				</span>
 			</div>
@@ -194,7 +194,7 @@ export function SidecarPromoteCard({
 			{resolution === "promoted" ? (
 				<div
 					data-testid="sidecar-promote-resolved"
-					className="flex items-center gap-2 rounded-lg border border-border/70 bg-background/60 px-3 py-2.5 text-sm"
+					className="flex items-center gap-2 rounded-lg border border-success/40 bg-success/10 px-3 py-2.5 text-sm"
 				>
 					<CheckCircle2Icon className="size-4 shrink-0 text-success" />
 					<span>
@@ -205,14 +205,14 @@ export function SidecarPromoteCard({
 			) : resolution === "kept_local" ? (
 				<div
 					data-testid="sidecar-promote-resolved"
-					className="flex items-center gap-2 rounded-lg border border-border/70 bg-background/60 px-3 py-2.5 text-sm text-muted-foreground"
+					className="flex items-center gap-2 rounded-lg border border-border/75 bg-background/60 px-3 py-2.5 text-sm text-muted-foreground"
 				>
 					<ArchiveIcon className="size-4 shrink-0" />
 					<span>Kept as session record only — knowledge graph unchanged.</span>
 				</div>
 			) : (
 				<>
-					<p className="mb-3 text-xs text-muted-foreground">
+					<p className="mb-3 font-ui text-xs leading-relaxed text-muted-foreground">
 						Choose which concepts from this {kindLabel.toLowerCase()} session should be formally
 						promoted into your persistent graph and future review schedule, or keep everything as
 						a session record only.
@@ -227,8 +227,8 @@ export function SidecarPromoteCard({
 										className={cn(
 											"flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition-colors",
 											checked
-												? "border-primary/50 bg-accent/40"
-												: "border-border/70 bg-background/50 hover:bg-accent/20",
+												? "border-primary/50 bg-primary/8"
+												: "border-border/75 bg-background/55 hover:bg-accent/25",
 										)}
 									>
 										<input
@@ -241,13 +241,13 @@ export function SidecarPromoteCard({
 										/>
 										<div className="min-w-0 flex-1">
 											<div className="flex flex-wrap items-center gap-1.5">
-												<span className="text-sm font-medium">{cand.name}</span>
-												<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+												<span className="font-ui text-sm font-medium">{cand.name}</span>
+												<code className="rounded border border-border/60 bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
 													{cand.canonicalKey}
 												</code>
 												{cand.kliType && <StatusBadge text={cand.kliType} />}
 											</div>
-											<p className="mt-1 text-xs text-muted-foreground">{cand.statement}</p>
+											<p className="mt-1 text-xs leading-relaxed text-muted-foreground">{cand.statement}</p>
 											{cand.reason && (
 												<p className="mt-1 text-[11px] text-muted-foreground/80">
 													Why: {cand.reason}
@@ -261,7 +261,7 @@ export function SidecarPromoteCard({
 					</ul>
 
 					{error && (
-						<p role="alert" className="mb-2 text-xs text-destructive">
+						<p role="alert" className="mb-2 text-xs text-error">
 							{error}
 						</p>
 					)}
