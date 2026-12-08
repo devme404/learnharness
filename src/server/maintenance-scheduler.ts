@@ -1,0 +1,1285 @@
+/**
+ * Background Maintenance Scheduler, Drill Bank Service & Chapter Materialization
+ * Orchestrator (Cognitive Harness 2.0, §7.1 & Wave 5A).
+ *
+ * Manages:
+ *  1. Process-global night maintenance scheduler singleton (`Symbol.for("lh.maintenance.scheduler.v1")`)
+ *     persisting config and last-run records to `<LH_DATA_DIR>/maintenance-state.json`.
+ *  2. Unified `runMaintenanceTask()` dispatch for `llama_embed_batch`,
+ *     `consolidation_batch`, `chapter_materialize`, `drill_precompile`,
+ *     `reconcile_epistemic`, and `migrate_v1`.
+ *  3. `tickNightMaintenance()` checking window, daily deduplication, and
+ *     `activeLockRegistry` before dispatching nightly embed + consolidation.
+ *  4. Server-side Q6 drill listing and deterministic 0-LLM grading helpers
+ *     for `app/api/drills/route.ts`.
+ */
+
+import { createHash, randomBytes } from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { PATHS } from "../../config.ts";
+import type { NaturalChapter } from "../core/contracts/curriculum.ts";
+import type { DerivedNodeState, EpistemicEvent } from "../core/contracts/epistemic.ts";
+import type { CompiledDrillItem } from "../core/contracts/lab.ts";
+import { applyIncrementalEvent } from "../core/epistemic/incremental.ts";
+import { emit } from "../core/events.ts";
+import { resolveTombstoneChain } from "../core/hypergraph/tombstones.ts";
+import type {
+	ChapterExtractionPromptInput,
+	ChapterExtractionProposal,
+	ChapterExtractFn,
+	ProposedScopedNodeInput,
+} from "../agent/consolidation/chapter-materialize.ts";
+import type {
+	DrillCandidate,
+	DrillCompilationTarget,
+	DrillGenerateFn,
+} from "../agent/drill-compiler/index.ts";
+import { piEngineForSpec } from "../agent/models.ts";
+import { runSubagent } from "../agent/subagents/pi-run.ts";
+import type { EmbeddingClientPort } from "../core/ports.ts";
+import {
+	createLlamaEmbedClient,
+	detectLocalLlamaEnvironment,
+	type LlamaDetectedEnvironment,
+	type LlamaEmbedConfig,
+	type LlamaEmbedMode,
+} from "../store/llama-embed.ts";
+import { removeLeftoverTemps, writeFileAtomicSync } from "../store/atomic-write.ts";
+import { reconcilePendingEpistemicSync } from "./epistemic-sync.ts";
+import { dispatchMaintenanceJob } from "./jobs.ts";
+import { migrateLegacyGraphAndFlashcards } from "./migration-v1.ts";
+import {
+	activeLockRegistry,
+	effectiveSettings,
+	stores,
+	withLedgerWriteLock,
+} from "./stores.ts";
+
+export type MaintenanceTaskKind =
+	| "llama_embed_batch"
+	| "consolidation_batch"
+	| "chapter_materialize"
+	| "drill_precompile"
+	| "reconcile_epistemic"
+	| "migrate_v1";
+
+export type { LlamaDetectedEnvironment, LlamaEmbedConfig, LlamaEmbedMode };
+
+export interface LlamaResolvedTargets {
+	mode: LlamaEmbedMode;
+	endpointUrl: string | null;
+	binaryPath: string | null;
+	modelPath: string | null;
+}
+
+export interface MaintenanceConfig {
+	nightWindowEnabled: boolean;
+	startHour: number;
+	endHour: number;
+	llamaEmbed?: LlamaEmbedConfig;
+}
+
+export type MaintenanceConfigPatch = Omit<Partial<MaintenanceConfig>, "llamaEmbed"> & {
+	llamaEmbed?: Partial<LlamaEmbedConfig>;
+};
+
+export interface MaintenanceLastRunEntry {
+	at: string;
+	ok: boolean;
+	summary?: unknown;
+	error?: string;
+}
+
+export interface MaintenanceStatus {
+	config: MaintenanceConfig;
+	runningKind: MaintenanceTaskKind | null;
+	lastRuns: Partial<Record<MaintenanceTaskKind, MaintenanceLastRunEntry>>;
+	drillCount: number;
+	unmaterializedChapters: number;
+	llamaConfigured: boolean;
+	llamaDetected: LlamaDetectedEnvironment;
+	llamaResolved: LlamaResolvedTargets;
+}
+
+export interface TestLlamaConnectionResult {
+	ok: true;
+	dimensions: number;
+	latencyMs: number;
+	resolved: LlamaResolvedTargets;
+}
+
+export type RunMaintenanceTaskInput =
+	| {
+			kind: "llama_embed_batch";
+			model?: string;
+			targetKind?: "node" | "passage";
+			limit?: number;
+			batchSize?: number;
+	  }
+	| {
+			kind: "consolidation_batch";
+			nowIso?: string;
+			nowMs?: number;
+	  }
+	| {
+			kind: "chapter_materialize";
+			chapterId: string;
+			sourceText: string;
+			deterministic?: boolean;
+			candidateLimit?: number;
+	  }
+	| {
+			kind: "drill_precompile";
+			targets?: DrillCompilationTarget[];
+			courseId?: string;
+			nodeIds?: string[];
+			deterministic?: boolean;
+	  }
+	| {
+			kind: "reconcile_epistemic";
+			sinceIso?: string;
+			chatIds?: string[];
+	  }
+	| {
+			kind: "migrate_v1";
+	  };
+
+export interface NightTickResult {
+	ran: boolean;
+	reason?: string;
+	embedResult?: unknown;
+	consolidationResult?: unknown;
+}
+
+export class MaintenanceError extends Error {
+	readonly status: number;
+	readonly code: string;
+
+	constructor(message: string, status = 400, code = "maintenance_error") {
+		super(message);
+		this.name = "MaintenanceError";
+		this.status = status;
+		this.code = code;
+	}
+}
+
+interface PersistedMaintenanceState {
+	config: MaintenanceConfig;
+	lastRuns: Partial<Record<MaintenanceTaskKind, MaintenanceLastRunEntry>>;
+	lastNightRunDate?: string;
+}
+
+interface SchedulerSingleton {
+	loadedFromDir?: string;
+	config: MaintenanceConfig;
+	runningKind: MaintenanceTaskKind | null;
+	lastRuns: Partial<Record<MaintenanceTaskKind, MaintenanceLastRunEntry>>;
+	lastNightRunDate?: string;
+	timer?: ReturnType<typeof setInterval>;
+}
+
+const SCHEDULER_KEY = Symbol.for("lh.maintenance.scheduler.v1");
+const DEFAULT_LLAMA_CONFIG: LlamaEmbedConfig = {
+	mode: "auto",
+	endpointUrl: "",
+	serverBinaryPath: "",
+	modelPath: "",
+	extraArgs: ["-ngl", "all"],
+};
+const DEFAULT_CONFIG: MaintenanceConfig = {
+	nightWindowEnabled: true,
+	startHour: 0,
+	endHour: 6,
+};
+const TICK_INTERVAL_MS = 15 * 60_000;
+
+function stateFilePath(): string {
+	return path.join(/* turbopackIgnore: true */ PATHS.data, "maintenance-state.json");
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function isLlamaEmbedMode(v: unknown): v is LlamaEmbedMode {
+	return v === "auto" || v === "managed" || v === "endpoint";
+}
+
+function cloneLlamaConfig(cfg: LlamaEmbedConfig): LlamaEmbedConfig {
+	return {
+		mode: cfg.mode,
+		endpointUrl: cfg.endpointUrl ?? "",
+		serverBinaryPath: cfg.serverBinaryPath ?? "",
+		modelPath: cfg.modelPath ?? "",
+		extraArgs: [...(cfg.extraArgs ?? ["-ngl", "all"])],
+		...(cfg.batchSize !== undefined ? { batchSize: cfg.batchSize } : {}),
+	};
+}
+
+function sanitizeLlamaConfig(
+	raw: unknown,
+	fallback: LlamaEmbedConfig = DEFAULT_LLAMA_CONFIG,
+): LlamaEmbedConfig {
+	if (!isRecord(raw)) return cloneLlamaConfig(fallback);
+	const mode: LlamaEmbedMode = isLlamaEmbedMode(raw.mode) ? raw.mode : fallback.mode;
+	const endpointUrl =
+		typeof raw.endpointUrl === "string"
+			? raw.endpointUrl.trim()
+			: (fallback.endpointUrl ?? "");
+	const serverBinaryPath =
+		typeof raw.serverBinaryPath === "string"
+			? raw.serverBinaryPath.trim()
+			: (fallback.serverBinaryPath ?? "");
+	const modelPath =
+		typeof raw.modelPath === "string"
+			? raw.modelPath.trim()
+			: (fallback.modelPath ?? "");
+	const extraArgs = Array.isArray(raw.extraArgs)
+		? raw.extraArgs.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+		: [...(fallback.extraArgs ?? ["-ngl", "all"])];
+	const batchSize =
+		typeof raw.batchSize === "number" &&
+		Number.isInteger(raw.batchSize) &&
+		raw.batchSize >= 1 &&
+		raw.batchSize <= 512
+			? raw.batchSize
+			: fallback.batchSize;
+
+	return {
+		mode,
+		endpointUrl,
+		serverBinaryPath,
+		modelPath,
+		extraArgs,
+		...(batchSize !== undefined ? { batchSize } : {}),
+	};
+}
+
+function resolveEffectiveLlamaConfig(config?: LlamaEmbedConfig): LlamaEmbedConfig {
+	return sanitizeLlamaConfig(config, DEFAULT_LLAMA_CONFIG);
+}
+
+function validateLlamaConfigPatch(raw: unknown): void {
+	if (!isRecord(raw)) {
+		throw new MaintenanceError("llamaEmbed must be a JSON object", 400, "invalid_config");
+	}
+	if (raw.mode !== undefined && !isLlamaEmbedMode(raw.mode)) {
+		throw new MaintenanceError(
+			"llamaEmbed.mode must be 'auto', 'managed', or 'endpoint'",
+			400,
+			"invalid_config",
+		);
+	}
+	if (raw.endpointUrl !== undefined) {
+		if (typeof raw.endpointUrl !== "string") {
+			throw new MaintenanceError("llamaEmbed.endpointUrl must be a string", 400, "invalid_config");
+		}
+		const trimmed = raw.endpointUrl.trim();
+		if (trimmed.length > 0) {
+			let parsed: URL;
+			try {
+				parsed = new URL(trimmed);
+			} catch {
+				throw new MaintenanceError(
+					"llamaEmbed.endpointUrl must be a valid http(s) URL",
+					400,
+					"invalid_config",
+				);
+			}
+			if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+				throw new MaintenanceError(
+					"llamaEmbed.endpointUrl must use http or https protocol",
+					400,
+					"invalid_config",
+				);
+			}
+		}
+	}
+	if (raw.serverBinaryPath !== undefined && typeof raw.serverBinaryPath !== "string") {
+		throw new MaintenanceError(
+			"llamaEmbed.serverBinaryPath must be a string",
+			400,
+			"invalid_config",
+		);
+	}
+	if (raw.modelPath !== undefined && typeof raw.modelPath !== "string") {
+		throw new MaintenanceError("llamaEmbed.modelPath must be a string", 400, "invalid_config");
+	}
+	if (
+		raw.extraArgs !== undefined &&
+		(!Array.isArray(raw.extraArgs) || raw.extraArgs.some((x) => typeof x !== "string"))
+	) {
+		throw new MaintenanceError(
+			"llamaEmbed.extraArgs must be an array of strings",
+			400,
+			"invalid_config",
+		);
+	}
+	if (
+		raw.batchSize !== undefined &&
+		(typeof raw.batchSize !== "number" ||
+			!Number.isInteger(raw.batchSize) ||
+			raw.batchSize < 1 ||
+			raw.batchSize > 512)
+	) {
+		throw new MaintenanceError(
+			"llamaEmbed.batchSize must be an integer between 1 and 512",
+			400,
+			"invalid_config",
+		);
+	}
+}
+
+function sanitizeConfig(raw: unknown, fallback: MaintenanceConfig): MaintenanceConfig {
+	if (!isRecord(raw)) {
+		return {
+			nightWindowEnabled: fallback.nightWindowEnabled,
+			startHour: fallback.startHour,
+			endHour: fallback.endHour,
+			...(fallback.llamaEmbed ? { llamaEmbed: cloneLlamaConfig(fallback.llamaEmbed) } : {}),
+		};
+	}
+	const nightWindowEnabled =
+		typeof raw.nightWindowEnabled === "boolean"
+			? raw.nightWindowEnabled
+			: fallback.nightWindowEnabled;
+	const startHour =
+		typeof raw.startHour === "number" &&
+		Number.isInteger(raw.startHour) &&
+		raw.startHour >= 0 &&
+		raw.startHour <= 23
+			? raw.startHour
+			: fallback.startHour;
+	const endHour =
+		typeof raw.endHour === "number" &&
+		Number.isInteger(raw.endHour) &&
+		raw.endHour >= 0 &&
+		raw.endHour <= 24
+			? raw.endHour
+			: fallback.endHour;
+
+	const hasLlama = raw.llamaEmbed !== undefined || fallback.llamaEmbed !== undefined;
+	const llamaEmbed = hasLlama
+		? sanitizeLlamaConfig(raw.llamaEmbed, fallback.llamaEmbed ?? DEFAULT_LLAMA_CONFIG)
+		: undefined;
+
+	return {
+		nightWindowEnabled,
+		startHour,
+		endHour,
+		...(llamaEmbed ? { llamaEmbed } : {}),
+	};
+}
+
+function readPersistedState(): PersistedMaintenanceState {
+	const file = stateFilePath();
+	let raw: string;
+	try {
+		raw = fs.readFileSync(/* turbopackIgnore: true */ file, "utf-8");
+	} catch {
+		return { config: { ...DEFAULT_CONFIG }, lastRuns: {} };
+	}
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (!isRecord(parsed)) return { config: { ...DEFAULT_CONFIG }, lastRuns: {} };
+		const config = sanitizeConfig(parsed.config, DEFAULT_CONFIG);
+		const lastRuns: Partial<Record<MaintenanceTaskKind, MaintenanceLastRunEntry>> = {};
+		if (isRecord(parsed.lastRuns)) {
+			for (const [k, v] of Object.entries(parsed.lastRuns)) {
+				if (isRecord(v) && typeof v.at === "string" && typeof v.ok === "boolean") {
+					lastRuns[k as MaintenanceTaskKind] = {
+						at: v.at,
+						ok: v.ok,
+						...(v.summary !== undefined ? { summary: v.summary } : {}),
+						...(typeof v.error === "string" ? { error: v.error } : {}),
+					};
+				}
+			}
+		}
+		const lastNightRunDate =
+			typeof parsed.lastNightRunDate === "string" ? parsed.lastNightRunDate : undefined;
+		return { config, lastRuns, lastNightRunDate };
+	} catch {
+		return { config: { ...DEFAULT_CONFIG }, lastRuns: {} };
+	}
+}
+
+function persistState(s: SchedulerSingleton): void {
+	const file = stateFilePath();
+	fs.mkdirSync(path.dirname(/* turbopackIgnore: true */ file), { recursive: true });
+	const body: PersistedMaintenanceState = {
+		config: s.config,
+		lastRuns: s.lastRuns,
+		...(s.lastNightRunDate ? { lastNightRunDate: s.lastNightRunDate } : {}),
+	};
+	writeFileAtomicSync(file, `${JSON.stringify(body, null, "\t")}\n`);
+	removeLeftoverTemps(file);
+}
+
+function getScheduler(): SchedulerSingleton {
+	const g = globalThis as typeof globalThis & { [SCHEDULER_KEY]?: SchedulerSingleton };
+	if (!g[SCHEDULER_KEY]) {
+		const persisted = readPersistedState();
+		g[SCHEDULER_KEY] = {
+			loadedFromDir: PATHS.data,
+			config: persisted.config,
+			runningKind: null,
+			lastRuns: persisted.lastRuns,
+			lastNightRunDate: persisted.lastNightRunDate,
+		};
+	} else if (g[SCHEDULER_KEY].loadedFromDir !== PATHS.data) {
+		const persisted = readPersistedState();
+		g[SCHEDULER_KEY].loadedFromDir = PATHS.data;
+		g[SCHEDULER_KEY].config = persisted.config;
+		g[SCHEDULER_KEY].lastRuns = persisted.lastRuns;
+		g[SCHEDULER_KEY].lastNightRunDate = persisted.lastNightRunDate;
+	}
+	return g[SCHEDULER_KEY]!;
+}
+
+/**
+ * Starts the periodic night-window polling timer unless `NODE_ENV === "test"`.
+ * All intervals are `.unref()`ed so they never block process shutdown.
+ */
+export function startMaintenanceScheduler(): void {
+	if (process.env.NODE_ENV === "test") return;
+	const s = getScheduler();
+	if (s.timer) return;
+	const timer = setInterval(() => {
+		void tickNightMaintenance().catch((err) => {
+			console.error("[maintenance-scheduler] night tick failed:", err);
+		});
+	}, TICK_INTERVAL_MS);
+	timer.unref?.();
+	s.timer = timer;
+}
+
+export function stopMaintenanceScheduler(): void {
+	const s = getScheduler();
+	if (s.timer) {
+		clearInterval(s.timer);
+		s.timer = undefined;
+	}
+}
+
+function toSnakeCase(raw: string, fallback: string): string {
+	const cleaned = raw
+		.normalize("NFKC")
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "_")
+		.replace(/^_+|_+$/g, "");
+	return cleaned || fallback;
+}
+
+function buildDeterministicChapterExtractor(chapter: NaturalChapter): ChapterExtractFn {
+	return (input: ChapterExtractionPromptInput): ChapterExtractionProposal => {
+		const existingByKey = new Map<string, string>();
+		const existingByName = new Map<string, string>();
+		for (const ctx of input.existingCandidates) {
+			if (!ctx.node) continue;
+			existingByKey.set(toSnakeCase(ctx.node.canonicalKey, ctx.node.id), ctx.node.id);
+			existingByName.set(ctx.node.name.trim().toLowerCase(), ctx.node.id);
+		}
+
+		const rawLines = input.sourceText
+			.split(/\r?\n/)
+			.map((line) => line.replace(/^#{1,6}\s+/, "").replace(/^[-*•]\s+/, "").trim())
+			.filter((line) => line.length >= 4);
+
+		const segments =
+			rawLines.length > 0
+				? rawLines
+				: input.sourceText
+						.split(/[.!?。！？]+/)
+						.map((s) => s.trim())
+						.filter((s) => s.length >= 4);
+
+		const items = (segments.length > 0 ? segments : [chapter.title]).slice(0, 12);
+		const seenKeys = new Set<string>();
+		const nodes: ProposedScopedNodeInput[] = [];
+		const bearerEntity = toSnakeCase(chapter.title, "chapter_concept");
+
+		for (let i = 0; i < items.length; i++) {
+			const segment = items[i]!;
+			const colonIdx = segment.search(/[:：—]/);
+			const rawName =
+				colonIdx > 2 && colonIdx < 80 ? segment.slice(0, colonIdx).trim() : segment.slice(0, 72).trim();
+			const name = rawName || `${chapter.title} Concept ${i + 1}`;
+			const canonicalKey = toSnakeCase(name, `ch_${chapter.chapterId}_${i + 1}`);
+			if (seenKeys.has(canonicalKey)) continue;
+			seenKeys.add(canonicalKey);
+
+			const linkToNodeId =
+				existingByKey.get(canonicalKey) ?? existingByName.get(name.trim().toLowerCase());
+
+			nodes.push({
+				localId: `p_${i + 1}`,
+				...(linkToNodeId ? { linkToNodeId } : {}),
+				canonicalKey,
+				name,
+				statement: segment,
+				courseIds: [chapter.courseId],
+				nodeRole: "concept",
+				bearer: { kind: "other", entity: bearerEntity },
+				regime: [],
+				corePolarity: segment,
+				kliType: "principle",
+				surfaceTerms: [{ term: name, lang: "en", courseId: chapter.courseId }],
+			});
+		}
+
+		return { nodes };
+	};
+}
+
+function stripJsonCodeFences(raw: string): string {
+	const trimmed = raw.trim();
+	const match = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+	return match && match[1] !== undefined ? match[1].trim() : trimmed;
+}
+
+function buildStrongModelChapterExtractor(): ChapterExtractFn {
+	const strongSpec = effectiveSettings().models.strong;
+	if (!strongSpec) {
+		throw new MaintenanceError(
+			"No strong model slot configured for chapter materialization",
+			503,
+			"models_not_configured",
+		);
+	}
+	const engine = piEngineForSpec(strongSpec, true);
+
+	return async (input: ChapterExtractionPromptInput): Promise<ChapterExtractionProposal> => {
+		const existingSummary = input.existingCandidates
+			.filter((c) => c.node)
+			.map((c) => ({
+				id: c.node!.id,
+				canonicalKey: c.node!.canonicalKey,
+				name: c.node!.name,
+				statement: c.node!.statement,
+				bearer: c.node!.bearer,
+			}));
+
+		const prompt = [
+			`Chapter: ${input.chapter.title} (courseId=${input.chapter.courseId})`,
+			`Existing candidate nodes (reuse via linkToNodeId when identical):`,
+			JSON.stringify(existingSummary, null, 2),
+			"",
+			"Source text:",
+			input.sourceText,
+			"",
+			'Return JSON matching {"nodes":[{"localId","linkToNodeId?","canonicalKey","name","statement","bearer":{"kind","entity"},"regime":[],"corePolarity","kliType"}],"chains":[]}',
+		].join("\n");
+
+		const res = await runSubagent([], {
+			engine,
+			systemPrompt:
+				"You extract canonical English knowledge-graph propositions as strict JSON only. No markdown commentary outside JSON.",
+			prompt,
+			maxTurns: 1,
+		});
+
+		const parsed: unknown = JSON.parse(stripJsonCodeFences(res.text));
+		if (!isRecord(parsed) || !Array.isArray(parsed.nodes)) {
+			throw new MaintenanceError(
+				"Chapter extractor returned invalid proposal JSON",
+				502,
+				"invalid_extractor_output",
+			);
+		}
+		return parsed as unknown as ChapterExtractionProposal;
+	};
+}
+
+function buildDeterministicDrillGenerator(): DrillGenerateFn {
+	return ({ target }): DrillCandidate[] => {
+		const hash = createHash("sha256")
+			.update(`${target.nodeId}:${target.statement}`)
+			.digest("hex")
+			.slice(0, 8);
+		return [
+			{
+				drill: {
+					drillId: `q6_${target.nodeId}_${hash}`,
+					nodeId: target.nodeId,
+					...(target.courseId ? { courseId: target.courseId } : {}),
+					questionType: "Q6",
+					prompt: `Recall the exact principle for "${target.name}".`,
+					correctAnswer: target.statement,
+					expectedTimeLimitMs: 15_000,
+					tier: target.tier ?? 1,
+					verifiedBy: "manual",
+					...(target.seed !== undefined ? { seed: target.seed } : {}),
+				},
+			},
+		];
+	};
+}
+
+function buildStrongModelDrillGenerator(): DrillGenerateFn {
+	const strongSpec = effectiveSettings().models.strong;
+	if (!strongSpec) {
+		throw new MaintenanceError(
+			"No strong model slot configured for drill precompilation",
+			503,
+			"models_not_configured",
+		);
+	}
+	const engine = piEngineForSpec(strongSpec, true);
+
+	return async ({ target, signal }): Promise<DrillCandidate[]> => {
+		const res = await runSubagent([], {
+			engine,
+			systemPrompt:
+				"Generate 1 concise Q6 timed recall micro-drill as a JSON array of objects: " +
+				'[{"drill":{"drillId","nodeId","courseId?","questionType":"Q6","prompt","correctAnswer","rubric","expectedTimeLimitMs":15000,"verifiedBy":"rubric_adversarial"}}]. Raw JSON only.',
+			prompt: JSON.stringify(target),
+			maxTurns: 1,
+			abortSignal: signal,
+		});
+		const parsed: unknown = JSON.parse(stripJsonCodeFences(res.text));
+		if (!Array.isArray(parsed)) {
+			throw new MaintenanceError(
+				"Drill compiler returned invalid JSON array",
+				502,
+				"invalid_drill_output",
+			);
+		}
+		return parsed as DrillCandidate[];
+	};
+}
+
+function resolveDrillTargets(input: {
+	targets?: DrillCompilationTarget[];
+	courseId?: string;
+	nodeIds?: string[];
+}): DrillCompilationTarget[] {
+	if (Array.isArray(input.targets) && input.targets.length > 0) {
+		return input.targets;
+	}
+	const nodeFilter = input.nodeIds ? new Set(input.nodeIds) : null;
+	const retired = new Set<string>();
+	for (const tb of stores.graphStore.readTombstones()) {
+		if (tb.kind === "merge_into") {
+			for (const id of tb.fromIds) retired.add(id);
+		} else if (tb.kind === "split_into") {
+			retired.add(tb.fromId);
+		}
+	}
+
+	const candidates = stores.graphStore
+		.readScopedNodes()
+		.filter((node) => {
+			if (retired.has(node.id)) return false;
+			if (nodeFilter && !nodeFilter.has(node.id)) return false;
+			if (input.courseId && !node.courseIds.includes(input.courseId)) return false;
+			return true;
+		})
+		.slice(0, 10);
+
+	return candidates.map((node) => ({
+		nodeId: node.id,
+		courseId: input.courseId ?? node.courseIds[0],
+		name: node.name,
+		statement: node.statement,
+		regime: node.regime,
+		corePolarity: node.corePolarity,
+		repTags: node.repTags,
+	}));
+}
+
+function isExistingFile(filePath: string): boolean {
+	try {
+		return fs.statSync(/* turbopackIgnore: true */ filePath).isFile();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Resolves effective llama.cpp endpoint or binary+model targets for a given
+ * `LlamaEmbedConfig` and optional environment detection snapshot.
+ */
+export function resolveLlamaTargets(
+	llamaConfig: LlamaEmbedConfig,
+	detected?: LlamaDetectedEnvironment,
+): LlamaResolvedTargets {
+	const cfg = resolveEffectiveLlamaConfig(llamaConfig);
+	const mode = cfg.mode;
+	const optEndpoint = cfg.endpointUrl?.trim() || undefined;
+	const envEndpoint = process.env.LH_LLAMA_EMBED_URL?.trim() || undefined;
+	const optBinary = cfg.serverBinaryPath?.trim() || undefined;
+	const optModel = cfg.modelPath?.trim() || undefined;
+	const envModel = process.env.LH_LLAMA_EMBED_MODEL?.trim() || undefined;
+
+	if (mode === "endpoint") {
+		return {
+			mode,
+			endpointUrl: optEndpoint ?? envEndpoint ?? null,
+			binaryPath: null,
+			modelPath: null,
+		};
+	}
+
+	if (mode === "auto") {
+		const endpointUrl = optEndpoint ?? envEndpoint ?? null;
+		if (endpointUrl) {
+			return {
+				mode,
+				endpointUrl,
+				binaryPath: null,
+				modelPath: null,
+			};
+		}
+	}
+
+	const envDetected = detected ?? detectLocalLlamaEnvironment();
+	const binaryPath = optBinary
+		? isExistingFile(optBinary)
+			? optBinary
+			: null
+		: envDetected.binaryPath;
+	const candidateModel = optModel ?? envModel ?? envDetected.modelPath;
+	const modelPath = candidateModel && isExistingFile(candidateModel) ? candidateModel : null;
+
+	return {
+		mode,
+		endpointUrl: null,
+		binaryPath,
+		modelPath,
+	};
+}
+
+/**
+ * Builds an `EmbeddingClientPort` configured according to the persisted
+ * `LlamaEmbedConfig`.
+ */
+export function buildConfiguredLlamaClient(llamaConfig: LlamaEmbedConfig): EmbeddingClientPort {
+	const cfg = resolveEffectiveLlamaConfig(llamaConfig);
+	return createLlamaEmbedClient({
+		mode: cfg.mode,
+		...(cfg.endpointUrl ? { endpointUrl: cfg.endpointUrl } : {}),
+		...(cfg.serverBinaryPath ? { serverBinaryPath: cfg.serverBinaryPath } : {}),
+		...(cfg.modelPath ? { modelPath: cfg.modelPath } : {}),
+		...(cfg.extraArgs ? { extraArgs: cfg.extraArgs } : {}),
+		...(cfg.batchSize !== undefined ? { defaultBatchSize: cfg.batchSize } : {}),
+	});
+}
+
+function describeUnavailableLlama(resolved: LlamaResolvedTargets): string {
+	if (resolved.mode === "endpoint") {
+		return "llama.cpp embedding endpoint is not configured (set endpointUrl or LH_LLAMA_EMBED_URL).";
+	}
+	if (resolved.mode === "managed") {
+		if (!resolved.binaryPath && !resolved.modelPath) {
+			return "No llama-server binary or .gguf model found on disk (set serverBinaryPath and modelPath).";
+		}
+		if (!resolved.binaryPath) {
+			return "No llama-server binary found on disk (set serverBinaryPath or LH_LLAMA_SERVER_BIN).";
+		}
+		return "No .gguf embedding model found on disk (set modelPath or LH_LLAMA_EMBED_MODEL).";
+	}
+	if (resolved.binaryPath && !resolved.modelPath) {
+		return `Found llama-server at ${resolved.binaryPath}, but no .gguf model was found (set modelPath or LH_LLAMA_EMBED_MODEL).`;
+	}
+	if (!resolved.binaryPath && resolved.modelPath) {
+		return `Found .gguf model at ${resolved.modelPath}, but no llama-server binary was found (set serverBinaryPath or endpointUrl).`;
+	}
+	return "llama.cpp embedding endpoint/binary is not available (configure endpointUrl or local llama-server + .gguf model).";
+}
+
+/**
+ * Returns current maintenance scheduler configuration, running task state,
+ * last-run records, drill bank count, unmaterialized chapter count, and
+ * llama.cpp embedding availability & environment detection.
+ */
+export async function getMaintenanceStatus(): Promise<MaintenanceStatus> {
+	startMaintenanceScheduler();
+	const s = getScheduler();
+	const drillCount = stores.drillBankStore.readDrills().length;
+	const unmaterializedChapters = stores.curriculumStore
+		.readCourses()
+		.chapters.filter(
+			(ch) => ch.materializationStatus === "skeleton" || ch.materializationStatus === "queued",
+		).length;
+
+	const effectiveLlama = resolveEffectiveLlamaConfig(s.config.llamaEmbed);
+	const llamaDetected = detectLocalLlamaEnvironment();
+	const llamaResolved = resolveLlamaTargets(effectiveLlama, llamaDetected);
+	const llamaClient = buildConfiguredLlamaClient(effectiveLlama);
+
+	let llamaConfigured = false;
+	try {
+		llamaConfigured = await llamaClient.isAvailable();
+	} catch {
+		llamaConfigured = false;
+	} finally {
+		await llamaClient.dispose?.();
+	}
+
+	return {
+		config: sanitizeConfig(s.config, s.config),
+		runningKind: s.runningKind,
+		lastRuns: { ...s.lastRuns },
+		drillCount,
+		unmaterializedChapters,
+		llamaConfigured,
+		llamaDetected,
+		llamaResolved,
+	};
+}
+
+/**
+ * Validates and persists updates to the night maintenance window and local
+ * llama.cpp embedding configuration.
+ */
+export function updateMaintenanceConfig(
+	patch: MaintenanceConfigPatch,
+): MaintenanceConfig {
+	const s = getScheduler();
+	if (patch.nightWindowEnabled !== undefined && typeof patch.nightWindowEnabled !== "boolean") {
+		throw new MaintenanceError("nightWindowEnabled must be a boolean", 400, "invalid_config");
+	}
+	if (
+		patch.startHour !== undefined &&
+		(typeof patch.startHour !== "number" ||
+			!Number.isInteger(patch.startHour) ||
+			patch.startHour < 0 ||
+			patch.startHour > 23)
+	) {
+		throw new MaintenanceError("startHour must be an integer between 0 and 23", 400, "invalid_config");
+	}
+	if (
+		patch.endHour !== undefined &&
+		(typeof patch.endHour !== "number" ||
+			!Number.isInteger(patch.endHour) ||
+			patch.endHour < 0 ||
+			patch.endHour > 24)
+	) {
+		throw new MaintenanceError("endHour must be an integer between 0 and 24", 400, "invalid_config");
+	}
+	if (patch.llamaEmbed !== undefined) {
+		validateLlamaConfigPatch(patch.llamaEmbed);
+	}
+
+	s.config = sanitizeConfig(patch, s.config);
+	persistState(s);
+	return sanitizeConfig(s.config, s.config);
+}
+
+/**
+ * Probes the configured (or overridden) llama.cpp embedding target by running a
+ * single live probe string and returning vector dimensionality and latency.
+ */
+export async function testLlamaEmbeddingConnection(
+	overrideConfig?: Partial<LlamaEmbedConfig>,
+): Promise<TestLlamaConnectionResult> {
+	if (overrideConfig !== undefined) {
+		validateLlamaConfigPatch(overrideConfig);
+	}
+	const s = getScheduler();
+	const base = resolveEffectiveLlamaConfig(s.config.llamaEmbed);
+	const effectiveConfig = overrideConfig
+		? sanitizeLlamaConfig({ ...base, ...overrideConfig }, base)
+		: base;
+	const resolved = resolveLlamaTargets(effectiveConfig);
+	const client = buildConfiguredLlamaClient(effectiveConfig);
+
+	try {
+		const available = await client.isAvailable();
+		if (!available) {
+			throw new MaintenanceError(
+				describeUnavailableLlama(resolved),
+				400,
+				"llama_not_configured",
+			);
+		}
+		const startedAt = Date.now();
+		const vectors = await client.embedTexts(["Cognitive Harness local embedding probe"]);
+		const latencyMs = Math.max(0, Date.now() - startedAt);
+		const first = vectors[0];
+		if (!first || first.length === 0) {
+			throw new MaintenanceError(
+				"llama.cpp probe returned an empty embedding vector",
+				502,
+				"llama_probe_failed",
+			);
+		}
+		return {
+			ok: true,
+			dimensions: first.length,
+			latencyMs,
+			resolved,
+		};
+	} catch (err) {
+		if (err instanceof MaintenanceError) throw err;
+		throw new MaintenanceError(
+			err instanceof Error ? err.message : String(err),
+			502,
+			"llama_probe_failed",
+		);
+	} finally {
+		await client.dispose?.();
+	}
+}
+
+/**
+ * Executes one maintenance task under single-flight `runningKind` protection,
+ * recording the outcome in `maintenance-state.json`.
+ */
+export async function runMaintenanceTask(input: RunMaintenanceTaskInput): Promise<unknown> {
+	const s = getScheduler();
+	if (s.runningKind !== null) {
+		throw new MaintenanceError(
+			`Maintenance task "${s.runningKind}" is already running`,
+			409,
+			"maintenance_already_running",
+		);
+	}
+
+	s.runningKind = input.kind;
+	const at = new Date().toISOString();
+
+	try {
+		let result: unknown;
+		switch (input.kind) {
+			case "llama_embed_batch": {
+				const llamaConfig = resolveEffectiveLlamaConfig(s.config.llamaEmbed);
+				const client = buildConfiguredLlamaClient(llamaConfig);
+				try {
+					result = await dispatchMaintenanceJob(
+						"llama_embed_batch",
+						{
+							model: input.model,
+							targetKind: input.targetKind,
+							limit: input.limit,
+							batchSize: input.batchSize ?? llamaConfig.batchSize,
+						},
+						{ embeddingClient: client },
+					);
+				} finally {
+					await client.dispose?.();
+				}
+				break;
+			}
+			case "consolidation_batch": {
+				result = await dispatchMaintenanceJob("consolidation_batch", {
+					nowIso: input.nowIso ? () => input.nowIso! : undefined,
+					nowMs: input.nowMs,
+				});
+				emit("sources-changed", {});
+				emit("queue-changed", {});
+				break;
+			}
+			case "chapter_materialize": {
+				const chapterId = input.chapterId?.trim();
+				const sourceText = input.sourceText;
+				if (!chapterId) {
+					throw new MaintenanceError("chapterId is required", 400, "invalid_chapter_id");
+				}
+				if (typeof sourceText !== "string" || sourceText.trim().length === 0) {
+					throw new MaintenanceError("sourceText is required", 400, "invalid_source_text");
+				}
+				const chapter = stores.curriculumStore
+					.readCourses()
+					.chapters.find((ch) => ch.chapterId === chapterId);
+				if (!chapter) {
+					throw new MaintenanceError(`Chapter not found: ${chapterId}`, 404, "chapter_not_found");
+				}
+
+				const extractFn = input.deterministic
+					? buildDeterministicChapterExtractor(chapter)
+					: buildStrongModelChapterExtractor();
+
+				const matResult = await dispatchMaintenanceJob("chapter_materialize", {
+					chapter,
+					sourceText,
+					extractFn,
+					candidateLimit: input.candidateLimit,
+				});
+
+				if (matResult.materialized) {
+					emit("curriculum-changed", { courseId: chapter.courseId });
+					emit("sources-changed", {});
+					emit("queue-changed", { courseId: chapter.courseId });
+				}
+				result = matResult;
+				break;
+			}
+			case "drill_precompile": {
+				const targets = resolveDrillTargets({
+					targets: input.targets,
+					courseId: input.courseId,
+					nodeIds: input.nodeIds,
+				});
+				const generateFn = input.deterministic
+					? buildDeterministicDrillGenerator()
+					: buildStrongModelDrillGenerator();
+				result = await dispatchMaintenanceJob("drill_precompile", {
+					targets,
+					generateFn,
+				});
+				break;
+			}
+			case "reconcile_epistemic": {
+				result = await reconcilePendingEpistemicSync(
+					{
+						chatStore: stores.chatStore,
+						graphStore: stores.graphStore,
+						epistemicStore: stores.epistemicStore,
+						derivedIndex: stores.derivedIndex,
+					},
+					{
+						sinceIso: input.sinceIso,
+						chatIds: input.chatIds,
+					},
+				);
+				break;
+			}
+			case "migrate_v1": {
+				result = await migrateLegacyGraphAndFlashcards({
+					hypergraphStore: stores.graphStore,
+					epistemicStore: stores.epistemicStore,
+					derivedIndex: stores.derivedIndex,
+				});
+				emit("sources-changed", {});
+				emit("epistemic-changed", {});
+				break;
+			}
+			default: {
+				throw new MaintenanceError(
+					`Unsupported maintenance kind: ${String((input as { kind?: unknown }).kind)}`,
+					400,
+					"invalid_kind",
+				);
+			}
+		}
+
+		s.lastRuns[input.kind] = { at, ok: true, summary: result };
+		persistState(s);
+		return result;
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err);
+		s.lastRuns[input.kind] = { at, ok: false, error: message };
+		persistState(s);
+		throw err;
+	} finally {
+		s.runningKind = null;
+	}
+}
+
+function isHourInWindow(hour: number, startHour: number, endHour: number): boolean {
+	if (startHour === endHour) return false;
+	if (startHour < endHour) {
+		return hour >= startHour && hour < endHour;
+	}
+	return hour >= startHour || hour < endHour;
+}
+
+function formatLocalDate(date: Date): string {
+	const y = date.getFullYear();
+	const m = String(date.getMonth() + 1).padStart(2, "0");
+	const d = String(date.getDate()).padStart(2, "0");
+	return `${y}-${m}-${d}`;
+}
+
+/**
+ * Deterministic night maintenance tick: checks enabled flag, `[startHour, endHour)`
+ * window, once-per-day guard, and `activeLockRegistry` before dispatching
+ * `llama_embed_batch` and `consolidation_batch`.
+ */
+export async function tickNightMaintenance(now: Date = new Date()): Promise<NightTickResult> {
+	const s = getScheduler();
+	if (!s.config.nightWindowEnabled) {
+		return { ran: false, reason: "disabled" };
+	}
+	if (s.runningKind !== null) {
+		return { ran: false, reason: "already_running" };
+	}
+	const hour = now.getHours();
+	if (!isHourInWindow(hour, s.config.startHour, s.config.endHour)) {
+		return { ran: false, reason: "outside_window" };
+	}
+	const today = formatLocalDate(now);
+	if (s.lastNightRunDate === today) {
+		return { ran: false, reason: "already_ran_today" };
+	}
+	const locks = activeLockRegistry.snapshot();
+	if (locks.activeChatIds.length > 0 || locks.activeProblemNodeIds.length > 0) {
+		return { ran: false, reason: "active_locks_present" };
+	}
+
+	const embedResult = await runMaintenanceTask({ kind: "llama_embed_batch" });
+	const consolidationResult = await runMaintenanceTask({
+		kind: "consolidation_batch",
+		nowIso: now.toISOString(),
+		nowMs: now.getTime(),
+	});
+
+	s.lastNightRunDate = today;
+	persistState(s);
+
+	return {
+		ran: true,
+		embedResult,
+		consolidationResult,
+	};
+}
+
+// ─── Q6 Drills Bank & 0-LLM Grading Helpers ───────────────────────────────────
+
+export interface ListDrillsInput {
+	courseId?: string;
+	nodeId?: string;
+	limit?: number;
+}
+
+export function listCompiledDrills(input: ListDrillsInput = {}): {
+	drills: CompiledDrillItem[];
+	total: number;
+} {
+	const all = stores.drillBankStore.readDrills({
+		...(input.courseId ? { courseId: input.courseId } : {}),
+		...(input.nodeId ? { nodeId: input.nodeId } : {}),
+	});
+	const limit =
+		typeof input.limit === "number" && Number.isFinite(input.limit) && input.limit > 0
+			? Math.min(200, Math.round(input.limit))
+			: 20;
+	return {
+		drills: all.slice(0, limit),
+		total: all.length,
+	};
+}
+
+export interface GradeDrillAttemptInput {
+	drillId: string;
+	answer: string;
+	latencyMs: number;
+	confidence?: number;
+	nowIso?: string;
+}
+
+export interface GradeDrillAttemptResult {
+	ok: true;
+	drillId: string;
+	correct: boolean;
+	expectedAnswer: string;
+	latencyMs: number;
+}
+
+function normalizeDrillAnswer(value: string): string {
+	return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function isDrillAnswerCorrect(drill: CompiledDrillItem, answer: string): boolean {
+	const expected = drill.correctAnswer;
+	if (typeof expected !== "string") return false;
+	const normAnswer = normalizeDrillAnswer(answer);
+	const normExpected = normalizeDrillAnswer(expected);
+	if (normAnswer === normExpected) return true;
+
+	if (Array.isArray(drill.options) && drill.options.length > 0) {
+		const matchedOption = drill.options.find(
+			(opt) =>
+				normalizeDrillAnswer(opt.id) === normExpected ||
+				normalizeDrillAnswer(opt.label) === normExpected,
+		);
+		if (matchedOption) {
+			return (
+				normAnswer === normalizeDrillAnswer(matchedOption.id) ||
+				normAnswer === normalizeDrillAnswer(matchedOption.label)
+			);
+		}
+	}
+	return false;
+}
+
+/**
+ * Deterministically grades a Q6 drill attempt (0-LLM), appends an
+ * `EpistemicEvent` under `withLedgerWriteLock`, updates `derivedIndex`, and
+ * emits `"epistemic-changed"` + `"queue-changed"`.
+ */
+export async function gradeAndRecordDrillAttempt(
+	input: GradeDrillAttemptInput,
+): Promise<GradeDrillAttemptResult> {
+	const drillId = input.drillId.trim();
+	if (!drillId) {
+		throw new MaintenanceError("drillId is required", 400, "invalid_drill_id");
+	}
+	if (typeof input.answer !== "string") {
+		throw new MaintenanceError("answer must be a string", 400, "invalid_answer");
+	}
+	if (typeof input.latencyMs !== "number" || !Number.isFinite(input.latencyMs) || input.latencyMs < 0) {
+		throw new MaintenanceError("latencyMs must be a non-negative number", 400, "invalid_latency");
+	}
+
+	const drill = stores.drillBankStore
+		.readDrills({ includeRetired: true })
+		.find((item) => item.drillId === drillId);
+	if (!drill) {
+		throw new MaintenanceError(`Drill not found: ${drillId}`, 404, "drill_not_found");
+	}
+
+	const expectedAnswer = drill.correctAnswer ?? "";
+	const correct = isDrillAnswerCorrect(drill, input.answer);
+	const latencyMs = Math.round(input.latencyMs);
+	const nowIso = input.nowIso ?? new Date().toISOString();
+	const confidence =
+		typeof input.confidence === "number" && Number.isFinite(input.confidence)
+			? Math.min(1, Math.max(0, input.confidence))
+			: undefined;
+
+	const tombstones = stores.graphStore.readTombstones();
+	const crossEdges = stores.graphStore.readCrossEdges();
+	const resolvedNodeId = resolveTombstoneChain(drill.nodeId, tombstones);
+
+	const event: EpistemicEvent = {
+		eventId: `drill:${drill.drillId}:${nowIso}:${randomBytes(4).toString("hex")}`,
+		timestamp: nowIso,
+		...(drill.courseId ? { courseId: drill.courseId } : {}),
+		sourceKind: "practice",
+		nodeId: resolvedNodeId,
+		status: correct ? "demonstrated" : "failed",
+		...(!correct ? { errorKind: "cue_miss" } : {}),
+		tierEvaluated: drill.tier ?? 1,
+		directAttempt: true,
+		hintRung: 0,
+		latencyMs,
+		...(confidence !== undefined ? { confidence } : {}),
+	};
+
+	await withLedgerWriteLock(() => {
+		stores.epistemicStore.appendEvents([event]);
+	});
+
+	if (stores.derivedIndex) {
+		try {
+			const cached = await stores.derivedIndex.getCachedNodeStates([resolvedNodeId]);
+			const workingStates = new Map<string, DerivedNodeState>();
+			if (cached[resolvedNodeId]) {
+				workingStates.set(resolvedNodeId, cached[resolvedNodeId]);
+			}
+			applyIncrementalEvent(workingStates, event, { tombstones, crossEdges });
+			const updated = workingStates.get(resolvedNodeId);
+			if (updated) {
+				await stores.derivedIndex.upsertNodeStateDelta([updated]);
+			}
+		} catch (err) {
+			console.warn("[drills] derivedIndex state update failed:", err);
+		}
+	}
+
+	emit("epistemic-changed", { nodeIds: [resolvedNodeId] });
+	emit("queue-changed", { ...(drill.courseId ? { courseId: drill.courseId } : {}) });
+
+	return {
+		ok: true,
+		drillId: drill.drillId,
+		correct,
+		expectedAnswer,
+		latencyMs,
+	};
+}

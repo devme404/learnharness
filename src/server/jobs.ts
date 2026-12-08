@@ -65,13 +65,39 @@ import {
 	isSubagentFailure,
 	steerDelivered,
 	type JobRecord,
+	type NaturalChapter,
 	type SteerMessage,
 } from "../core/contracts.ts";
+import type {
+	CurriculumStore,
+	DerivedIndexPort,
+	DrillBankStore,
+	EmbeddingClientPort,
+	EpistemicStore,
+	HypergraphStore,
+	LabRunnerPort,
+} from "../core/ports.ts";
+import {
+	materializeNaturalChapter,
+	runNightConsolidationBatch,
+	runNightLlamaEmbedBatch,
+	type ChapterMaterializeDeps,
+	type ChapterMaterializeResult,
+	type NightConsolidationDeps,
+	type NightConsolidationResult,
+	type NightLlamaEmbedResult,
+	type NodeLockChecker,
+} from "../agent/consolidation/index.ts";
+import {
+	compileMicroDrillsBatch,
+	type CompileMicroDrillsBatchInput,
+	type CompileMicroDrillsBatchResult,
+} from "../agent/drill-compiler/index.ts";
 import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
 import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, probeHandoffOwed, type LhMessage } from "../core/native-messages.ts";
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
 import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
-import { stores, effectiveSettings } from "./stores.ts";
+import { stores, effectiveSettings, withLedgerWriteLock, activeLockRegistry } from "./stores.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -825,4 +851,250 @@ export function listJobs(chatId: string): JobRecord[] {
 	}
 	if (process.env.NODE_ENV !== "test") recoverStaleJobs();
 	return stores.jobStore.listJobs(chatId);
+}
+
+// ─── Background maintenance jobs (Cognitive Harness 2.0, §7.1) ───────────────
+
+export type MaintenanceJobKind =
+	| "chapter_materialize"
+	| "consolidation_batch"
+	| "drill_precompile"
+	| "llama_embed_batch";
+
+const WORKER_POOL_KEY = Symbol.for("lh.worker-request-admission.pool.v1");
+
+interface WorkerAdmissionWaiter {
+	state: "queued" | "active" | "cancelled";
+	grant: (release: () => void) => void;
+	release?: () => void;
+}
+
+interface WorkerAdmissionPool {
+	getLimit: () => number;
+	limit: number;
+	active: number;
+	queue: WorkerAdmissionWaiter[];
+}
+
+function getWorkerAdmissionPool(): WorkerAdmissionPool {
+	const g = globalThis as typeof globalThis & { [WORKER_POOL_KEY]?: WorkerAdmissionPool };
+	if (!g[WORKER_POOL_KEY]) {
+		const getLimit = () => effectiveSettings().agent.workerRequestConcurrency;
+		let initial = 8;
+		try {
+			const v = getLimit();
+			if (Number.isSafeInteger(v) && v > 0) initial = v;
+		} catch {
+			// Fall back to default concurrency limit when settings are unavailable.
+		}
+		g[WORKER_POOL_KEY] = { getLimit, limit: initial, active: 0, queue: [] };
+	}
+	return g[WORKER_POOL_KEY]!;
+}
+
+function drainWorkerAdmissionPool(pool: WorkerAdmissionPool): void {
+	while (pool.active < pool.limit && pool.queue.length > 0) {
+		const waiter = pool.queue.shift()!;
+		if (waiter.state !== "queued") continue;
+		waiter.state = "active";
+		pool.active++;
+		let released = false;
+		const release = (waiter.release = () => {
+			if (released) return;
+			released = true;
+			waiter.state = "cancelled";
+			pool.active--;
+			drainWorkerAdmissionPool(pool);
+		});
+		queueMicrotask(() => waiter.grant(release));
+	}
+}
+
+/**
+ * Acquires a concurrency permit from the shared global `workerRequestConcurrency`
+ * pool (`Symbol.for("lh.worker-request-admission.pool.v1")`), executes `task`,
+ * and guarantees release on completion, throw, or abort.
+ */
+export async function admitWorkerRequest<T>(
+	task: () => Promise<T> | T,
+	signal?: AbortSignal,
+): Promise<T> {
+	if (signal?.aborted) {
+		throw new DOMException("Maintenance worker request aborted", "AbortError");
+	}
+
+	const pool = getWorkerAdmissionPool();
+	const release = await new Promise<() => void>((resolve, reject) => {
+		let settled = false;
+		const waiter: WorkerAdmissionWaiter = {
+			state: "queued",
+			grant: (rel) => {
+				signal?.removeEventListener("abort", onAbort);
+				if (settled || signal?.aborted) {
+					rel();
+					if (!settled) {
+						settled = true;
+						reject(new DOMException("Maintenance worker request aborted", "AbortError"));
+					}
+					return;
+				}
+				settled = true;
+				resolve(rel);
+			},
+		};
+		const onAbort = () => {
+			if (settled) return;
+			settled = true;
+			if (waiter.state === "active") {
+				waiter.release?.();
+			} else if (waiter.state === "queued") {
+				waiter.state = "cancelled";
+				const idx = pool.queue.indexOf(waiter);
+				if (idx >= 0) pool.queue.splice(idx, 1);
+			}
+			reject(new DOMException("Maintenance worker request aborted", "AbortError"));
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
+		pool.queue.push(waiter);
+		drainWorkerAdmissionPool(pool);
+	});
+
+	try {
+		return await task();
+	} finally {
+		release();
+	}
+}
+
+export interface ChapterMaterializeJobPayload {
+	chapter: NaturalChapter;
+	sourceText: string;
+	extractFn: ChapterMaterializeDeps["extractFn"];
+	candidateLimit?: number;
+	provenanceChatId?: string;
+	nowIso?: () => string;
+}
+
+export interface ConsolidationBatchJobPayload {
+	proposeFn?: NightConsolidationDeps["proposeFn"];
+	proposals?: NightConsolidationDeps["proposals"];
+	passages?: NightConsolidationDeps["passages"];
+	vectors?: NightConsolidationDeps["vectors"];
+	watermarks?: NightConsolidationDeps["watermarks"];
+	nowIso?: () => string;
+	nowMs?: number;
+}
+
+export type DrillPrecompileJobPayload = Omit<
+	CompileMicroDrillsBatchInput,
+	"runner" | "store"
+> & {
+	runner?: LabRunnerPort;
+	store?: DrillBankStore;
+};
+
+export interface LlamaEmbedBatchJobPayload {
+	model?: string;
+	targetKind?: "node" | "passage";
+	limit?: number;
+	batchSize?: number;
+}
+
+export interface MaintenanceJobPayloadMap {
+	chapter_materialize: ChapterMaterializeJobPayload;
+	consolidation_batch: ConsolidationBatchJobPayload;
+	drill_precompile: DrillPrecompileJobPayload;
+	llama_embed_batch: LlamaEmbedBatchJobPayload;
+}
+
+export interface MaintenanceJobResultMap {
+	chapter_materialize: ChapterMaterializeResult;
+	consolidation_batch: NightConsolidationResult;
+	drill_precompile: CompileMicroDrillsBatchResult;
+	llama_embed_batch: NightLlamaEmbedResult;
+}
+
+export interface MaintenanceJobDeps {
+	hypergraphStore?: HypergraphStore;
+	epistemicStore?: EpistemicStore;
+	curriculumStore?: CurriculumStore;
+	drillBankStore?: DrillBankStore;
+	derivedIndex?: DerivedIndexPort;
+	labRunner?: LabRunnerPort;
+	embeddingClient?: EmbeddingClientPort;
+	activeLockRegistry?: NodeLockChecker;
+	writeLock?: <T>(fn: () => Promise<T> | T) => Promise<T>;
+	signal?: AbortSignal;
+}
+
+/**
+ * Dispatches one of the 4 Cognitive Harness 2.0 background maintenance jobs
+ * (`chapter_materialize`, `consolidation_batch`, `drill_precompile`,
+ * `llama_embed_batch`) through the shared `admitWorkerRequest` /
+ * `workerRequestConcurrency` semaphore pool.
+ */
+export async function dispatchMaintenanceJob<K extends MaintenanceJobKind>(
+	kind: K,
+	payload: MaintenanceJobPayloadMap[K],
+	deps: MaintenanceJobDeps = {},
+): Promise<MaintenanceJobResultMap[K]> {
+	return admitWorkerRequest(async () => {
+		switch (kind) {
+			case "chapter_materialize": {
+				const p = payload as ChapterMaterializeJobPayload;
+				return (await materializeNaturalChapter(
+					{
+						hypergraphStore: deps.hypergraphStore ?? stores.graphStore,
+						curriculumStore: deps.curriculumStore ?? stores.curriculumStore,
+						derivedIndex: deps.derivedIndex ?? stores.derivedIndex,
+						extractFn: p.extractFn,
+						writeLock: deps.writeLock ?? withLedgerWriteLock,
+						candidateLimit: p.candidateLimit,
+						provenanceChatId: p.provenanceChatId,
+						nowIso: p.nowIso,
+					},
+					p.chapter,
+					p.sourceText,
+				)) as MaintenanceJobResultMap[K];
+			}
+			case "consolidation_batch": {
+				const p = payload as ConsolidationBatchJobPayload;
+				return (await runNightConsolidationBatch({
+					hypergraphStore: deps.hypergraphStore ?? stores.graphStore,
+					epistemicStore: deps.epistemicStore ?? stores.epistemicStore,
+					derivedIndex: deps.derivedIndex ?? stores.derivedIndex,
+					activeLockRegistry: deps.activeLockRegistry ?? activeLockRegistry,
+					writeLock: deps.writeLock ?? withLedgerWriteLock,
+					proposeFn: p.proposeFn,
+					proposals: p.proposals,
+					passages: p.passages,
+					vectors: p.vectors,
+					watermarks: p.watermarks,
+					nowIso: p.nowIso,
+					nowMs: p.nowMs,
+				})) as MaintenanceJobResultMap[K];
+			}
+			case "drill_precompile": {
+				const p = payload as DrillPrecompileJobPayload;
+				return (await compileMicroDrillsBatch({
+					...p,
+					runner: p.runner ?? deps.labRunner ?? stores.labRunner,
+					store: p.store ?? deps.drillBankStore ?? stores.drillBankStore,
+					signal: p.signal ?? deps.signal,
+				})) as MaintenanceJobResultMap[K];
+			}
+			case "llama_embed_batch": {
+				const p = payload as LlamaEmbedBatchJobPayload;
+				return (await runNightLlamaEmbedBatch({
+					derivedIndex: deps.derivedIndex ?? stores.derivedIndex,
+					embeddingClient: deps.embeddingClient ?? stores.llamaEmbedClient,
+					model: p.model,
+					targetKind: p.targetKind,
+					limit: p.limit,
+					batchSize: p.batchSize,
+					signal: deps.signal,
+				})) as MaintenanceJobResultMap[K];
+			}
+		}
+	}, deps.signal);
 }

@@ -1,0 +1,95 @@
+/**
+ * Server startup hooks — idempotent v1->v2 migration and self-healing epistemic
+ * sync reconciliation, guarded once per process via `globalThis`.
+ */
+
+import type {
+	ChatStore,
+	DerivedIndexPort,
+	EpistemicStore,
+	HypergraphStore,
+} from "../core/ports.ts";
+import { migrateLegacyGraphAndFlashcards } from "./migration-v1.ts";
+import { reconcilePendingEpistemicSync } from "./epistemic-sync.ts";
+import { startMaintenanceScheduler } from "./maintenance-scheduler.ts";
+import { stores, withLedgerWriteLock } from "./stores.ts";
+
+const STARTUP_GUARD_KEY = Symbol.for("lh.harness.startup.v1");
+
+export interface HarnessStartupDeps {
+	chatStore?: ChatStore;
+	hypergraphStore?: HypergraphStore;
+	epistemicStore?: EpistemicStore;
+	derivedIndex?: DerivedIndexPort;
+	flashcardsDir?: string;
+	writeLock?: <T>(fn: () => Promise<T> | T) => Promise<T>;
+}
+
+export interface HarnessStartupResult {
+	skipped: boolean;
+	migrated: boolean;
+	reconciled: boolean;
+}
+
+/**
+ * Runs idempotent v1 legacy graph/flashcard migration and epistemic sync
+ * reconciliation once per server process when called with default dependencies.
+ */
+export async function runHarnessStartupHooks(
+	deps?: HarnessStartupDeps,
+): Promise<HarnessStartupResult> {
+	const globalRegistry = globalThis as Record<PropertyKey, unknown>;
+	if (!deps) {
+		if (globalRegistry[STARTUP_GUARD_KEY]) {
+			return { skipped: true, migrated: false, reconciled: false };
+		}
+		globalRegistry[STARTUP_GUARD_KEY] = true;
+	}
+
+	// Yield one microtask so boot-time invocations from stores.ts observe
+	// fully initialized module exports.
+	await Promise.resolve();
+
+	const hypergraphStore = deps?.hypergraphStore ?? stores.graphStore;
+	const epistemicStore = deps?.epistemicStore ?? stores.epistemicStore;
+	const chatStore = deps?.chatStore ?? stores.chatStore;
+	const derivedIndex = deps?.derivedIndex ?? stores.derivedIndex;
+	const writeLock = deps?.writeLock ?? withLedgerWriteLock;
+
+	let migrated = false;
+	try {
+		await migrateLegacyGraphAndFlashcards({
+			hypergraphStore,
+			epistemicStore,
+			derivedIndex,
+			...(deps?.flashcardsDir ? { flashcardsDir: deps.flashcardsDir } : {}),
+			writeLock,
+		});
+		migrated = true;
+	} catch (err) {
+		console.error("[startup] legacy graph/flashcard migration failed:", err);
+	}
+
+	let reconciled = false;
+	try {
+		await reconcilePendingEpistemicSync({
+			chatStore,
+			graphStore: hypergraphStore,
+			epistemicStore,
+			derivedIndex,
+		});
+		reconciled = true;
+	} catch (err) {
+		console.error("[startup] epistemic sync reconciliation failed:", err);
+	}
+
+	if (process.env.NODE_ENV !== "test") {
+		try {
+			startMaintenanceScheduler();
+		} catch (err) {
+			console.error("[startup] maintenance scheduler start failed:", err);
+		}
+	}
+
+	return { skipped: false, migrated, reconciled };
+}

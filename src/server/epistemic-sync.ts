@@ -1,0 +1,725 @@
+/**
+ * Turn epistemic extraction & idempotent self-healing sync
+ * (Cognitive Harness 2.0, §5.2).
+ *
+ * Scans persisted, cleanly paired `(assistant toolCall, non-error toolResult)`
+ * entries in a `ChatRecord` (ignoring `stopReason="error"/"aborted"`,
+ * `retryDrops` failed tails, synthetic `call_conc_*` dismissals, and
+ * `practice-thinking` intermediate markers), enforces `resolveTombstoneChain()`
+ * and `verifyExactQuotes()`, appends idempotently inside `withLedgerWriteLock`,
+ * and refreshes only affected nodes via $O(1)$ `applyIncrementalEvent()`.
+ */
+
+import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
+import type {
+	AttributionStatus,
+	ChatRecord,
+	CrossScopeEdge,
+	DerivedNodeState,
+	EpistemicEvent,
+	EpistemicTier,
+	ErrorKind,
+	GraphChain,
+	RecurringErrorEntry,
+	TombstoneEntry,
+} from "../core/contracts.ts";
+import { emit } from "../core/events.ts";
+import {
+	INTERRUPTED_TEXT,
+	problemInputForConclude,
+	type LhMessage,
+} from "../core/native-messages.ts";
+import { resolveTombstoneChain } from "../core/hypergraph/tombstones.ts";
+import { applyIncrementalEvent, type FireAncestorTarget } from "../core/epistemic/incremental.ts";
+import { computeFireCreditWeight } from "../core/fire/virtual-anchor.ts";
+import { verifyExactQuotes, type ClaimAuditItem } from "../core/assessment/exact-quote.ts";
+import type {
+	ChatStore,
+	DerivedIndexPort,
+	EpistemicStore,
+	GraphStore,
+	HypergraphStore,
+} from "../core/ports.ts";
+import { withLedgerWriteLock } from "./stores.ts";
+
+export interface EpistemicSyncDeps {
+	chatStore: ChatStore;
+	graphStore?: HypergraphStore | GraphStore;
+	epistemicStore?: EpistemicStore;
+	derivedIndex?: DerivedIndexPort;
+	/** Optional in-memory state cache (primarily for tests or hot cache callers). */
+	stateCache?: Map<string, DerivedNodeState>;
+}
+
+export interface ExtractedEpistemicArtifacts {
+	events: EpistemicEvent[];
+	recurringErrors: RecurringErrorEntry[];
+	downgradedClaims: number;
+}
+
+export interface EpistemicSyncResult {
+	appendedEvents: number;
+	appendedErrors: number;
+	downgradedClaims: number;
+	updatedNodeIds: string[];
+}
+
+function readTombstonesSafe(graphStore?: HypergraphStore | GraphStore): TombstoneEntry[] {
+	if (graphStore && "readTombstones" in graphStore && typeof graphStore.readTombstones === "function") {
+		return graphStore.readTombstones();
+	}
+	return [];
+}
+
+function readCrossEdgesSafe(graphStore?: HypergraphStore | GraphStore): CrossScopeEdge[] {
+	if (graphStore && "readCrossEdges" in graphStore && typeof graphStore.readCrossEdges === "function") {
+		return graphStore.readCrossEdges();
+	}
+	return [];
+}
+
+function readChainsSafe(graphStore?: HypergraphStore | GraphStore): GraphChain[] {
+	return graphStore ? graphStore.readChains() : [];
+}
+
+function mapRungToHint(rung: unknown): 0 | 1 | 2 | 3 | 4 | 5 {
+	switch (rung) {
+		case "R1":
+			return 1;
+		case "R2":
+			return 2;
+		case "R3":
+			return 3;
+		case "R4":
+			return 4;
+		case "R5":
+			return 5;
+		default:
+			return 0;
+	}
+}
+
+function mapMissClassToErrorKind(missClass: unknown): ErrorKind | undefined {
+	switch (missClass) {
+		case "cue":
+			return "cue_miss";
+		case "discrimination":
+			return "discrimination_error";
+		case "execution":
+			return "execution_slip";
+		case "careless":
+			return "careless";
+		case "structural":
+			return "structural";
+		default:
+			return undefined;
+	}
+}
+
+function isInterruptedToolResult(result: ToolResultMessage): boolean {
+	for (const block of result.content) {
+		if (block.type === "text" && block.text === INTERRUPTED_TEXT) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function extractThinkingTextForSpan(
+	messages: readonly LhMessage[],
+	fromIndexExclusive: number,
+	toIndexExclusive: number,
+): string {
+	const parts: string[] = [];
+	const start = Math.max(0, fromIndexExclusive + 1);
+	for (let i = start; i < toIndexExclusive; i++) {
+		const msg = messages[i]!;
+		if (msg.role === "custom") {
+			if (msg.customType === "practice-thinking") {
+				const rawText = (msg.details as { text?: unknown } | null)?.text;
+				if (typeof rawText === "string" && rawText.trim().length > 0) {
+					parts.push(rawText);
+				} else if (msg.content.trim().length > 0) {
+					parts.push(msg.content);
+				}
+			} else if (msg.customType === "plugin-problem-submission" && msg.content.trim().length > 0) {
+				parts.push(msg.content);
+			}
+		} else if (msg.role === "user") {
+			if (typeof msg.content === "string" && msg.content.trim().length > 0) {
+				parts.push(msg.content);
+			} else if (Array.isArray(msg.content)) {
+				for (const block of msg.content) {
+					if (block.type === "text" && block.text.trim().length > 0) {
+						parts.push(block.text);
+					}
+				}
+			}
+		}
+	}
+	return parts.join("\n");
+}
+
+function findPrecedingProblemMessageIndex(
+	messages: readonly LhMessage[],
+	concludeMessageIndex: number,
+	concludeCallId: string,
+): number {
+	const cleanIds = new Set<string>();
+	for (const m of messages) {
+		if (m.role === "toolResult" && !m.isError) cleanIds.add(m.toolCallId);
+	}
+	for (let mi = concludeMessageIndex; mi >= 0; mi--) {
+		const m = messages[mi]!;
+		if (m.role !== "assistant" || m.stopReason === "error" || m.stopReason === "aborted") continue;
+		const content = m.content;
+		const limit =
+			mi === concludeMessageIndex
+				? content.findIndex((b) => b.type === "toolCall" && b.id === concludeCallId)
+				: content.length;
+		for (let bi = limit - 1; bi >= 0; bi--) {
+			const block = content[bi]!;
+			if (block.type === "toolCall" && block.name === "problem" && cleanIds.has(block.id)) {
+				return mi;
+			}
+		}
+	}
+	return -1;
+}
+
+function parseAuditClaims(raw: unknown): ClaimAuditItem[] {
+	if (!Array.isArray(raw)) return [];
+	const out: ClaimAuditItem[] = [];
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const obj = item as Record<string, unknown>;
+		if (
+			typeof obj.claim !== "string" ||
+			(obj.status !== "met" && obj.status !== "partial" && obj.status !== "missing") ||
+			typeof obj.exactQuote !== "string"
+		) {
+			continue;
+		}
+		const source =
+			obj.evidenceSource === "text" ||
+			obj.evidenceSource === "image" ||
+			obj.evidenceSource === "dictation" ||
+			obj.evidenceSource === "code"
+				? obj.evidenceSource
+				: undefined;
+		out.push({
+			claim: obj.claim,
+			status: obj.status,
+			exactQuote: obj.exactQuote,
+			...(source ? { evidenceSource: source } : {}),
+		});
+	}
+	return out;
+}
+
+function toTimestampIso(tsMs: unknown): string {
+	if (typeof tsMs === "number" && Number.isFinite(tsMs) && tsMs > 0) {
+		return new Date(tsMs).toISOString();
+	}
+	return new Date().toISOString();
+}
+
+function slugPattern(pattern: string): string {
+	const slug = pattern
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "_")
+		.replace(/^_+|_+$/g, "");
+	return slug || "pattern";
+}
+
+function inferTierFromOutcome(
+	mode: unknown,
+	outcome: string,
+	status: AttributionStatus,
+): EpistemicTier {
+	if (status !== "demonstrated") return 1;
+	if (mode === "composition") return 3;
+	if (mode === "discrimination" || outcome === "solved") return 2;
+	return 1;
+}
+
+/**
+ * Purely extracts idempotent `EpistemicEvent[]` and `RecurringErrorEntry[]`
+ * from persisted, cleanly paired `(assistant toolCall, non-error toolResult)`
+ * messages inside a `ChatRecord`.
+ */
+export function extractEffectiveChatEpistemicRecords(
+	record: Pick<ChatRecord, "id" | "messages" | "kind">,
+	tombstones: ReadonlyArray<TombstoneEntry> = [],
+): ExtractedEpistemicArtifacts {
+	const events: EpistemicEvent[] = [];
+	const recurringErrors: RecurringErrorEntry[] = [];
+	const seenEventIds = new Set<string>();
+	const seenErrorIds = new Set<string>();
+	let downgradedClaims = 0;
+
+	const messages = record.messages;
+
+	for (let mi = 0; mi < messages.length; mi++) {
+		const msg = messages[mi]!;
+		if (msg.role !== "assistant") continue;
+		const assistant = msg as LhMessage & AssistantMessage;
+		// Ignore failed/aborted responses (including retryDrops failed tail).
+		if (assistant.stopReason === "error" || assistant.stopReason === "aborted") continue;
+
+		// Build map of clean non-error toolResults strictly following this assistant turn.
+		const resultsByCallId = new Map<string, LhMessage & ToolResultMessage>();
+		for (let ri = mi + 1; ri < messages.length; ri++) {
+			const candidate = messages[ri]!;
+			if (candidate.role !== "toolResult") continue;
+			const tr = candidate as LhMessage & ToolResultMessage;
+			if (!tr.isError && !resultsByCallId.has(tr.toolCallId)) {
+				resultsByCallId.set(tr.toolCallId, tr);
+			}
+		}
+
+		for (const block of assistant.content) {
+			if (block.type !== "toolCall") continue;
+			// Exclude synthetic dismissal conclude markers (`call_conc_*`).
+			if (block.id.startsWith("call_conc_")) continue;
+
+			const toolResult = resultsByCallId.get(block.id);
+			if (!toolResult || isInterruptedToolResult(toolResult)) continue;
+
+			const details = (toolResult.details ?? null) as Record<string, unknown> | null;
+			if (details?.questionRecovery === true || details?.dismissed === true) continue;
+
+			const eventTimestamp = toTimestampIso(toolResult.timestamp || assistant.timestamp);
+			const args = (block.arguments ?? {}) as Record<string, unknown>;
+
+			if (block.name === "conclude") {
+				const outcome = typeof args.outcome === "string" ? args.outcome : "";
+				if (outcome === "dismissed") continue;
+
+				const problemInput = problemInputForConclude(messages, block.id) as
+					| (Record<string, unknown> & {
+							target?: unknown;
+							mode?: unknown;
+							targetChainId?: unknown;
+					  })
+					| undefined;
+				const problemMsgIdx = findPrecedingProblemMessageIndex(messages, mi, block.id);
+				const learnerSubmission = extractThinkingTextForSpan(messages, problemMsgIdx, mi);
+
+				const auditClaims = parseAuditClaims(args.auditPerEssentialClaim);
+				const quoteVerification =
+					auditClaims.length > 0 ? verifyExactQuotes(learnerSubmission, auditClaims) : null;
+				if (quoteVerification) {
+					downgradedClaims += quoteVerification.downgradedCount;
+				}
+				const exactQuoteDowngraded = quoteVerification?.anyDowngraded ?? false;
+
+				const hintRung = mapRungToHint(args.rung);
+				const baseErrorKind = mapMissClassToErrorKind(args.missClass);
+				const lockedChainId =
+					typeof problemInput?.targetChainId === "string" && problemInput.targetChainId.length > 0
+						? problemInput.targetChainId
+						: undefined;
+
+				const rawAttributions = Array.isArray(args.nodeAttributions) ? args.nodeAttributions : [];
+				if (rawAttributions.length > 0) {
+					for (const rawAttr of rawAttributions) {
+						if (!rawAttr || typeof rawAttr !== "object") continue;
+						const attr = rawAttr as Record<string, unknown>;
+						if (typeof attr.nodeId !== "string" || attr.nodeId.trim().length === 0) continue;
+
+						let status: AttributionStatus =
+							attr.status === "demonstrated" ||
+							attr.status === "bypassed" ||
+							attr.status === "slipped" ||
+							attr.status === "failed"
+								? attr.status
+								: "failed";
+						let errorKind: ErrorKind | undefined =
+							typeof attr.errorKind === "string"
+								? (attr.errorKind as ErrorKind)
+								: baseErrorKind;
+
+						if (exactQuoteDowngraded && status === "demonstrated") {
+							status = "bypassed";
+							errorKind = errorKind ?? "structural";
+						}
+
+						const resolvedNodeId = resolveTombstoneChain(attr.nodeId.trim(), tombstones);
+						const eventId = `${record.id}:${block.id}:${resolvedNodeId}`;
+						if (seenEventIds.has(eventId)) continue;
+						seenEventIds.add(eventId);
+
+						const tierEvaluated: EpistemicTier =
+							attr.tierEvaluated === 0 ||
+							attr.tierEvaluated === 1 ||
+							attr.tierEvaluated === 2 ||
+							attr.tierEvaluated === 3
+								? attr.tierEvaluated
+								: inferTierFromOutcome(problemInput?.mode, outcome, status);
+
+						const repUsedRaw = attr.repUsed as { input?: unknown; output?: unknown } | undefined;
+						const repUsed =
+							repUsedRaw && typeof repUsedRaw.input === "string" && typeof repUsedRaw.output === "string"
+								? { input: repUsedRaw.input, output: repUsedRaw.output }
+								: undefined;
+
+						const targetChainId =
+							typeof attr.targetChainId === "string" && attr.targetChainId.length > 0
+								? attr.targetChainId
+								: lockedChainId;
+
+						events.push({
+							eventId,
+							timestamp: eventTimestamp,
+							sourceKind: "practice",
+							nodeId: resolvedNodeId,
+							status,
+							...(errorKind ? { errorKind } : {}),
+							...(targetChainId ? { targetChainId } : {}),
+							tierEvaluated,
+							...(repUsed ? { repUsed } : {}),
+							directAttempt: hintRung === 0 && outcome !== "surrendered",
+							hintRung,
+							...(typeof attr.regimeTag === "string" ? { regimeTag: attr.regimeTag } : {}),
+							...(typeof attr.misconceptionTag === "string"
+								? { misconceptionTag: attr.misconceptionTag }
+								: {}),
+						});
+					}
+				} else if (Array.isArray(problemInput?.target)) {
+					let fallbackStatus: AttributionStatus =
+						outcome === "solved" || outcome === "solvedWithHints"
+							? "demonstrated"
+							: baseErrorKind === "execution_slip"
+								? "slipped"
+								: "failed";
+					let fallbackErrorKind = baseErrorKind;
+					if (exactQuoteDowngraded && fallbackStatus === "demonstrated") {
+						fallbackStatus = "bypassed";
+						fallbackErrorKind = fallbackErrorKind ?? "structural";
+					}
+
+					const tierEvaluated = inferTierFromOutcome(problemInput.mode, outcome, fallbackStatus);
+					for (const rawTarget of problemInput.target) {
+						if (typeof rawTarget !== "string" || rawTarget.trim().length === 0) continue;
+						const resolvedNodeId = resolveTombstoneChain(rawTarget.trim(), tombstones);
+						const eventId = `${record.id}:${block.id}:${resolvedNodeId}`;
+						if (seenEventIds.has(eventId)) continue;
+						seenEventIds.add(eventId);
+
+						events.push({
+							eventId,
+							timestamp: eventTimestamp,
+							sourceKind: "practice",
+							nodeId: resolvedNodeId,
+							status: fallbackStatus,
+							...(fallbackErrorKind ? { errorKind: fallbackErrorKind } : {}),
+							...(lockedChainId ? { targetChainId: lockedChainId } : {}),
+							tierEvaluated,
+							directAttempt: hintRung === 0 && outcome !== "surrendered",
+							hintRung,
+						});
+					}
+				}
+
+				if (Array.isArray(args.codeErrorPatterns)) {
+					for (const rawPattern of args.codeErrorPatterns) {
+						if (!rawPattern || typeof rawPattern !== "object") continue;
+						const p = rawPattern as Record<string, unknown>;
+						if (typeof p.pattern !== "string" || p.pattern.trim().length === 0) continue;
+						const pattern = p.pattern.trim();
+						const errorKind: ErrorKind =
+							typeof p.errorKind === "string"
+								? (p.errorKind as ErrorKind)
+								: (baseErrorKind ?? "structural");
+						const nodeId =
+							typeof p.nodeId === "string" && p.nodeId.trim().length > 0
+								? resolveTombstoneChain(p.nodeId.trim(), tombstones)
+								: undefined;
+						const errId = `${record.id}:${block.id}:${slugPattern(pattern)}`;
+						if (seenErrorIds.has(errId)) continue;
+						seenErrorIds.add(errId);
+						recurringErrors.push({
+							id: errId,
+							...(nodeId ? { nodeId } : {}),
+							errorKind,
+							pattern,
+							count: 1,
+							firstSeenAt: eventTimestamp,
+							lastSeenAt: eventTimestamp,
+						});
+					}
+				}
+				continue;
+			}
+
+			if (block.name === "quiz" || block.name === "explain") {
+				const rawNodeId = args.nodeId;
+				if (typeof rawNodeId !== "string" || rawNodeId.trim().length === 0) continue;
+				if (!details) continue;
+
+				const dontKnow = details.dontKnow === true;
+				const correct = details.correct;
+				if (!dontKnow && typeof correct !== "boolean") continue;
+
+				const status: AttributionStatus = dontKnow || !correct ? "failed" : "demonstrated";
+				const resolvedNodeId = resolveTombstoneChain(rawNodeId.trim(), tombstones);
+				const eventId = `${record.id}:${block.id}:${resolvedNodeId}`;
+				if (seenEventIds.has(eventId)) continue;
+				seenEventIds.add(eventId);
+
+				const qType = typeof args.type === "string" ? args.type : "";
+				const tierEvaluated: EpistemicTier =
+					qType === "predict" || qType === "apply" ? 2 : 1;
+				const confidence =
+					typeof details.confidence === "number" &&
+					Number.isFinite(details.confidence) &&
+					details.confidence >= 0 &&
+					details.confidence <= 1
+						? details.confidence
+						: undefined;
+
+				events.push({
+					eventId,
+					timestamp: eventTimestamp,
+					sourceKind: "teach_check",
+					nodeId: resolvedNodeId,
+					status,
+					...(status === "failed" ? { errorKind: dontKnow ? "cue_miss" : "structural" } : {}),
+					tierEvaluated,
+					directAttempt: !dontKnow,
+					hintRung: 0,
+					...(confidence !== undefined ? { confidence } : {}),
+				});
+			}
+		}
+	}
+
+	return { events, recurringErrors, downgradedClaims };
+}
+
+function collectChainAncestorsForEvent(
+	event: EpistemicEvent,
+	chains: ReadonlyArray<GraphChain>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+): FireAncestorTarget[] {
+	if (event.status !== "demonstrated" || event.errorKind === "regime_bypassed") {
+		return [];
+	}
+
+	const incomingByConclusion = new Map<string, string[]>();
+	for (const chain of chains) {
+		const conclusionId = resolveTombstoneChain(chain.conclusion, tombstones);
+		const existing = incomingByConclusion.get(conclusionId) ?? [];
+		for (const p of chain.premises) {
+			const premiseId = resolveTombstoneChain(p, tombstones);
+			if (premiseId !== conclusionId && !existing.includes(premiseId)) {
+				existing.push(premiseId);
+			}
+		}
+		incomingByConclusion.set(conclusionId, existing);
+	}
+
+	const seedPremises = new Set<string>();
+	if (event.targetChainId) {
+		const locked = chains.find((c) => c.id === event.targetChainId);
+		if (locked) {
+			for (const p of locked.premises) {
+				const resolved = resolveTombstoneChain(p, tombstones);
+				if (resolved !== event.nodeId) seedPremises.add(resolved);
+			}
+		}
+	}
+	if (seedPremises.size === 0) {
+		for (const p of incomingByConclusion.get(event.nodeId) ?? []) {
+			seedPremises.add(p);
+		}
+	}
+	if (seedPremises.size === 0) return [];
+
+	const visited = new Set<string>([event.nodeId]);
+	const queue: Array<{ nodeId: string; proofDistance: number }> = [];
+	for (const p of seedPremises) {
+		visited.add(p);
+		queue.push({ nodeId: p, proofDistance: 1 });
+	}
+
+	const modeAlpha = event.tierEvaluated >= 3 ? 0.65 : event.tierEvaluated >= 2 ? 0.55 : 0.45;
+	const fluencyFactor = event.hintRung === 0 ? 1.0 : Math.max(0.5, 1 - 0.1 * event.hintRung);
+	const targets: FireAncestorTarget[] = [];
+	let head = 0;
+
+	while (head < queue.length) {
+		const cur = queue[head++]!;
+		targets.push({
+			nodeId: cur.nodeId,
+			proofDistance: cur.proofDistance,
+			weight: computeFireCreditWeight(cur.proofDistance, modeAlpha, fluencyFactor, 0),
+		});
+		for (const upstream of incomingByConclusion.get(cur.nodeId) ?? []) {
+			if (visited.has(upstream)) continue;
+			visited.add(upstream);
+			queue.push({ nodeId: upstream, proofDistance: cur.proofDistance + 1 });
+		}
+	}
+
+	return targets;
+}
+
+/**
+ * Idempotently syncs effective epistemic events and recurring errors for one
+ * `chatId`, updating only affected nodes in `derivedIndex` / `stateCache` via
+ * $O(1)$ `applyIncrementalEvent()` (never replaying the full ledger per turn).
+ */
+export async function syncChatEpistemicEvents(
+	deps: EpistemicSyncDeps,
+	chatId: string,
+): Promise<EpistemicSyncResult> {
+	if (!deps.epistemicStore) {
+		return { appendedEvents: 0, appendedErrors: 0, downgradedClaims: 0, updatedNodeIds: [] };
+	}
+
+	const record = deps.chatStore.getChat(chatId);
+	if (!record) {
+		return { appendedEvents: 0, appendedErrors: 0, downgradedClaims: 0, updatedNodeIds: [] };
+	}
+
+	const tombstones = readTombstonesSafe(deps.graphStore);
+	const crossEdges = readCrossEdgesSafe(deps.graphStore);
+	const chains = readChainsSafe(deps.graphStore);
+
+	const extracted = extractEffectiveChatEpistemicRecords(record, tombstones);
+	if (extracted.events.length === 0 && extracted.recurringErrors.length === 0) {
+		return {
+			appendedEvents: 0,
+			appendedErrors: 0,
+			downgradedClaims: extracted.downgradedClaims,
+			updatedNodeIds: [],
+		};
+	}
+
+	const epistemicStore = deps.epistemicStore;
+	const { newlyAppendedEvents, appendedErrors } = await withLedgerWriteLock(() => {
+		const freshEvents: EpistemicEvent[] = [];
+		for (const ev of extracted.events) {
+			if (epistemicStore.appendEvents([ev]) === 1) {
+				freshEvents.push(ev);
+			}
+		}
+
+		let errorCount = 0;
+		if (extracted.recurringErrors.length > 0) {
+			const existingIds = new Set(epistemicStore.readRecurringErrors().map((e) => e.id));
+			for (const entry of extracted.recurringErrors) {
+				if (existingIds.has(entry.id)) continue;
+				existingIds.add(entry.id);
+				epistemicStore.appendRecurringError(entry);
+				errorCount += 1;
+			}
+		}
+
+		return { newlyAppendedEvents: freshEvents, appendedErrors: errorCount };
+	});
+
+	const updatedNodeIds = new Set<string>();
+	if (newlyAppendedEvents.length > 0) {
+		const ancestorsByEvent = new Map<string, FireAncestorTarget[]>();
+		const affectedIds = new Set<string>();
+
+		for (const ev of newlyAppendedEvents) {
+			affectedIds.add(ev.nodeId);
+			const ancestors = collectChainAncestorsForEvent(ev, chains, tombstones);
+			ancestorsByEvent.set(ev.eventId, ancestors);
+			for (const anc of ancestors) affectedIds.add(anc.nodeId);
+		}
+
+		const workingStates = new Map<string, DerivedNodeState>();
+		if (deps.stateCache) {
+			for (const id of affectedIds) {
+				const st = deps.stateCache.get(id);
+				if (st) workingStates.set(id, st);
+			}
+		}
+		if (deps.derivedIndex) {
+			const cached = await deps.derivedIndex.getCachedNodeStates([...affectedIds]);
+			for (const [id, st] of Object.entries(cached)) {
+				if (!workingStates.has(id)) workingStates.set(id, st);
+			}
+		}
+
+		for (const ev of newlyAppendedEvents) {
+			const ancestors = ancestorsByEvent.get(ev.eventId) ?? [];
+			applyIncrementalEvent(workingStates, ev, {
+				tombstones,
+				crossEdges,
+				chainAncestors: ancestors,
+			});
+			updatedNodeIds.add(ev.nodeId);
+			for (const anc of ancestors) updatedNodeIds.add(anc.nodeId);
+		}
+
+		if (deps.stateCache) {
+			for (const id of updatedNodeIds) {
+				const st = workingStates.get(id);
+				if (st) deps.stateCache.set(id, st);
+			}
+		}
+		if (deps.derivedIndex && updatedNodeIds.size > 0) {
+			const deltas = [...updatedNodeIds]
+				.map((id) => workingStates.get(id))
+				.filter((st): st is DerivedNodeState => st !== undefined);
+			if (deltas.length > 0) {
+				await deps.derivedIndex.upsertNodeStateDelta(deltas);
+			}
+		}
+	}
+
+	if (newlyAppendedEvents.length > 0 || appendedErrors > 0) {
+		emit("epistemic-changed", { chatId, nodeIds: [...updatedNodeIds] });
+		emit("queue-changed", {});
+	}
+
+	return {
+		appendedEvents: newlyAppendedEvents.length,
+		appendedErrors,
+		downgradedClaims: extracted.downgradedClaims,
+		updatedNodeIds: [...updatedNodeIds],
+	};
+}
+
+/**
+ * Startup / session-mount self-healing sweep: reconciles any chats updated after
+ * `sinceIso` (or specified `chatIds`) whose `persistTurn()` succeeded before
+ * epistemic settlement completed.
+ */
+export async function reconcilePendingEpistemicSync(
+	deps: EpistemicSyncDeps,
+	options: { sinceIso?: string; chatIds?: ReadonlyArray<string> } = {},
+): Promise<{ chatsScanned: number; appendedEvents: number; appendedErrors: number }> {
+	if (!deps.epistemicStore) {
+		return { chatsScanned: 0, appendedEvents: 0, appendedErrors: 0 };
+	}
+
+	const targetIds = options.chatIds
+		? [...options.chatIds]
+		: deps.chatStore
+				.listChats()
+				.filter((summary) => !options.sinceIso || summary.updatedAt > options.sinceIso)
+				.map((summary) => summary.id);
+
+	let appendedEvents = 0;
+	let appendedErrors = 0;
+
+	for (const id of targetIds) {
+		const res = await syncChatEpistemicEvents(deps, id);
+		appendedEvents += res.appendedEvents;
+		appendedErrors += res.appendedErrors;
+	}
+
+	return {
+		chatsScanned: targetIds.length,
+		appendedEvents,
+		appendedErrors,
+	};
+}
