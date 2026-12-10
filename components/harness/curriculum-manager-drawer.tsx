@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	BookOpenIcon,
 	CheckCircle2Icon,
+	ChevronDownIcon,
 	FileTextIcon,
 	FileUpIcon,
 	LayersIcon,
@@ -25,6 +26,7 @@ import type {
 	SchedulePatch,
 	Term,
 } from "@/src/core";
+import { buildChapterTimeline, groupChapters } from "@/src/core";
 import { cn } from "@/lib/utils";
 
 export interface CurriculumOverviewData {
@@ -113,9 +115,21 @@ export function CurriculumManagerDrawer({
 
 	// Inline L1 materialization state
 	const [expandedChapterId, setExpandedChapterId] = useState<string | null>(null);
+	const [collapsedChapterGroups, setCollapsedChapterGroups] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
 	const [sourceText, setSourceText] = useState("");
 	const [deterministic, setDeterministic] = useState(true);
 	const [materializing, setMaterializing] = useState(false);
+
+	const toggleChapterGroup = (key: string) => {
+		setCollapsedChapterGroups((prev) => {
+			const next = new Set(prev);
+			if (next.has(key)) next.delete(key);
+			else next.add(key);
+			return next;
+		});
+	};
 
 	// Import Syllabus form state
 	const [courseTitle, setCourseTitle] = useState("");
@@ -532,6 +546,10 @@ export function CurriculumManagerDrawer({
 										const courseMilestones = milestonesList
 											.filter((ms) => ms.courseId === course.courseId)
 											.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+										const courseChapterTimeline = buildChapterTimeline(
+											groupChapters(courseChapters),
+											(group) => collapsedChapterGroups.has(`${course.courseId}:${group.key}`),
+										);
 
 										return (
 											<section
@@ -583,7 +601,40 @@ export function CurriculumManagerDrawer({
 												{/* Chapters */}
 												{courseChapters.length > 0 && (
 													<ul className="mt-3 flex flex-col gap-2">
-														{courseChapters.map((ch) => {
+														{courseChapterTimeline.map((entry) => {
+															if (entry.kind === "group") {
+																return (
+																	<li
+																		key={entry.key}
+																		data-testid={`chapter-group-${course.courseId}-${entry.groupIndex}`}
+																		className="rounded-xl border border-border/60 bg-background/40 px-3 py-2"
+																	>
+																		<button
+																			type="button"
+																			aria-expanded={!entry.collapsed}
+																			data-testid={`chapter-group-toggle-${course.courseId}-${entry.groupIndex}`}
+																			onClick={() =>
+																				toggleChapterGroup(`${course.courseId}:${entry.key}`)
+																			}
+																			className="flex w-full items-center gap-2 text-left"
+																		>
+																			<ChevronDownIcon
+																				className={cn(
+																					"size-3.5 shrink-0 text-muted-foreground transition-transform",
+																					entry.collapsed && "-rotate-90",
+																				)}
+																			/>
+																			<span className="min-w-0 flex-1 truncate text-[11px] font-medium text-foreground">
+																				{entry.title}
+																			</span>
+																			<span className="font-mono text-[10.5px] text-muted-foreground">
+																				{entry.chapterCount} ch
+																			</span>
+																		</button>
+																	</li>
+																);
+															}
+															const ch = entry.chapter;
 															const badge = statusBadgeMeta(ch.materializationStatus);
 															const isUnmaterialized =
 																ch.materializationStatus !== "materialized";
@@ -631,7 +682,9 @@ export function CurriculumManagerDrawer({
 																						setExpandedChapterId(null);
 																					} else {
 																						setExpandedChapterId(ch.chapterId);
-																						setSourceText("");
+																						setSourceText(
+																							(ch.keyPoints ?? []).map((point) => `- ${point}`).join("\n"),
+																						);
 																					}
 																				}}
 																			>
@@ -652,6 +705,11 @@ export function CurriculumManagerDrawer({
 																			>
 																				Chapter notes / excerpt for L1 concept extraction
 																			</label>
+																			{ch.keyPoints && ch.keyPoints.length > 0 ? (
+																				<p className="text-[10.5px] text-muted-foreground">
+																					Prefilled from the imported syllabus outline.
+																				</p>
+																			) : null}
 																			<textarea
 																				id={`materialize-src-${ch.chapterId}`}
 																				data-testid={`materialize-source-${ch.chapterId}`}

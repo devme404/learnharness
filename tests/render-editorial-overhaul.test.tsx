@@ -425,6 +425,92 @@ describe("Editorial Overhaul — CoursesWorkspace", () => {
 	});
 });
 
+describe("Editorial Overhaul — CoursesWorkspace syllabus groups", () => {
+	function groupedCurriculum(): CurriculumOverviewData {
+		const base = sampleCurriculum();
+		return {
+			...base,
+			chapters: [
+				{
+					chapterId: "ch_a1",
+					courseId: "ee201",
+					order: 1,
+					title: "01 · Sampling",
+					targetDate: "2026-12-10",
+					materializationStatus: "skeleton",
+					nodeIds: [],
+					groupTitle: "Module A · Foundations",
+					keyPoints: ["Sampling theorem", "Aliasing"],
+				},
+				{
+					chapterId: "ch_a2",
+					courseId: "ee201",
+					order: 2,
+					title: "02 · Reconstruction",
+					targetDate: "2026-12-12",
+					materializationStatus: "skeleton",
+					nodeIds: [],
+					groupTitle: "Module A · Foundations",
+					keyPoints: [],
+				},
+				{
+					chapterId: "ch_b1",
+					courseId: "ee201",
+					order: 3,
+					title: "03 · Filters",
+					targetDate: "2026-12-14",
+					materializationStatus: "skeleton",
+					nodeIds: [],
+					groupTitle: "Module B · Systems",
+				},
+			],
+		};
+	}
+
+	it("renders module headers, collapses a module, and prefills materialization from key points", async () => {
+		installMockFetch();
+		await mountNode(
+			wrapApp(<CoursesWorkspace initialCurriculum={groupedCurriculum()} />, {
+				telemetryMode: false,
+			}),
+		);
+
+		const firstGroup = document.querySelector('[data-testid="workspace-chapter-group-1"]');
+		assert.ok(firstGroup, "expected the first syllabus module header");
+		assert.ok(firstGroup.textContent?.includes("Module A · Foundations"));
+		assert.ok(firstGroup.textContent?.includes("2 chapter(s)"));
+		assert.ok(document.querySelector('[data-testid="workspace-chapter-group-2"]'));
+		assert.ok(document.querySelector('[data-testid="workspace-chapter-ch_a1"]'));
+
+		await clickEl('[data-testid="workspace-chapter-group-toggle-1"]');
+		assert.equal(
+			document
+				.querySelector('[data-testid="workspace-chapter-group-toggle-1"]')
+				?.getAttribute("aria-expanded"),
+			"false",
+		);
+		assert.equal(
+			document.querySelector('[data-testid="workspace-chapter-ch_a1"]'),
+			null,
+			"collapsed module hides its chapters",
+		);
+		assert.ok(
+			document.querySelector('[data-testid="workspace-chapter-ch_b1"]'),
+			"other modules stay visible",
+		);
+
+		await clickEl('[data-testid="workspace-chapter-group-toggle-1"]');
+		await clickEl('[data-testid="ws-materialize-toggle-ch_a1"]');
+		const source = document.querySelector<HTMLTextAreaElement>(
+			'[data-testid="ws-materialize-source-ch_a1"]',
+		);
+		assert.ok(source, "expected the materialize source textarea");
+		assert.ok(source.textContent?.includes("- Sampling theorem"));
+		assert.ok(source.textContent?.includes("- Aliasing"));
+		assert.ok(document.body.textContent?.includes("Prefilled from the imported syllabus outline."));
+	});
+});
+
 describe("Editorial Overhaul — GraphWorkspace", () => {
 	it("renders Canvas/Table mode switch, Clusters/Memory/Frontier color lenses, and KnowledgeTableContent in table mode", async () => {
 		installMockFetch((url) => {

@@ -6,6 +6,7 @@ import {
 	BookOpenIcon,
 	CalendarClockIcon,
 	CheckCircle2Icon,
+	ChevronDownIcon,
 	FileTextIcon,
 	FileUpIcon,
 	LayersIcon,
@@ -30,6 +31,7 @@ import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
+import { buildChapterTimeline, groupChapters } from "@/src/core";
 import type {
 	CourseScope,
 	MaterializationStatus,
@@ -190,6 +192,9 @@ export function CoursesWorkspace({
 
 	// Inline chapter materialization
 	const [expandedChapterId, setExpandedChapterId] = useState<string | null>(null);
+	const [collapsedChapterGroups, setCollapsedChapterGroups] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
 	const [sourceText, setSourceText] = useState("");
 	const [deterministic, setDeterministic] = useState(true);
 	const [materializing, setMaterializing] = useState(false);
@@ -315,6 +320,23 @@ export function CoursesWorkspace({
 			.filter((ch) => ch.courseId === selectedCourse.courseId)
 			.sort((a, b) => a.order - b.order);
 	}, [chapters, selectedCourse]);
+
+	const selectedCourseChapterTimeline = useMemo(
+		() =>
+			buildChapterTimeline(groupChapters(selectedCourseChapters), (group) =>
+				collapsedChapterGroups.has(group.key),
+			),
+		[selectedCourseChapters, collapsedChapterGroups],
+	);
+
+	const toggleChapterGroup = useCallback((key: string) => {
+		setCollapsedChapterGroups((prev) => {
+			const next = new Set(prev);
+			if (next.has(key)) next.delete(key);
+			else next.add(key);
+			return next;
+		});
+	}, []);
 
 	const selectedCourseMilestones = useMemo(() => {
 		if (!selectedCourse) return [];
@@ -1229,7 +1251,38 @@ export function CoursesWorkspace({
 												</div>
 											) : (
 												<ol className="flex flex-col gap-3">
-													{selectedCourseChapters.map((ch) => {
+													{selectedCourseChapterTimeline.map((entry) => {
+														if (entry.kind === "group") {
+															return (
+																<li
+																	key={entry.key}
+																	data-testid={`workspace-chapter-group-${entry.groupIndex}`}
+																	className="rounded-xl border border-border/60 bg-background/40 px-3.5 py-2.5"
+																>
+																	<button
+																		type="button"
+																		aria-expanded={!entry.collapsed}
+																		data-testid={`workspace-chapter-group-toggle-${entry.groupIndex}`}
+																		onClick={() => toggleChapterGroup(entry.key)}
+																		className="flex w-full items-center gap-2 text-left"
+																	>
+																		<ChevronDownIcon
+																			className={cn(
+																				"size-3.5 shrink-0 text-muted-foreground transition-transform",
+																				entry.collapsed && "-rotate-90",
+																			)}
+																		/>
+																		<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+																			{entry.title}
+																		</span>
+																		<span className="font-mono text-[11px] text-muted-foreground">
+																			{entry.chapterCount} chapter(s)
+																		</span>
+																	</button>
+																</li>
+															);
+														}
+														const ch = entry.chapter;
 														const badge = chapterStatusBadge(
 															ch.materializationStatus,
 															telemetryMode,
@@ -1289,7 +1342,9 @@ export function CoursesWorkspace({
 																						setExpandedChapterId(null);
 																					} else {
 																						setExpandedChapterId(ch.chapterId);
-																						setSourceText("");
+																						setSourceText(
+																							(ch.keyPoints ?? []).map((point) => `- ${point}`).join("\n"),
+																						);
 																					}
 																				}}
 																			>
@@ -1321,6 +1376,11 @@ export function CoursesWorkspace({
 																		>
 																			Paste lecture notes or textbook excerpt to extract concepts
 																		</label>
+																		{ch.keyPoints && ch.keyPoints.length > 0 ? (
+																			<p className="text-[11px] text-muted-foreground">
+																				Prefilled from the imported syllabus outline.
+																			</p>
+																		) : null}
 																		<textarea
 																			id={`ws-materialize-src-${ch.chapterId}`}
 																			data-testid={`ws-materialize-source-${ch.chapterId}`}

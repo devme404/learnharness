@@ -236,6 +236,78 @@ describe("CurriculumManagerDrawer — SSR & interactions", () => {
 		assert.ok(importHtml.includes('data-testid="import-file-input"'));
 	});
 
+	it("renders syllabus module groups, collapses them, and prefills materialization key points", async () => {
+		const grouped = sampleCurriculum();
+		grouped.chapters = [
+			{
+				chapterId: "ch_a1",
+				courseId: "ee201",
+				order: 1,
+				title: "01 · Sampling",
+				targetDate: "2026-12-10",
+				materializationStatus: "skeleton",
+				nodeIds: [],
+				groupTitle: "Module A · Foundations",
+				keyPoints: ["Sampling theorem", "Aliasing"],
+			},
+			{
+				chapterId: "ch_a2",
+				courseId: "ee201",
+				order: 2,
+				title: "02 · Reconstruction",
+				targetDate: "2026-12-12",
+				materializationStatus: "skeleton",
+				nodeIds: [],
+				groupTitle: "Module A · Foundations",
+				keyPoints: [],
+			},
+			{
+				chapterId: "ch_b1",
+				courseId: "ee201",
+				order: 3,
+				title: "03 · Filters",
+				targetDate: "2026-12-14",
+				materializationStatus: "skeleton",
+				nodeIds: [],
+				groupTitle: "Module B · Systems",
+			},
+		];
+		globalThis.fetch = async () => Response.json(grouped);
+
+		await mountNode(
+			<CurriculumManagerDrawer open={true} onClose={() => {}} initialCurriculum={grouped} />,
+		);
+
+		const header = document.querySelector('[data-testid="chapter-group-ee201-1"]');
+		assert.ok(header, "expected a module header for the first syllabus module");
+		assert.ok(header.textContent?.includes("Module A · Foundations"));
+		assert.ok(header.textContent?.includes("2 ch"));
+		assert.ok(document.querySelector('[data-testid="chapter-group-ee201-2"]'));
+		assert.ok(document.querySelector('[data-testid="chapter-row-ch_a1"]'));
+
+		await clickEl('[data-testid="chapter-group-toggle-ee201-1"]');
+		assert.equal(
+			document
+				.querySelector('[data-testid="chapter-group-toggle-ee201-1"]')
+				?.getAttribute("aria-expanded"),
+			"false",
+		);
+		assert.equal(document.querySelector('[data-testid="chapter-row-ch_a1"]'), null);
+		assert.ok(document.querySelector('[data-testid="chapter-row-ch_b1"]'));
+
+		await clickEl('[data-testid="chapter-group-toggle-ee201-1"]');
+		await clickEl('[data-testid="materialize-toggle-ch_a1"]');
+		const source = document.querySelector<HTMLTextAreaElement>(
+			'[data-testid="materialize-source-ch_a1"]',
+		);
+		assert.ok(source, "expected the L1 materialization textarea");
+		assert.ok(source.textContent?.includes("- Sampling theorem"));
+		assert.ok(source.textContent?.includes("- Aliasing"));
+		assert.ok(
+			document.body.textContent?.includes("Prefilled from the imported syllabus outline."),
+		);
+	});
+
 	it("materializes an unmaterialized chapter via POST /api/maintenance and notifies onCurriculumUpdated", async () => {
 		const calls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
 		const initial = sampleCurriculum();
