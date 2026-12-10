@@ -24,6 +24,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const raw = await req.json().catch(() => ({}));
+  if (raw === null) return Response.json({ error: "Invalid JSON body" }, { status: 400 });
   const result = await createChatFromBody(raw);
   return Response.json(result.body, { status: result.status });
 }
