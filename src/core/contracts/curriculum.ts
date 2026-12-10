@@ -43,6 +43,16 @@ export interface NaturalChapter {
 	pinned?: boolean;
 	materializationStatus: MaterializationStatus;
 	nodeIds: string[];
+	/**
+	 * Syllabus module label this chapter belongs to (L0 grouping only — a module
+	 * is never scheduled, estimated, or materialized on its own).
+	 */
+	groupTitle?: string;
+	/**
+	 * Ordered syllabus bullet outline captured at import; seeds L1
+	 * materialization text so the learner does not paste the same outline again.
+	 */
+	keyPoints?: string[];
 	prerequisiteChapterIds?: string[];
 	/** Cross-course or upstream interface node IDs probed via L2 prior to expansion. */
 	prerequisiteNodeIds?: string[];

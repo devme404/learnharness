@@ -175,6 +175,7 @@ function buildSearchQueries(chapter: NaturalChapter, sourceText: string): string
 		if (trimmed && !queries.includes(trimmed)) queries.push(trimmed);
 	};
 	push(chapter.title);
+	push(chapter.groupTitle);
 	push(chapter.sourceRange?.sectionPath);
 
 	const normalizedText = sourceText.replace(/\s+/g, " ").trim();

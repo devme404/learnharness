@@ -140,3 +140,83 @@ export function applySchedulePatch(
 		deferredNodeIdsByCourse,
 	};
 }
+
+/** One rendered L0 block: a syllabus module label, or a single ungrouped chapter. */
+export interface ChapterGroup {
+	/** Stable identity for collapse state: `group:<title>` or `chapter:<id>`. */
+	key: string;
+	/** Module label; `null` for chapters the syllabus did not group. */
+	title: string | null;
+	chapters: NaturalChapter[];
+}
+
+/**
+ * Groups a course's chapters by their syllabus module label, preserving chapter
+ * order. Ungrouped chapters stay in their own position as a single-chapter
+ * group, so the rendered timeline matches `order` exactly.
+ */
+export function groupChapters(chapters: ReadonlyArray<NaturalChapter>): ChapterGroup[] {
+	const groups: ChapterGroup[] = [];
+	const byTitle = new Map<string, ChapterGroup>();
+	for (const chapter of [...chapters].sort((a, b) => a.order - b.order)) {
+		const title = chapter.groupTitle?.trim();
+		if (!title) {
+			groups.push({ key: `chapter:${chapter.chapterId}`, title: null, chapters: [chapter] });
+			continue;
+		}
+		const existing = byTitle.get(title);
+		if (existing) {
+			existing.chapters.push(chapter);
+			continue;
+		}
+		const group: ChapterGroup = { key: `group:${title}`, title, chapters: [chapter] };
+		byTitle.set(title, group);
+		groups.push(group);
+	}
+	return groups;
+}
+
+/** A render entry for a grouped chapter list (module header or chapter). */
+export type ChapterTimelineEntry =
+	| {
+			kind: "group";
+			key: string;
+			/** 1-based position among titled modules (stable test ids/labels). */
+			groupIndex: number;
+			title: string;
+			chapterCount: number;
+			collapsed: boolean;
+	  }
+	| { kind: "chapter"; chapter: NaturalChapter };
+
+/**
+ * Flattens `groupChapters()` output for rendering: each titled module emits one
+ * header entry, and its chapters follow unless `isCollapsed` hides them.
+ * Ungrouped chapters pass through without a header.
+ */
+export function buildChapterTimeline(
+	groups: ReadonlyArray<ChapterGroup>,
+	isCollapsed: (group: ChapterGroup) => boolean = () => false,
+): ChapterTimelineEntry[] {
+	const entries: ChapterTimelineEntry[] = [];
+	let groupIndex = 0;
+	for (const group of groups) {
+		if (group.title) {
+			groupIndex += 1;
+			const collapsed = isCollapsed(group);
+			entries.push({
+				kind: "group",
+				key: group.key,
+				groupIndex,
+				title: group.title,
+				chapterCount: group.chapters.length,
+				collapsed,
+			});
+			if (collapsed) continue;
+		}
+		for (const chapter of group.chapters) {
+			entries.push({ kind: "chapter", chapter });
+		}
+	}
+	return entries;
+}

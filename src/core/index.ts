@@ -151,10 +151,19 @@ export {
 	upcomingMilestones,
 	applySchedulePatch,
 	computeLazyMaterializationWindow,
+	groupChapters,
+	buildChapterTimeline,
+	type ChapterGroup,
+	type ChapterTimelineEntry,
 	type CurriculumState,
 	type LazyWindowInput,
 	type LazyWindowPlan,
 	type PrerequisiteProbeTarget,
+} from "./curriculum/index.ts";
+export {
+	parseSyllabusOutline,
+	type ParsedSyllabusChapter,
+	type ParsedSyllabusOutline,
 } from "./curriculum/index.ts";
 export {
 	ENGLISH_STOP_WORDS,

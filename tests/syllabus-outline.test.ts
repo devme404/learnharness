@@ -1,0 +1,217 @@
+/**
+ * L0 syllabus outline parsing and module grouping (syllabus hierarchy wave).
+ *
+ * Covers the pure parser used by the curriculum import route, the grouping
+ * helper both chapter lists render from, and the flat back-compat behavior for
+ * single-heading documents.
+ */
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+const { parseSyllabusOutline } = await import("../src/core/curriculum/syllabus-outline.ts");
+const { groupChapters, buildChapterTimeline } = await import("../src/core/curriculum/model.ts");
+
+describe("parseSyllabusOutline — two-level syllabus", () => {
+	const syllabus = [
+		"## 前置模块 · 数学工具与机械振动、波动",
+		"",
+		"### 01 · 场论所需的数学工具",
+		"- 矢量运算：点积、叉积、右手定则及方向判断（Dot Product, Cross Product）。",
+		"- 梯度、散度、旋度的基本概念（Gradient, Divergence, Curl）。",
+		"",
+		"### 02 · 简谐振动与相位关系",
+		"- 简谐振动表达式：振幅、角频率、周期、初相位。",
+		"- 位移、速度、加速度之间的相位关系（Phasor Diagram）。",
+		"",
+		"## 第十一章 · 真空中的静电场",
+		"",
+		"### 07 · 电荷、库仑定律与电场叠加",
+		"- 电荷的基本性质及点电荷模型（Point Charge）。",
+		"- 库仑定律的矢量形式、适用条件及力的方向判断。",
+	].join("\n");
+
+	it("keeps module labels off the schedulable list and groups chapters under them", () => {
+		const outline = parseSyllabusOutline(syllabus);
+		assert.equal(outline.grouped, true);
+		assert.deepEqual(
+			outline.chapters.map((c) => c.title),
+			["01 · 场论所需的数学工具", "02 · 简谐振动与相位关系", "07 · 电荷、库仑定律与电场叠加"],
+		);
+		assert.deepEqual(
+			outline.chapters.map((c) => c.groupTitle),
+			[
+				"前置模块 · 数学工具与机械振动、波动",
+				"前置模块 · 数学工具与机械振动、波动",
+				"第十一章 · 真空中的静电场",
+			],
+		);
+		assert.equal(
+			outline.chapters.some((c) => c.title.startsWith("第十一章")),
+			false,
+			"module headings must not become chapters",
+		);
+	});
+
+	it("captures the bullet outline as keyPoints, deduped and whitespace-normalized", () => {
+		const outline = parseSyllabusOutline(
+			[
+				"## Module A",
+				"### Topic 1",
+				"-   First   point ",
+				"* First point",
+				"• Second point",
+			].join("\n"),
+		);
+		assert.equal(outline.chapters.length, 1);
+		assert.deepEqual(outline.chapters[0]!.keyPoints, ["First point", "Second point"]);
+	});
+
+	it("ignores prose but keeps marker chapters under the current module", () => {
+		const outline = parseSyllabusOutline(
+			[
+				"## Module A",
+				"Some prose that is not a chapter.",
+				"Chapter 2: CPU Scheduling",
+				"- Runs queues",
+				"### Topic 3",
+				"- Already covered",
+			].join("\n"),
+		);
+		assert.deepEqual(
+			outline.chapters.map((c) => [c.title, c.groupTitle, c.keyPoints.length]),
+			[
+				["Chapter 2: CPU Scheduling", "Module A", 1],
+				["Topic 3", "Module A", 1],
+			],
+		);
+	});
+
+	it("demotes a module label with no chapters beneath it", () => {
+		const outline = parseSyllabusOutline(
+			["# Module A", "# Module B", "### Topic 1", "- point"].join("\n"),
+		);
+		assert.deepEqual(
+			outline.chapters.map((c) => [c.title, c.groupTitle]),
+			[
+				["Module A", undefined],
+				["Topic 1", "Module B"],
+			],
+		);
+	});
+
+	it("keeps same-titled chapters in different modules apart and merges duplicates in one module", () => {
+		const outline = parseSyllabusOutline(
+			[
+				"## Module A",
+				"### 复习课",
+				"- a",
+				"### 复习课",
+				"- b",
+				"## Module B",
+				"### 复习课",
+				"- c",
+			].join("\n"),
+		);
+		assert.deepEqual(
+			outline.chapters.map((c) => [c.groupTitle, c.title, c.keyPoints]),
+			[
+				["Module A", "复习课", ["a", "b"]],
+				["Module B", "复习课", ["c"]],
+			],
+		);
+	});
+});
+
+describe("parseSyllabusOutline — flat documents keep their old shape", () => {
+	it("treats a single heading level as chapters", () => {
+		const outline = parseSyllabusOutline(
+			[
+				"# Week 1: Limits and Continuity",
+				"# Week 2: Derivatives",
+				"Chapter 3: Chain Rule",
+			].join("\n"),
+		);
+		assert.equal(outline.grouped, false);
+		assert.deepEqual(
+			outline.chapters.map((c) => c.title),
+			["Week 1: Limits and Continuity", "Week 2: Derivatives", "Chapter 3: Chain Rule"],
+		);
+		assert.ok(outline.chapters.every((c) => c.groupTitle === undefined));
+	});
+
+	it("falls back to non-empty lines when there is no structural marker", () => {
+		const outline = parseSyllabusOutline(["Limits", "", "Limits", "Derivatives"].join("\n"));
+		assert.equal(outline.grouped, false);
+		assert.deepEqual(
+			outline.chapters.map((c) => c.title),
+			["Limits", "Derivatives"],
+		);
+	});
+});
+
+describe("groupChapters / buildChapterTimeline", () => {
+	const chapter = (id: string, order: number, title: string, groupTitle?: string) => ({
+		chapterId: id,
+		courseId: "phy",
+		order,
+		title,
+		targetDate: "2026-12-10",
+		materializationStatus: "skeleton" as const,
+		nodeIds: [],
+		...(groupTitle ? { groupTitle } : {}),
+	});
+
+	const chapters = [
+		chapter("ch_1", 1, "Ungrouped intro"),
+		chapter("ch_2", 2, "01 · Topic", "Module A"),
+		chapter("ch_3", 3, "02 · Topic", "Module A"),
+		chapter("ch_4", 4, "03 · Topic", "Module B"),
+		chapter("ch_5", 5, "Ungrouped outro"),
+	];
+
+	it("groups by module and keeps ungrouped chapters in place", () => {
+		const groups = groupChapters(chapters);
+		assert.deepEqual(
+			groups.map((g) => [g.title, g.chapters.map((c) => c.chapterId)]),
+			[
+				[null, ["ch_1"]],
+				["Module A", ["ch_2", "ch_3"]],
+				["Module B", ["ch_4"]],
+				[null, ["ch_5"]],
+			],
+		);
+	});
+
+	it("emits a header per module and hides chapters of collapsed modules", () => {
+		const groups = groupChapters(chapters);
+		assert.deepEqual(
+			buildChapterTimeline(groups).map((e) =>
+				e.kind === "group" ? `group:${e.title}` : `chapter:${e.chapter.chapterId}`,
+			),
+			[
+				"chapter:ch_1",
+				"group:Module A",
+				"chapter:ch_2",
+				"chapter:ch_3",
+				"group:Module B",
+				"chapter:ch_4",
+				"chapter:ch_5",
+			],
+		);
+
+		const collapsed = buildChapterTimeline(groups, (g) => g.title === "Module A");
+		assert.deepEqual(
+			collapsed.map((e) =>
+				e.kind === "group" ? `group:${e.title}:${e.collapsed}` : `chapter:${e.chapter.chapterId}`,
+			),
+			[
+				"chapter:ch_1",
+				"group:Module A:true",
+				"group:Module B:false",
+				"chapter:ch_4",
+				"chapter:ch_5",
+			],
+		);
+	});
+});
