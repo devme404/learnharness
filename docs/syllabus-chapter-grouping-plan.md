@@ -63,10 +63,13 @@ materialization. Both chapter lists (`components/workspace/courses-workspace.tsx
 
 ## Out of scope / open
 
-- Date policy: the re-import reuses the existing term window
+- Date policy: the re-import reused the existing term window
   (`2026-12-10 → 2027-03-10`) and the existing `Final-term Exam (2027-01-08)`
-  milestone. Whether to back-plan chapters from the exam date is still the
-  owner's call.
+  milestone. Owner decisions on 2026-12-10: **back-planning chapters from the
+  exam date is deferred** (chapter `targetDate`s keep the imported even spread),
+  and the term `endDate` was moved to the exam date (`2027-01-08`) — so chapters
+  scheduled after the term end are expected until a back-plan or re-import
+  happens.
 - PDF syllabi lose their markdown heading markers during text extraction, so the
   two-level parse applies to Markdown/plain-text uploads and pasted outlines.
 - The packaged desktop build must be rebuilt to show the new grouped UI; the
@@ -111,6 +114,9 @@ materialization. Both chapter lists (`components/workspace/courses-workspace.tsx
   (2027-01-08) milestone preserved, and nothing materialized yet.
 - **P5** — docs: `docs/getting-started.md` (syllabus import section) and the
   local fork progress log; verification results in the section below.
+- **P6 (data only)** — owner set the `PHY1262` term `endDate` to the exam date
+  (`2027-01-08`) in the desktop profile (`terms.json.bak-2026-12-10` kept);
+  chapter target dates were left untouched because back-planning is deferred.
 
 ## Verification
 
