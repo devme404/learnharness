@@ -72,8 +72,9 @@ materialization. Both chapter lists (`components/workspace/courses-workspace.tsx
   happens.
 - PDF syllabi lose their markdown heading markers during text extraction, so the
   two-level parse applies to Markdown/plain-text uploads and pasted outlines.
-- The packaged desktop build must be rebuilt to show the new grouped UI; the
-  running AppImage predates this change.
+- The rebuilt AppImage (`dist/LearnHarness-0.8.0-x86_64.AppImage`, installed to
+  `~/Applications`) carries the grouped UI; a running instance keeps the old
+  build until it is quit and relaunched.
 
 ## Phases
 
@@ -117,6 +118,12 @@ materialization. Both chapter lists (`components/workspace/courses-workspace.tsx
 - **P6 (data only)** — owner set the `PHY1262` term `endDate` to the exam date
   (`2027-01-08`) in the desktop profile (`terms.json.bak-2026-12-10` kept);
   chapter target dates were left untouched because back-planning is deferred.
+- **P7 (packaging)** — rebuilt the desktop payload: `npm run build`,
+  `node scripts/build-server.mjs`, `node scripts/smoke-server.mjs --electron`
+  (boot + API smoke passed), `npx electron-builder --linux --x64 --publish never`.
+  AppImage/deb regenerated and the AppImage installed to
+  `~/Applications/LearnHarness-0.8.0-x86_64.AppImage` (sha256 `3b3da7b…`); the
+  payload was checked for `groupTitle` / `keyPoints` / the new prefill string.
 
 ## Verification
 
