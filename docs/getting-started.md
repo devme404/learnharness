@@ -45,6 +45,15 @@ The teacher can show a local raster image or request an annotated visual based o
 
 File tools are read-only but have broad filesystem access under the server's user; they are not confined to a selected folder. The sensitive-path guard blocks known credential/private locations, not all sensitive content. Review what you make available: file content read by an agent may be sent to its configured model provider. See [file-access boundaries](architecture.md#file-access-and-external-services).
 
+## Import a syllabus (courses and chapters)
+
+Open **Courses → Import Syllabus**, name the course and term window, then upload a `.pdf`/`.md`/`.txt` file or paste the outline. The import is deterministic: structural headings and markers become the L0 skeleton, and each chapter receives target dates spread across the term.
+
+- **Two heading levels group chapters.** The shallowest heading level names a module (`## 第十一章 · 真空中的静电场`) and every deeper heading or marker (`### 07 · 电荷…`, `Chapter 2`, `第4章`, `N.`) is a schedulable chapter. Module labels are never scheduled or materialized on their own; a heading with nothing under it is imported as a plain chapter.
+- **Bullet lines become the chapter's key points.** Lines starting with `-`, `*`, `+`, `·`, or `•` under a chapter heading are stored and prefilled into the Materialize source box, so L1 extraction can start from the syllabus outline instead of a pasted excerpt.
+- **One heading level stays flat**, and a document with no structural markers falls back to one chapter per non-empty line. PDF text extraction does not preserve Markdown heading markers, so the two-level parse applies to pasted outlines and Markdown/plain-text uploads.
+- Re-importing the same course ID replaces its chapters and keeps the term and milestones you pass in.
+
 ## Extract into the graph
 
 For lessons, attach material to a session instead. Use the graph's **Extract files… → Files** or **Folder** picker for Markdown, plain text, or PDFs. This is a separate import flow, not the session's path attachments. Extract files accepts `.txt`, `.md`, `.markdown`, `.rst`, `.org`, `.adoc`, `.tex` and `.pdf` (any letter case); other extensions are turned away with a short message. Each supported file is uploaded for processing; folders organize imported sources.
