@@ -7,10 +7,26 @@
  */
 
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, describe, it } from "node:test";
+
+// Set LH_DATA_DIR before importing server/store/route modules (birth-stamp discipline).
+const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "lh-syllabus-outline-"));
+const TMP_DATA = path.join(TMP_ROOT, "data");
+process.env.LH_DATA_DIR = TMP_DATA;
+process.env.LH_AUTH_FILE = path.join(TMP_ROOT, "auth.json");
 
 const { parseSyllabusOutline } = await import("../src/core/curriculum/syllabus-outline.ts");
 const { groupChapters, buildChapterTimeline } = await import("../src/core/curriculum/model.ts");
+const { stores } = await import("../src/server/stores.ts");
+const importSyllabusRoute = await import("../app/api/curriculum/import-syllabus/route.ts");
+
+after(async () => {
+	await stores.derivedIndex.close();
+	fs.rmSync(TMP_ROOT, { recursive: true, force: true });
+});
 
 describe("parseSyllabusOutline — two-level syllabus", () => {
 	const syllabus = [
@@ -213,5 +229,75 @@ describe("groupChapters / buildChapterTimeline", () => {
 				"chapter:ch_5",
 			],
 		);
+	});
+});
+
+describe("POST /api/curriculum/import-syllabus — module grouping", () => {
+	it("persists groupTitle and keyPoints and keeps module labels out of the chapter list", async () => {
+		const res = await importSyllabusRoute.POST(
+			new Request("http://localhost/api/curriculum/import-syllabus", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					courseTitle: "Physics II",
+					courseId: "phy_grouped",
+					termTitle: "Fall 2026",
+					startDate: "2026-12-10",
+					endDate: "2026-12-20",
+					syllabusText: [
+						"## 模块 A · 数学工具",
+						"",
+						"### 01 · 矢量运算",
+						"- 点积与叉积",
+						"- 右手定则",
+						"",
+						"### 02 · 简单振动",
+						"- 相位关系",
+						"",
+						"## 模块 B · 静电场",
+						"",
+						"### 03 · 库仑定律",
+						"- 电场叠加",
+					].join("\n"),
+				}),
+			}),
+		);
+		assert.equal(res.status, 200);
+		const body = (await res.json()) as {
+			ok: boolean;
+			chapters: Array<{
+				order: number;
+				title: string;
+				groupTitle?: string;
+				keyPoints?: string[];
+				targetDate: string;
+				materializationStatus: string;
+			}>;
+		};
+		assert.equal(body.ok, true);
+		assert.deepEqual(
+			body.chapters.map((c) => [c.order, c.title, c.groupTitle]),
+			[
+				[1, "01 · 矢量运算", "模块 A · 数学工具"],
+				[2, "02 · 简单振动", "模块 A · 数学工具"],
+				[3, "03 · 库仑定律", "模块 B · 静电场"],
+			],
+		);
+		assert.deepEqual(body.chapters[0]!.keyPoints, ["点积与叉积", "右手定则"]);
+		assert.deepEqual(body.chapters[2]!.keyPoints, ["电场叠加"]);
+		assert.equal(body.chapters[0]!.targetDate, "2026-12-10");
+		assert.equal(body.chapters[2]!.targetDate, "2026-12-20");
+		assert.ok(body.chapters.every((c) => c.materializationStatus === "skeleton"));
+
+		const persisted = stores.curriculumStore
+			.readCourses()
+			.chapters.filter((chapter) => chapter.courseId === "phy_grouped");
+		assert.equal(persisted.length, 3);
+		assert.ok(!persisted.some((chapter) => chapter.title.startsWith("模块")));
+		assert.deepEqual(
+			persisted.map((chapter) => chapter.groupTitle),
+			["模块 A · 数学工具", "模块 A · 数学工具", "模块 B · 静电场"],
+		);
+		assert.deepEqual(persisted[1]!.keyPoints, ["相位关系"]);
 	});
 });

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { parseSyllabusOutline } from "@/src/core";
 import type { CourseScope, Milestone, NaturalChapter, Term } from "@/src/core";
 import {
 	extractTextFromSyllabusBuffer,
@@ -41,57 +42,6 @@ function parseDateMs(raw: string | undefined): number | null {
 	if (!raw || !raw.trim()) return null;
 	const ms = Date.parse(raw.trim());
 	return Number.isFinite(ms) ? ms : null;
-}
-
-/**
- * Deterministically extracts ordered chapter titles from syllabus text.
- * Prefers explicit structural markers (Markdown headings, Chapter/Week/Unit/第N章,
- * numbered lines) when present; otherwise falls back to non-empty lines.
- */
-function parseSyllabusChapterTitles(syllabusText: string): string[] {
-	const lines = syllabusText
-		.split(/\r?\n/)
-		.map((l) => l.trim())
-		.filter((l) => l.length > 0);
-
-	const structuralMatches: string[] = [];
-	const headingRe = /^#{1,3}\s+(.+?)\s*#*$/;
-	const sectionRe = /^(?:chapter|week|unit)\s+\d+\s*(?:[:.\-—–]\s*(.+))?$/i;
-	const cjkSectionRe = /^(第[一二三四五六七八九十百零\d]+[章讲节周单元])(?:\s*[:：.\-—–]\s*(.+))?$/;
-	const numberedRe = /^\d+[.)、]\s+(.+)$/;
-
-	for (const line of lines) {
-		let matchedTitle: string | null = null;
-		const hMatch = line.match(headingRe);
-		if (hMatch?.[1]) {
-			matchedTitle = hMatch[1].trim();
-		} else if (sectionRe.test(line)) {
-			matchedTitle = line;
-		} else if (cjkSectionRe.test(line)) {
-			matchedTitle = line;
-		} else {
-			const nMatch = line.match(numberedRe);
-			if (nMatch?.[1]) {
-				matchedTitle = nMatch[1].trim();
-			}
-		}
-		if (matchedTitle) {
-			structuralMatches.push(matchedTitle);
-		}
-	}
-
-	const rawTitles = structuralMatches.length > 0 ? structuralMatches : lines;
-	const deduped: string[] = [];
-	const seen = new Set<string>();
-	for (const title of rawTitles) {
-		const normalized = title.replace(/\s+/g, " ").trim();
-		if (!normalized) continue;
-		const key = normalized.toLowerCase();
-		if (seen.has(key)) continue;
-		seen.add(key);
-		deduped.push(normalized);
-	}
-	return deduped;
 }
 
 function distributeTargetDates(
@@ -315,8 +265,8 @@ export async function POST(req: Request) {
 		}
 	}
 
-	const parsedTitles = parseSyllabusChapterTitles(syllabusText);
-	if (parsedTitles.length === 0) {
+	const parsedOutline = parseSyllabusOutline(syllabusText);
+	if (parsedOutline.chapters.length === 0) {
 		return Response.json(
 			{ error: "Unable to parse any chapters from syllabusText" },
 			{ status: 400 },
@@ -355,19 +305,21 @@ export async function POST(req: Request) {
 		slugifyId(courseTitle, "course");
 
 	const targetDates = distributeTargetDates(
-		parsedTitles.length,
+		parsedOutline.chapters.length,
 		effectiveStartDate,
 		effectiveEndDate,
 	);
 
-	const chapters: NaturalChapter[] = parsedTitles.map((title, idx) => ({
+	const chapters: NaturalChapter[] = parsedOutline.chapters.map((parsed, idx) => ({
 		chapterId: `ch_${courseId}_${idx + 1}_${randomBytes(3).toString("hex")}`,
 		courseId,
 		order: idx + 1,
-		title,
+		title: parsed.title,
 		targetDate: targetDates[idx]!,
 		materializationStatus: "skeleton",
 		nodeIds: [],
+		...(parsed.groupTitle ? { groupTitle: parsed.groupTitle } : {}),
+		...(parsed.keyPoints.length > 0 ? { keyPoints: [...parsed.keyPoints] } : {}),
 	}));
 
 	const milestones: Milestone[] = rawMilestones.map((m, idx) => ({
