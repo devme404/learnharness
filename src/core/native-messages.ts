@@ -183,9 +183,17 @@ export function isSideQuestionMarker(
   return type === "side-question" || type === "side-question-told";
 }
 
-function tailIgnoringSideQuestions<T>(messages: readonly T[]): readonly T[] {
+/** Neutral record markers that never terminate or break a trailing tool-result
+ *  batch: closed side threads, compaction dividers, and UI-only plan blocks. */
+function isNeutralTailMarker(m: LhMessage | AgentMessage | undefined): boolean {
+  if ((m as { role?: string } | undefined)?.role !== "custom") return false;
+  const type = (m as LhMarkerMessage).customType;
+  return type === "side-question" || type === "side-question-told" || type === "compaction" || type === "plan-block";
+}
+
+function tailIgnoringNeutralMarkers<T>(messages: readonly T[]): readonly T[] {
   let end = messages.length;
-  while (end > 0 && isSideQuestionMarker(messages[end - 1] as never)) end--;
+  while (end > 0 && isNeutralTailMarker(messages[end - 1] as never)) end--;
   return end === messages.length ? messages : messages.slice(0, end);
 }
 
@@ -1471,7 +1479,7 @@ function isDismissedResult(m: LhMessage): boolean {
  *  next send. Derived from the tail — no latch to persist or clear; any
  *  user message flips it off by changing the record. */
 export function endsInDismissal(record: readonly LhMessage[]): boolean {
-  const messages = tailIgnoringSideQuestions(record);
+  const messages = tailIgnoringNeutralMarkers(record);
   const last = messages[messages.length - 1];
   return last !== undefined && isDismissedResult(last);
 }
@@ -1480,7 +1488,7 @@ export function endsInDismissal(record: readonly LhMessage[]): boolean {
  * automatic restart if only the write-ahead error results survived. No new
  * stored latch: explicit input or replacement output changes this tail. */
 export function endsInQuestionRecovery(record: readonly LhMessage[]): boolean {
-  const messages = tailIgnoringSideQuestions(record);
+  const messages = tailIgnoringNeutralMarkers(record);
   const last = messages[messages.length - 1];
   return (
     last?.role === "toolResult" &&
@@ -1647,7 +1655,7 @@ function trailingToolResultStart(
 ): number | undefined {
   if (messages.at(-1)?.role !== "toolResult") return undefined;
   let start = messages.length - 1;
-  while (start > 0 && messages[start - 1]?.role === "toolResult") start--;
+  while (start > 0 && (messages[start - 1]?.role === "toolResult" || isNeutralTailMarker(messages[start - 1]))) start--;
   return start;
 }
 
@@ -1655,7 +1663,7 @@ function trailingToolResultStart(
  * automatic client continuation. A later learner answer still owes its
  * reaction, and a delivered handoff or subsequent turn ends this tail. */
 export function probeHandoffOwed(record: readonly LhMessage[]): boolean {
-  const messages = tailIgnoringSideQuestions(record);
+  const messages = tailIgnoringNeutralMarkers(record);
   const start = trailingToolResultStart(messages);
   if (start === undefined || messages[start - 1]?.role !== "assistant")
     return false;
@@ -1676,7 +1684,7 @@ export function probeHandoffOwed(record: readonly LhMessage[]): boolean {
 }
 
 export function needsContinuation(record: readonly LhMessage[]): boolean {
-  const messages = tailIgnoringSideQuestions(record);
+  const messages = tailIgnoringNeutralMarkers(record);
   if (
     pluginQuestionCallsOf(messages).some(
       (call) => call.status === "answerable" || call.status === "unreadable",
@@ -1702,7 +1710,9 @@ export function needsContinuation(record: readonly LhMessage[]): boolean {
   if (!owner || (owner as { role?: string }).role !== "assistant") return false;
   const content = (owner as { content?: unknown }).content;
   if (!Array.isArray(content)) return false;
-  const results = messages.slice(start) as ToolResultMessage[];
+  const results = messages.slice(start).filter(
+    (m): m is LhMessage & ToolResultMessage => m.role === "toolResult",
+  );
   if (probeHandoffOwed(messages)) return false;
   // PRACTICE (owner design, 2026-10-04): a batch acking a problem POSE
   // owes nothing — terminate:true ended that turn DELIBERATELY (the
