@@ -31,7 +31,7 @@ import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
-import { buildChapterTimeline, groupChapters } from "@/src/core";
+import { groupChapters } from "@/src/core";
 import type {
 	CourseScope,
 	MaterializationStatus,
@@ -184,6 +184,7 @@ export function CoursesWorkspace({
 
 	// Study Chapter session launch
 	const starterRef = useRef(new SessionStarter());
+	const contentScrollRef = useRef<HTMLDivElement | null>(null);
 	const [startingChapterId, setStartingChapterId] = useState<string | null>(null);
 	const [setupOpen, setSetupOpen] = useState(false);
 
@@ -321,13 +322,13 @@ export function CoursesWorkspace({
 			.sort((a, b) => a.order - b.order);
 	}, [chapters, selectedCourse]);
 
-	const selectedCourseChapterTimeline = useMemo(
-		() =>
-			buildChapterTimeline(groupChapters(selectedCourseChapters), (group) =>
-				collapsedChapterGroups.has(group.key),
-			),
-		[selectedCourseChapters, collapsedChapterGroups],
-	);
+	const selectedCourseGroups = useMemo(() => {
+		let titled = 0;
+		return groupChapters(selectedCourseChapters).map((group) => ({
+			group,
+			groupIndex: group.title ? ++titled : 0,
+		}));
+	}, [selectedCourseChapters]);
 
 	const toggleChapterGroup = useCallback((key: string) => {
 		setCollapsedChapterGroups((prev) => {
@@ -336,6 +337,13 @@ export function CoursesWorkspace({
 			else next.add(key);
 			return next;
 		});
+	}, []);
+
+	const selectCourse = useCallback((courseId: string) => {
+		setSelectedCourseId(courseId);
+		// The rail is sticky: without a reset, switching while deep in one
+		// syllabus lands mid-list in the next one.
+		contentScrollRef.current?.scrollTo?.({ top: 0 });
 	}, []);
 
 	const selectedCourseMilestones = useMemo(() => {
@@ -527,7 +535,7 @@ export function CoursesWorkspace({
 				chapterTitles: importedChapters.map((c) => c.title),
 			});
 			if (data.course?.courseId) {
-				setSelectedCourseId(data.course.courseId);
+				selectCourse(data.course.courseId);
 			}
 			setCourseTitle("");
 			setCourseCode("");
@@ -609,6 +617,150 @@ export function CoursesWorkspace({
 		);
 	};
 
+	const renderChapterRow = (course: CourseScope, ch: NaturalChapter) => {
+		const badge = chapterStatusBadge(
+			ch.materializationStatus,
+			telemetryMode,
+		);
+		const isUnmaterialized =
+			ch.materializationStatus !== "materialized";
+		const isExpanded = expandedChapterId === ch.chapterId;
+		const prereqCount = ch.prerequisiteNodeIds?.length ?? 0;
+		const isStarting = startingChapterId === ch.chapterId;
+
+		return (
+			<li
+				key={ch.chapterId}
+				data-testid={`workspace-chapter-${ch.chapterId}`}
+				className="scroll-mt-16 rounded-xl border border-border/80 bg-card p-4 transition-colors"
+			>
+				<div className="flex flex-wrap items-start justify-between gap-3">
+					<div className="min-w-0 flex-1">
+						<div className="flex flex-wrap items-center gap-2">
+							<span className="inline-flex size-6 items-center justify-center rounded-md border border-border/80 bg-background font-mono text-[11px] font-medium text-muted-foreground">
+								{ch.order}
+							</span>
+							<h3 className="text-sm font-medium text-foreground">
+								{ch.title}
+							</h3>
+							<StatusBadge text={badge.text} color={badge.color} />
+							{prereqCount > 0 && (
+								<StatusBadge
+									text={
+										telemetryMode
+											? `L2 · ${prereqCount} prereq`
+											: `${prereqCount} prereq`
+									}
+									color="var(--lh-accent)"
+								/>
+							)}
+						</div>
+						<div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-8 font-mono text-[11px] text-muted-foreground">
+							<span>Target {ch.targetDate.slice(0, 10)}</span>
+							<span>{ch.nodeIds.length} concept(s)</span>
+							{ch.estimatedMinutes ? (
+								<span>~{ch.estimatedMinutes}m</span>
+							) : null}
+							{telemetryMode && <span>{ch.chapterId}</span>}
+						</div>
+					</div>
+
+					<div className="flex flex-wrap items-center gap-2">
+						{isUnmaterialized && (
+							<Button
+								type="button"
+								size="xs"
+								variant={isExpanded ? "secondary" : "outline"}
+								data-testid={`ws-materialize-toggle-${ch.chapterId}`}
+								onClick={() => {
+									if (isExpanded) {
+										setExpandedChapterId(null);
+									} else {
+										setExpandedChapterId(ch.chapterId);
+										setSourceText(
+											(ch.keyPoints ?? []).map((point) => `- ${point}`).join("\n"),
+										);
+									}
+								}}
+							>
+								<SparklesIcon className="size-3" />
+								{telemetryMode ? "Materialize L1" : "Materialize"}
+							</Button>
+						)}
+						<Button
+							type="button"
+							size="xs"
+							data-testid={`study-chapter-${ch.chapterId}`}
+							disabled={Boolean(startingChapterId)}
+							onClick={() => void handleStudyChapter(course, ch)}
+						>
+							<PlayIcon className="size-3" />
+							{isStarting ? "Starting…" : "Study Chapter"}
+						</Button>
+					</div>
+				</div>
+
+				{isExpanded && (
+					<div
+						data-testid={`ws-materialize-form-${ch.chapterId}`}
+						className="mt-3.5 flex flex-col gap-2.5 border-t border-border/60 pt-3.5"
+					>
+						<label
+							htmlFor={`ws-materialize-src-${ch.chapterId}`}
+							className="text-xs font-medium text-muted-foreground"
+						>
+							Paste lecture notes or textbook excerpt to extract concepts
+						</label>
+						{ch.keyPoints && ch.keyPoints.length > 0 ? (
+							<p className="text-[11px] text-muted-foreground">
+								Prefilled from the imported syllabus outline.
+							</p>
+						) : null}
+						<textarea
+							id={`ws-materialize-src-${ch.chapterId}`}
+							data-testid={`ws-materialize-source-${ch.chapterId}`}
+							rows={4}
+							value={sourceText}
+							onChange={(e) => setSourceText(e.target.value)}
+							placeholder="Paste lecture notes, textbook section, or bullet outline…"
+							className="w-full resize-y rounded-lg border border-border/80 bg-background/70 px-3 py-2 text-xs outline-none focus:border-[var(--lh-accent)]"
+						/>
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+								<input
+									type="checkbox"
+									checked={deterministic}
+									onChange={(e) => setDeterministic(e.target.checked)}
+								/>
+								Use deterministic offline parser (no LLM)
+							</label>
+							<div className="flex items-center gap-1.5">
+								<Button
+									type="button"
+									size="xs"
+									variant="ghost"
+									disabled={materializing}
+									onClick={() => setExpandedChapterId(null)}
+								>
+									Cancel
+								</Button>
+								<Button
+									type="button"
+									size="xs"
+									data-testid={`ws-materialize-submit-${ch.chapterId}`}
+									disabled={!sourceText.trim() || materializing}
+									onClick={() => void handleMaterialize(ch)}
+								>
+									{materializing ? "Extracting…" : "Extract Concepts"}
+								</Button>
+							</div>
+						</div>
+					</div>
+				)}
+			</li>
+		);
+	};
+
 	return (
 		<div
 			data-testid="courses-workspace"
@@ -662,8 +814,8 @@ export function CoursesWorkspace({
 				</div>
 			</TopBar>
 
-			<div className="flex-1 overflow-y-auto px-5 py-6 md:px-8">
-				<div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+			<div ref={contentScrollRef} className="flex-1 overflow-y-auto px-5 md:px-8">
+				<div className="mx-auto flex w-full max-w-6xl flex-col gap-6 py-6">
 					{error && (
 						<p
 							role="alert"
@@ -1030,7 +1182,7 @@ export function CoursesWorkspace({
 													key={ms.milestoneId}
 													type="button"
 													data-testid={`horizon-milestone-${ms.milestoneId}`}
-													onClick={() => setSelectedCourseId(ms.courseId)}
+													onClick={() => selectCourse(ms.courseId)}
 													className={cn(
 														"flex flex-col justify-between rounded-xl border p-3.5 text-left transition-colors",
 														isSelectedCourse
@@ -1104,7 +1256,7 @@ export function CoursesWorkspace({
 							) : (
 								<div className="grid grid-cols-1 gap-6 lg:grid-cols-[300px_1fr]">
 									{/* Left Column: Terms & Courses */}
-									<aside className="flex flex-col gap-4">
+									<aside className="flex flex-col gap-4 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:pr-2">
 										{terms.length > 0 && (
 											<div className="rounded-xl border border-border/75 bg-card/70 p-3.5">
 												<div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -1151,7 +1303,7 @@ export function CoursesWorkspace({
 														type="button"
 														data-testid={`workspace-course-${course.courseId}`}
 														aria-pressed={isSelected}
-														onClick={() => setSelectedCourseId(course.courseId)}
+														onClick={() => selectCourse(course.courseId)}
 														className={cn(
 															"flex flex-col gap-1.5 rounded-xl border p-3.5 text-left transition-colors",
 															isSelected
@@ -1250,182 +1402,55 @@ export function CoursesWorkspace({
 													No chapters mapped to this course yet.
 												</div>
 											) : (
-												<ol className="flex flex-col gap-3">
-													{selectedCourseChapterTimeline.map((entry) => {
-														if (entry.kind === "group") {
-															return (
-																<li
-																	key={entry.key}
-																	data-testid={`workspace-chapter-group-${entry.groupIndex}`}
-																	className="rounded-xl border border-border/60 bg-background/40 px-3.5 py-2.5"
-																>
-																	<button
-																		type="button"
-																		aria-expanded={!entry.collapsed}
-																		data-testid={`workspace-chapter-group-toggle-${entry.groupIndex}`}
-																		onClick={() => toggleChapterGroup(entry.key)}
-																		className="flex w-full items-center gap-2 text-left"
-																	>
-																		<ChevronDownIcon
-																			className={cn(
-																				"size-3.5 shrink-0 text-muted-foreground transition-transform",
-																				entry.collapsed && "-rotate-90",
-																			)}
-																		/>
-																		<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-																			{entry.title}
-																		</span>
-																		<span className="font-mono text-[11px] text-muted-foreground">
-																			{entry.chapterCount} chapter(s)
-																		</span>
-																	</button>
-																</li>
-															);
-														}
-														const ch = entry.chapter;
-														const badge = chapterStatusBadge(
-															ch.materializationStatus,
-															telemetryMode,
-														);
-														const isUnmaterialized =
-															ch.materializationStatus !== "materialized";
-														const isExpanded = expandedChapterId === ch.chapterId;
-														const prereqCount = ch.prerequisiteNodeIds?.length ?? 0;
-														const isStarting = startingChapterId === ch.chapterId;
-
+												<div className="flex flex-col gap-3">
+													{selectedCourseGroups.map(({ group, groupIndex }) => {
+														const collapsed = collapsedChapterGroups.has(group.key);
 														return (
-															<li
-																key={ch.chapterId}
-																data-testid={`workspace-chapter-${ch.chapterId}`}
-																className="rounded-xl border border-border/80 bg-card p-4 transition-colors"
-															>
-																<div className="flex flex-wrap items-start justify-between gap-3">
-																	<div className="min-w-0 flex-1">
-																		<div className="flex flex-wrap items-center gap-2">
-																			<span className="inline-flex size-6 items-center justify-center rounded-md border border-border/80 bg-background font-mono text-[11px] font-medium text-muted-foreground">
-																				{ch.order}
-																			</span>
-																			<h3 className="text-sm font-medium text-foreground">
-																				{ch.title}
-																			</h3>
-																			<StatusBadge text={badge.text} color={badge.color} />
-																			{prereqCount > 0 && (
-																				<StatusBadge
-																					text={
-																						telemetryMode
-																							? `L2 · ${prereqCount} prereq`
-																							: `${prereqCount} prereq`
-																					}
-																					color="var(--lh-accent)"
-																				/>
-																			)}
-																		</div>
-																		<div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-8 font-mono text-[11px] text-muted-foreground">
-																			<span>Target {ch.targetDate.slice(0, 10)}</span>
-																			<span>{ch.nodeIds.length} concept(s)</span>
-																			{ch.estimatedMinutes ? (
-																				<span>~{ch.estimatedMinutes}m</span>
-																			) : null}
-																			{telemetryMode && <span>{ch.chapterId}</span>}
-																		</div>
-																	</div>
-
-																	<div className="flex flex-wrap items-center gap-2">
-																		{isUnmaterialized && (
-																			<Button
-																				type="button"
-																				size="xs"
-																				variant={isExpanded ? "secondary" : "outline"}
-																				data-testid={`ws-materialize-toggle-${ch.chapterId}`}
-																				onClick={() => {
-																					if (isExpanded) {
-																						setExpandedChapterId(null);
-																					} else {
-																						setExpandedChapterId(ch.chapterId);
-																						setSourceText(
-																							(ch.keyPoints ?? []).map((point) => `- ${point}`).join("\n"),
-																						);
-																					}
-																				}}
-																			>
-																				<SparklesIcon className="size-3" />
-																				{telemetryMode ? "Materialize L1" : "Materialize"}
-																			</Button>
-																		)}
-																		<Button
-																			type="button"
-																			size="xs"
-																			data-testid={`study-chapter-${ch.chapterId}`}
-																			disabled={Boolean(startingChapterId)}
-																			onClick={() => void handleStudyChapter(selectedCourse, ch)}
-																		>
-																			<PlayIcon className="size-3" />
-																			{isStarting ? "Starting…" : "Study Chapter"}
-																		</Button>
-																	</div>
-																</div>
-
-																{isExpanded && (
-																	<div
-																		data-testid={`ws-materialize-form-${ch.chapterId}`}
-																		className="mt-3.5 flex flex-col gap-2.5 border-t border-border/60 pt-3.5"
+															<section key={group.key} className="flex flex-col gap-3">
+																{group.title ? (
+																	<h3
+																		data-testid={`workspace-chapter-group-${groupIndex}`}
+																		className="sticky top-0 z-10 rounded-xl border border-border/60 bg-background px-3.5 py-2.5"
 																	>
-																		<label
-																			htmlFor={`ws-materialize-src-${ch.chapterId}`}
-																			className="text-xs font-medium text-muted-foreground"
+																		<button
+																			type="button"
+																			aria-expanded={!collapsed}
+																			data-testid={`workspace-chapter-group-toggle-${groupIndex}`}
+																			onClick={() => {
+																				if (
+																					!collapsed &&
+																					group.chapters.some((c) => c.chapterId === expandedChapterId)
+																				) {
+																					setExpandedChapterId(null);
+																				}
+																				toggleChapterGroup(group.key);
+																			}}
+																			className="flex w-full items-center gap-2 text-left"
 																		>
-																			Paste lecture notes or textbook excerpt to extract concepts
-																		</label>
-																		{ch.keyPoints && ch.keyPoints.length > 0 ? (
-																			<p className="text-[11px] text-muted-foreground">
-																				Prefilled from the imported syllabus outline.
-																			</p>
-																		) : null}
-																		<textarea
-																			id={`ws-materialize-src-${ch.chapterId}`}
-																			data-testid={`ws-materialize-source-${ch.chapterId}`}
-																			rows={4}
-																			value={sourceText}
-																			onChange={(e) => setSourceText(e.target.value)}
-																			placeholder="Paste lecture notes, textbook section, or bullet outline…"
-																			className="w-full resize-y rounded-lg border border-border/80 bg-background/70 px-3 py-2 text-xs outline-none focus:border-[var(--lh-accent)]"
-																		/>
-																		<div className="flex flex-wrap items-center justify-between gap-2">
-																			<label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-																				<input
-																					type="checkbox"
-																					checked={deterministic}
-																					onChange={(e) => setDeterministic(e.target.checked)}
-																				/>
-																				Use deterministic offline parser (no LLM)
-																			</label>
-																			<div className="flex items-center gap-1.5">
-																				<Button
-																					type="button"
-																					size="xs"
-																					variant="ghost"
-																					disabled={materializing}
-																					onClick={() => setExpandedChapterId(null)}
-																				>
-																					Cancel
-																				</Button>
-																				<Button
-																					type="button"
-																					size="xs"
-																					data-testid={`ws-materialize-submit-${ch.chapterId}`}
-																					disabled={!sourceText.trim() || materializing}
-																					onClick={() => void handleMaterialize(ch)}
-																				>
-																					{materializing ? "Extracting…" : "Extract Concepts"}
-																				</Button>
-																			</div>
-																		</div>
-																	</div>
+																			<ChevronDownIcon
+																				className={cn(
+																					"size-3.5 shrink-0 text-muted-foreground transition-transform",
+																					collapsed && "-rotate-90",
+																				)}
+																			/>
+																			<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+																				{group.title}
+																			</span>
+																			<span className="font-mono text-[11px] text-muted-foreground">
+																				{group.chapters.length} chapter(s)
+																			</span>
+																		</button>
+																	</h3>
+																) : null}
+																{!collapsed && (
+																	<ol className="flex flex-col gap-3">
+																		{group.chapters.map((ch) => renderChapterRow(selectedCourse, ch))}
+																	</ol>
 																)}
-															</li>
+															</section>
 														);
 													})}
-												</ol>
+												</div>
 											)}
 										</section>
 									)}

@@ -425,6 +425,47 @@ describe("Editorial Overhaul — CoursesWorkspace", () => {
 	});
 });
 
+describe("Editorial Overhaul — CoursesWorkspace long-list navigation", () => {
+	function twoCourseCurriculum(): CurriculumOverviewData {
+		const base = sampleCurriculum();
+		return {
+			...base,
+			courses: [
+				...base.courses,
+				{ ...base.courses[0]!, courseId: "ee202", title: "Control Systems" },
+			],
+		};
+	}
+
+	it("keeps the course rail sticky and resets the chapter scroller on course switch", async () => {
+		const curriculum = twoCourseCurriculum();
+		installMockFetch((url) => (url.includes("/api/curriculum") ? Response.json(curriculum) : null));
+		const proto = dom.window.HTMLElement.prototype as unknown as {
+			scrollTo?: (opts: { top?: number }) => void;
+		};
+		const originalScrollTo = proto.scrollTo;
+		const scrolls: Array<{ top?: number }> = [];
+		proto.scrollTo = (opts) => {
+			scrolls.push(opts);
+		};
+		try {
+			await mountNode(
+				wrapApp(<CoursesWorkspace initialCurriculum={curriculum} />, { telemetryMode: false }),
+			);
+			const aside = document.querySelector('[data-testid="courses-workspace"] aside');
+			assert.ok(aside, "expected the course rail");
+			assert.match(aside.className, /(^|\s)lg:sticky(\s|$)/);
+			assert.match(aside.className, /(^|\s)lg:self-start(\s|$)/);
+			assert.match(aside.className, /(^|\s)lg:overscroll-contain(\s|$)/);
+
+			await clickEl('[data-testid="workspace-course-ee202"]');
+			assert.deepEqual(scrolls.at(-1), { top: 0 }, "switching courses returns to the top");
+		} finally {
+			proto.scrollTo = originalScrollTo;
+		}
+	});
+});
+
 describe("Editorial Overhaul — CoursesWorkspace syllabus groups", () => {
 	function groupedCurriculum(): CurriculumOverviewData {
 		const base = sampleCurriculum();
@@ -481,6 +522,17 @@ describe("Editorial Overhaul — CoursesWorkspace syllabus groups", () => {
 		assert.ok(firstGroup.textContent?.includes("2 chapter(s)"));
 		assert.ok(document.querySelector('[data-testid="workspace-chapter-group-2"]'));
 		assert.ok(document.querySelector('[data-testid="workspace-chapter-ch_a1"]'));
+		// The header is scoped to its own module and pinned inside the page
+		// scroller, so a long syllabus keeps its context while scrolling.
+		assert.match(firstGroup.className, /(^|\s)sticky(\s|$)/);
+		assert.match(firstGroup.className, /(^|\s)top-0(\s|$)/);
+		const firstGroupSection = firstGroup.parentElement;
+		assert.ok(firstGroupSection?.querySelector('[data-testid="workspace-chapter-ch_a1"]'));
+		assert.equal(
+			firstGroupSection?.querySelector('[data-testid="workspace-chapter-ch_b1"]'),
+			null,
+			"the next module stays outside this header's group",
+		);
 
 		await clickEl('[data-testid="workspace-chapter-group-toggle-1"]');
 		assert.equal(

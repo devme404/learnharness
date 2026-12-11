@@ -1,6 +1,6 @@
 # Courses long-list scrolling (2026-12-12)
 
-Status: **in progress** (P1 done; P2–P5 pending) — see the phase log.
+Status: **in progress** (P1–P3 done; P4–P5 pending) — see the phase log.
 
 Owner confirmation: the ugly scrolling is in **Courses** (`/courses`). The rest
 follows the recommended design from the investigation.
@@ -55,9 +55,9 @@ notice lands at the top of the page.
 
 - [x] **P1 — viewport scroll contract**: `h-dvh` on the three workspace roots;
       structural test; architecture note.
-- [ ] **P2 — sticky module headers**: per-group render, sticky header, scroll
+- [x] **P2 — sticky module headers**: per-group render, sticky header, scroll
       margins, collapse-state cleanup; tests.
-- [ ] **P3 — sticky course rail + switch reset**: rail sticky at `lg`, scroller
+- [x] **P3 — sticky course rail + switch reset**: rail sticky at `lg`, scroller
       ref + reset, test.
 - [ ] **P4 — expansion anchor + row feedback**: scroll/focus, inline result
       feedback, tests.
@@ -70,12 +70,20 @@ notice lands at the top of the page.
   `tests/render-editorial-overhaul.test.tsx` pins root height, the `TopBar` as
   first child, and the sibling `overflow-y-auto` scroller for all three.
   `docs/architecture.md` gains "Page shell and scroll ownership".
+- **P2** — `courses-workspace.tsx` renders `groupChapters()` per module
+  (`renderChapterRow` extracted), sticky header scoped to its `<section>`,
+  `scroll-mt-16` on rows; collapsing a module clears a hidden expanded editor.
+  The scroller's vertical padding moved onto the inner content so the header
+  pins at the scrollport edge. Tests pin the sticky header and its group scope.
+- **P3** — `selectCourse()` resets the content scroller to the top; the rail is
+  `lg:sticky lg:top-6 lg:self-start` with a bounded, `overscroll-contain`
+  scroll. Test pins the rail classes and the reset call.
 
 ## Verification
 
 | Check | Result |
 | --- | --- |
-| `npx tsx --test tests/render-editorial-overhaul.test.tsx` | 11/11 pass |
+| `npx tsx --test tests/render-editorial-overhaul.test.tsx` | 12/12 pass |
 | `npm run typecheck` | pass |
 | `npm run lint` (changed files) | pass |
-| P2–P5 checks | pending |
+| P4–P5 checks | pending |
