@@ -18,7 +18,7 @@ export function SegmentedControl<T extends string>({
 	size = "md",
 	className,
 }: {
-	options: ReadonlyArray<{ value: T; label: string; title?: string; disabled?: boolean }>;
+	options: ReadonlyArray<{ value: T; label: string; title?: string; disabled?: boolean; testid?: string }>;
 	value: T;
 	onChange: (value: T) => void;
 	label: string;
@@ -41,6 +41,7 @@ export function SegmentedControl<T extends string>({
 					type="button"
 					title={option.title}
 					disabled={option.disabled}
+					data-testid={option.testid}
 					aria-pressed={value === option.value}
 					onClick={() => onChange(option.value)}
 					className={cn(

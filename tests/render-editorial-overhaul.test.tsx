@@ -437,7 +437,7 @@ describe("Editorial Overhaul — CoursesWorkspace long-list navigation", () => {
 		};
 	}
 
-	it("keeps the course rail sticky and resets the chapter scroller on course switch", async () => {
+	it("offers a compact course switcher and resets the chapter scroller on course switch", async () => {
 		const curriculum = twoCourseCurriculum();
 		installMockFetch((url) => (url.includes("/api/curriculum") ? Response.json(curriculum) : null));
 		const proto = dom.window.HTMLElement.prototype as unknown as {
@@ -452,13 +452,18 @@ describe("Editorial Overhaul — CoursesWorkspace long-list navigation", () => {
 			await mountNode(
 				wrapApp(<CoursesWorkspace initialCurriculum={curriculum} />, { telemetryMode: false }),
 			);
-			const aside = document.querySelector('[data-testid="courses-workspace"] aside');
-			assert.ok(aside, "expected the course rail");
-			assert.match(aside.className, /(^|\s)lg:sticky(\s|$)/);
-			assert.match(aside.className, /(^|\s)lg:self-start(\s|$)/);
-			assert.match(aside.className, /(^|\s)lg:overscroll-contain(\s|$)/);
+			// The course list lives in the app sidebar; the page carries a compact
+			// switcher so a collapsed sidebar still switches courses.
+			const switcher = document.querySelector<HTMLSelectElement>(
+				'[data-testid="courses-course-switcher"]',
+			);
+			assert.ok(switcher, "expected the course switcher");
+			assert.ok(document.querySelector('[data-testid="workspace-course-ee202"]'), "every course is listed");
 
-			await clickEl('[data-testid="workspace-course-ee202"]');
+			Object.defineProperty(switcher, "value", { configurable: true, value: "ee202" });
+			await act(async () => {
+				switcher.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+			});
 			assert.deepEqual(scrolls.at(-1), { top: 0 }, "switching courses returns to the top");
 		} finally {
 			proto.scrollTo = originalScrollTo;
@@ -519,7 +524,7 @@ describe("Editorial Overhaul — CoursesWorkspace syllabus groups", () => {
 		const firstGroup = document.querySelector('[data-testid="workspace-chapter-group-1"]');
 		assert.ok(firstGroup, "expected the first syllabus module header");
 		assert.ok(firstGroup.textContent?.includes("Module A · Foundations"));
-		assert.ok(firstGroup.textContent?.includes("2 chapter(s)"));
+		assert.ok(firstGroup.textContent?.includes("2 chapters"));
 		assert.ok(document.querySelector('[data-testid="workspace-chapter-group-2"]'));
 		assert.ok(document.querySelector('[data-testid="workspace-chapter-ch_a1"]'));
 		// The header is scoped to its own module and pinned inside the page

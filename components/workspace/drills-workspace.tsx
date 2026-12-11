@@ -24,6 +24,10 @@ import { useAppearance } from "@/components/settings/appearance";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { StatusDot } from "@/components/ui/badge";
+import { ProgressBar } from "@/components/ui/primitives";
+import { EmptyState } from "@/components/ui/empty-state";
+import { useSidebarAutoCollapse } from "@/components/sidebar";
 import { cn } from "@/lib/utils";
 import type { CompiledDrillItem } from "@/src/core";
 
@@ -384,6 +388,10 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 				? `${drills.length} / ${drills.length}`
 				: `${currentIndex + 1} / ${drills.length}`;
 
+	// Focus mode (plan P3): a live round owns the window; the shell collapses
+	// to the rail and comes back when the summary lands.
+	useSidebarAutoCollapse(drills.length > 0 && !sessionComplete && !loading && !fetchError);
+
 	return (
 		<div
 			data-testid="drills-workspace"
@@ -439,55 +447,31 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 
 			<div className="flex-1 overflow-y-auto">
 				<div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-10">
-					{/* Live mono telemetry strip */}
-					<div
-						data-testid="drills-telemetry-strip"
-						className="rounded-[10px] border border-border-subtle bg-surface-elevated grid grid-cols-2 gap-3 px-5 py-3.5 sm:grid-cols-4"
-					>
-						<div className="flex flex-col gap-0.5">
-							<span className="text-xs uppercase tracking-wider text-muted-foreground">
-								Progress
+					{/* One quiet progress line while drilling; the full stats live
+					    in the round summary. */}
+					{drills.length > 0 && !sessionComplete && (
+						<section data-testid="drills-telemetry-strip" className="flex items-center gap-4">
+							<div className="min-w-0 flex-1">
+								<div className="mb-1.5 flex items-baseline justify-between gap-3 text-xs text-ink-secondary">
+									<span className="tabular-nums">{displayProgress}</span>
+									<span data-testid="drills-timer" className="tabular-nums">
+										{feedback
+											? `${formatSeconds(feedback.latencyMs)} (${feedback.latencyMs} ms)`
+											: formatSeconds(elapsedMs)}
+									</span>
+								</div>
+								<ProgressBar
+									label="Drill progress"
+									value={drills.length > 0 ? (attempts.length / drills.length) * 100 : 0}
+									className="h-0.5"
+								/>
+							</div>
+							<StatusDot tone="warning" label={`Streak ${stats.streak}`} />
+							<span className="text-xs tabular-nums text-ink-secondary">
+								{stats.accuracyPct !== null ? `${stats.accuracyPct}% correct` : "—"}
 							</span>
-							<span className="font-mono text-base font-semibold tabular-nums text-foreground">
-								{displayProgress}
-							</span>
-						</div>
-						<div className="flex flex-col gap-0.5">
-							<span className="text-xs uppercase tracking-wider text-muted-foreground">
-								Streak
-							</span>
-							<span className="flex items-center gap-1.5 font-mono text-base font-semibold tabular-nums text-foreground">
-								<FlameIcon className="size-4 text-[var(--lh-warning)]" aria-hidden />
-								{stats.streak}
-							</span>
-						</div>
-						<div className="flex flex-col gap-0.5">
-							<span className="text-xs uppercase tracking-wider text-muted-foreground">
-								Accuracy
-							</span>
-							<span className="font-mono text-base font-semibold tabular-nums text-foreground">
-								{stats.accuracyPct !== null ? `${stats.accuracyPct}%` : "—"}
-							</span>
-						</div>
-						<div className="flex flex-col gap-0.5">
-							<span className="text-xs uppercase tracking-wider text-muted-foreground">
-								Elapsed
-							</span>
-							<span
-								data-testid="drills-timer"
-								className="flex items-center gap-1.5 font-mono text-base font-semibold tabular-nums text-foreground"
-							>
-								<ClockIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
-								{sessionComplete
-									? stats.medianLatencyMs !== null
-										? `${stats.medianLatencyMs} ms`
-										: "—"
-									: feedback
-										? `${formatSeconds(feedback.latencyMs)} (${feedback.latencyMs} ms)`
-										: formatSeconds(elapsedMs)}
-							</span>
-						</div>
-					</div>
+						</section>
+					)}
 
 					{precompileError && (
 						<p
@@ -533,38 +517,32 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 							</Button>
 						</div>
 					) : drills.length === 0 ? (
-						<section
-							data-testid="drills-empty"
-							className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col items-center px-6 py-14 text-center"
-						>
-							<div className="mb-3 flex size-10 items-center justify-center rounded-full border border-border/70 bg-background/80">
-								<ZapIcon className="size-5 text-[var(--lh-accent)]" aria-hidden />
-							</div>
-							<h2 className="font-title text-xl tracking-tight text-foreground">
-								No Timed Drills Ready
-							</h2>
-							<p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">
-								Instant recall drills are compiled from your active courses and due review items for zero-latency practice.
-							</p>
-							<div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-								<Button
-									type="button"
-									size="sm"
-									data-testid="drills-empty-precompile-btn"
-									disabled={precompiling}
-									onClick={() => void handlePrecompile()}
-								>
-									<SparklesIcon className="size-3.5" aria-hidden />
-									{precompiling ? "Precompiling Drills…" : "Precompile Timed Drills"}
-								</Button>
-								<Button type="button" variant="outline" size="sm" asChild>
-									<Link href="/">
-										<ArrowLeftIcon className="size-3.5" aria-hidden />
-										Back to Today
-									</Link>
-								</Button>
-							</div>
-						</section>
+						<EmptyState
+							testid="drills-empty"
+							icon={ZapIcon}
+							title="No timed drills ready"
+							description="Instant-recall drills are compiled from your active courses and due reviews."
+							actions={
+								<>
+									<Button
+										type="button"
+										size="sm"
+										data-testid="drills-empty-precompile-btn"
+										disabled={precompiling}
+										onClick={() => void handlePrecompile()}
+									>
+										<SparklesIcon className="size-3.5" aria-hidden />
+										{precompiling ? "Precompiling…" : "Precompile timed drills"}
+									</Button>
+									<Button type="button" variant="outline" size="sm" asChild>
+										<Link href="/">
+											<ArrowLeftIcon className="size-3.5" aria-hidden />
+											Back to Today
+										</Link>
+									</Button>
+								</>
+							}
+						/>
 					) : sessionComplete ? (
 						<section
 							data-testid="drills-summary"
@@ -574,12 +552,10 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 								<div>
 									<div className="flex items-center gap-2">
 										<TrophyIcon className="size-4 text-[var(--lh-success)]" aria-hidden />
-										<span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
-											Session Complete
-										</span>
+										<span className="text-xs font-medium text-ink-secondary">Session complete</span>
 									</div>
-									<h2 className="mt-1 font-title text-2xl tracking-tight text-foreground">
-										Recall Round Summary
+									<h2 className="mt-1 text-xl font-semibold tracking-tight text-ink-primary">
+										Recall round summary
 									</h2>
 								</div>
 								<StatusBadge
@@ -591,29 +567,27 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 							<div className="grid grid-cols-3 gap-3">
 								<div className="rounded-[8px] bg-surface-subtle p-3.5">
 									<span className="text-xs text-muted-foreground">Accuracy</span>
-									<div className="mt-1 font-mono text-xl font-semibold tabular-nums text-foreground">
+									<div className="mt-1 text-xl font-semibold tabular-nums text-ink-primary">
 										{stats.accuracyPct !== null ? `${stats.accuracyPct}%` : "—"}
 									</div>
 								</div>
 								<div className="rounded-[8px] bg-surface-subtle p-3.5">
 									<span className="text-xs text-muted-foreground">Best Streak</span>
-									<div className="mt-1 flex items-center gap-1.5 font-mono text-xl font-semibold tabular-nums text-foreground">
+									<div className="mt-1 flex items-center gap-1.5 text-xl font-semibold tabular-nums text-ink-primary">
 										<FlameIcon className="size-4 text-[var(--lh-warning)]" aria-hidden />
 										{bestStreak}
 									</div>
 								</div>
 								<div className="rounded-[8px] bg-surface-subtle p-3.5">
 									<span className="text-xs text-muted-foreground">Median Latency</span>
-									<div className="mt-1 font-mono text-xl font-semibold tabular-nums text-foreground">
+									<div className="mt-1 text-xl font-semibold tabular-nums text-ink-primary">
 										{stats.medianLatencyMs !== null ? `${stats.medianLatencyMs} ms` : "—"}
 									</div>
 								</div>
 							</div>
 
 							<div className="flex flex-col gap-2.5">
-								<h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-									Per-Item Timing Breakdown
-								</h3>
+								<h3 className="text-sm font-medium text-ink-primary">Per-item timing</h3>
 								<ul className="flex flex-col gap-2">
 									{attempts.map((item, idx) => {
 										const pct = Math.max(
@@ -642,7 +616,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 															{idx + 1}. {item.prompt}
 														</span>
 													</div>
-													<span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+													<span className="shrink-0 tabular-nums text-ink-secondary">
 														{item.latencyMs} ms
 													</span>
 												</div>
@@ -693,7 +667,9 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 											text={formatQuestionType(currentDrill.questionType, telemetryMode)}
 										/>
 										{currentDrill.courseId && (
-											<StatusBadge text={currentDrill.courseId} color="var(--lh-accent)" />
+											<StatusDot
+							label={currentDrill.courseId.replace(/[_\-]+/g, " ").replace(/^./, (c) => c.toUpperCase())}
+						/>
 										)}
 										{telemetryMode && currentDrill.repTag && (
 											<StatusBadge text={currentDrill.repTag} />
@@ -847,7 +823,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 													color={feedback.correct ? "var(--lh-success)" : "var(--lh-error)"}
 												/>
 											</div>
-											<span className="font-mono tabular-nums text-muted-foreground">
+											<span className="tabular-nums text-ink-secondary">
 												{feedback.latencyMs} ms
 											</span>
 										</div>

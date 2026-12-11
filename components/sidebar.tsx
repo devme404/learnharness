@@ -129,13 +129,29 @@ declare global {
 	}
 }
 
-const SidebarContext = createContext<{ open: boolean; toggle: () => void }>({
+const SidebarContext = createContext<{
+	open: boolean;
+	toggle: () => void;
+	/** Temporary, non-persisted collapse (a focus surface asks for the rail). */
+	setAutoCollapsed: (collapsed: boolean) => void;
+}>({
 	open: false,
 	toggle: () => {},
+	setAutoCollapsed: () => {},
 });
 
 export function useSidebar() {
 	return useContext(SidebarContext);
+}
+
+/** Focus surfaces (a drill round) collapse the shell without touching the
+ *  user's persisted preference; leaving the surface restores it. */
+export function useSidebarAutoCollapse(active: boolean) {
+	const { setAutoCollapsed } = useContext(SidebarContext);
+	useEffect(() => {
+		setAutoCollapsed(active);
+		return () => setAutoCollapsed(false);
+	}, [active, setAutoCollapsed]);
 }
 
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
@@ -152,6 +168,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	// mismatch); the stored value is applied after mount.
 	const [open, setOpen] = useState(false);
 	const [narrow, setNarrow] = useState(false);
+	const [autoCollapsed, setAutoCollapsed] = useState(false);
 	const [mounted, setMounted] = useState(false);
 
 	useEffect(() => {
@@ -225,8 +242,9 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 		return () => window.removeEventListener(event, onToggle);
 	}, [toggle]);
 
+	const expanded = open && !narrow && !autoCollapsed;
 	return (
-		<SidebarContext.Provider value={{ open: open && !narrow, toggle }}>
+		<SidebarContext.Provider value={{ open: expanded, toggle, setAutoCollapsed }}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
 			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
 		</SidebarContext.Provider>
@@ -1508,7 +1526,7 @@ interface SidebarCourse {
 }
 interface SidebarTerm {
 	termId: string;
-	title: string;
+	name: string;
 }
 
 /** Courses context: the course list + its terms, so the page keeps full width. */
@@ -1550,7 +1568,7 @@ function CoursesContextPanel() {
 						{grouped.map((group) => (
 							<div key={group.term?.termId ?? "unfiled"}>
 								<p className="px-3 pb-1 pt-2 text-xs font-medium uppercase tracking-[0.08em] text-ink-tertiary">
-									{group.term?.title ?? "Unfiled"}
+									{group.term?.name ?? "Unfiled"}
 								</p>
 								<ul className="flex flex-col gap-0.5 px-2">
 									{group.courses.map((course) => (

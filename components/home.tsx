@@ -195,21 +195,10 @@ export function Home({
 				<PageHeader
 					title="Today"
 					actions={
-						<>
-							{zeroKeys ? (
-								<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
-							) : (
-								!configured && (
-									<Button type="button" variant="outline" size="sm" onClick={() => setSetupOpen(true)}>
-										Set up models
-									</Button>
-								)
-							)}
-							<Button type="button" variant="outline" size="sm" onClick={() => setNegotiateOpen(true)}>
-								<CalendarClockIcon className="size-3.5" />
-								Negotiate schedule
-							</Button>
-						</>
+						<Button type="button" variant="outline" size="sm" onClick={() => setNegotiateOpen(true)}>
+							<CalendarClockIcon className="size-3.5" />
+							Negotiate schedule
+						</Button>
 					}
 				/>
 			</div>
@@ -217,44 +206,27 @@ export function Home({
 			<div ref={bodyRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
 				<main className="min-h-0 flex-1 overflow-y-auto">
 					{(!configured || zeroKeys) && (
-						<div className="mx-auto w-full max-w-6xl px-6 pt-6">
-							<section className="flex flex-wrap items-center justify-between gap-3 rounded-overlay border border-border/80 bg-card/90 px-5 py-4">
-								<div className="flex items-start gap-3">
-									<div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-card border border-border/70 bg-background text-muted-foreground">
-										{zeroKeys ? (
-											<KeyRoundIcon className="size-4" />
-										) : (
-											<SparklesIcon className="size-4" />
-										)}
-									</div>
-									<div>
-										<h2 className="text-sm font-semibold text-foreground">
-											{zeroKeys
-												? "Connect an AI provider key"
-												: "Complete your model setup"}
-										</h2>
-										<p className="mt-0.5 text-xs text-muted-foreground">
-											{zeroKeys
-												? "Add a provider key to unlock tutoring sessions, adaptive drills, and oral code defense."
-												: "Assign your strong, cheap, and vision model slots to launch study sessions."}
-										</p>
-									</div>
-								</div>
-								<Button
-									type="button"
-									size="sm"
-									variant="outline"
-									data-testid="setup-cta"
-									onClick={() => setSetupOpen(true)}
-								>
-									{zeroKeys ? "Add a provider key" : "Set up your models"}
-								</Button>
-							</section>
+						<div className="mx-auto flex w-full max-w-[1120px] items-center gap-3 px-8 pt-5">
+							<p className="flex min-w-0 flex-1 items-center gap-2 text-sm text-ink-secondary">
+								{zeroKeys ? (
+									<KeyRoundIcon className="size-4 shrink-0 text-warning-fg" strokeWidth={1.6} />
+								) : (
+									<SparklesIcon className="size-4 shrink-0 text-accent-ink" strokeWidth={1.6} />
+								)}
+								<span className="truncate">
+									{zeroKeys
+										? "Connect an AI provider key to unlock tutoring, drills and code defense."
+										: "Finish assigning your strong, cheap and vision model slots."}
+								</span>
+							</p>
+							<Button type="button" size="sm" variant="outline" data-testid="setup-cta" onClick={() => setSetupOpen(true)}>
+								{zeroKeys ? "Add a provider key" : "Set up models"}
+							</Button>
 						</div>
 					)}
 
 					{(codeDefenseNotice || startError) && (
-						<div className="mx-auto flex w-full max-w-6xl flex-col gap-2 px-6 pt-5">
+						<div className="mx-auto flex w-full max-w-[1120px] flex-col gap-2 px-8 pt-4">
 							{codeDefenseNotice && (
 								<p
 									role="status"

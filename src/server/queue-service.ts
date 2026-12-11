@@ -142,6 +142,8 @@ export interface TodayQueueResponse {
 	codeDefenseSummary: CodeDefenseSummary;
 	horizonFeasible: boolean;
 	milestoneForecasts: MilestoneForecast[];
+	/** courseId → the user's course title, so surfaces never show a slug. */
+	courseTitles: Record<string, string>;
 }
 
 export interface ConfirmExternalChapterInput {
@@ -487,6 +489,13 @@ export async function getTodayQueue(
 		codeDefenseSummary,
 		horizonFeasible: simulation.feasible,
 		milestoneForecasts: simulation.milestoneForecasts,
+		courseTitles: Object.fromEntries(
+			state.courses.flatMap((course) =>
+				typeof course.title === "string" && course.title.trim()
+					? [[course.courseId, course.title] as const]
+					: [],
+			),
+		),
 	};
 }
 

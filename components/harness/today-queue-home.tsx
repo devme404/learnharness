@@ -16,7 +16,9 @@ import {
 	TargetIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { StatusBadge } from "@/components/ui/status-badge";
+import { StatusDot } from "@/components/ui/badge";
+import { Kbd, ProgressBar } from "@/components/ui/primitives";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useNotifyHub } from "@/components/server-events";
 import { useAppearance } from "@/components/settings/appearance";
 import type {
@@ -27,6 +29,31 @@ import type {
 	TriageProposal,
 } from "@/src/core";
 import { cn } from "@/lib/utils";
+
+/** A readable course label. The queue carries ids; the page never shows a
+ *  raw slug — a missing catalog entry falls back to the humanized id. */
+export function humanizeCourseId(courseId: string): string {
+	const words = courseId.replace(/[_\-]+/g, " ").trim();
+	return words ? words.charAt(0).toUpperCase() + words.slice(1) : courseId;
+}
+
+/** Days until a milestone, as the rail states it. Overdue is NEGATIVE by
+ *  definition — the old badge could show "2d overdue" beside a green
+ *  ON TRACK because feasibility and lateness were conflated. */
+export function dueState(dueDate: string, now = new Date()): { label: string; overdue: boolean } {
+	const due = new Date(`${dueDate.slice(0, 10)}T12:00:00`);
+	const days = Math.round((due.getTime() - now.getTime()) / 86_400_000);
+	if (days < 0) return { label: `${Math.abs(days)}d overdue`, overdue: true };
+	if (days === 0) return { label: "due today", overdue: false };
+	return { label: `in ${days} day${days === 1 ? "" : "s"}`, overdue: false };
+}
+
+/** Action kinds carry one quiet tone; only repair/probe kinds warn. */
+function actionTone(kind: QueueActionKind): "neutral" | "success" | "warning" | "info" {
+	if (kind === "new_encode") return "success";
+	if (kind === "warmup_review" || kind === "l2_probe" || kind === "micro_repair") return "warning";
+	return "info";
+}
 
 export interface ExternalSyncPrompt {
 	pendingChapters: Array<{
@@ -61,6 +88,8 @@ export interface TodayQueueData {
 	codeDefenseSummary: CodeDefenseSummary;
 	horizonFeasible: boolean;
 	milestoneForecasts: MilestoneForecast[];
+	/** courseId → title from the queue payload (absent on legacy seeds). */
+	courseTitles?: Record<string, string>;
 }
 
 const ACTION_LABEL: Record<QueueActionKind, string> = {
@@ -320,314 +349,208 @@ export function TodayQueueHome({
 	const totalMinutes = activeQueue?.totalMinutes ?? 0;
 	const budgetPct = Math.min(100, Math.round((totalMinutes / budgetMinutes) * 100));
 	const budgetTight = activeQueue ? totalMinutes > activeQueue.budgetMinutes : false;
+	const courseNames = activeQueue?.courseTitles ?? {};
+	const courseName = (courseId?: string) =>
+		courseId ? courseNames[courseId] ?? humanizeCourseId(courseId) : "";
 
 	return (
 		<div
 			data-testid="today-queue-home"
-			className="mx-auto w-full max-w-6xl px-6 py-7"
+			className="mx-auto w-full max-w-[1120px] px-8 py-7"
 		>
-			{/* Top Status Strip */}
-			<section className="mb-7 flex flex-col gap-4 border-b border-border/70 pb-5 lg:flex-row lg:items-center lg:justify-between">
-				<div className="flex flex-wrap items-baseline gap-3">
-					<h1 className="font-title text-3xl tracking-tight text-foreground">
-						Today&apos;s Focus
-					</h1>
-					<span
-						suppressHydrationWarning
-						className="font-mono text-xs text-muted-foreground"
-					>
-						{formatBriefDate()}
-					</span>
-					{activeQueue && (
-						<StatusBadge
-							text={activeQueue.horizonFeasible ? "On Track" : "Schedule Tight"}
-							color={
-								activeQueue.horizonFeasible ? "var(--lh-success)" : "var(--lh-warning)"
-							}
-						/>
-					)}
-				</div>
-
-				<div className="flex flex-wrap items-center gap-3">
-					{/* Daily Budget Progress Bar */}
-					{activeQueue && (
-						<div
-							data-testid="today-queue-budget"
-							className="flex min-w-44 flex-col gap-1 rounded-card border border-border/70 bg-card/80 px-3 py-1.5"
-						>
-							<div className="flex items-center justify-between gap-3 text-xs">
-								<span className="text-muted-foreground">Daily Budget</span>
-								<span className="font-mono font-medium text-foreground">
-									{activeQueue.totalMinutes} / {activeQueue.budgetMinutes} min
-								</span>
-							</div>
-							<div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-								<div
-									className="h-full rounded-full transition-all duration-300"
-									style={{
-										width: `${budgetPct}%`,
-										backgroundColor: budgetTight
-											? "var(--lh-warning)"
-											: "var(--lh-accent)",
-									}}
-								/>
-							</div>
-						</div>
-					)}
-
-					{/* Energy Selector */}
-					<div
-						data-testid="today-queue-energy"
-						role="group"
-						aria-label="Daily energy pacing"
-						className="flex items-center gap-0.5 rounded-card border border-border/80 bg-card p-0.5"
-					>
-						{ENERGY_OPTIONS.map((opt) => (
-							<button
-								key={opt.value}
-								type="button"
-								title={opt.title}
-								data-testid={`energy-${opt.value}`}
-								onClick={() => setEnergyChoice(opt.value)}
-								className={cn(
-									"cursor-pointer rounded-control px-2.5 py-1 text-xs transition-colors",
-									energyChoice === opt.value
-										? "bg-accent font-medium text-foreground"
-										: "text-muted-foreground hover:text-foreground",
-								)}
-							>
-								{opt.label}
-							</button>
-						))}
-					</div>
-
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						data-testid="today-queue-adjust-schedule"
-						onClick={onOpenNegotiate}
-					>
-						<CalendarClockIcon className="size-3.5" />
-						Negotiate Schedule
-					</Button>
-
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						data-testid="today-queue-free-ask"
-						onClick={onFreeQuestion}
-					>
-						<SearchIcon className="size-3.5" />
-						Quick Ask
-						<kbd className="ml-0.5 rounded border border-border/80 bg-muted px-1 font-mono text-xs text-muted-foreground">
-							⌘K
-						</kbd>
-					</Button>
-				</div>
+			{/* The date line. The header owns the actions; this strip only
+			    reports state, so nothing here duplicates a header control. */}
+			<section className="mb-6 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+				<span suppressHydrationWarning className="text-sm tabular-nums text-ink-secondary">
+					{formatBriefDate()}
+				</span>
+				{activeQueue && (
+					<StatusDot
+						tone={activeQueue.horizonFeasible ? "success" : "warning"}
+						label={activeQueue.horizonFeasible ? "On track" : "Schedule tight"}
+					/>
+				)}
 			</section>
 
 			{actionError && (
 				<p
 					role="alert"
-					className="mb-5 rounded-card border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-xs text-destructive"
+					className="mb-5 rounded-card border border-danger-border bg-danger-subtle px-4 py-2.5 text-sm text-danger-fg"
 				>
 					{actionError}
 				</p>
 			)}
 
-			{/* Asymmetric 2-Column Main Stage */}
-			<div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.65fr_1fr]">
-				{/* Left Column: Hero + Timeline */}
-				<div className="flex flex-col gap-6">
+			<div className="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,1fr)_300px]">
+				<div className="flex min-w-0 flex-col">
 					{loading ? (
-						<div className="rounded-overlay border border-border/80 bg-card p-6 text-sm text-muted-foreground">
+						<div className="rounded-card border border-border-subtle bg-surface-elevated p-6 text-sm text-ink-secondary">
 							Preparing today&apos;s focus brief…
 						</div>
 					) : hero ? (
 						<section
 							data-testid="today-queue-hero"
-							className="relative overflow-hidden rounded-overlay border border-border/80 bg-card p-6 shadow-sm"
+							className="rounded-card border border-border-subtle bg-surface-elevated p-6"
 						>
-							<span
-								aria-hidden="true"
-								className="absolute inset-y-0 left-0 w-[3px]"
-								style={{ backgroundColor: ACTION_COLOR[hero.actionKind] }}
-							/>
 							<div className="flex flex-wrap items-center justify-between gap-2">
-								<div className="flex flex-wrap items-center gap-2">
-									<span className="font-mono text-xs font-medium uppercase tracking-wider text-muted-foreground">
-										UP NEXT · PRIORITY #1
-									</span>
-									<StatusBadge
-										text={ACTION_LABEL[hero.actionKind]}
-										color={ACTION_COLOR[hero.actionKind]}
-									/>
-									{hero.courseId && <StatusBadge text={hero.courseId} />}
-								</div>
-								<span className="font-mono text-xs text-muted-foreground">
+								<span className="text-xs font-medium uppercase tracking-[0.08em] text-ink-tertiary">
+									Up next
+								</span>
+								<span className="text-sm tabular-nums text-ink-secondary">
 									~{hero.estimatedMinutes} min
-									{telemetry ? ` · ${hero.nodeId}` : ""}
 								</span>
 							</div>
 
-							<h2 className="mt-3 font-title text-2xl leading-snug tracking-tight text-foreground">
+							<h2 className="mt-2 text-2xl font-semibold leading-snug tracking-tight text-ink-primary">
 								{hero.title}
 							</h2>
+							<p className="mt-1 text-sm text-ink-secondary">
+								{hero.courseId ? courseName(hero.courseId) : "Core progression"}
+								{telemetry ? ` · ${hero.courseId ?? "no course"} · ${hero.nodeId}` : ""}
+							</p>
 
-							{/* Memory Strength Bar */}
-							<div className="mt-4 rounded-card border border-border/60 bg-background/50 p-3.5">
-								<div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-									<span className="font-medium text-foreground">
-										Memory Strength
-									</span>
-									<span className="font-mono text-muted-foreground">
+							<div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
+								<StatusDot tone={actionTone(hero.actionKind)} label={ACTION_LABEL[hero.actionKind]} />
+								{hero.reasons.length > 0 && (
+									<StatusDot
+										label={
+											telemetry
+												? `Signals: ${hero.reasons.join(", ")} · priority=${hero.priorityScore.toFixed(3)}`
+												: hero.reasons.map(formatHumanReason).join(" · ")
+										}
+									/>
+								)}
+							</div>
+
+							<div className="mt-5 border-t border-border-subtle pt-4">
+								<div className="mb-1.5 flex items-center justify-between gap-3 text-sm">
+									<span className="text-ink-secondary">Memory strength</span>
+									<span className="tabular-nums text-ink-secondary">
 										{telemetry
 											? `R=${Math.round(hero.retrievability * 100)}% · +${hero.expectedReadinessGain.toFixed(2)} readiness`
 											: formatMemoryStrengthLabel(hero)}
 									</span>
 								</div>
-								<div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-									<div
-										className="h-full rounded-full transition-all duration-300"
-										style={{
-											width: `${
-												hero.retrievability > 0
-													? Math.max(6, Math.min(100, Math.round(hero.retrievability * 100)))
-													: 8
-											}%`,
-											backgroundColor: ACTION_COLOR[hero.actionKind],
-										}}
-									/>
-								</div>
-								{hero.reasons.length > 0 && (
-									<p className="mt-2 text-xs text-muted-foreground">
-										{telemetry
-											? `Signals: ${hero.reasons.join(", ")} · priority=${hero.priorityScore.toFixed(3)}`
-											: hero.reasons.map(formatHumanReason).join(" · ")}
-									</p>
-								)}
+								<ProgressBar
+									label="Memory strength"
+									value={
+										hero.retrievability > 0
+											? Math.max(6, Math.min(100, Math.round(hero.retrievability * 100)))
+											: 4
+									}
+									tone={hero.retrievability >= 0.85 ? "success" : hero.retrievability >= 0.55 ? "accent" : "warning"}
+								/>
 							</div>
 
 							<div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-								<span className="text-xs text-muted-foreground">
+								<span className="text-sm text-ink-secondary">
 									{hero.milestoneIds.length > 0
 										? `Supports ${hero.milestoneIds.length} upcoming milestone${hero.milestoneIds.length === 1 ? "" : "s"}${
 												telemetry ? ` (${hero.milestoneIds.join(", ")})` : ""
 											}`
 										: "Core mastery progression"}
 								</span>
-								<Button
-									type="button"
-									size="sm"
-									data-testid="today-queue-start-hero"
-									onClick={() => onStartItem?.(hero)}
-								>
+								<Button type="button" size="sm" data-testid="today-queue-start-hero" onClick={() => onStartItem?.(hero)}>
 									<PlayIcon className="size-3.5" />
-									Start Session
+									Start session
 								</Button>
 							</div>
 						</section>
 					) : (
 						<section
 							data-testid="today-queue-empty"
-							className="rounded-overlay border border-border/80 bg-card p-8 text-center"
+							className="rounded-card border border-border-subtle bg-surface-elevated p-6"
 						>
-							<div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-full border border-border/70 bg-background text-muted-foreground">
-								<SparklesIcon className="size-4" />
-							</div>
-							<h2 className="font-title text-xl tracking-tight text-foreground">
-								Your focus brief is clear for today.
+							<h2 className="text-xl font-semibold tracking-tight text-ink-primary">
+								Set up your workbench
 							</h2>
-							<p className="mx-auto mt-1.5 max-w-md text-xs text-muted-foreground">
-								Import a course syllabus to schedule your upcoming concepts, inspect
-								your cognitive graph, or ask any question to start a session.
+							<p className="mt-1 text-sm text-ink-secondary">
+								Three steps before the first session.
 							</p>
-							<div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-								<Button asChild variant="outline" size="sm">
-									<BriefLink href="/courses">
-										<BookOpenIcon className="size-3.5" />
-										Import a Syllabus
-									</BriefLink>
-								</Button>
-								<Button asChild variant="outline" size="sm">
-									<BriefLink href="/graph">
-										<NetworkIcon className="size-3.5" />
-										Explore Cognitive Graph
-									</BriefLink>
-								</Button>
-								<Button
-									type="button"
-									size="sm"
-									onClick={onFreeQuestion}
-								>
-									<SearchIcon className="size-3.5" />
-									Ask Anything (⌘K)
-								</Button>
-							</div>
+							<ol className="mt-5 flex flex-col">
+								<li className="flex items-center gap-3 border-b border-border-subtle py-3.5">
+									<span className="flex size-5 items-center justify-center rounded-full border border-border-default text-xs tabular-nums text-ink-tertiary">1</span>
+									<div className="min-w-0 flex-1">
+										<p className="text-base font-medium text-ink-primary">Connect an AI provider</p>
+										<p className="text-sm text-ink-secondary">Add a key to unlock tutoring, drills and code defense.</p>
+									</div>
+									<Button type="button" size="sm" variant="outline" onClick={onFreeQuestion}>
+										<SearchIcon className="size-3.5" />
+										Ask
+									</Button>
+								</li>
+								<li className="flex items-center gap-3 border-b border-border-subtle py-3.5">
+									<span className="flex size-5 items-center justify-center rounded-full border border-border-default text-xs tabular-nums text-ink-tertiary">2</span>
+									<div className="min-w-0 flex-1">
+										<p className="text-base font-medium text-ink-primary">Import a course syllabus</p>
+										<p className="text-sm text-ink-secondary">PDF, Markdown, or a pasted outline.</p>
+									</div>
+									<Button asChild size="sm" variant="outline">
+										<BriefLink href="/courses">
+											<BookOpenIcon className="size-3.5" />
+											Courses
+										</BriefLink>
+									</Button>
+								</li>
+								<li className="flex items-center gap-3 py-3.5">
+									<span className="flex size-5 items-center justify-center rounded-full border border-border-default text-xs tabular-nums text-ink-tertiary">3</span>
+									<div className="min-w-0 flex-1">
+										<p className="text-base font-medium text-ink-primary">Start your first session</p>
+										<p className="text-sm text-ink-secondary">Pick the next concept from the graph or ask a question.</p>
+									</div>
+									<Button asChild size="sm" variant="outline">
+										<BriefLink href="/graph">
+											<NetworkIcon className="size-3.5" />
+											Graph
+										</BriefLink>
+									</Button>
+								</li>
+							</ol>
 						</section>
 					)}
 
-					{/* Upcoming Queue Timeline */}
 					{rest.length > 0 && (
-						<section data-testid="today-queue-list">
-							<div className="mb-3 flex items-center justify-between">
-								<h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-									Up Next Timeline ({rest.length})
-								</h2>
-								<span className="font-mono text-xs text-muted-foreground">
+						<section data-testid="today-queue-list" className="mt-8">
+							<div className="mb-1 flex items-baseline justify-between">
+								<h2 className="text-sm font-medium text-ink-primary">Then</h2>
+								<span className="text-sm tabular-nums text-ink-tertiary">
 									{rest.reduce((acc, item) => acc + item.estimatedMinutes, 0)} min remaining
 								</span>
 							</div>
-							<ol className="relative flex flex-col gap-2 pl-4 before:absolute before:inset-y-3 before:left-1.5 before:w-px before:bg-border/70">
-								{rest.map((item) => (
+							<ol className="divide-y divide-border-subtle border-y border-border-subtle">
+								{rest.map((item, index) => (
 									<li
 										key={item.itemId}
 										data-testid={`today-queue-item-${item.nodeId}`}
-										className="relative flex flex-wrap items-center justify-between gap-3 rounded-card border border-border/80 bg-card/85 px-4 py-3 text-sm transition-colors hover:border-border"
+										className="flex min-h-11 items-center gap-3 py-2"
 									>
-										<span
-											aria-hidden="true"
-											className="absolute top-1/2 -left-[13px] size-2 -translate-y-1/2 rounded-full ring-2 ring-background"
-											style={{ backgroundColor: ACTION_COLOR[item.actionKind] }}
-										/>
+										<span className="w-4 shrink-0 text-xs tabular-nums text-ink-tertiary">{index + 2}</span>
 										<div className="min-w-0 flex-1">
-											<div className="flex flex-wrap items-center gap-2">
-												<span className="truncate font-medium text-foreground">
-													{item.title}
-												</span>
-												<StatusBadge
-													text={ACTION_LABEL[item.actionKind]}
-													color={ACTION_COLOR[item.actionKind]}
-												/>
-												{item.courseId && (
-													<span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-														{item.courseId}
+											<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+												<span className="truncate text-base text-ink-primary">{item.title}</span>
+												<StatusDot tone={actionTone(item.actionKind)} label={ACTION_LABEL[item.actionKind]} />
+												{telemetry && (
+													<span className="text-xs tabular-nums text-ink-tertiary">
+														{item.nodeId} · R={Math.round(item.retrievability * 100)}% · +{item.expectedReadinessGain.toFixed(2)} readiness
 													</span>
 												)}
 											</div>
-											{telemetry && (
-												<div className="mt-1 font-mono text-xs text-muted-foreground">
-													{item.nodeId} · R={Math.round(item.retrievability * 100)}% · +
-													{item.expectedReadinessGain.toFixed(2)} readiness
-												</div>
-											)}
+											<p className="truncate text-sm text-ink-secondary">
+												{item.courseId ? courseName(item.courseId) : "Core progression"}
+											</p>
 										</div>
-										<div className="flex items-center gap-2.5">
-											<span className="font-mono text-xs text-muted-foreground">
-												{item.estimatedMinutes}m
-											</span>
-											<Button
-												type="button"
-												variant="outline"
-												size="xs"
-												data-testid={`today-queue-start-${item.nodeId}`}
-												onClick={() => onStartItem?.(item)}
-											>
-												Start
-											</Button>
-										</div>
+										<span className="shrink-0 text-sm tabular-nums text-ink-secondary">
+											{item.estimatedMinutes} min
+										</span>
+										<Button
+											type="button"
+											variant="ghost"
+											size="xs"
+											data-testid={`today-queue-start-${item.nodeId}`}
+											onClick={() => onStartItem?.(item)}
+										>
+											Start
+										</Button>
 									</li>
 								))}
 							</ol>
@@ -635,87 +558,99 @@ export function TodayQueueHome({
 					)}
 				</div>
 
-				{/* Right Column: Cognitive Inbox */}
-				<aside className="flex flex-col gap-4" aria-label="Cognitive Inbox">
-					<div className="flex items-center justify-between">
-						<h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-							Cognitive Inbox
-						</h2>
-					</div>
-
-					{/* Upcoming Milestones Strip */}
-					<section className="rounded-card border border-border/80 bg-card p-4">
-						<div className="mb-3 flex items-center justify-between gap-2">
-							<div className="flex items-center gap-2">
-								<TargetIcon className="size-4 text-muted-foreground" />
-								<h3 className="text-sm font-semibold text-foreground">
-									Upcoming Milestones
-								</h3>
+				<aside className="flex min-w-0 flex-col gap-7" aria-label="Daily context">
+					{activeQueue && (
+						<section>
+							<div className="mb-1.5 flex items-baseline justify-between">
+								<h2 className="text-sm font-medium text-ink-primary">Daily budget</h2>
+								<span className="text-sm tabular-nums text-ink-secondary">
+									{activeQueue.totalMinutes} / {activeQueue.budgetMinutes} min
+								</span>
 							</div>
-							<BriefLink
-								href="/courses"
-								className="text-xs text-muted-foreground transition-colors hover:text-foreground"
-							>
+							<div data-testid="today-queue-budget">
+								<ProgressBar label="Daily budget" value={budgetPct} tone={budgetTight ? "warning" : "accent"} />
+							</div>
+							<p className="mt-2 text-sm text-ink-secondary">
+								{budgetTight ? "Over budget — the queue trims the tail." : `${Math.max(0, activeQueue.budgetMinutes - activeQueue.totalMinutes)} min of slack left.`}
+							</p>
+						</section>
+					)}
+
+					<section>
+						<h2 className="mb-2 text-sm font-medium text-ink-primary">Energy</h2>
+						<div data-testid="today-queue-energy">
+							<SegmentedControl
+								label="Daily energy pacing"
+								value={energyChoice === "low" ? "low" : energyChoice === "high" ? "high" : "normal"}
+								onChange={(value) => setEnergyChoice(value as EnergyLevel)}
+								options={ENERGY_OPTIONS.map((option) => ({
+									value: option.value,
+									label: option.label,
+									title: option.title,
+									testid: `energy-${option.value}`,
+								}))}
+							/>
+						</div>
+						<p className="mt-2 text-sm text-ink-secondary">
+							{ENERGY_OPTIONS.find((option) => option.value === energyChoice)?.title ?? ""}
+						</p>
+					</section>
+
+					<section>
+						<div className="mb-2 flex items-baseline justify-between">
+							<h2 className="text-sm font-medium text-ink-primary">Milestones</h2>
+							<BriefLink href="/courses" className="text-sm text-ink-secondary hover:text-ink-primary">
 								Courses
 							</BriefLink>
 						</div>
 						{milestones.length === 0 ? (
-							<p className="text-xs leading-relaxed text-muted-foreground">
-								No upcoming milestones yet. Add an exam or checkpoint in{" "}
-								<BriefLink href="/courses" className="underline underline-offset-2 hover:text-foreground">
-									Courses
-								</BriefLink>{" "}
-								to track readiness forecasts.
+							<p className="text-sm leading-relaxed text-ink-secondary">
+								No upcoming milestones yet. Add an exam or checkpoint in Courses.
 							</p>
 						) : (
 							<ul className="flex flex-col gap-3">
 								{milestones.map((m) => {
+									const due = dueState(m.dueDate);
 									const pct = Math.max(0, Math.min(100, Math.round(m.projectedReadiness * 100)));
 									const targetPct = Math.round(m.targetRetention * 100);
 									return (
-										<li
-											key={m.milestoneId}
-											className="rounded-card border border-border/60 bg-background/50 p-3"
-										>
-											<div className="flex flex-wrap items-start justify-between gap-2">
-												<div className="min-w-0 flex-1">
-													<div className="truncate text-xs font-medium text-foreground">
-														{m.title}
-													</div>
-													<div className="mt-0.5 flex items-center gap-2 font-mono text-xs text-muted-foreground">
-														<span>{m.courseId}</span>
-														<span>·</span>
-														<span>Due {m.dueDate.slice(0, 10)}</span>
-													</div>
+										<li key={m.milestoneId} className="border-b border-border-subtle pb-3 last:border-0 last:pb-0">
+											<div className="flex items-start justify-between gap-2">
+												<div className="min-w-0">
+													<p className="truncate text-base font-medium text-ink-primary">{m.title}</p>
+													<p className="text-sm text-ink-secondary">
+														{courseName(m.courseId)} · <span className="tabular-nums">{due.label}</span>
+													</p>
 												</div>
-												<StatusBadge
-													text={m.feasible ? "On Track" : "At Risk"}
-													color={m.feasible ? "var(--lh-success)" : "var(--lh-warning)"}
+												{due.overdue ? (
+													<span className="shrink-0 whitespace-nowrap rounded-control bg-danger-subtle px-1.5 py-0.5 text-xs font-medium text-danger-fg">
+														{due.label}
+													</span>
+												) : (
+													<span className="shrink-0 whitespace-nowrap">
+														<StatusDot
+															tone={m.feasible ? "success" : "warning"}
+															label={m.feasible ? "On track" : "At risk"}
+														/>
+													</span>
+												)}
+											</div>
+											<div className="mt-2 flex items-center gap-2">
+												<ProgressBar
+													label={`${m.title} readiness`}
+													value={pct}
+													tone={due.overdue ? "danger" : m.feasible ? "success" : "warning"}
+													className="h-1"
 												/>
+												<span className="w-20 shrink-0 text-right text-xs tabular-nums text-ink-secondary">
+													{pct}% / {targetPct}%
+												</span>
 											</div>
-											<div className="mt-2.5">
-												<div className="mb-1 flex items-center justify-between text-xs">
-													<span className="text-muted-foreground">
-														{telemetry
-															? `${m.coveredNodeCount}/${m.totalActiveNodeCount} nodes · target ${targetPct}%`
-															: "Projected readiness"}
-													</span>
-													<span className="font-mono font-medium text-foreground">
-														{pct}%
-													</span>
-												</div>
-												<div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-													<div
-														className="h-full rounded-full transition-all duration-300"
-														style={{
-															width: `${pct}%`,
-															backgroundColor: m.feasible
-																? "var(--lh-success)"
-																: "var(--lh-warning)",
-														}}
-													/>
-												</div>
-											</div>
+											{telemetry && (
+												<p className="mt-1 text-xs tabular-nums text-ink-tertiary">
+													{m.coveredNodeCount}/{m.totalActiveNodeCount} nodes · deferred {m.deferredNodeCount}
+												</p>
+											)}
 										</li>
 									);
 								})}
@@ -723,178 +658,112 @@ export function TodayQueueHome({
 						)}
 					</section>
 
-					{/* Schedule Overload Triage Card */}
+					<section className="flex flex-wrap items-center gap-x-3 gap-y-1">
+						<Button type="button" variant="ghost" size="xs" data-testid="today-queue-free-ask" onClick={onFreeQuestion}>
+							<SearchIcon className="size-3.5" />
+							Quick ask
+							<Kbd>⌘K</Kbd>
+						</Button>
+						<Button type="button" variant="ghost" size="xs" data-testid="today-queue-adjust-schedule" onClick={onOpenNegotiate}>
+							<CalendarClockIcon className="size-3.5" />
+							Adjust schedule
+						</Button>
+					</section>
+
 					{triage && (
 						<section
 							data-testid="triage-proposal-banner"
-							className="rounded-card border border-warning/40 bg-warning/10 p-4"
+							className="rounded-card border border-warning-border bg-warning-subtle p-4"
 						>
 							<div className="flex items-start gap-2.5">
-								<AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning" />
+								<AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning-fg" />
 								<div className="min-w-0 flex-1">
 									<div className="flex flex-wrap items-center justify-between gap-2">
-										<h3 className="text-sm font-semibold text-foreground">
-											{telemetry
-												? `Schedule Overload (${triage.proposalId})`
-												: "Schedule Overload"}
+										<h3 className="text-base font-medium text-ink-primary">
+											{telemetry ? `Schedule overload (${triage.proposalId})` : "Schedule overload"}
 										</h3>
-										<StatusBadge
-											text={`-${triage.deficitMinutes} min`}
-											color="var(--lh-warning)"
-										/>
+										<span className="rounded-control border border-warning-border px-1.5 py-0.5 text-xs font-medium text-warning-fg">
+											−{triage.deficitMinutes} min
+										</span>
 									</div>
-									<p className="mt-1 text-xs text-muted-foreground">{triage.reason}</p>
-									<p className="mt-2 text-xs leading-relaxed text-foreground">
+									<p className="mt-1 text-sm text-ink-secondary">{triage.reason}</p>
+									<p className="mt-2 text-sm leading-relaxed text-ink-primary">
 										Defer {triage.recommendedDeferrals.length} lower-leverage topic
-										{triage.recommendedDeferrals.length === 1 ? "" : "s"} (~
-										{triage.estimatedMinutesSaved} min saved) to protect{" "}
-										{triage.preservedHubNodeIds.length} core foundation
-										{triage.preservedHubNodeIds.length === 1 ? "" : "s"}.
-										{" "}Projected readiness:{" "}
-										<span className="font-mono font-semibold">
+										{triage.recommendedDeferrals.length === 1 ? "" : "s"} (~{triage.estimatedMinutesSaved} min saved)
+										to protect {triage.preservedHubNodeIds.length} core foundation
+										{triage.preservedHubNodeIds.length === 1 ? "" : "s"}. Projected readiness:{" "}
+										<span className="tabular-nums font-medium">
 											{Math.round(triage.projectedReadinessAfterTriage * 100)}%
 										</span>
 										.
 									</p>
-									{telemetry && triage.preservedHubNodeIds.length > 0 && (
-										<p className="mt-1 font-mono text-xs text-muted-foreground">
-											Protected hubs: {triage.preservedHubNodeIds.join(", ")}
-										</p>
-									)}
 								</div>
 							</div>
-
 							{triage.recommendedDeferrals.length > 0 && (
-								<ul className="mt-3 flex flex-col gap-1.5">
+								<ul className="mt-3 flex flex-col gap-1">
 									{triage.recommendedDeferrals.slice(0, 4).map((cand) => (
-										<li
-											key={cand.nodeId}
-											className="flex items-center justify-between gap-2 rounded-control border border-border/60 bg-background/70 px-2.5 py-1.5 text-xs"
-										>
-											<span className="truncate font-medium text-foreground">
-												{cand.title}
-											</span>
-											<span className="shrink-0 font-mono text-xs text-muted-foreground">
-												{cand.courseId} · ~{cand.estimatedMinutes}m
+										<li key={cand.nodeId} className="flex items-center justify-between gap-2 text-sm">
+											<span className="truncate text-ink-primary">{cand.title}</span>
+											<span className="shrink-0 text-xs tabular-nums text-ink-secondary">
+												{courseName(cand.courseId)} · ~{cand.estimatedMinutes}m
 											</span>
 										</li>
 									))}
 								</ul>
 							)}
-
 							<div className="mt-3 flex flex-wrap items-center gap-1.5">
-								<Button
-									type="button"
-									size="xs"
-									data-testid="triage-confirm"
-									disabled={triageBusy}
-									onClick={() => void handleConfirmTriage(triage)}
-								>
-									{triageBusy ? "Applying…" : "Apply Stop-Loss"}
+								<Button type="button" size="xs" data-testid="triage-confirm" disabled={triageBusy} onClick={() => void handleConfirmTriage(triage)}>
+									{triageBusy ? "Applying…" : "Apply stop-loss"}
 								</Button>
-								<Button
-									type="button"
-									variant="outline"
-									size="xs"
-									data-testid="triage-negotiate"
-									onClick={onOpenNegotiate}
-								>
+								<Button type="button" variant="outline" size="xs" data-testid="triage-negotiate" onClick={onOpenNegotiate}>
 									Negotiate
 								</Button>
-								<Button
-									type="button"
-									variant="ghost"
-									size="xs"
-									data-testid="triage-dismiss"
-									onClick={() => setDismissedTriageId(triage.proposalId)}
-								>
+								<Button type="button" variant="ghost" size="xs" data-testid="triage-dismiss" onClick={() => setDismissedTriageId(triage.proposalId)}>
 									Dismiss
 								</Button>
 							</div>
 						</section>
 					)}
 
-					{/* External Course Check-in */}
 					{pendingChapters.length > 0 && (
-						<section
-							data-testid="external-sync-prompt"
-							className="rounded-card border border-border/80 bg-card p-4"
-						>
-							<div className="mb-2.5 flex items-center justify-between gap-2">
-								<div className="flex items-center gap-2">
-									<CalendarCheck2Icon className="size-4 text-primary" />
-									<h3 className="text-sm font-semibold text-foreground">
-										External Course Check-in
-									</h3>
-								</div>
-								<StatusBadge text={`${pendingChapters.length} pending`} />
+						<section data-testid="external-sync-prompt">
+							<div className="mb-2 flex items-baseline justify-between gap-2">
+								<h3 className="text-base font-medium text-ink-primary">External course check-in</h3>
+								<StatusDot tone="info" label={`${pendingChapters.length} pending`} />
 							</div>
 							{activeQueue?.externalSyncPrompt?.message && (
-								<p className="mb-3 text-xs text-muted-foreground">
-									{activeQueue.externalSyncPrompt.message}
-								</p>
+								<p className="mb-2 text-sm text-ink-secondary">{activeQueue.externalSyncPrompt.message}</p>
 							)}
-							<ul className="flex flex-col gap-2.5">
+							<ul className="flex flex-col divide-y divide-border-subtle border-y border-border-subtle">
 								{pendingChapters.map((ch) => (
-									<li
-										key={ch.chapterId}
-										data-testid={`external-chapter-${ch.chapterId}`}
-										className="flex flex-col gap-2 rounded-card border border-border/70 bg-background/60 p-3 text-xs"
-									>
+									<li key={ch.chapterId} data-testid={`external-chapter-${ch.chapterId}`} className="flex flex-col gap-2 py-3">
 										<div>
-											<div className="font-medium text-foreground">
+											<p className="text-base text-ink-primary">
 												{ch.title}{" "}
-												<span className="font-mono text-muted-foreground">
-													({ch.courseId})
-												</span>
-											</div>
-											<div className="mt-0.5 text-muted-foreground">
-												Target {ch.targetDate.slice(0, 10)} · {ch.nodeCount} concept
+												<span className="text-sm text-ink-secondary">({courseName(ch.courseId)})</span>
+											</p>
+											<p className="text-sm text-ink-secondary">
+												Target <span className="tabular-nums">{ch.targetDate.slice(0, 10)}</span> · {ch.nodeCount} concept
 												{ch.nodeCount === 1 ? "" : "s"}
-											</div>
+											</p>
 										</div>
 										<input
 											type="text"
 											aria-label={`Exception note for ${ch.title}`}
 											data-testid={`external-note-${ch.chapterId}`}
 											value={exceptionNotes[ch.chapterId] ?? ""}
-											onChange={(e) =>
-												setExceptionNotes((prev) => ({
-													...prev,
-													[ch.chapterId]: e.target.value,
-												}))
-											}
+											onChange={(e) => setExceptionNotes((prev) => ({ ...prev, [ch.chapterId]: e.target.value }))}
 											placeholder="Optional note (e.g. skipped proof)…"
-											className="h-7 w-full rounded-control border border-border bg-background px-2 text-xs outline-none focus:border-primary"
+											className="h-7 w-full rounded-control border border-border-subtle bg-surface-canvas px-2 text-sm text-ink-primary outline-none focus:border-accent-border"
 										/>
 										<div className="flex flex-wrap items-center gap-1.5">
-											<Button
-												type="button"
-												size="xs"
-												data-testid={`external-confirm-${ch.chapterId}`}
-												disabled={busyChapterId !== null}
-												onClick={() => void handleExternalAction(ch.chapterId, "confirm")}
-											>
+											<Button type="button" size="xs" data-testid={`external-confirm-${ch.chapterId}`} disabled={busyChapterId !== null} onClick={() => void handleExternalAction(ch.chapterId, "confirm")}>
 												Confirm
 											</Button>
-											<Button
-												type="button"
-												variant="outline"
-												size="xs"
-												data-testid={`external-defer-${ch.chapterId}`}
-												disabled={busyChapterId !== null}
-												onClick={() => void handleExternalAction(ch.chapterId, "defer")}
-											>
+											<Button type="button" variant="outline" size="xs" data-testid={`external-defer-${ch.chapterId}`} disabled={busyChapterId !== null} onClick={() => void handleExternalAction(ch.chapterId, "defer")}>
 												Defer
 											</Button>
-											<Button
-												type="button"
-												variant="ghost"
-												size="xs"
-												data-testid={`external-skip-${ch.chapterId}`}
-												disabled={busyChapterId !== null}
-												onClick={() => void handleExternalAction(ch.chapterId, "skip")}
-											>
+											<Button type="button" variant="ghost" size="xs" data-testid={`external-skip-${ch.chapterId}`} disabled={busyChapterId !== null} onClick={() => void handleExternalAction(ch.chapterId, "skip")}>
 												Skip
 											</Button>
 										</div>
@@ -904,53 +773,28 @@ export function TodayQueueHome({
 						</section>
 					)}
 
-					{/* Daily Code Defense Card */}
 					{showCodeDefense && codeDefense && (
-						<section
-							data-testid="code-defense-entry"
-							className="rounded-card border border-border/80 bg-card p-4"
-						>
-							<div className="flex items-start justify-between gap-2">
-								<div className="flex items-start gap-2.5">
-									<Code2Icon className="mt-0.5 size-4 shrink-0 text-primary" />
-									<div>
-										<div className="flex flex-wrap items-center gap-2">
-											<h3 className="text-sm font-semibold text-foreground">
-												Daily Code Defense
-											</h3>
-											<StatusBadge
-												text={`${codeDefense.pendingHotspots} hotspot${codeDefense.pendingHotspots === 1 ? "" : "s"}`}
-												color="var(--lh-accent)"
-											/>
-										</div>
-										{codeDefense.projects.length > 0 && (
-											<p className="mt-1 font-mono text-xs text-muted-foreground">
-												{codeDefense.projects.map((p) => p.name).join(" · ")}
-											</p>
-										)}
-										<p className="mt-1 text-xs text-muted-foreground">
-											{codeDefense.message ??
-												`${codeDefense.recentSnapshots} recent snapshot(s) across ${codeDefense.projects.length} project(s) ready for oral defense.`}
-										</p>
-									</div>
-								</div>
+						<section data-testid="code-defense-entry">
+							<div className="flex items-baseline justify-between gap-2">
+								<h3 className="text-base font-medium text-ink-primary">Daily code defense</h3>
+								<StatusDot tone="info" label={`${codeDefense.pendingHotspots} hotspot${codeDefense.pendingHotspots === 1 ? "" : "s"}`} />
 							</div>
-							<div className="mt-3.5 flex flex-wrap items-center justify-between gap-2">
-								<Button
-									type="button"
-									size="sm"
-									variant="outline"
-									data-testid="start-code-defense"
-									onClick={() => onStartCodeDefense?.(codeDefense)}
-								>
+							<p className="mt-1 text-sm text-ink-secondary">
+								{codeDefense.message ??
+									`${codeDefense.recentSnapshots} recent snapshot(s) across ${codeDefense.projects.length} project(s) ready for oral defense.`}
+							</p>
+							{codeDefense.projects.length > 0 && (
+								<p className="mt-1 text-sm text-ink-secondary">
+									{codeDefense.projects.map((p) => p.name).join(" · ")}
+								</p>
+							)}
+							<div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+								<Button type="button" size="sm" variant="outline" data-testid="start-code-defense" onClick={() => onStartCodeDefense?.(codeDefense)}>
 									<Code2Icon className="size-3.5" />
-									Launch Code Defense
+									Launch defense
 								</Button>
-								<BriefLink
-									href="/code"
-									className="inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-								>
-									Code Lab
+								<BriefLink href="/code" className="inline-flex items-center gap-1 text-sm text-ink-secondary hover:text-ink-primary">
+									Code lab
 									<ArrowRightIcon className="size-3" />
 								</BriefLink>
 							</div>

@@ -7,6 +7,7 @@ import {
 	CalendarClockIcon,
 	CheckCircle2Icon,
 	ChevronDownIcon,
+	ChevronRightIcon,
 	FileTextIcon,
 	FileUpIcon,
 	LayersIcon,
@@ -30,6 +31,8 @@ import { SessionStarter } from "@/components/start-session";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { StatusDot } from "@/components/ui/badge";
+import { ProgressBar } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 import { groupChapters } from "@/src/core";
 import type {
@@ -91,6 +94,13 @@ function chapterStatusBadge(
 	}
 }
 
+/** Dot tone for a chapter's materialization state. */
+function chapterTone(status: NaturalChapter["materializationStatus"]): "success" | "info" | "neutral" {
+	if (status === "materialized") return "success";
+	if (status === "skeleton") return "neutral";
+	return "info";
+}
+
 function lifecycleColor(lifecycle: CourseScope["lifecycle"]): string | undefined {
 	switch (lifecycle) {
 		case "active":
@@ -121,6 +131,11 @@ function milestoneKindLabel(kind: string): string {
 		default:
 			return kind;
 	}
+}
+
+function humanizeId(id: string): string {
+	const words = id.replace(/[_\-]+/g, " ").trim();
+	return words ? words.charAt(0).toUpperCase() + words.slice(1) : id;
 }
 
 function formatCountdown(dueDate: string): { label: string; urgent: boolean } {
@@ -659,45 +674,57 @@ export function CoursesWorkspace({
 			<li
 				key={ch.chapterId}
 				data-testid={`workspace-chapter-${ch.chapterId}`}
-				className="scroll-mt-16 rounded-card border border-border/80 bg-card p-4 transition-colors"
+				className="group scroll-mt-16"
 			>
-				<div className="flex flex-wrap items-start justify-between gap-3">
-					<div className="min-w-0 flex-1">
-						<div className="flex flex-wrap items-center gap-2">
-							<span className="inline-flex size-6 items-center justify-center rounded-control border border-border/80 bg-background font-mono text-xs font-medium text-muted-foreground">
-								{ch.order}
+				<div className="flex h-11 items-center gap-3 border-b border-border-subtle">
+					<button
+						type="button"
+						dir="ltr"
+						aria-label={isExpanded ? `Collapse ${ch.title}` : `Expand ${ch.title}`}
+						aria-expanded={isExpanded}
+						onClick={() => {
+							if (isExpanded) {
+								setExpandedChapterId(null);
+							} else if (isUnmaterialized) {
+								setExpandedChapterId(ch.chapterId);
+								setMaterializeFeedback(null);
+								setSourceText((ch.keyPoints ?? []).map((point) => `- ${point}`).join("\n"));
+							}
+						}}
+						className="flex size-6 shrink-0 items-center justify-center rounded-control text-ink-tertiary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+					>
+						<ChevronRightIcon
+							className={cn("size-3.5 transition-transform", isExpanded && "rotate-90")}
+							strokeWidth={1.6}
+						/>
+					</button>
+					<span className="w-5 shrink-0 text-right text-xs tabular-nums text-ink-tertiary">
+						{ch.order}
+					</span>
+					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+						<span className="truncate text-base text-ink-primary">{ch.title}</span>
+						<StatusDot tone={chapterTone(ch.materializationStatus)} label={badge.text} />
+						{prereqCount > 0 && (
+							<StatusDot label={telemetryMode ? `L2 · ${prereqCount} prereq` : `${prereqCount} prereq`} />
+						)}
+						{telemetryMode && (
+							<span className="text-xs tabular-nums text-ink-tertiary">
+								{ch.chapterId} · ~{ch.estimatedMinutes ?? 0}m
 							</span>
-							<h3 className="text-sm font-medium text-foreground">
-								{ch.title}
-							</h3>
-							<StatusBadge text={badge.text} color={badge.color} />
-							{prereqCount > 0 && (
-								<StatusBadge
-									text={
-										telemetryMode
-											? `L2 · ${prereqCount} prereq`
-											: `${prereqCount} prereq`
-									}
-									color="var(--lh-accent)"
-								/>
-							)}
-						</div>
-						<div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-8 font-mono text-xs text-muted-foreground">
-							<span>Target {ch.targetDate.slice(0, 10)}</span>
-							<span>{ch.nodeIds.length} concept(s)</span>
-							{ch.estimatedMinutes ? (
-								<span>~{ch.estimatedMinutes}m</span>
-							) : null}
-							{telemetryMode && <span>{ch.chapterId}</span>}
-						</div>
+						)}
 					</div>
-
-					<div className="flex flex-wrap items-center gap-2">
+					<span className="hidden w-36 shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-ink-secondary sm:block">
+						Target {ch.targetDate.slice(0, 10)}
+					</span>
+					<span className="w-24 shrink-0 text-right text-xs tabular-nums text-ink-secondary">
+						{ch.nodeIds.length} concept{ch.nodeIds.length === 1 ? "" : "s"}
+					</span>
+					<span className="flex w-[164px] shrink-0 items-center justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
 						{isUnmaterialized && (
 							<Button
 								type="button"
 								size="xs"
-								variant={isExpanded ? "secondary" : "outline"}
+								variant="outline"
 								data-testid={`ws-materialize-toggle-${ch.chapterId}`}
 								onClick={() => {
 									if (isExpanded) {
@@ -705,9 +732,7 @@ export function CoursesWorkspace({
 									} else {
 										setExpandedChapterId(ch.chapterId);
 										setMaterializeFeedback(null);
-										setSourceText(
-											(ch.keyPoints ?? []).map((point) => `- ${point}`).join("\n"),
-										);
+										setSourceText((ch.keyPoints ?? []).map((point) => `- ${point}`).join("\n"));
 									}
 								}}
 							>
@@ -723,85 +748,85 @@ export function CoursesWorkspace({
 							onClick={() => void handleStudyChapter(course, ch)}
 						>
 							<PlayIcon className="size-3" />
-							{isStarting ? "Starting…" : "Study Chapter"}
+							{isStarting ? "Starting…" : "Study"}
 						</Button>
-					</div>
+					</span>
 				</div>
 
 				{isExpanded && (
-					<div
-						ref={materializeFormRef}
-						data-testid={`ws-materialize-form-${ch.chapterId}`}
-						className="mt-3.5 flex flex-col gap-2.5 border-t border-border/60 pt-3.5"
-					>
-						<label
-							htmlFor={`ws-materialize-src-${ch.chapterId}`}
-							className="text-xs font-medium text-muted-foreground"
+						<div
+							ref={materializeFormRef}
+							data-testid={`ws-materialize-form-${ch.chapterId}`}
+							className="mt-3.5 flex flex-col gap-2.5 border-t border-border/60 pt-3.5"
 						>
-							Paste lecture notes or textbook excerpt to extract concepts
-						</label>
-						{ch.keyPoints && ch.keyPoints.length > 0 ? (
-							<p className="text-xs text-muted-foreground">
-								Prefilled from the imported syllabus outline.
-							</p>
-						) : null}
-						<textarea
-							id={`ws-materialize-src-${ch.chapterId}`}
-							data-testid={`ws-materialize-source-${ch.chapterId}`}
-							rows={4}
-							value={sourceText}
-							onChange={(e) => setSourceText(e.target.value)}
-							placeholder="Paste lecture notes, textbook section, or bullet outline…"
-							className="w-full resize-y rounded-card border border-border/80 bg-background/70 px-3 py-2 text-xs outline-none focus:border-[var(--lh-accent)]"
-						/>
-						<div className="flex flex-wrap items-center justify-between gap-2">
-							<label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-								<input
-									type="checkbox"
-									checked={deterministic}
-									onChange={(e) => setDeterministic(e.target.checked)}
-								/>
-								Use deterministic offline parser (no LLM)
+							<label
+								htmlFor={`ws-materialize-src-${ch.chapterId}`}
+								className="text-xs font-medium text-muted-foreground"
+							>
+								Paste lecture notes or textbook excerpt to extract concepts
 							</label>
-							<div className="flex items-center gap-1.5">
-								<Button
-									type="button"
-									size="xs"
-									variant="ghost"
-									disabled={materializing}
-									onClick={() => setExpandedChapterId(null)}
-								>
-									Cancel
-								</Button>
-								<Button
-									type="button"
-									size="xs"
-									data-testid={`ws-materialize-submit-${ch.chapterId}`}
-									disabled={!sourceText.trim() || materializing}
-									onClick={() => void handleMaterialize(ch)}
-								>
-									{materializing ? "Extracting…" : "Extract Concepts"}
-								</Button>
+							{ch.keyPoints && ch.keyPoints.length > 0 ? (
+								<p className="text-xs text-muted-foreground">
+									Prefilled from the imported syllabus outline.
+								</p>
+							) : null}
+							<textarea
+								id={`ws-materialize-src-${ch.chapterId}`}
+								data-testid={`ws-materialize-source-${ch.chapterId}`}
+								rows={4}
+								value={sourceText}
+								onChange={(e) => setSourceText(e.target.value)}
+								placeholder="Paste lecture notes, textbook section, or bullet outline…"
+								className="w-full resize-y rounded-card border border-border/80 bg-background/70 px-3 py-2 text-xs outline-none focus:border-[var(--lh-accent)]"
+							/>
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+									<input
+										type="checkbox"
+										checked={deterministic}
+										onChange={(e) => setDeterministic(e.target.checked)}
+									/>
+									Use deterministic offline parser (no LLM)
+								</label>
+								<div className="flex items-center gap-1.5">
+									<Button
+										type="button"
+										size="xs"
+										variant="ghost"
+										disabled={materializing}
+										onClick={() => setExpandedChapterId(null)}
+									>
+										Cancel
+									</Button>
+									<Button
+										type="button"
+										size="xs"
+										data-testid={`ws-materialize-submit-${ch.chapterId}`}
+										disabled={!sourceText.trim() || materializing}
+										onClick={() => void handleMaterialize(ch)}
+									>
+										{materializing ? "Extracting…" : "Extract Concepts"}
+									</Button>
+								</div>
 							</div>
 						</div>
-					</div>
-				)}
+					)}
 
-				{materializeFeedback?.chapterId === ch.chapterId && (
-					<p
-						ref={materializeFeedbackRef}
-						role={materializeFeedback.kind === "error" ? "alert" : "status"}
-						data-testid={`ws-materialize-feedback-${ch.chapterId}`}
-						className={cn(
-							"mt-3 rounded-card border px-3 py-2 text-xs",
-							materializeFeedback.kind === "error"
-								? "border-destructive/40 bg-destructive/10 text-destructive"
-								: "border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 text-foreground",
-						)}
-					>
-						{materializeFeedback.text}
-					</p>
-				)}
+					{materializeFeedback?.chapterId === ch.chapterId && (
+						<p
+							ref={materializeFeedbackRef}
+							role={materializeFeedback.kind === "error" ? "alert" : "status"}
+							data-testid={`ws-materialize-feedback-${ch.chapterId}`}
+							className={cn(
+								"mt-3 rounded-card border px-3 py-2 text-xs",
+								materializeFeedback.kind === "error"
+									? "border-destructive/40 bg-destructive/10 text-destructive"
+									: "border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 text-foreground",
+							)}
+						>
+							{materializeFeedback.text}
+						</p>
+					)}
 			</li>
 		);
 	};
@@ -813,6 +838,27 @@ export function CoursesWorkspace({
 		>
 			<PageHeader
 				title="Courses"
+				children={
+					activeTab === "courses" && courses.length > 0 ? (
+						<select
+							data-testid="courses-course-switcher"
+							aria-label="Select course"
+							value={selectedCourse?.courseId ?? ""}
+							onChange={(e) => selectCourse(e.target.value)}
+							className="h-7 max-w-56 shrink-0 rounded-control border border-border-subtle bg-surface-elevated px-2 text-sm text-ink-secondary outline-none"
+						>
+							{courses.map((course) => (
+								<option
+									key={course.courseId}
+									value={course.courseId}
+									data-testid={`workspace-course-${course.courseId}`}
+								>
+									{course.title || humanizeId(course.courseId)}
+								</option>
+							))}
+						</select>
+					) : undefined
+				}
 				actions={
 					<>
 
@@ -1199,19 +1245,24 @@ export function CoursesWorkspace({
 						</section>
 					) : (
 						<>
-							{/* Milestone Horizon Bar */}
+							{/* Milestone horizon: compact facts, accurate lateness. */}
 							{sortedMilestones.length > 0 && (
 								<section aria-label="Milestone Horizon" data-testid="milestone-horizon-bar">
-									<div className="mb-2.5 flex items-center justify-between">
-										<h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-											Milestone Horizon{" "}
-											<span className="font-mono">({sortedMilestones.length})</span>
-										</h2>
+									<div className="mb-2 flex items-baseline justify-between">
+										<h2 className="text-sm font-medium text-ink-primary">Milestones</h2>
+										<span className="text-xs tabular-nums text-ink-tertiary">
+											{sortedMilestones.length} upcoming
+										</span>
 									</div>
-									<div className="grid auto-cols-[minmax(240px,1fr)] grid-flow-col gap-3 overflow-x-auto pb-1">
+									<div className="flex gap-2 overflow-x-auto pb-1">
 										{sortedMilestones.map((ms) => {
 											const course = coursesById.get(ms.courseId);
 											const countdown = formatCountdown(ms.dueDate);
+											const overdue = countdown.label.includes("overdue");
+											const forecast = forecastsByMilestoneId.get(ms.milestoneId);
+											const pct = forecast
+												? Math.max(0, Math.min(100, Math.round(forecast.projectedReadiness * 100)))
+												: null;
 											const isSelectedCourse = selectedCourse?.courseId === ms.courseId;
 											return (
 												<button
@@ -1220,41 +1271,33 @@ export function CoursesWorkspace({
 													data-testid={`horizon-milestone-${ms.milestoneId}`}
 													onClick={() => selectCourse(ms.courseId)}
 													className={cn(
-														"flex flex-col justify-between rounded-card border p-3.5 text-left transition-colors",
+														"flex min-w-64 shrink-0 items-center gap-2 rounded-card border px-3 py-1.5 text-left transition-colors",
 														isSelectedCourse
-															? "border-[var(--lh-accent)]/50 bg-card shadow-xs"
-															: "border-border/75 bg-card/75 hover:border-border hover:bg-card",
+															? "border-accent-border bg-surface-elevated"
+															: "border-border-subtle bg-surface-elevated hover:bg-surface-hover",
 													)}
 												>
-													<div>
-														<div className="flex items-center justify-between gap-2">
-															<span className="truncate font-mono text-xs text-muted-foreground">
-																{course?.title || ms.courseId}
-															</span>
-															<StatusBadge
-																text={milestoneKindLabel(ms.kind)}
-																color="var(--lh-accent)"
-															/>
-														</div>
-														<div className="mt-1.5 font-medium text-sm text-foreground">
-															{ms.title}
-														</div>
-														<div className="mt-1 flex items-center gap-2 font-mono text-xs">
-															<span className="text-muted-foreground">
-																{ms.dueDate.slice(0, 10)}
-															</span>
-															<span
-																className={cn(
-																	countdown.urgent
-																		? "text-[var(--lh-warning)]"
-																		: "text-muted-foreground",
-																)}
-															>
-																· {countdown.label}
-															</span>
-														</div>
+													<div className="min-w-0 flex-1">
+														<p className="truncate text-sm font-medium text-ink-primary">{ms.title}</p>
+														<p className="truncate text-xs text-ink-secondary">
+															{course?.title || humanizeId(ms.courseId)} · {milestoneKindLabel(ms.kind)}
+														</p>
 													</div>
-													{renderMilestoneReadiness(ms)}
+													<span className="shrink-0 text-xs tabular-nums text-ink-secondary">
+														{pct === null ? "—" : `${pct}%`}
+													</span>
+													{overdue ? (
+														<span className="shrink-0 whitespace-nowrap rounded-control bg-danger-subtle px-1.5 py-0.5 text-xs font-medium text-danger-fg">
+															{countdown.label}
+														</span>
+													) : (
+														<span className="shrink-0 whitespace-nowrap">
+															<StatusDot
+																tone={countdown.urgent ? "warning" : forecast?.feasible ? "success" : "warning"}
+																label={countdown.label}
+															/>
+														</span>
+													)}
 												</button>
 											);
 										})}
@@ -1290,147 +1333,73 @@ export function CoursesWorkspace({
 									</Button>
 								</div>
 							) : (
-								<div className="grid grid-cols-1 gap-6 lg:grid-cols-[300px_1fr]">
-									{/* Left Column: Terms & Courses */}
-									<aside className="flex flex-col gap-4 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:pr-2">
-										{terms.length > 0 && (
-											<div className="rounded-card border border-border/75 bg-card/70 p-3.5">
-												<div className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-													Active Terms
-												</div>
-												<div className="flex flex-col gap-2">
-													{terms.map((term) => (
-														<div
-															key={term.termId}
-															className="flex items-center justify-between gap-2 rounded-card border border-border/60 bg-background/50 px-2.5 py-2 text-xs"
-														>
-															<div className="min-w-0">
-																<div className="truncate font-medium text-foreground">
-																	{term.name}
-																</div>
-																<div className="mt-0.5 font-mono text-xs text-muted-foreground">
-																	{term.startDate.slice(0, 10)} → {term.endDate.slice(0, 10)}
-																</div>
-															</div>
-															{term.active && (
-																<StatusBadge text="Active" color="var(--lh-success)" />
-															)}
-														</div>
-													))}
-												</div>
-											</div>
-										)}
-
-										<div className="flex flex-col gap-2">
-											<div className="px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-												Courses <span className="font-mono">({courses.length})</span>
-											</div>
-											{courses.map((course) => {
-												const isSelected = selectedCourse?.courseId === course.courseId;
-												const courseChCount = chapters.filter(
-													(ch) => ch.courseId === course.courseId,
-												).length;
-												const deferredCount = deferredByCourse[course.courseId]?.length ?? 0;
-												const term = termsById.get(course.termId);
-
-												return (
-													<button
-														key={course.courseId}
-														type="button"
-														data-testid={`workspace-course-${course.courseId}`}
-														aria-pressed={isSelected}
-														onClick={() => selectCourse(course.courseId)}
-														className={cn(
-															"flex flex-col gap-1.5 rounded-card border p-3.5 text-left transition-colors",
-															isSelected
-																? "border-[var(--lh-accent)]/60 bg-card shadow-xs"
-																: "border-border/75 bg-card/60 hover:border-border hover:bg-card",
-														)}
-													>
-														<div className="flex items-start justify-between gap-2">
-															<span className="font-title text-base leading-snug tracking-tight text-foreground">
-																{course.title || course.courseId}
-															</span>
-															<StatusBadge
-																text={course.lifecycle}
-																color={lifecycleColor(course.lifecycle)}
-															/>
-														</div>
-														<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-xs text-muted-foreground">
-															<span>{courseChCount} chapters</span>
-															<span>· {deferredCount} deferred</span>
-															{term && <span>· {term.name}</span>}
-														</div>
-														{telemetryMode && (
-															<div className="font-mono text-xs text-muted-foreground/80">
-																{course.courseId} · pool:{course.memoryPoolId}
-															</div>
-														)}
-													</button>
-												);
-											})}
-										</div>
-									</aside>
-
+								<div className="flex flex-col gap-5">
 									{/* Right Column: Selected Course Chapter Timeline */}
 									{selectedCourse && (
 										<section
 											data-testid={`course-detail-${selectedCourse.courseId}`}
 											className="flex flex-col gap-4"
 										>
-											<div className="rounded-overlay border border-border/80 bg-card p-5">
-												<div className="flex flex-wrap items-start justify-between gap-3">
-													<div>
-														<div className="flex flex-wrap items-center gap-2.5">
-															<h2 className="font-title text-2xl tracking-tight text-foreground">
-																{selectedCourse.title || selectedCourse.courseId}
-															</h2>
-															<StatusBadge
-																text={selectedCourse.lifecycle}
-																color={lifecycleColor(selectedCourse.lifecycle)}
-															/>
-														</div>
-														<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground">
-															{termsById.get(selectedCourse.termId) && (
-																<span>{termsById.get(selectedCourse.termId)!.name}</span>
-															)}
-															<span>
-																Target retention{" "}
-																{Math.round(selectedCourse.targetRetentionBand[0] * 100)}%–
-																{Math.round(selectedCourse.targetRetentionBand[1] * 100)}%
-															</span>
-															<span>{selectedCourseChapters.length} chapter(s)</span>
-															{telemetryMode && (
-																<span>
-																	{selectedCourse.courseId} · {selectedCourse.memoryPoolId}
-																</span>
-															)}
-														</div>
+											<section
+												data-testid={`course-overview-band-${selectedCourse.courseId}`}
+												className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border-subtle pb-4"
+											>
+												<div className="min-w-0">
+													<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+														<h2 className="text-xl font-semibold tracking-tight text-ink-primary">
+															{selectedCourse.title || humanizeId(selectedCourse.courseId)}
+														</h2>
+														<StatusDot
+															tone={selectedCourse.lifecycle === "active" ? "success" : "neutral"}
+															label={selectedCourse.lifecycle === "active" ? "Active" : selectedCourse.lifecycle}
+														/>
 													</div>
+													<p className="mt-0.5 text-sm text-ink-secondary">
+														{termsById.get(selectedCourse.termId)?.name ?? "No term"}
+														{termsById.get(selectedCourse.termId) && (
+															<>
+																{" · "}
+																<span className="tabular-nums">
+																	{termsById.get(selectedCourse.termId)!.startDate.slice(0, 10)} →{" "}
+																	{termsById.get(selectedCourse.termId)!.endDate.slice(0, 10)}
+																</span>
+															</>
+														)}
+														{telemetryMode && (
+															<span> · {selectedCourse.courseId} · {selectedCourse.memoryPoolId}</span>
+														)}
+													</p>
 												</div>
-
-												{selectedCourseMilestones.length > 0 && (
-													<div className="mt-4 flex flex-wrap gap-2 border-t border-border/60 pt-3">
-														{selectedCourseMilestones.map((ms) => (
-															<span
-																key={ms.milestoneId}
-																className="inline-flex items-center gap-1.5 rounded-card border border-border/75 bg-background/60 px-2.5 py-1 text-xs"
-															>
-																<StatusBadge
-																	text={milestoneKindLabel(ms.kind)}
-																	color="var(--lh-accent)"
-																/>
-																<span className="font-medium text-foreground">
-																	{ms.title}
-																</span>
-																<span className="font-mono text-xs text-muted-foreground">
-																	{ms.dueDate.slice(0, 10)}
-																</span>
-															</span>
-														))}
-													</div>
+												{selectedCourseMilestones[0] && (
+													<StatusDot
+														tone={formatCountdown(selectedCourseMilestones[0].dueDate).urgent ? "danger" : "info"}
+														label={`${selectedCourseMilestones[0].title} · ${formatCountdown(selectedCourseMilestones[0].dueDate).label}`}
+													/>
 												)}
-											</div>
+												<div className="min-w-40">
+													<div className="mb-1 flex items-center justify-between gap-2 text-xs text-ink-secondary">
+														<span>Progress</span>
+														<span className="tabular-nums">
+															{selectedCourseChapters.filter((ch) => ch.materializationStatus === "materialized").length} /{" "}
+															{selectedCourseChapters.length} chapters · target{" "}
+															{Math.round(selectedCourse.targetRetentionBand[0] * 100)}–
+															{Math.round(selectedCourse.targetRetentionBand[1] * 100)}%
+														</span>
+													</div>
+													<ProgressBar
+														label="Course materialization progress"
+														value={
+															selectedCourseChapters.length > 0
+																? (selectedCourseChapters.filter((ch) => ch.materializationStatus === "materialized").length /
+																		selectedCourseChapters.length) *
+																	100
+																: 0
+														}
+														className="h-1"
+													/>
+												</div>
+											</section>
+
 
 											{/* Chapter Timeline */}
 											{selectedCourseChapters.length === 0 ? (
@@ -1438,7 +1407,7 @@ export function CoursesWorkspace({
 													No chapters mapped to this course yet.
 												</div>
 											) : (
-												<div className="flex flex-col gap-3">
+												<div className="flex flex-col">
 													{selectedCourseGroups.map(({ group, groupIndex }) => {
 														const collapsed = collapsedChapterGroups.has(group.key);
 														return (
@@ -1446,7 +1415,7 @@ export function CoursesWorkspace({
 																{group.title ? (
 																	<h3
 																		data-testid={`workspace-chapter-group-${groupIndex}`}
-																		className="sticky top-0 z-10 rounded-card border border-border/60 bg-background px-3.5 py-2.5"
+																		className="sticky top-0 z-10 bg-surface-canvas py-2 text-xs font-medium uppercase tracking-[0.08em] text-ink-tertiary"
 																	>
 																		<button
 																			type="button"
@@ -1471,17 +1440,17 @@ export function CoursesWorkspace({
 																					collapsed && "-rotate-90",
 																				)}
 																			/>
-																			<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+																			<span className="min-w-0 flex-1 truncate">
 																				{group.title}
 																			</span>
-																			<span className="font-mono text-xs text-muted-foreground">
-																				{group.chapters.length} chapter(s)
+																			<span className="shrink-0 normal-case tracking-normal">
+																				{group.chapters.length} chapter{group.chapters.length === 1 ? "" : "s"}
 																			</span>
 																		</button>
 																	</h3>
 																) : null}
 																{!collapsed && (
-																	<ol className="flex flex-col gap-3">
+																	<ol className="flex flex-col border-t border-border-subtle">
 																		{group.chapters.map((ch) => renderChapterRow(selectedCourse, ch))}
 																	</ol>
 																)}

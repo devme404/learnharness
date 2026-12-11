@@ -408,3 +408,38 @@ flowchart LR
 - `npm test` 6038 项全绿（P2 首轮两处旧断言已迁移）。
 - 1440×900 实拍：展开/折叠两态、Courses 上下文、Today/Drills/Code 的 PageHeader；折叠态点击标题栏「Open sidebar」可恢复（`aria-label="Open sidebar"`，宽度回到 240）。
 - Electron 物理常量仅做静态核对（`.lh-lights-gutter`、`.lh-rail-top-clearance`、`--lh-zoom` 仍在原位置）；桌面端实机验收留待 P6。
+
+### P3 — 四大工作区整页重写（已完成 2026-12-11）
+
+**Today（`home.tsx` + `today-queue-home.tsx`）**
+
+- Header 只保留 `Negotiate schedule`；未配置模型时页面顶部只有一行提示 + 一个 `setup-cta`，删除重复的顶部按钮与首屏按钮。
+- 主栏：单张「Up next」聚焦卡（课程可读名 + 预估分钟 + 记忆强度 + `Start session`），下方为细线分隔的时间线队列（`today-queue-list`），无卡片套卡片。
+- 右栏：Daily budget 细进度条（`tabular-nums`）、Energy 改用 `SegmentedControl`、Upcoming Milestones 紧凑清单；**过期里程碑显示红色 `Nd overdue`，不再同时出现绿色 On Track**（`dueState` 只按日期判定 lateness，feasibility 另用圆点）。
+- 空态改为三步工作台清单（Connect provider → Import syllabus → Start session）。
+- 队列接口新增 `courseTitles`（`src/server/queue-service.ts`），Today 不再显示原始 slug，也不额外请求课程目录。
+
+**Courses（`courses-workspace.tsx`）**
+
+- 删除页面内 300px 课程栏：课程/学期列表进入侧栏上下文；`PageHeader` 增加紧凑课程切换器（`courses-course-switcher`，每个课程仍有 `workspace-course-<id>` 选项），窄屏/折叠侧栏仍可切换。
+- 顶部单行课程概览带：标题、Active 圆点、学期与起止日期、最近里程碑倒计时、材料化进度与目标留存率。
+- Milestone Horizon 改为单行紧凑卡（标题/课程/类型/读数/准确 lateness），修复 `2d overdue` 与 On Track 并存；无卡片嵌套。
+- 章节行降到 44px：序号 + 标题 + 状态圆点 + 概念数 + 目标日期；Materialize/Study 悬停显现；吸顶模块标题改为无边框分组带。1440×900 实测 14 行可见（原 5 行）。
+- 章节状态文案（Ready / Outline / L1 · Materialized / L0 · Skeleton）与全部 data-testid 保留。
+
+**Drills（`drills-workspace.tsx`）**
+
+- 进行中自动进入专注模式：新增 `useSidebarAutoCollapse`（临时折叠、不改持久偏好、离开即恢复）。
+- 顶部统计卡改为一条细进度线 + 进度/计时（`tabular-nums`）；准确率/最佳连击/中位延迟只在结算页展示。
+- 空态改用 `EmptyState`（保留 `drills-empty` 与预编译按钮）；结算页标题去全大写与等宽。
+
+**Code（`code-workspace.tsx`）**
+
+- 无仓库时改为单列居中的绑定引导（一步表单 + CLI 卡片），隐藏空的仓库列表与快照时间线；表单在无仓库时始终展开，隐藏无效的 Cancel/顶部切换。
+- 有仓库时保留 320px 仓库列表 + 快照时间线/全宽 Diff；标题与分组去除全大写，计数改 `tabular-nums`。
+
+**验证**
+
+- `npm run typecheck`、`npm run lint`、`npm test`（6038 项，0 失败）全绿。
+- 1440×900 实拍浅/深两套默认主题：Today 空态、Courses（真实中文课程数据，14 行）、Drills 空态、Code 绑定引导；无控制台页面错误。
+- 迁移了两处旧断言：课程长列表改为切换器断言、Drills 空态 testid 由 `EmptyState` 承载。

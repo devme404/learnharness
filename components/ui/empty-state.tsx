@@ -13,16 +13,19 @@ export function EmptyState({
 	description,
 	actions,
 	className,
+	testid,
 }: {
 	icon?: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 	title: string;
 	description?: ReactNode;
 	actions?: ReactNode;
 	className?: string;
+	testid?: string;
 }) {
 	return (
 		<div
 			data-slot="empty-state"
+			data-testid={testid}
 			className={cn("flex flex-col items-center justify-center px-6 py-14 text-center", className)}
 		>
 			{Icon && (

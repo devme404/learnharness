@@ -152,13 +152,10 @@
 		"surface-alpha": 7
 	},
 	"components/harness/today-queue-home.tsx": {
-		"font-mono": 17,
-		"uppercase": 3,
-		"shadow-sm": 1,
-		"surface-alpha": 22
+		"uppercase": 1
 	},
 	"components/home.tsx": {
-		"surface-alpha": 4
+		"surface-alpha": 1
 	},
 	"components/keyboard-shortcuts.tsx": {
 		"font-mono": 2,
@@ -307,7 +304,7 @@
 	},
 	"components/sidebar.tsx": {
 		"uppercase": 5,
-		"surface-alpha": 10
+		"surface-alpha": 7
 	},
 	"components/source-folder-tree.tsx": {
 		"shadow-md": 1,
@@ -356,8 +353,8 @@
 		"surface-alpha": 24
 	},
 	"components/workspace/code-workspace.tsx": {
-		"font-mono": 18,
-		"uppercase": 4,
+		"font-mono": 17,
+		"uppercase": 1,
 		"shadow-xs": 1,
 		"surface-alpha": 15
 	},
@@ -366,16 +363,15 @@
 		"surface-alpha": 3
 	},
 	"components/workspace/courses-workspace.tsx": {
-		"font-mono": 25,
-		"uppercase": 3,
-		"shadow-xs": 3,
-		"surface-alpha": 49
+		"font-mono": 13,
+		"uppercase": 1,
+		"shadow-xs": 1,
+		"surface-alpha": 33
 	},
 	"components/workspace/drills-workspace.tsx": {
-		"font-mono": 15,
-		"uppercase": 6,
+		"font-mono": 5,
 		"shadow-xs": 1,
-		"surface-alpha": 12
+		"surface-alpha": 10
 	},
 	"components/workspace/graph-workspace.tsx": {
 		"surface-alpha": 6

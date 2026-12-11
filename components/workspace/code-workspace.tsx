@@ -318,16 +318,18 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 				actions={
 					<>
 
-					<Button
-						type="button"
-						size="sm"
-						variant={connectOpen ? "secondary" : "outline"}
-						data-testid="code-connect-toggle-btn"
-						onClick={() => setConnectOpen((prev) => !prev)}
-					>
-						<PlusIcon className="size-3.5" aria-hidden />
-						Connect Repository
-					</Button>
+					{projects.length > 0 && (
+						<Button
+							type="button"
+							size="sm"
+							variant={connectOpen ? "secondary" : "outline"}
+							data-testid="code-connect-toggle-btn"
+							onClick={() => setConnectOpen((prev) => !prev)}
+						>
+							<PlusIcon className="size-3.5" aria-hidden />
+							Connect repository
+						</Button>
+					)}
 					<Button
 						type="button"
 						size="sm"
@@ -344,7 +346,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 			/>
 
 			<div className="flex-1 overflow-y-auto px-5 py-6 md:px-8">
-				<div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+				<div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6">
 					{error && (
 						<p
 							role="alert"
@@ -457,11 +459,23 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 						</section>
 					)}
 
-					{/* 2-Column Split */}
-					<div className="grid grid-cols-1 gap-6 lg:grid-cols-[340px_1fr]">
+					{/* With no repository bound, this is a single centered guidance
+					    column: one bind form plus the copyable CLI setup. With
+					    repositories, the list/timeline split returns. */}
+					<div className={cn("grid grid-cols-1 gap-6", projects.length > 0 && "lg:grid-cols-[320px_1fr]")}>
 						{/* Left Column */}
-						<aside className="flex flex-col gap-5">
-							{connectOpen && (
+						<aside className={cn("flex flex-col gap-5", projects.length === 0 && "mx-auto w-full max-w-[620px]")}>
+							{projects.length === 0 && (
+								<div>
+									<h2 className="text-xl font-semibold tracking-tight text-ink-primary">
+										Connect a local repository
+									</h2>
+									<p className="mt-1 text-sm text-ink-secondary">
+										Bind a project once; snapshots and oral defense follow your commits.
+									</p>
+								</div>
+							)}
+							{(connectOpen || projects.length === 0) && (
 								<form
 									data-testid="code-connect-form"
 									onSubmit={(e) => void handleRegisterProject(e)}
@@ -470,9 +484,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 									<div className="flex items-center justify-between border-b border-border/60 pb-2.5">
 										<div className="flex items-center gap-2">
 											<PlusIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
-											<h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-												Connect Local Repository
-											</h2>
+											<h2 className="text-sm font-medium text-ink-primary">Repository details</h2>
 										</div>
 									</div>
 
@@ -532,14 +544,16 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 									</div>
 
 									<div className="mt-1 flex items-center justify-end gap-2">
-										<Button
-											type="button"
-											size="xs"
-											variant="ghost"
-											onClick={() => setConnectOpen(false)}
-										>
-											Cancel
-										</Button>
+										{projects.length > 0 && (
+											<Button
+												type="button"
+												size="xs"
+												variant="ghost"
+												onClick={() => setConnectOpen(false)}
+											>
+												Cancel
+											</Button>
+										)}
 										<Button
 											type="submit"
 											size="xs"
@@ -553,12 +567,13 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 							)}
 
 							{/* Registered Local Repositories */}
-							<section data-testid="code-repos-list" className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col gap-3 p-4">
+							{projects.length > 0 && (
+							<section data-testid="code-repos-list" className="rounded-card border border-border-subtle bg-surface-elevated flex flex-col gap-3 p-4">
 								<div className="flex items-center justify-between gap-2">
 									<div className="flex items-center gap-2">
 										<FolderGit2Icon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
-										<h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-											Registered Repositories ({projects.length})
+										<h2 className="text-sm font-medium text-ink-primary">
+											Repositories <span className="tabular-nums text-ink-tertiary">({projects.length})</span>
 										</h2>
 									</div>
 									{selectedProjectId && (
@@ -572,11 +587,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 									)}
 								</div>
 
-								{projects.length === 0 ? (
-									<p className="rounded-[8px] bg-surface-subtle p-3.5 text-xs leading-relaxed text-muted-foreground">
-										No local repositories connected yet. Add a repository directory to capture commits and launch oral code defense sessions.
-									</p>
-								) : (
+								{(
 									<ul className="flex flex-col gap-2">
 										{projects.map((project) => {
 											const isSelected = selectedProjectId === project.projectId;
@@ -620,6 +631,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 									</ul>
 								)}
 							</section>
+							)}
 
 							{/* Quick CLI Setup Card */}
 							<section
@@ -628,11 +640,9 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 							>
 								<div className="flex items-center gap-2">
 									<TerminalIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
-									<h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-										Quick CLI Setup
-									</h2>
+									<h2 className="text-sm font-medium text-ink-primary">Quick CLI setup</h2>
 								</div>
-								<p className="leading-relaxed text-muted-foreground">
+								<p className="leading-relaxed text-ink-secondary">
 									Capture snapshots from git post-commit hooks or wrapped test/build runs without modifying your workspace:
 								</p>
 								<div className="flex flex-col gap-2.5">
@@ -650,9 +660,9 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 											},
 										] as const
 									).map((item) => (
-										<div key={item.key} className="rounded-[8px] bg-surface-subtle px-3 py-2.5">
+										<div key={item.key} className="rounded-card bg-surface-subtle px-3 py-2.5">
 											<div className="mb-1 flex items-center justify-between gap-2">
-												<span className="font-medium text-muted-foreground">{item.label}</span>
+												<span className="font-medium text-ink-secondary">{item.label}</span>
 												<Button
 													type="button"
 													size="xs"
@@ -673,7 +683,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 													)}
 												</Button>
 											</div>
-											<code className="block overflow-x-auto font-mono text-xs text-foreground">
+											<code className="block overflow-x-auto font-mono text-xs text-ink-primary">
 												{item.cmd}
 											</code>
 										</div>
@@ -683,11 +693,12 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 						</aside>
 
 						{/* Right Column: Captured Snapshots Timeline */}
+						{projects.length > 0 && (
 						<section data-testid="code-snapshots-timeline" className="flex flex-col gap-4">
 							<div className="flex flex-wrap items-center justify-between gap-2">
-								<h2 className="font-title text-xl tracking-tight text-foreground">
-									Captured Snapshots
-									<span className="ml-2 font-mono text-xs font-normal text-muted-foreground">
+								<h2 className="text-lg font-semibold tracking-tight text-ink-primary">
+									Snapshots
+									<span className="ml-2 text-sm font-normal tabular-nums text-ink-tertiary">
 										({visibleSnapshots.length})
 									</span>
 								</h2>
@@ -882,6 +893,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 								</ul>
 							)}
 						</section>
+						)}
 					</div>
 				</div>
 			</div>
