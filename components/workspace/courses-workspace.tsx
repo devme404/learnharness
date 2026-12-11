@@ -27,7 +27,7 @@ import {
 } from "@/components/setup-cta";
 import { SetupDialog } from "@/components/setup-dialog";
 import { SessionStarter } from "@/components/start-session";
-import { TopBar } from "@/components/top-bar";
+import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
@@ -811,11 +811,11 @@ export function CoursesWorkspace({
 			data-testid="courses-workspace"
 			className="flex h-dvh min-h-0 flex-col bg-background font-ui text-foreground"
 		>
-			<TopBar>
-				<h1 className="font-title text-2xl tracking-tight text-foreground">
-					Courses &amp; Syllabus
-				</h1>
-				<div className="ml-auto flex items-center gap-2">
+			<PageHeader
+				title="Courses"
+				actions={
+					<>
+
 					<Button
 						type="button"
 						size="sm"
@@ -856,8 +856,9 @@ export function CoursesWorkspace({
 					>
 						<RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} />
 					</Button>
-				</div>
-			</TopBar>
+					</>
+				}
+			/>
 
 			<div ref={contentScrollRef} className="flex-1 overflow-y-auto px-5 md:px-8">
 				<div className="mx-auto flex w-full max-w-6xl flex-col gap-6 py-6">

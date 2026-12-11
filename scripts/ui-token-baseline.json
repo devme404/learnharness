@@ -158,8 +158,7 @@
 		"surface-alpha": 22
 	},
 	"components/home.tsx": {
-		"font-mono": 1,
-		"surface-alpha": 5
+		"surface-alpha": 4
 	},
 	"components/keyboard-shortcuts.tsx": {
 		"font-mono": 2,
@@ -326,9 +325,6 @@
 		"uppercase": 1,
 		"surface-alpha": 1
 	},
-	"components/top-bar.tsx": {
-		"surface-alpha": 1
-	},
 	"components/tree-presentation.tsx": {
 		"uppercase": 1,
 		"surface-alpha": 6
@@ -353,9 +349,6 @@
 	"components/ui/tooltip.tsx": {
 		"surface-alpha": 1
 	},
-	"components/workspace/app-rail.tsx": {
-		"surface-alpha": 2
-	},
 	"components/workspace/code-defense-diff-pane.tsx": {
 		"font-mono": 8,
 		"uppercase": 1,
@@ -370,8 +363,7 @@
 	},
 	"components/workspace/command-palette.tsx": {
 		"font-mono": 6,
-		"uppercase": 1,
-		"surface-alpha": 10
+		"surface-alpha": 3
 	},
 	"components/workspace/courses-workspace.tsx": {
 		"font-mono": 25,

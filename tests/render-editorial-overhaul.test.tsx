@@ -60,7 +60,7 @@ type Root = import("react-dom/client").Root;
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
 const { PathnameContext } = await import("next/dist/shared/lib/hooks-client-context.shared-runtime.js");
-const { AppRail } = await import("../components/workspace/app-rail.tsx");
+const { AppSidebar } = await import("../components/sidebar.tsx");
 const { CommandPalette } = await import("../components/workspace/command-palette.tsx");
 const { CoursesWorkspace } = await import("../components/workspace/courses-workspace.tsx");
 const { GraphWorkspace } = await import("../components/workspace/graph-workspace.tsx");
@@ -309,9 +309,9 @@ function sampleQueue(): TodayQueueData {
 	};
 }
 
-describe("Editorial Overhaul — AppRail", () => {
-	it("renders all 5 workspace links, active indicator state, and rail utility triggers", () => {
-		const html = renderToStaticMarkup(wrapApp(<AppRail />, { pathname: "/courses" }));
+describe("Editorial Overhaul — AppSidebar", () => {
+	it("renders all 5 workspace links, active indicator state, and the app tool triggers", () => {
+		const html = renderToStaticMarkup(wrapApp(<AppSidebar />, { pathname: "/courses" }));
 		const doc = parseHTML(html).document;
 		for (const [id, href] of [
 			["today", "/"],
@@ -333,7 +333,7 @@ describe("Editorial Overhaul — AppRail", () => {
 			null,
 		);
 		assert.ok(doc.querySelector('[data-testid="rail-command-palette"]'));
-		assert.ok(doc.querySelector('[data-testid="rail-sidebar-toggle"]'));
+		assert.ok(doc.querySelector('[data-testid="app-sidebar"]'));
 		assert.ok(doc.querySelector('[data-testid="rail-activity-trigger"]'));
 		assert.ok(doc.querySelector('[data-testid="settings-entry"]'));
 	});

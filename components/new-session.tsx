@@ -158,7 +158,7 @@ export function DraftShell({
 	}, [dictation.active, controller]);
 	return (
 		/* CHROME-LESS CREATION SURFACE (owner round 11, 2026-10-05): the
-		 * drafts join home's register — no TopBar, no title (the serif title
+		 * drafts join home's register — no PageHeader, no title (the title
 		 * always names a session; a draft has none). Home's proven pattern
 		 * verbatim: a drag mask first in the DOM, a floating reopen toggle
 		 * (the only pointer-events-auto spot), the empty state carrying the

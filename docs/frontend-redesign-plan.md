@@ -388,3 +388,23 @@ flowchart LR
 1. 圆角/字号/透明度等机械替换涉及 100+ 文件，均以「令牌名替换 + 全量 `tsc`/测试」验证；`rounded`（4px 默认）仅保留在插件徽章 chip 契约中。
 2. `sessionNameSerif` 字段与 `headingWeight` 的取值区间（100–900）保持不变，仅把默认值改为 `650`，避免破坏既有设置记录。
 3. 旧的 `default` 主题 id 永久保留为保留字（不能被导入主题占用）；`src/core/themes.ts` 的 `isBuiltinThemeId` 同时识别它，避免旧选择的语义被劫持。
+
+### P2 — 外壳与单侧栏重构（已完成 2026-12-11）
+
+**交付**
+
+- **单一上下文侧栏**：删除 `components/workspace/app-rail.tsx`，把 5 个工作区入口、路由上下文与底部工具合并进 `components/sidebar.tsx` 的 `AppSidebar`（`data-testid="app-sidebar"`）。展开 `240px`（`w-60`）、折叠 `56px`（`w-14`）图标栏，宽度过渡沿用 `sidebar-motion`；窄窗口 `SIDEBAR_AUTOCLOSE` 自动折叠/恢复与 `window.lh.expandWindow` 行为未变。
+  - 上下文区随路由切换：Today/Chat → 搜索 + 筛选 + 会话树（原 `SessionsSidebar` 改为 `SessionsPanel`，文件夹拖拽、右键菜单、重命名、导出、删除与键盘搜索全部保留）；Courses → 按学期分组的课程列表 + Import；Code → 已连接仓库；Graph/Drills → 极简说明，不占用列表。
+  - 新建入口合并为单一 `+ New session` 主按钮 + 模式下拉（Teach/Practice/Explore），原三个全大写按钮删除。
+  - 底部工具：Activity（原 rail 的弹层与交互层契约整体迁入）、Command palette（⌘K）、Settings（⌘,）。
+  - 侧栏头部保留 `.lh-drag` / `.lh-lights-gutter`；折叠态保留 `.lh-rail-top-clearance` 物理避让与 `--lh-zoom` 换算。
+- **PageHeader**：`components/top-bar.tsx` 重构为 `components/page-header.tsx`（`PageHeader`），高度 56px（`h-14`），标题 `20px/600` + 可选副标题，右侧最多 1 主 + 2 轻量操作；`.lh-drag`、原生交互自动 no-drag、`drag={false}` 重命名逃生口、`sidebarToggle` 原样保留。Today / Courses / Drills / Code / 插件视图 / Chain 表 / 会话页全部改用新组件。
+- **CommandPalette**：换用 `rounded-overlay` + `--shadow-dialog`，去掉模糊与全大写分组标题，行高/字号对齐新阶梯。
+- **测试迁移**：`file-path-drop-zone` 与 `render-chain-table` 的旧类名/DOM 位置断言改为 `AppSidebar` 与 `h-14`；`render-editorial-overhaul` 的 AppRail 用例改为 AppSidebar（导航、活动、命令面板、设置入口）。
+
+**验证**
+
+- `npm run typecheck`、`npm run lint` 通过。
+- `npm test` 6038 项全绿（P2 首轮两处旧断言已迁移）。
+- 1440×900 实拍：展开/折叠两态、Courses 上下文、Today/Drills/Code 的 PageHeader；折叠态点击标题栏「Open sidebar」可恢复（`aria-label="Open sidebar"`，宽度回到 240）。
+- Electron 物理常量仅做静态核对（`.lh-lights-gutter`、`.lh-rail-top-clearance`、`--lh-zoom` 仍在原位置）；桌面端实机验收留待 P6。

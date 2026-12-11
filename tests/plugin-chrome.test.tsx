@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { placedPluginActions, pluginActionDisabled, fitPluginTopBarActions, PluginSidebarActions, PluginGraphActions, PluginTopBarActions } from "../components/plugin-chrome.tsx";
-import { TopBar } from "../components/top-bar.tsx";
+import { PageHeader } from "../components/page-header.tsx";
 import { SidebarProvider, useSidebar } from "../components/sidebar.tsx";
 import type { FrontendPlugin } from "../components/plugin-manager.ts";
 import type { PluginActionContext, PluginFrontendContext } from "../src/core/plugins.ts";
@@ -116,7 +116,7 @@ describe("explicit plugin chrome", () => {
 			for (let i = 0; i < 3; i++) ctx.placeAction({ id: `sidebar-${i}`, actionId: "run", location: "sidebar" });
 			ctx.placeAction({ id: "graph", actionId: "run", location: "graph" });
 			ctx.placeAction({ id: "top", actionId: "run", location: "top-bar", sessions: ["teaching"] });
-		} }, <><PluginSidebarActions><button>Teaching</button><button>Practice</button></PluginSidebarActions><PluginGraphActions /><TopBar><h1 data-plugin-chrome-title>Session</h1><div className="min-w-4 flex-1" aria-hidden="true" /><PluginTopBarActions context={session} /></TopBar></>);
+		} }, <><PluginSidebarActions><button>Teaching</button><button>Practice</button></PluginSidebarActions><PluginGraphActions /><PageHeader><h1 data-plugin-chrome-title>Session</h1><div className="min-w-4 flex-1" aria-hidden="true" /><PluginTopBarActions context={session} /></PageHeader></>);
 		try {
 			const grid = () => f.document.querySelector('[data-testid="sidebar-actions"]')!;
 			assert.ok(grid().className.includes("grid-cols-1"), "five total actions is one column");

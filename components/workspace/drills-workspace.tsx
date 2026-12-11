@@ -21,7 +21,7 @@ import {
 	type DrillSubmissionFeedback,
 } from "@/components/harness/quick-drill-modal";
 import { useAppearance } from "@/components/settings/appearance";
-import { TopBar } from "@/components/top-bar";
+import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
@@ -389,11 +389,11 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 			data-testid="drills-workspace"
 			className="flex h-dvh min-h-0 flex-col bg-background font-ui text-foreground"
 		>
-			<TopBar>
-				<h1 className="font-title text-2xl tracking-tight text-foreground">
-					Timed Recall Drills
-				</h1>
-				<div className="ml-auto flex items-center gap-2">
+			<PageHeader
+				title="Timed Recall Drills"
+				actions={
+					<>
+
 					<label htmlFor="drills-course-filter" className="sr-only">
 						Filter drills by course
 					</label>
@@ -433,8 +433,9 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 					>
 						<RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} />
 					</Button>
-				</div>
-			</TopBar>
+					</>
+				}
+			/>
 
 			<div className="flex-1 overflow-y-auto">
 				<div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-10">

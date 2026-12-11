@@ -71,7 +71,7 @@ import type { GraphChain, GraphNode, GraphNodeTelemetry, SourceDirectory, Source
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
 import { chainRow, useChainNavigation } from "./chain-navigation";
 import { useServerEvent, useServerResync } from "./server-events";
-import { TopBar } from "@/components/top-bar";
+import { PageHeader } from "@/components/page-header";
 import { InteractionLayerOwner, useInteractionLayer } from "./interaction-layers";
 import { DeleteSourceDialog } from "@/components/delete-source-dialog";
 import { LatexGlyph } from "@/components/latex-glyph";
@@ -351,7 +351,7 @@ export function ChainTableBody({
 			    chain table names nothing, so its bar carries counts + search +
 			    close only. Search + close carve out with lh-no-drag (the mask
 			    law: later in the DOM). */}
-			<TopBar sidebarToggle={!pickerChrome}>
+			<PageHeader sidebarToggle={!pickerChrome}>
 				{inline && leadingBarControls}
 				<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
 					{chains.length} {chains.length === 1 ? "chain" : "chains"} · {nodes.length} {nodes.length === 1 ? "node" : "nodes"}
@@ -382,7 +382,7 @@ export function ChainTableBody({
 						<XIcon className="size-4" />
 					</button>
 				)}
-			</TopBar>
+			</PageHeader>
 
 			{/* The list: NO per-row lines (owner ruling) — the ONLY horizontal
 			    separators sit between cluster groups; the ALIGNMENT STAIRCASE

@@ -20,7 +20,7 @@ import {
 } from "@/components/setup-cta";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
-import { TopBar } from "@/components/top-bar";
+import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import type { QueueItem } from "@/src/core";
 
@@ -192,46 +192,26 @@ export function Home({
 	return (
 		<div className="relative flex h-dvh flex-col">
 			<div style={chromeStyle} className="shrink-0">
-				<TopBar>
-					<h1 className="font-title text-2xl tracking-tight text-foreground">Today</h1>
-					<div className="min-w-4 flex-1" aria-hidden="true" />
-					<div className="flex items-center gap-2">
-						{zeroKeys ? (
-							<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
-						) : (
-							!configured && (
-								<button
-									type="button"
-									onClick={() => setSetupOpen(true)}
-									className="cursor-pointer rounded-control border border-border bg-card px-2.5 py-1 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent"
-								>
-									Set up your models
-								</button>
-							)
-						)}
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							onClick={() => setNegotiateOpen(true)}
-						>
-							<CalendarClockIcon className="size-3.5" />
-							Negotiate Schedule
-						</Button>
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							onClick={openQuickAsk}
-						>
-							<SearchIcon className="size-3.5" />
-							Quick Ask
-							<kbd className="ml-0.5 rounded border border-border/80 bg-muted px-1 font-mono text-xs text-muted-foreground">
-								⌘K
-							</kbd>
-						</Button>
-					</div>
-				</TopBar>
+				<PageHeader
+					title="Today"
+					actions={
+						<>
+							{zeroKeys ? (
+								<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
+							) : (
+								!configured && (
+									<Button type="button" variant="outline" size="sm" onClick={() => setSetupOpen(true)}>
+										Set up models
+									</Button>
+								)
+							)}
+							<Button type="button" variant="outline" size="sm" onClick={() => setNegotiateOpen(true)}>
+								<CalendarClockIcon className="size-3.5" />
+								Negotiate schedule
+							</Button>
+						</>
+					}
+				/>
 			</div>
 
 			<div ref={bodyRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col">

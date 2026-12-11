@@ -7,7 +7,7 @@ import { QuestionDock } from "../components/question-dock.tsx";
 import type { NativeQuestionViewState, ViewReaderRef } from "../components/session-view-readers.ts";
 import { toClientQuestion } from "../src/core/question-core.ts";
 import { usePlugins } from "../components/plugins.tsx";
-import { TopBar } from "../components/top-bar.tsx";
+import { PageHeader } from "../components/page-header.tsx";
 import { createPluginSessionActionContext, type capturePluginSessionView, type PluginSessionViewContext } from "../src/core/plugin-view-context.ts";
 import type { PluginFrontendContext } from "../src/core/plugins.ts";
 import type { PluginSurfaceTarget } from "../src/core/plugin-ui.ts";
@@ -23,7 +23,7 @@ for (const overflow of [false, true]) test(`top-bar ${overflow ? "overflow" : "i
   const make = () => createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "one", kind: "teaching", surfaceTarget }, () => data);
   function Chrome() {
     usePlugins(); // Like Chat, consume host publication to refresh render-time predicates.
-    return <TopBar><h1 data-plugin-chrome-title>Session</h1><div className="flex-1" /><PluginTopBarActions context={make()} captureContext={() => { const fresh = make(); void fresh.view; return fresh; }} /></TopBar>;
+    return <PageHeader><h1 data-plugin-chrome-title>Session</h1><div className="flex-1" /><PluginTopBarActions context={make()} captureContext={() => { const fresh = make(); void fresh.view; return fresh; }} /></PageHeader>;
   }
   const fixture = await mountPluginChrome({ activate(ctx) { context = ctx; ctx.registerAction({ id: "view", name: "Read full view", disabled(action) { return action.surface !== "session" || action.view.composer.text === "disabled"; }, async run(action) {
     assert.equal(action.surface, "session"); if (action.surface !== "session") return;
@@ -65,9 +65,9 @@ for (const overflow of [false, true]) test(`question typing refreshes ${overflow
       } : data.input };
     });
     return <>
-      <TopBar><h1 data-plugin-chrome-title>Session</h1><div className="flex-1" />
+      <PageHeader><h1 data-plugin-chrome-title>Session</h1><div className="flex-1" />
         <PluginSessionTopBarActions readContext={make} captureContext={() => { const fresh = make(); void fresh.view; return fresh; }} refreshRef={refreshRef} />
-      </TopBar>
+      </PageHeader>
       <Transcript />
       <QuestionDock viewReader={reader} toolName="explain" toolCallId="question" input={input} expanded onExpand={() => {}} onSubmit={() => {}} dictationClaim={false} />
     </>;
@@ -111,12 +111,12 @@ for (const overflow of [false, true]) test(`question typing refreshes ${overflow
 test("disabled predicates receive view data and capture failures are contained by plugin action error handling", async () => {
   const data = source(); let calls = 0;
   const make = () => createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "one", kind: "teaching", surfaceTarget }, () => data);
-  const fixture = await mountPluginChrome({ activate(ctx) { ctx.registerAction({ id: "view", name: "Read view", disabled(context) { return context.surface === "session" && context.view.composer.text === "disabled"; }, run() { calls++; } }); ctx.placeAction({ id: "view", actionId: "view", location: "top-bar", sessions: ["teaching"] }); } }, <TopBar><h1>Session</h1><PluginTopBarActions context={make()} captureContext={() => { throw Error("Cannot capture current view"); }} /></TopBar>);
+  const fixture = await mountPluginChrome({ activate(ctx) { ctx.registerAction({ id: "view", name: "Read view", disabled(context) { return context.surface === "session" && context.view.composer.text === "disabled"; }, run() { calls++; } }); ctx.placeAction({ id: "view", actionId: "view", location: "top-bar", sessions: ["teaching"] }); } }, <PageHeader><h1>Session</h1><PluginTopBarActions context={make()} captureContext={() => { throw Error("Cannot capture current view"); }} /></PageHeader>);
   try {
     await fixture.click(fixture.document.querySelector<HTMLElement>('[data-plugin-action="fixture/view"]')!);
     assert.equal(calls, 0); assert.match(fixture.owner.manager.getSnapshot().plugins[0]!.error!, /Cannot capture current view/);
     (data.composer as { text: string }).text = "disabled";
-    await fixture.render(<TopBar><h1>Session</h1><PluginTopBarActions context={make()} /></TopBar>);
+    await fixture.render(<PageHeader><h1>Session</h1><PluginTopBarActions context={make()} /></PageHeader>);
     assert.equal(fixture.document.querySelector<HTMLButtonElement>('[data-plugin-action="fixture/view"]')!.disabled, true);
   } finally { await fixture.close(); }
 });

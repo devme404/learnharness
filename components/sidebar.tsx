@@ -1,18 +1,42 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
-import { Code2Icon, CompassIcon, DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon } from "lucide-react";
+import {
+	ActivityIcon,
+	BookOpenIcon,
+	CalendarCheck2Icon,
+	ChevronDownIcon,
+	Code2Icon,
+	CompassIcon,
+	DumbbellIcon,
+	FolderPlusIcon,
+	NetworkIcon,
+	PanelLeftCloseIcon,
+	PanelLeftOpenIcon,
+	PlusIcon,
+	SearchIcon,
+	SettingsIcon,
+	ZapIcon,
+} from "lucide-react";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
+import { ActivitySection, useActivity } from "@/components/activity-dock";
+import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
+import {
+	useInteractionLayer,
+	type InteractionLayersController,
+} from "@/components/interaction-layers";
+import { useNotifyHub } from "@/components/server-events";
+import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { SettingsDialogProvider } from "@/components/settings/settings-dialog.tsx";
-import { AppRail } from "@/components/workspace/app-rail";
 import { CommandPalette } from "@/components/workspace/command-palette";
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
@@ -424,7 +448,7 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 export type SessionKindFilter = "all" | "teach" | "practice" | "sidecar";
 const KIND_FILTER_KEY = "lh:session-kind-filter";
 
-function SessionsSidebar() {
+function SessionsPanel() {
 	const { appearance: { compactSessionList } } = useAppearance();
 	const interactions = useInteractionLayers();
 	const { open, toggle } = useSidebar();
@@ -834,137 +858,10 @@ function SessionsSidebar() {
 	});
 
 	return (
-		<aside
-			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200", open ? "w-72" : "w-0")}
-			aria-hidden={!open}
-		>
-			<div className="flex h-full w-72 flex-col border-r bg-background">
-				{/* LH wordmark — the owner's header; close toggle sits at the edge.
-				    Merged chrome (2026-09-17): in Electron this band is the
-				    window's drag surface and starts after the traffic lights
-				    (.lh-lights-gutter); in the browser those classes are inert. */}
-				<div className="lh-drag lh-lights-gutter flex items-center justify-between px-4 py-3">
-					<Hint label="Today" side="right">
-						<Link
-							href="/"
-							aria-label="Home"
-							className="lh-no-drag flex h-9 items-center gap-2 rounded-control px-1.5 transition-colors hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50"
-						>
-							<LhMark className="size-5 shrink-0" />
-							<span className="font-title text-base tracking-tight text-foreground">Sessions</span>
-						</Link>
-					</Hint>
-					<Hint label="Close sidebar" action="toggle-sidebar">
-						<Button
-							variant="ghost"
-							size="icon"
-							aria-label="Close sidebar"
-							onClick={toggle}
-							className="lh-no-drag"
-						>
-							<PanelLeftCloseIcon className="size-4" />
-						</Button>
-					</Hint>
-				</div>
-
-				{/* Core doors always lead explicit plugin sidebar placements. */}
-				<PluginSidebarActions>
-					<button
-						type="button"
-						data-testid="new-session"
-						title="Teach"
-						onClick={() => void newSession()}
-						className="flex min-w-0 w-full items-center gap-1.5 rounded-control px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<PlusIcon className="size-3 shrink-0" />
-						<span className="min-w-0 truncate">Teach</span>
-						<span className="sr-only">create a new teaching session</span>
-					</button>
-					<button
-						type="button"
-						data-testid="new-session-practice"
-						title="Practice"
-						onClick={() => router.push("/chat/new?mode=practice")}
-						className="flex min-w-0 w-full items-center gap-1.5 rounded-control px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<DumbbellIcon className="size-3 shrink-0" />
-						<span className="min-w-0 truncate">Practice</span>
-						<span className="sr-only">create a new practice session</span>
-					</button>
-					<button
-						type="button"
-						data-testid="new-session-explore"
-						title="Explore"
-						onClick={() => router.push("/chat/new?mode=free_explore")}
-						className="flex min-w-0 w-full items-center gap-1.5 rounded-control px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<CompassIcon className="size-3 shrink-0" />
-						<span className="min-w-0 truncate">Explore</span>
-						<span className="sr-only">create a new free explore session</span>
-					</button>
-				</PluginSidebarActions>
-
-				<div className="mx-3 mb-2 flex items-center gap-2">
-					<span className="text-xs uppercase tracking-widest text-muted-foreground/70">Sessions</span>
-					<Hint label="Search sessions" action="sessions-search" side="bottom">
-					<span className="relative flex-1">
-						<Input
-							ref={searchRef}
-							data-testid="session-search"
-							value={query}
-							onChange={(e) => {
-								setQuery(e.target.value);
-								// The list reorders under the query every keystroke —
-								// a stale walk index would point at the wrong row.
-								setKbdIndex(null);
-							}}
-							// THE SEARCH OWNS THE WALK (owner, 2026-10-10 — the
-							// retired Alt+↑/↓/↵ cycle's successor): ↑/↓ cycle the
-							// filtered rows (wrap), Enter opens the walked row —
-							// or the FIRST match when nothing is walked (the
-							// quick-open pattern) — then blurs (focus returns to
-							// the app per the Enter law; the query stays for
-							// re-searching). Esc leaves the search (owner,
-							// keyboard wave): blur back to normal, and claim the
-							// key so the window Esc chain (dictation / abort)
-							// doesn't also fire.
-							onKeyDown={(e) => {
-								if (e.key === "Escape") {
-									if (!interactions.isElementEligible(e.currentTarget)) return;
-									interactions.claimEscape(e);
-									e.stopPropagation();
-									e.currentTarget.blur();
-									return;
-								}
-								// Modified keys belong to the surface (⇧↵ etc.).
-								if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-								const n = shown?.length ?? 0;
-								if (n === 0) return;
-								if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-									// The rows move, not the caret.
-									e.preventDefault();
-									const dir = e.key === "ArrowDown" ? 1 : -1;
-									setKbdIndex((i) =>
-										i === null || i >= n ? (dir === 1 ? 0 : n - 1) : (i + dir + n) % n,
-										);
-									return;
-								}
-								if (e.key === "Enter") {
-									const target = shown![kbdIndex !== null && kbdIndex < n ? kbdIndex : 0];
-									if (!target) return;
-									e.preventDefault();
-									router.push(`/chat/${target.id}`);
-									setKbdIndex(null);
-									e.currentTarget.blur();
-								}
-							}}
-							placeholder="Search…"
-							aria-label="Search sessions"
-							className="h-6 rounded-control border-border bg-background pl-6 text-xs placeholder:text-muted-foreground/60"
-						/>
-						<SearchIcon className="pointer-events-none absolute left-1.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground/70" />
-					</span>
-					</Hint>
+		<div className="flex min-h-0 flex-1 flex-col">
+			<PluginSidebarActions>{null}</PluginSidebarActions>
+				<div className="flex items-center justify-between gap-2 px-3 pb-1 pt-2">
+					<span className="text-xs font-medium uppercase tracking-[0.08em] text-ink-tertiary">Sessions</span>
 					{organization && (
 						<Hint label="Add folder" side="bottom">
 							<button
@@ -972,12 +869,73 @@ function SessionsSidebar() {
 								aria-label="Add folder"
 								data-testid="sidebar-add-folder"
 								onClick={() => setCreatingFolder({ parentId: null })}
-								className="flex size-6 shrink-0 items-center justify-center rounded-control text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+								className="flex size-6 shrink-0 items-center justify-center rounded-control text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
 							>
-								<FolderPlusIcon className="size-3.5" />
+								<FolderPlusIcon className="size-3.5" strokeWidth={1.6} />
 							</button>
 						</Hint>
 					)}
+				</div>
+				<div className="px-3 pb-2">
+					<Hint label="Search sessions" action="sessions-search" side="bottom">
+						<span className="relative block">
+							<Input
+								ref={searchRef}
+								data-testid="session-search"
+								value={query}
+								onChange={(e) => {
+									setQuery(e.target.value);
+									// The list reorders under the query every keystroke —
+									// a stale walk index would point at the wrong row.
+									setKbdIndex(null);
+								}}
+								// THE SEARCH OWNS THE WALK (owner, 2026-10-10 — the
+								// retired Alt+↑/↓/↵ cycle's successor): ↑/↓ cycle the
+								// filtered rows (wrap), Enter opens the walked row —
+								// or the FIRST match when nothing is walked (the
+								// quick-open pattern) — then blurs (focus returns to
+								// the app per the Enter law; the query stays for
+								// re-searching). Esc leaves the search (owner,
+								// keyboard wave): blur back to normal, and claim the
+								// key so the window Esc chain (dictation / abort)
+								// doesn't also fire.
+								onKeyDown={(e) => {
+									if (e.key === "Escape") {
+										if (!interactions.isElementEligible(e.currentTarget)) return;
+										interactions.claimEscape(e);
+										e.stopPropagation();
+										e.currentTarget.blur();
+										return;
+									}
+									// Modified keys belong to the surface (⇧↵ etc.).
+									if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+									const n = shown?.length ?? 0;
+									if (n === 0) return;
+									if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+										// The rows move, not the caret.
+										e.preventDefault();
+										const dir = e.key === "ArrowDown" ? 1 : -1;
+										setKbdIndex((i) =>
+											i === null || i >= n ? (dir === 1 ? 0 : n - 1) : (i + dir + n) % n,
+											);
+										return;
+									}
+									if (e.key === "Enter") {
+										const target = shown![kbdIndex !== null && kbdIndex < n ? kbdIndex : 0];
+										if (!target) return;
+										e.preventDefault();
+										router.push(`/chat/${target.id}`);
+										setKbdIndex(null);
+										e.currentTarget.blur();
+									}
+								}}
+								placeholder="Search…"
+								aria-label="Search sessions"
+								className="h-6 rounded-control border-border bg-background pl-6 text-xs placeholder:text-muted-foreground/60"
+							/>
+							<SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-ink-tertiary" strokeWidth={1.6} />
+						</span>
+					</Hint>
 				</div>
 
 				{/* The three-way filter, HEADING THE LIST (owner round 8b,
@@ -988,7 +946,7 @@ function SessionsSidebar() {
 				    hatch on the right, mirroring the create-buttons above.
 				    Persisted client-side. */}
 				<div data-testid="session-kind-filter-band" className="pb-2">
-				<div className="mx-3 flex items-center gap-0.5 rounded-control border border-border/60 bg-background p-0.5" data-testid="session-kind-filter">
+				<div className="mx-3 flex items-center gap-0.5 rounded-control bg-surface-hover p-0.5" data-testid="session-kind-filter">
 					{(["teach", "practice", "sidecar", "all"] as const).map((f) => (
 						<button
 							key={f}
@@ -996,10 +954,10 @@ function SessionsSidebar() {
 							data-testid={`kind-filter-${f}`}
 							onClick={() => setFilter(f)}
 							className={cn(
-								"flex-1 rounded-control px-1.5 py-1 text-xs uppercase tracking-wider transition-colors",
+								"h-6 flex-1 rounded-control text-xs transition-colors",
 								kindFilter === f
-									? "bg-accent text-foreground"
-									: "text-muted-foreground hover:text-foreground",
+									? "bg-surface-elevated font-medium text-ink-primary shadow-[0_1px_1px_rgb(0_0_0/0.06)]"
+									: "text-ink-secondary hover:text-ink-primary",
 							)}
 						>
 							{f === "teach" ? "Teach" : f === "practice" ? "Practice" : f === "sidecar" ? "Sidecar" : "All"}
@@ -1041,7 +999,6 @@ function SessionsSidebar() {
 							{...folderDrop.dropProps(null)} />
 					)}
 				</OverlayScrollArea>
-				</div>
 
 				{/* The context menu (wave 6 + the extraction-UX redesign): the
 				    coverage block above, then exactly two management actions
@@ -1173,7 +1130,576 @@ function SessionsSidebar() {
 					}}
 					onDeleted={onFolderDeleted}
 				/>
-			</aside>
+		</div>
+	);
+}
+
+/* ── The single context sidebar (design system v2, P2) ────────────────────
+ *
+ * The old shell stacked a 56px workspace rail and a 288px session list for
+ * 344px of permanent chrome (24% of a 1440px window). One sidebar now does
+ * both jobs: the five workspaces at the top, ONE contextual panel in the
+ * middle (sessions / courses / repositories / a quiet canvas note), and the
+ * app tools at the bottom. It collapses to the 56px icon rail; the header's
+ * SidebarToggle is the reopen path, exactly as before.
+ *
+ * Electron mechanics are unchanged: the brand band keeps `.lh-drag` and
+ * `.lh-lights-gutter`, the collapsed rail keeps `.lh-rail-top-clearance`,
+ * every control is native (automatic no-drag carve-out), and the zoom
+ * division still happens in globals.css.
+ */
+
+export const WORKSPACE_NAV = [
+	{ id: "today", label: "Today", href: "/", icon: CalendarCheck2Icon, isActive: (p: string) => p === "/" },
+	{ id: "courses", label: "Courses", href: "/courses", icon: BookOpenIcon, isActive: (p: string) => p.startsWith("/courses") },
+	{ id: "graph", label: "Graph", href: "/graph", icon: NetworkIcon, isActive: (p: string) => p.startsWith("/graph") },
+	{ id: "drills", label: "Drills", href: "/drills", icon: ZapIcon, isActive: (p: string) => p.startsWith("/drills") },
+	{ id: "code", label: "Code", href: "/code", icon: Code2Icon, isActive: (p: string) => p.startsWith("/code") },
+] as const;
+
+/** Pending code-defense hotspots: the rail badge's one source. */
+function usePendingHotspots(): number {
+	const hub = useNotifyHub();
+	const [count, setCount] = useState(0);
+	const check = useCallback(async () => {
+		if (typeof fetch !== "function") return;
+		try {
+			const res = await fetch("/api/local-projects", { cache: "no-store" });
+			if (!res.ok) return;
+			const data = (await res.json()) as { dailySummary?: { pendingHotspots?: number } };
+			const pending = data.dailySummary?.pendingHotspots ?? 0;
+			setCount(Number.isFinite(pending) ? pending : 0);
+		} catch {
+			/* offline or a test environment without a backend */
+		}
+	}, []);
+	useEffect(() => {
+		void check();
+	}, [check]);
+	useEffect(() => {
+		if (!hub) return;
+		const off = hub.subscribe("code-defense-changed", () => void check());
+		return () => {
+			off();
+		};
+	}, [hub, check]);
+	return count;
+}
+
+interface PopoverCoords {
+	left: number;
+	bottom: number;
+}
+
+function measurePopoverCoords(trigger: HTMLElement | null): PopoverCoords {
+	if (!trigger || typeof window === "undefined") return { left: 60, bottom: 12 };
+	const rect = trigger.getBoundingClientRect();
+	return {
+		left: Math.round(rect.right + 8),
+		bottom: Math.max(12, Math.round(window.innerHeight - rect.bottom)),
+	};
+}
+
+function ActivityPopoverFrame({
+	popoverRef,
+	triggerRef,
+	zIndex,
+}: {
+	popoverRef: RefObject<HTMLDivElement | null>;
+	triggerRef: RefObject<HTMLButtonElement | null>;
+	zIndex: number;
+}) {
+	const [coords, setCoords] = useState<PopoverCoords>(() => measurePopoverCoords(triggerRef.current));
+	useLayoutEffect(() => {
+		const update = () => setCoords(measurePopoverCoords(triggerRef.current));
+		update();
+		window.addEventListener("resize", update);
+		return () => window.removeEventListener("resize", update);
+	}, [triggerRef]);
+	return (
+		<div
+			ref={popoverRef}
+			role="dialog"
+			aria-label="Background activity"
+			data-testid="rail-activity-popover"
+			style={{ left: coords.left, bottom: coords.bottom, zIndex }}
+			className="lh-no-drag fixed w-80 max-w-[calc(100vw-5rem)] overflow-hidden rounded-card border border-border-subtle bg-surface-elevated shadow-[var(--shadow-dialog)] [&>section]:border-t-0"
+		>
+			<ActivitySection />
+		</div>
+	);
+}
+
+function LayeredActivityPopover({
+	controller,
+	triggerRef,
+	onClose,
+}: {
+	controller: InteractionLayersController;
+	triggerRef: RefObject<HTMLButtonElement | null>;
+	onClose: () => void;
+}) {
+	const popoverRef = useRef<HTMLDivElement>(null);
+	const layer = useInteractionLayer({
+		kind: "popup",
+		enabled: true,
+		rootRef: popoverRef,
+		anchorRef: triggerRef,
+		onClose: () => {
+			onClose();
+			return "closed";
+		},
+	});
+	const portalTarget = controller.getPortalContainer(triggerRef.current);
+	useEffect(() => {
+		const onPointerDown = (e: PointerEvent) => {
+			if (!controller.isElementEligible(popoverRef.current)) return;
+			const target = e.target as Node;
+			if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+			onClose();
+		};
+		document.addEventListener("pointerdown", onPointerDown);
+		return () => document.removeEventListener("pointerdown", onPointerDown);
+	}, [controller, triggerRef, onClose]);
+	if (!portalTarget) return null;
+	return createPortal(
+		<ActivityPopoverFrame popoverRef={popoverRef} triggerRef={triggerRef} zIndex={INTERACTION_LAYER_Z_BASE + layer.order} />,
+		portalTarget,
+	);
+}
+
+function StandaloneActivityPopover({
+	triggerRef,
+	onClose,
+}: {
+	triggerRef: RefObject<HTMLButtonElement | null>;
+	onClose: () => void;
+}) {
+	const popoverRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const onPointerDown = (e: PointerEvent) => {
+			const target = e.target as Node;
+			if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+			onClose();
+		};
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key === "Escape") {
+				e.preventDefault();
+				onClose();
+			}
+		};
+		document.addEventListener("pointerdown", onPointerDown);
+		window.addEventListener("keydown", onKeyDown);
+		return () => {
+			document.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("keydown", onKeyDown);
+		};
+	}, [triggerRef, onClose]);
+	return <ActivityPopoverFrame popoverRef={popoverRef} triggerRef={triggerRef} zIndex={INTERACTION_LAYER_Z_BASE} />;
+}
+
+function ActivityTool({ collapsed }: { collapsed: boolean }) {
+	const { feed } = useActivity();
+	const controller = useOptionalInteractionLayers();
+	const [open, setOpen] = useState(false);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const running = feed.jobs.length + (feed.pluginWorkers?.length ?? 0) + feed.extractions.length > 0;
+	const button = (
+		<button
+			ref={triggerRef}
+			type="button"
+			aria-label="Background activity"
+			aria-expanded={open}
+			data-testid="rail-activity-trigger"
+			onClick={() => setOpen((previous) => !previous)}
+			className={cn(
+				"lh-no-drag relative flex h-8 items-center gap-2.5 rounded-control text-sm transition-colors",
+				collapsed ? "w-10 justify-center px-0" : "w-full px-2",
+				open ? "bg-surface-hover text-ink-primary" : "text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
+			)}
+		>
+			<ActivityIcon className="size-4 shrink-0" strokeWidth={1.6} />
+			{!collapsed && <span className="flex-1 text-left">Activity</span>}
+			{running && (
+				<span className="pointer-events-none absolute right-1.5 top-1.5 flex items-center justify-center">
+					<BrailleSpinner className="h-2.5 text-accent-ink" label="Background activity running" />
+				</span>
+			)}
+		</button>
+	);
+	return (
+		<>
+			{collapsed ? <Hint label="Background activity" side="right">{button}</Hint> : button}
+			{open &&
+				(controller ? (
+					<LayeredActivityPopover controller={controller} triggerRef={triggerRef} onClose={() => setOpen(false)} />
+				) : (
+					<StandaloneActivityPopover triggerRef={triggerRef} onClose={() => setOpen(false)} />
+				))}
+		</>
+	);
+}
+
+function WorkspaceNav({ collapsed }: { collapsed: boolean }) {
+	const pathname = usePathname() ?? "/";
+	const pendingHotspots = usePendingHotspots();
+	return (
+		<nav aria-label="Workspace navigation" className={cn("flex shrink-0 flex-col gap-0.5 px-2 pb-1", collapsed && "items-center")}>
+			{WORKSPACE_NAV.map((item) => {
+				const active = item.isActive(pathname);
+				const link = (
+					<Link
+						key={item.id}
+						href={item.href}
+						aria-label={item.label}
+						aria-current={active ? "page" : undefined}
+						data-testid={`rail-nav-${item.id}`}
+						className={cn(
+							"lh-no-drag relative flex h-8 items-center rounded-control text-sm transition-colors",
+							collapsed ? "w-10 justify-center px-0" : "gap-2.5 px-2",
+							active
+								? "bg-surface-elevated font-medium text-ink-primary"
+								: "text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
+						)}
+					>
+						<item.icon className="size-4 shrink-0" strokeWidth={1.6} />
+						{!collapsed && <span className="truncate">{item.label}</span>}
+						{item.id === "code" && pendingHotspots > 0 && (
+							<span
+								aria-label={`${pendingHotspots} pending code defense hotspots`}
+								data-testid="rail-code-badge"
+								className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-accent-solid"
+							/>
+						)}
+					</Link>
+				);
+				return collapsed ? (
+					<Hint key={item.id} label={item.label} side="right">
+						{link}
+					</Hint>
+				) : (
+					link
+				);
+			})}
+		</nav>
+	);
+}
+
+/** One primary door; the mode menu is the old three-button row folded in. */
+function NewSessionControl({ collapsed }: { collapsed: boolean }) {
+	const router = useRouter();
+	const [menuOpen, setMenuOpen] = useState(false);
+	const go = (href: string) => {
+		setMenuOpen(false);
+		router.push(href);
+	};
+	if (collapsed) {
+		return (
+			<div className="flex shrink-0 justify-center px-2 py-2">
+				<Hint label="New session" side="right">
+					<button
+						type="button"
+						data-testid="new-session"
+						aria-label="New session"
+						onClick={() => go("/chat/new")}
+						className="lh-no-drag flex size-8 items-center justify-center rounded-control bg-accent-solid text-ink-on-accent transition-opacity hover:opacity-90"
+					>
+						<PlusIcon className="size-4" strokeWidth={1.8} />
+					</button>
+				</Hint>
+			</div>
+		);
+	}
+	return (
+		<div className="shrink-0 px-2 py-2">
+			<div className="flex items-center gap-1">
+				<button
+					type="button"
+					data-testid="new-session"
+					onClick={() => go("/chat/new")}
+					className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-control bg-accent-solid px-2.5 text-sm font-medium text-ink-on-accent transition-opacity hover:opacity-90"
+				>
+					<PlusIcon className="size-4 shrink-0" strokeWidth={1.8} />
+					<span className="truncate">New session</span>
+				</button>
+				<button
+					type="button"
+					data-testid="new-session-menu"
+					aria-label="New session mode"
+					aria-expanded={menuOpen}
+					onClick={() => setMenuOpen((previous) => !previous)}
+					className="flex size-8 shrink-0 items-center justify-center rounded-control border border-border-subtle bg-surface-elevated text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+				>
+					<ChevronDownIcon className="size-4" strokeWidth={1.6} />
+				</button>
+			</div>
+			{menuOpen && (
+				<div className="mt-1 flex flex-col gap-0.5 rounded-control border border-border-subtle bg-surface-elevated p-1">
+					<button type="button" data-testid="new-session-teach" onClick={() => go("/chat/new")} className="flex h-7 items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary hover:bg-surface-hover hover:text-ink-primary">
+						<PlusIcon className="size-3.5" strokeWidth={1.6} /> Teach
+					</button>
+					<button type="button" data-testid="new-session-practice" onClick={() => go("/chat/new?mode=practice")} className="flex h-7 items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary hover:bg-surface-hover hover:text-ink-primary">
+						<DumbbellIcon className="size-3.5" strokeWidth={1.6} /> Practice
+					</button>
+					<button type="button" data-testid="new-session-explore" onClick={() => go("/chat/new?mode=free_explore")} className="flex h-7 items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary hover:bg-surface-hover hover:text-ink-primary">
+						<CompassIcon className="size-3.5" strokeWidth={1.6} /> Explore
+					</button>
+				</div>
+			)}
+		</div>
+	);
+}
+
+function SidebarFooter({ collapsed }: { collapsed: boolean }) {
+	const { open: openSettings } = useSettingsDialog();
+	const items = [
+		{
+			id: "command-palette",
+			label: "Command palette",
+			icon: SearchIcon,
+			hint: "⌘K",
+			onClick: () => window.dispatchEvent(new CustomEvent(kbdEventForAction("open-command-palette"))),
+		},
+		{
+			id: "settings",
+			label: "Settings",
+			icon: SettingsIcon,
+			hint: "⌘,",
+			onClick: () => openSettings(),
+		},
+	] as const;
+	return (
+		<div className="mt-auto flex shrink-0 flex-col gap-0.5 border-t border-border-subtle p-2">
+			<ActivityTool collapsed={collapsed} />
+			{items.map((item) => {
+				const button = (
+					<button
+						key={item.id}
+						type="button"
+						aria-label={item.label}
+						data-testid={item.id === "command-palette" ? "rail-command-palette" : "settings-entry"}
+						onClick={item.onClick}
+						className={cn(
+							"lh-no-drag flex h-8 items-center gap-2.5 rounded-control text-sm text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary",
+							collapsed ? "w-10 justify-center px-0" : "w-full px-2",
+						)}
+					>
+						<item.icon className="size-4 shrink-0" strokeWidth={1.6} />
+						{!collapsed && <span className="flex-1 text-left">{item.label}</span>}
+						{!collapsed && <span className="text-xs tabular-nums text-ink-tertiary">{item.hint}</span>}
+					</button>
+				);
+				return collapsed ? (
+					<Hint key={item.id} label={item.label} side="right">
+						{button}
+					</Hint>
+				) : (
+					button
+				);
+			})}
+		</div>
+	);
+}
+
+interface SidebarCourse {
+	courseId: string;
+	title: string;
+	termId?: string;
+}
+interface SidebarTerm {
+	termId: string;
+	title: string;
+}
+
+/** Courses context: the course list + its terms, so the page keeps full width. */
+function CoursesContextPanel() {
+	const router = useRouter();
+	const [data, setData] = useState<{ courses: SidebarCourse[]; terms: SidebarTerm[] } | null>(null);
+	useEffect(() => {
+		let cancelled = false;
+		void fetch("/api/curriculum", { cache: "no-store" })
+			.then((res) => (res.ok ? (res.json() as Promise<{ courses?: SidebarCourse[]; terms?: SidebarTerm[] }>) : null))
+			.then((body) => {
+				if (!cancelled && body) setData({ courses: body.courses ?? [], terms: body.terms ?? [] });
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	}, []);
+	const terms = data?.terms ?? [];
+	const courses = data?.courses ?? [];
+	const grouped = [
+		...terms.map((term) => ({ term, courses: courses.filter((course) => course.termId === term.termId) })),
+		{
+			term: null,
+			courses: courses.filter((course) => !course.termId || !terms.some((term) => term.termId === course.termId)),
+		},
+	].filter((group) => group.courses.length > 0);
+	return (
+		<div className="flex min-h-0 flex-1 flex-col">
+			<div className="flex shrink-0 items-center justify-between px-3 py-1.5">
+				<span className="text-xs font-medium uppercase tracking-[0.08em] text-ink-tertiary">Courses</span>
+				<Link href="/courses?tab=import" className="text-xs text-ink-secondary hover:text-ink-primary">Import</Link>
+			</div>
+			<OverlayScrollArea className="flex min-h-0 flex-1 flex-col">
+				{courses.length === 0 ? (
+					<p className="px-3 py-2 text-sm text-ink-secondary">No courses yet.</p>
+				) : (
+					<div className="flex flex-col pb-2">
+						{grouped.map((group) => (
+							<div key={group.term?.termId ?? "unfiled"}>
+								<p className="px-3 pb-1 pt-2 text-xs font-medium uppercase tracking-[0.08em] text-ink-tertiary">
+									{group.term?.title ?? "Unfiled"}
+								</p>
+								<ul className="flex flex-col gap-0.5 px-2">
+									{group.courses.map((course) => (
+										<li key={course.courseId}>
+											<button
+												type="button"
+												onClick={() => router.push(`/courses?course=${encodeURIComponent(course.courseId)}`)}
+												className="flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+											>
+												<span className="min-w-0 flex-1 truncate">{course.title}</span>
+											</button>
+										</li>
+									))}
+								</ul>
+							</div>
+						))}
+					</div>
+				)}
+			</OverlayScrollArea>
+		</div>
+	);
+}
+
+/** Code context: the connected repositories, mirroring the page's left rail. */
+function CodeContextPanel() {
+	const router = useRouter();
+	const [projects, setProjects] = useState<Array<{ projectId: string; name: string }> | null>(null);
+	useEffect(() => {
+		let cancelled = false;
+		void fetch("/api/local-projects", { cache: "no-store" })
+			.then((res) => (res.ok ? (res.json() as Promise<{ projects?: Array<{ projectId: string; name: string }> }>) : null))
+			.then((body) => {
+				if (!cancelled) setProjects(body?.projects ?? []);
+			})
+			.catch(() => {
+				if (!cancelled) setProjects([]);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, []);
+	return (
+		<div className="flex min-h-0 flex-1 flex-col">
+			<div className="flex shrink-0 items-center justify-between px-3 py-1.5">
+				<span className="text-xs font-medium uppercase tracking-[0.08em] text-ink-tertiary">Repositories</span>
+				<Link href="/code" className="text-xs text-ink-secondary hover:text-ink-primary">Code</Link>
+			</div>
+			<OverlayScrollArea className="flex min-h-0 flex-1 flex-col">
+				{projects === null ? (
+					<p className="px-3 py-2 text-sm text-ink-secondary">Loading…</p>
+				) : projects.length === 0 ? (
+					<p className="px-3 py-2 text-sm leading-relaxed text-ink-secondary">
+						No repositories connected. Bind one from the Code workspace.
+					</p>
+				) : (
+					<ul className="flex flex-col gap-0.5 px-2 pb-2">
+						{projects.map((project) => (
+							<li key={project.projectId}>
+								<button
+									type="button"
+									onClick={() => router.push("/code")}
+									className="flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+								>
+									<Code2Icon className="size-3.5 shrink-0" strokeWidth={1.6} />
+									<span className="min-w-0 flex-1 truncate">{project.name}</span>
+								</button>
+							</li>
+						))}
+					</ul>
+				)}
+			</OverlayScrollArea>
+		</div>
+	);
+}
+
+/** Graph/Drills: full-bleed canvases; the context stays intentionally empty. */
+function CanvasContextPanel({ label }: { label: string }) {
+	return (
+		<div className="flex min-h-0 flex-1 flex-col">
+			<div className="px-3 py-1.5">
+				<span className="text-xs font-medium uppercase tracking-[0.08em] text-ink-tertiary">{label}</span>
+			</div>
+			<p className="px-3 py-2 text-sm leading-relaxed text-ink-secondary">
+				This workspace uses the full canvas — there is no list to pin here.
+			</p>
+		</div>
+	);
+}
+
+/** The one sidebar: workspace nav + route context + app tools. */
+export function AppSidebar() {
+	const { open, toggle } = useSidebar();
+	const pathname = usePathname() ?? "/";
+	const canvasLabel = pathname.startsWith("/graph") ? "Graph" : pathname.startsWith("/drills") ? "Drills" : null;
+	const context = !open ? null : pathname.startsWith("/courses") ? (
+		<CoursesContextPanel />
+	) : pathname.startsWith("/code") ? (
+		<CodeContextPanel />
+	) : canvasLabel !== null ? (
+		<CanvasContextPanel label={canvasLabel} />
+	) : (
+		<SessionsPanel />
+	);
+	return (
+		<aside
+			data-testid="app-sidebar"
+			aria-label="Workspace sidebar"
+			className={cn(
+				"sidebar-motion relative flex shrink-0 flex-col overflow-hidden border-r border-border-subtle bg-surface-subtle duration-200",
+				open ? "w-60" : "w-14",
+			)}
+		>
+			<div className={cn("flex h-full flex-col", open ? "w-60" : "w-14")}>
+				{open ? (
+					<header className="lh-drag lh-lights-gutter flex h-14 shrink-0 items-center justify-between gap-2 px-3">
+						<Link
+							href="/"
+							aria-label="Home"
+							className="lh-no-drag flex min-w-0 items-center gap-2 rounded-control px-1 py-1 transition-colors hover:bg-surface-hover"
+						>
+							<LhMark className="size-5 shrink-0" />
+							<span className="truncate text-sm font-semibold tracking-tight text-ink-primary">Dtudy</span>
+						</Link>
+						<Hint label="Collapse sidebar" action="toggle-sidebar">
+							<button
+								type="button"
+								aria-label="Collapse sidebar"
+								data-testid="rail-sidebar-toggle"
+								onClick={toggle}
+								className="lh-no-drag flex size-7 shrink-0 items-center justify-center rounded-control text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+							>
+								<PanelLeftCloseIcon className="size-4" strokeWidth={1.6} />
+							</button>
+						</Hint>
+					</header>
+				) : (
+					<>
+						<div aria-hidden="true" className="lh-drag lh-rail-top-clearance w-full shrink-0" />
+						<Link href="/" aria-label="Home" className="lh-no-drag flex h-10 shrink-0 items-center justify-center">
+							<LhMark className="size-5" />
+						</Link>
+					</>
+				)}
+				<WorkspaceNav collapsed={!open} />
+				<NewSessionControl collapsed={!open} />
+				{context}
+				<SidebarFooter collapsed={!open} />
+			</div>
+		</aside>
 	);
 }
 
@@ -1185,8 +1711,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 		<HostRouteLifetimeProvider pathname={pathname}>
 		<HostContentRootContext.Provider value={contentRoot}>
 			<InteractionLayersProvider><SettingsDialogProvider>
-				<AppRail />
-				<SessionsSidebar />
+				<AppSidebar />
 				<FilePathDropZone className="relative isolate min-w-0 flex-1" onContentRoot={setContentRoot}>{children}</FilePathDropZone>
 				{/* The single document-level keydown listener (keyboard wave A) —
 				    after the content in the tree, but it's window-level so order only

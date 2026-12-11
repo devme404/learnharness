@@ -42,10 +42,10 @@ export interface OpenCommandPaletteDetail {
 }
 
 const ITEM_CLASS =
-	"flex cursor-pointer items-center gap-2.5 rounded-card px-2.5 py-2 text-xs text-foreground outline-none transition-colors aria-selected:bg-accent aria-selected:text-foreground data-[selected=true]:bg-accent data-[selected=true]:text-foreground";
+	"flex cursor-pointer items-center gap-2.5 rounded-control px-2.5 py-2 text-sm text-foreground outline-none transition-colors aria-selected:bg-surface-hover aria-selected:text-ink-primary data-[selected=true]:bg-surface-hover data-[selected=true]:text-ink-primary";
 
 const GROUP_HEADING_CLASS =
-	"[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-muted-foreground/75";
+	"[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-tertiary";
 
 export function CommandPalette() {
 	const router = useRouter();
@@ -185,14 +185,14 @@ export function CommandPalette() {
 				frame={
 					<div
 						data-testid="command-palette"
-						className="settings-dialog-pop w-full max-w-xl overflow-hidden rounded-overlay border border-border/80 bg-card/95 shadow-[var(--shadow-popover)] backdrop-blur-xl"
+						className="settings-dialog-pop w-full max-w-xl overflow-hidden rounded-overlay border border-border-subtle bg-surface-elevated shadow-[var(--shadow-dialog)]"
 						onClick={(e) => e.stopPropagation()}
 					/>
 				}
 			>
 				<Command label="Command palette" loop className="flex flex-col text-foreground">
-					<div className="flex items-center gap-2.5 border-b border-border/70 px-3.5 py-2.5">
-						<SearchIcon className="size-4 shrink-0 text-muted-foreground" />
+					<div className="flex items-center gap-2.5 border-b border-border-subtle px-3.5 py-3">
+						<SearchIcon className="size-4 shrink-0 text-ink-tertiary" strokeWidth={1.6} />
 						<Command.Input
 							ref={inputRef}
 							value={query}
@@ -202,9 +202,9 @@ export function CommandPalette() {
 							}}
 							placeholder="Jump to workspace, session, course, or type a topic to start…"
 							data-testid="command-palette-input"
-							className="h-7 min-w-0 flex-1 bg-transparent font-ui text-sm text-foreground outline-none placeholder:text-muted-foreground/60"
+							className="h-7 min-w-0 flex-1 bg-transparent font-ui text-base text-ink-primary outline-none placeholder:text-ink-tertiary"
 						/>
-						<kbd className="rounded border border-border/80 bg-background/80 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+						<kbd className="rounded-control border border-border-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-xs text-ink-tertiary">
 							Esc
 						</kbd>
 					</div>

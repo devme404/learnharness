@@ -21,7 +21,7 @@ import {
 import type { LocalProjectsOverviewData } from "@/components/harness/local-projects-drawer";
 import { useNotifyHub } from "@/components/server-events";
 import { useAppearance } from "@/components/settings/appearance";
-import { TopBar } from "@/components/top-bar";
+import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
@@ -313,9 +313,11 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 			data-testid="code-workspace"
 			className="flex h-dvh min-h-0 flex-col bg-background font-ui text-foreground"
 		>
-			<TopBar>
-				<h1 className="font-title text-2xl tracking-tight text-foreground">Code Defense</h1>
-				<div className="ml-auto flex items-center gap-2">
+			<PageHeader
+				title="Code Defense"
+				actions={
+					<>
+
 					<Button
 						type="button"
 						size="sm"
@@ -337,8 +339,9 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 						<RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} aria-hidden />
 						Refresh
 					</Button>
-				</div>
-			</TopBar>
+					</>
+				}
+			/>
 
 			<div className="flex-1 overflow-y-auto px-5 py-6 md:px-8">
 				<div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
