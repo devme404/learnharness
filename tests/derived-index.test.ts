@@ -341,3 +341,41 @@ describe("LlamaEmbedClient", () => {
 		await assert.rejects(() => client.embedTexts(["hello"]), /not available/i);
 	});
 });
+
+describe("derived-index worker — packaged layout", () => {
+	it("boots from the traced source tree inside a type:module scope", async () => {
+		// The desktop/standalone payload ships the worker as source (TypeScript,
+		// type stripping) next to a `"type": "module"` package.json — the
+		// Turbopack asset copy under CommonJS `.next/` cannot load (2026-12-11).
+		const root = path.join(TMP_ROOT, "packaged-layout");
+		const closure = [
+			"src/store/derived-index/worker.ts",
+			"src/store/derived-index/fallback-driver.ts",
+			"src/store/derived-index/sqlite-driver.ts",
+			"src/store/atomic-write.ts",
+			"src/core/search/bm25.ts",
+			"src/core/search/rrf.ts",
+			"src/core/search/tokenize.ts",
+		];
+		for (const file of closure) {
+			const target = path.join(root, file);
+			fs.mkdirSync(path.dirname(target), { recursive: true });
+			fs.copyFileSync(path.join(process.cwd(), file), target);
+		}
+		fs.writeFileSync(
+			path.join(root, "package.json"),
+			JSON.stringify({ name: "packaged-layout", type: "module" }),
+		);
+
+		const previousCwd = process.cwd();
+		process.chdir(root);
+		const index = createDerivedIndex({ indexDir: path.join(root, "index") });
+		try {
+			const status = await index.getStatus();
+			assert.equal(status.ready, true);
+		} finally {
+			await index.close();
+			process.chdir(previousCwd);
+		}
+	});
+});

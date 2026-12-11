@@ -42,16 +42,40 @@ interface PendingCall {
 	reject: (reason: Error) => void;
 }
 
+/**
+ * Resolves the worker entry on disk.
+ *
+ * The worker MUST load from a real file inside a `"type": "module"` scope.
+ * Turbopack's `new URL("./worker.ts", import.meta.url)` asset lands under the
+ * build's `server/assets` directory, whose generated `.next/package.json` is
+ * `{"type":"commonjs"}` — Node then parses the `.ts` as CommonJS and every
+ * `import` throws "Cannot use import statement outside a module" (verified in
+ * packaged and dev builds, 2026-12-11). The asset copy also omits the worker's
+ * value-imported siblings. The source tree is shipped into the standalone
+ * payload (`outputFileTracingIncludes` in next.config.ts) and sits next to the
+ * repo root in dev/`next start` and next to `server.js` in the desktop shell,
+ * so the on-disk source wins; the asset stays a last-resort fallback.
+ */
 function resolveWorkerPath(): string {
+	const sourceCandidate = path.join(
+		/* turbopackIgnore: true */ process.cwd(),
+		"src",
+		"store",
+		"derived-index",
+		"worker.ts",
+	);
+	if (fs.existsSync(/* turbopackIgnore: true */ sourceCandidate)) {
+		return sourceCandidate;
+	}
 	try {
 		const candidate = fileURLToPath(new URL("./worker.ts", import.meta.url));
 		if (fs.existsSync(/* turbopackIgnore: true */ candidate)) {
 			return candidate;
 		}
 	} catch {
-		// Fall back to workspace-relative path when bundled.
+		// Fall through to the source path so the Worker error names it.
 	}
-	return path.join(/* turbopackIgnore: true */ process.cwd(), "src", "store", "derived-index", "worker.ts");
+	return sourceCandidate;
 }
 
 /**

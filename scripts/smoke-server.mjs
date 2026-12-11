@@ -82,6 +82,46 @@ function get(url) {
 	});
 }
 
+/** One JSON POST; resolves the parsed body, rejects on non-200 or timeout. */
+function postJson(url, body, timeoutMs = 60_000) {
+	const payload = JSON.stringify(body);
+	return new Promise((resolve, reject) => {
+		const req = http.request(
+			url,
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"Content-Length": Buffer.byteLength(payload),
+				},
+			},
+			(res) => {
+				const chunks = [];
+				res.on("data", (chunk) => chunks.push(chunk));
+				res.on("end", () => {
+					const text = Buffer.concat(chunks).toString("utf-8");
+					if (res.statusCode !== 200) {
+						reject(
+							new Error(
+								`POST ${new URL(url).pathname} → ${res.statusCode}: ${text.slice(0, 300)}`,
+							),
+						);
+						return;
+					}
+					try {
+						resolve(JSON.parse(text));
+					} catch {
+						reject(new Error(`POST ${new URL(url).pathname} returned non-JSON: ${text.slice(0, 200)}`));
+					}
+				});
+			},
+		);
+		req.on("error", reject);
+		req.setTimeout(timeoutMs, () => req.destroy(new Error(`POST ${url} timed out`)));
+		req.end(payload);
+	});
+}
+
 async function main() {
 	// Optional source-free proof: run a copy outside the checkout, so missing
 	// dependencies cannot resolve upward into development node_modules.
@@ -193,6 +233,38 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 			if (status !== 200) throw new Error(`GET ${route} → ${status} (expected 200)`);
 			console.log(`[smoke-server] GET ${route} → 200`);
 		}
+		// 3) Derived index: L1 materialization spawns the worker from the payload.
+		//    It shipped dead once (Turbopack `.ts` asset under the CommonJS
+		//    `.next/` scope, 2026-12-11) while every other probe stayed green, so
+		//    drive a real import → search-before-create → extraction round trip.
+		const imported = await postJson(`${url}/api/curriculum/import-syllabus`, {
+			courseTitle: "Smoke Course",
+			courseId: "smoke_course",
+			syllabusText: [
+				"## Module A",
+				"",
+				"### 01 · Smoke topic",
+				"- First smoke claim",
+				"- Second smoke claim",
+			].join("\n"),
+		});
+		const smokeChapter = Array.isArray(imported?.chapters) ? imported.chapters[0] : null;
+		if (!smokeChapter?.chapterId) throw new Error("syllabus import returned no chapters");
+		const materialized = await postJson(`${url}/api/maintenance`, {
+			action: "run",
+			kind: "chapter_materialize",
+			chapterId: smokeChapter.chapterId,
+			sourceText: (smokeChapter.keyPoints ?? []).map((point) => `- ${point}`).join("\n"),
+			deterministic: true,
+		});
+		if (materialized?.result?.materialized !== true) {
+			throw new Error(
+				`chapter_materialize did not materialize: ${JSON.stringify(materialized).slice(0, 300)}`,
+			);
+		}
+		console.log(
+			`[smoke-server] derived index: materialized "${smokeChapter.title}" (${materialized.result.addedNodeIds?.length ?? 0} node(s))`,
+		);
 		await verifyCorePlugins({ root: ROOT, standalone, dataDirectory: dataDir, url });
 		await verifyPluginServer(url, home);
 		if (BROWSER_MODE) {

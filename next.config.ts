@@ -90,6 +90,15 @@ const nextConfig: NextConfig = {
 			"src/agent/prompts/side-chat/*.md",
 			"src/agent/image-processing/*.mjs",
 			"src/agent/image-processing/LICENSE",
+			// Derived-index worker (2026-12-11): it runs as node:worker_threads,
+			// which needs the file on disk in a `"type": "module"` scope. Turbopack's
+			// `new URL("./worker.ts", import.meta.url)` asset lands under the build's
+			// CommonJS `.next/` scope and carries none of the worker's imports, so
+			// the traced source tree is what the resolver loads. Keep this list in
+			// sync with the worker's value imports (build-server.mjs checks it).
+			"src/store/derived-index/*.ts",
+			"src/store/atomic-write.ts",
+			"src/core/search/*.ts",
 			"node_modules/@silvia-odwyer/photon-node/**/*",
 			// Wave E stage 2: resvg rasterizes visual-maker SVGs natively; same
 			// per-platform-binary story as the canvas above (one per build).

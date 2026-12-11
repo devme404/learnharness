@@ -93,6 +93,10 @@ A marker in the **saved conversation** acknowledges delivery—not HTTP acceptan
 
 This is single-process coordination over JSON files, not a transactional queue or exactly-once provider execution. In-memory composer steers do not have the same durability as job delivery.
 
+### Derived index worker
+
+[`store/derived-index/index.ts`](../src/store/derived-index/index.ts) runs every index query in a `node:worker_threads` worker loaded from its TypeScript source on disk. The worker has to live in a `"type": "module"` scope: the bundler's `new URL(..., import.meta.url)` asset lands under `.next/`, whose generated package.json is CommonJS, and that asset copy carries none of the worker's imports — Node then rejects it with `Cannot use import statement outside a module` (2026-12-11). The resolver prefers `<cwd>/src/store/derived-index/worker.ts`; `outputFileTracingIncludes` in next.config.ts ships the worker's source closure into the standalone payload, `build-server.mjs` refuses a payload without it, and `smoke-server.mjs` imports a syllabus and materializes a chapter over HTTP so a dead worker fails the packaging gate.
+
 ### Shared worker-request admission
 
 One process-global FIFO gate limits background **model request streams**, releasing each permit when the request ends, before tools or child waits—not after a whole agent finishes. Settings → Agent → Models → **Concurrent worker requests** (`agent.workerRequestConcurrency`) defaults to **8**, including when unset. Any positive safely representable whole integer is accepted without an arbitrary cap; invalid values are rejected, not clamped. A live increase drains queued requests immediately up to the limit; a decrease lets active requests finish and admits another only when the active count is below the new limit. Queued cancellation prevents provider dispatch.

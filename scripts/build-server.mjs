@@ -143,6 +143,17 @@ for (const asset of [
 	path.join("src", "agent", "prompts", "teacher", "20-teaching.md"),
 	path.join("src", "agent", "prompts", "side-chat", "00-base.md"),
 	path.join("src", "agent", "prompts", "side-chat", "90-style.md"),
+	// Derived-index worker (2026-12-11): spawned by node:worker_threads as
+	// source from a `"type": "module"` scope; Turbopack's own asset copy lives
+	// under CommonJS `.next/` and cannot load. These are the worker's value
+	// imports (next.config.ts traces the same globs).
+	path.join("src", "store", "derived-index", "worker.ts"),
+	path.join("src", "store", "derived-index", "fallback-driver.ts"),
+	path.join("src", "store", "derived-index", "sqlite-driver.ts"),
+	path.join("src", "store", "atomic-write.ts"),
+	path.join("src", "core", "search", "bm25.ts"),
+	path.join("src", "core", "search", "rrf.ts"),
+	path.join("src", "core", "search", "tokenize.ts"),
 ]) {
 	if (!exists(path.join(STANDALONE, asset))) {
 		console.error(`[build-server] prompt asset missing from the trace: ${asset}`);
