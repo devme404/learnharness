@@ -6,7 +6,10 @@
  */
 
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, describe, it } from "node:test";
 import type {
 	CourseScope,
 	DerivedNodeState,
@@ -16,7 +19,18 @@ import type {
 	ScopedGraphNode,
 } from "../src/core/contracts.ts";
 import { createInitialDerivedNodeState } from "../src/core/epistemic/replay.ts";
-import { buildNodeTelemetry } from "../src/server/graph.ts";
+
+// Set LH_DATA_DIR before importing the server composition root (birth-stamp
+// discipline): the module resolves mutable paths at import time.
+const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "lh-graph-telemetry-"));
+process.env.LH_DATA_DIR = path.join(TMP_ROOT, "data");
+process.env.LH_AUTH_FILE = path.join(TMP_ROOT, "auth.json");
+
+const { buildNodeTelemetry } = await import("../src/server/graph.ts");
+
+after(() => {
+	fs.rmSync(TMP_ROOT, { recursive: true, force: true });
+});
 
 const NOW = Date.parse("2026-12-11T12:00:00Z");
 
