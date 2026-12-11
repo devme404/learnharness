@@ -1,9 +1,12 @@
 import * as fs from "node:fs";
 import { LEDGER_FILES, POSITIONS_FILE } from "../../config.ts";
 import type {
+	CourseScope,
 	CrossScopeEdge,
+	DerivedNodeState,
 	GraphNodeTelemetry,
 	GraphSnapshot,
+	NaturalChapter,
 	ScopedGraphNode,
 	TombstoneEntry,
 } from "../core/contracts.ts";
@@ -11,7 +14,7 @@ import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
 import { replayEpistemicState } from "../core/epistemic/index.ts";
 import { graphSnapshot } from "../core/graph.ts";
-import { estimateStateRetrievability, isStateGrounded } from "../core/scheduler/outer-fringe.ts";
+import { computeOuterFringe, estimateStateRetrievability } from "../core/scheduler/outer-fringe.ts";
 import { birthSessionPartition } from "../core/session-clusters.ts";
 import {
 	deleteNodeTraces,
@@ -41,6 +44,67 @@ function readHypergraphTelemetryInputs(graphStore: typeof stores.graphStore): {
 	return { scopedNodes, crossEdges, tombstones };
 }
 
+/** Minimal snapshot view the telemetry needs: the stored propositions and the
+ *  stored chains (never the derived canvas fan-out). */
+export interface NodeTelemetryInput {
+	snapshot: Pick<GraphSnapshot, "propositions" | "chains">;
+	scopedNodes: ReadonlyArray<ScopedGraphNode>;
+	states: ReadonlyMap<string, DerivedNodeState>;
+	tombstones?: ReadonlyArray<TombstoneEntry>;
+	courses?: ReadonlyArray<CourseScope>;
+	chapters?: ReadonlyArray<NaturalChapter>;
+	deferredNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
+	nowMs: number;
+}
+
+/**
+ * Per-proposition graph telemetry from the canonical sources: replay state for
+ * memory strength, and the SAME outer-fringe solver the Today queue uses for
+ * readiness (`computeOuterFringe`). Readiness must never be re-derived locally:
+ * a second predicate drifts on deferred/dormant nodes, OR-arguments, chapter
+ * eligibility and course lifecycle, so the graph's "Ready to learn" badge would
+ * contradict the queue.
+ */
+export function buildNodeTelemetry(input: NodeTelemetryInput): Record<string, GraphNodeTelemetry> {
+	const courseIdByNode = new Map<string, string>();
+	for (const chapter of input.chapters ?? []) {
+		for (const nodeId of chapter.nodeIds ?? []) {
+			if (!courseIdByNode.has(nodeId)) courseIdByNode.set(nodeId, chapter.courseId);
+		}
+	}
+	for (const scopedNode of input.scopedNodes) {
+		if ((scopedNode.courseIds ?? []).length > 0 && !courseIdByNode.has(scopedNode.id)) {
+			courseIdByNode.set(scopedNode.id, scopedNode.courseIds[0]!);
+		}
+	}
+
+	const fringe = computeOuterFringe({
+		nodes: input.scopedNodes,
+		chains: input.snapshot.chains,
+		tombstones: input.tombstones,
+		states: input.states,
+		courses: input.courses,
+		chapters: input.chapters,
+		deferredNodeIdsByCourse: input.deferredNodeIdsByCourse,
+		nowMs: input.nowMs,
+	});
+	const readyNodeIds = new Set(fringe.fringeNodes.map((node) => node.nodeId));
+
+	const nodeTelemetry: Record<string, GraphNodeTelemetry> = {};
+	for (const prop of input.snapshot.propositions) {
+		const state = input.states.get(prop.id);
+		const courseId = courseIdByNode.get(prop.id);
+		nodeTelemetry[prop.id] = {
+			retrievability: estimateStateRetrievability(state, input.nowMs),
+			stability: state?.fsrs.stability ?? 0,
+			grounding: state?.grounding ?? "unseen",
+			...(courseId !== undefined ? { courseId } : {}),
+			...(readyNodeIds.has(prop.id) ? { isOuterFringe: true } : {}),
+		};
+	}
+	return nodeTelemetry;
+}
+
 /**
  * Server-side graph entry for the home view (GET /api/graph). A PURE READ:
  * the extraction pipeline (the sole graph writer) is triggered by quiz
@@ -57,68 +121,24 @@ export function graphView(): GraphSnapshot {
 		const events = stores.epistemicStore?.readEvents?.() ?? [];
 		const states = replayEpistemicState(events, tombstones, crossEdges, nowMs);
 		const curriculum = stores.curriculumStore?.readState?.();
-
-		const activeCourseIds = new Set<string>();
-		const courseIdByNode = new Map<string, string>();
-		const inActiveCourse = new Set<string>();
-
-		if (curriculum) {
-			for (const course of curriculum.courses ?? []) {
-				if (course.lifecycle === "active") activeCourseIds.add(course.courseId);
-			}
-			for (const chapter of curriculum.chapters ?? []) {
-				const isActive = activeCourseIds.has(chapter.courseId);
-				for (const nodeId of chapter.nodeIds ?? []) {
-					if (!courseIdByNode.has(nodeId)) {
-						courseIdByNode.set(nodeId, chapter.courseId);
-					}
-					if (isActive) inActiveCourse.add(nodeId);
-				}
-			}
-		}
-
-		for (const scopedNode of scopedNodes) {
-			if (scopedNode.courseIds.length > 0 && !courseIdByNode.has(scopedNode.id)) {
-				courseIdByNode.set(scopedNode.id, scopedNode.courseIds[0]!);
-			}
-			if (scopedNode.courseIds.some((cid) => activeCourseIds.has(cid))) {
-				inActiveCourse.add(scopedNode.id);
-			}
-		}
-
-		const premisesByNode = new Map<string, string[]>();
-		for (const edge of snapshot.logicalEdges) {
-			const list = premisesByNode.get(edge.to);
-			if (list) list.push(edge.from);
-			else premisesByNode.set(edge.to, [edge.from]);
-		}
-
-		const nodeTelemetry: Record<string, GraphNodeTelemetry> = {};
-		for (const prop of snapshot.propositions) {
-			const state = states.get(prop.id);
-			const grounding = state?.grounding ?? "unseen";
-			const stability = state?.fsrs.stability ?? 0;
-			const retrievability = estimateStateRetrievability(state, nowMs);
-			const courseId = courseIdByNode.get(prop.id);
-			const premises = premisesByNode.get(prop.id) ?? [];
-			const isUnseen = grounding === "unseen" || grounding === "imported_only";
-			const allPremisesGrounded =
-				premises.length > 0
-					? premises.every((pid) => isStateGrounded(states.get(pid)))
-					: inActiveCourse.has(prop.id);
-			const isOuterFringe = isUnseen && allPremisesGrounded;
-			nodeTelemetry[prop.id] = {
-				retrievability,
-				stability,
-				grounding,
-				...(courseId !== undefined ? { courseId } : {}),
-				...(isOuterFringe ? { isOuterFringe: true } : {}),
-			};
-		}
-
+		const nodeTelemetry = buildNodeTelemetry({
+			snapshot,
+			scopedNodes,
+			states,
+			tombstones,
+			courses: curriculum?.courses ?? [],
+			chapters: curriculum?.chapters ?? [],
+			deferredNodeIdsByCourse: curriculum?.deferredNodeIdsByCourse,
+			nowMs,
+		});
 		return { ...snapshot, nodeTelemetry };
-	} catch {
-		/* partial/mock store fallback */
+	} catch (error) {
+		// The graph stays readable without overlays, but a broken telemetry read
+		// must be visible: silence here hid every memory/frontier regression.
+		console.warn(
+			"[graph] node telemetry unavailable:",
+			error instanceof Error ? error.message : String(error),
+		);
 		return snapshot;
 	}
 }
