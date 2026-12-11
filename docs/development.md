@@ -116,6 +116,12 @@ npm run build          # Next production build
 
 The suite requires no paid models or real sign-in. Some tests use temporary files, native processes, or local fake endpoints: deterministic does not mean every test is pure or cannot bind a loopback port. Inspect focused-suite setup before running beside a live app.
 
+`npm test` preloads [`tests/setup/isolated-data.ts`](../tests/setup/isolated-data.ts) with `tsx --import`, so **every** test file runs against a throwaway `LH_DATA_DIR` (removed on exit) before its first app module is evaluated. Tests that already build their own `mkdtemp` fixture keep doing so; tests that used to treat the checkout's `data/` as scratch no longer write there. A suite that needs to prove a write is real should create its own data root explicitly instead of relying on the repository's.
+
+### Development-only surfaces
+
+`/dev/preview` renders the frontend redesign's Today, Courses and session prototypes with real Tailwind v4 and the new semantic tokens, plus Warm Paper / Warm Charcoal switching. It exists only when `NODE_ENV !== "production"` (the route calls `notFound()` in a production build) and is linked from nowhere; open `http://localhost:3000/dev/preview` directly.
+
 [Golden fixtures](../tests/fixtures/golden-data/README.md) exercise saved records through production paths. Keep compatibility expectations with intentional format changes; do not hand-edit fixture content to make tests pass. [Standalone skill-reader tests](../tests/skills/README.md) run separately with Python and no app runtime.
 
 Additional runtime gates have prerequisites:

@@ -186,6 +186,107 @@ textarea:focus-visible,
 	--color-warning: var(--lh-warning);
 }
 
+/* ─────────────────────────────────────────────────────────────────────────
+   DESIGN SYSTEM v2 (frontend redesign, 2026-12-11): the semantic layer.
+
+   Layer 1 is the 12-color theme (src/core/themes.ts, unchanged JSON
+   contract). Layer 3 is the compatibility vocabulary below (`--background`,
+   `--card`, `--lh-*`, …) that plugins and the existing components read.
+   Layer 2 is THIS block: the names pages and components SHOULD consume.
+
+   Everything here derives from layer 3 with color-mix, so no theme needs
+   new literals. The declarations live on `:root` AND `.lh-theme` so a
+   scoped surface (the /dev/preview prototype, a future plugin gallery)
+   can re-theme a subtree by resetting the base vars on that element —
+   custom properties substitute where they are DECLARED, so the same
+   block must be applied where the bases are.
+   ───────────────────────────────────────────────────────────────────────── */
+:root,
+.lh-theme {
+	/* Surfaces: canvas → subtle (rails, wells) → elevated (cards) → states. */
+	--surface-canvas: var(--background);
+	--surface-subtle: color-mix(in oklab, var(--card) 55%, var(--background));
+	--surface-elevated: var(--card);
+	--surface-hover: var(--accent);
+	--surface-active: color-mix(in oklab, var(--accent) 62%, var(--foreground));
+
+	/* Ink: three ranks plus the ink that lands ON a solid accent. */
+	--ink-primary: var(--foreground);
+	--ink-secondary: var(--muted-foreground);
+	--ink-tertiary: color-mix(in oklab, var(--muted-foreground) 62%, var(--background));
+	--ink-on-accent: #ffffff;
+
+	/* Borders: quiet rule, structural rule, emphatic rule. */
+	--border-default: var(--border);
+	--border-subtle: color-mix(in oklab, var(--border) 62%, transparent);
+	--border-strong: color-mix(in oklab, var(--border) 55%, var(--foreground));
+
+	/* Accent family — the one sintered color the design leans on. */
+	--accent-solid: var(--lh-accent);
+	--accent-subtle: color-mix(in oklab, var(--lh-accent) 12%, transparent);
+	--accent-border: color-mix(in oklab, var(--lh-accent) 42%, transparent);
+	--accent-ink: var(--lh-accent);
+
+	/* Status family: fg ink, tinted surface, hairline border. */
+	--success-fg: var(--lh-success);
+	--success-subtle: color-mix(in oklab, var(--lh-success) 13%, transparent);
+	--success-border: color-mix(in oklab, var(--lh-success) 38%, transparent);
+	--warning-fg: var(--lh-warning);
+	--warning-subtle: color-mix(in oklab, var(--lh-warning) 14%, transparent);
+	--warning-border: color-mix(in oklab, var(--lh-warning) 40%, transparent);
+	--danger-fg: var(--lh-error);
+	--danger-subtle: color-mix(in oklab, var(--lh-error) 12%, transparent);
+	--danger-border: color-mix(in oklab, var(--lh-error) 40%, transparent);
+	--info-fg: var(--lh-accent);
+	--info-subtle: color-mix(in oklab, var(--lh-accent) 12%, transparent);
+	--info-border: color-mix(in oklab, var(--lh-accent) 42%, transparent);
+
+	/* Shape and elevation: 3 radii, 3 elevations. In-page elements are flat. */
+	--radius-control: 6px;
+	--radius-card: 10px;
+	--radius-overlay: 14px;
+	--shadow-popover: 0 1px 2px rgb(0 0 0 / 0.06), 0 6px 20px -8px rgb(0 0 0 / 0.18);
+	--shadow-dialog: 0 2px 6px rgb(0 0 0 / 0.08), 0 24px 60px -18px rgb(0 0 0 / 0.34);
+}
+
+/* On a dark page the solid accent is a LIGHT ink: text on it must be the
+   canvas, not white. (The light page's accent is deep, so white wins.) */
+.dark,
+.lh-theme-dark {
+	--ink-on-accent: var(--background);
+}
+
+@theme inline {
+	--color-surface-canvas: var(--surface-canvas);
+	--color-surface-subtle: var(--surface-subtle);
+	--color-surface-elevated: var(--surface-elevated);
+	--color-surface-hover: var(--surface-hover);
+	--color-surface-active: var(--surface-active);
+	--color-ink-primary: var(--ink-primary);
+	--color-ink-secondary: var(--ink-secondary);
+	--color-ink-tertiary: var(--ink-tertiary);
+	--color-ink-on-accent: var(--ink-on-accent);
+	--color-border-default: var(--border-default);
+	--color-border-subtle: var(--border-subtle);
+	--color-border-strong: var(--border-strong);
+	--color-accent-solid: var(--accent-solid);
+	--color-accent-subtle: var(--accent-subtle);
+	--color-accent-border: var(--accent-border);
+	--color-accent-ink: var(--accent-ink);
+	--color-success-fg: var(--success-fg);
+	--color-success-subtle: var(--success-subtle);
+	--color-success-border: var(--success-border);
+	--color-warning-fg: var(--warning-fg);
+	--color-warning-subtle: var(--warning-subtle);
+	--color-warning-border: var(--warning-border);
+	--color-danger-fg: var(--danger-fg);
+	--color-danger-subtle: var(--danger-subtle);
+	--color-danger-border: var(--danger-border);
+	--color-info-fg: var(--info-fg);
+	--color-info-subtle: var(--info-subtle);
+	--color-info-border: var(--info-border);
+}
+
 * {
 	border-color: var(--color-border);
 }
