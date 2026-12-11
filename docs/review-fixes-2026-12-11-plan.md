@@ -1,6 +1,6 @@
 # Review fixes (2026-12-11)
 
-Status: **in progress** (P1–P3 done; P4 pending) — see the phase log.
+Status: **implemented** (P1–P4) — see the phase log.
 
 Source: the independent code review of this session's work (worker packaging +
 syllabus grouping + Editorial Instrument redesign). The whole-project sample
@@ -93,7 +93,7 @@ path is unchanged.
       tests.
 - [x] **P3 — Import term window (F4)**: term update + date validation, route
       tests.
-- [ ] **P4 — Final verification**: full suite, typecheck, lint, docs.
+- [x] **P4 — Final verification**: full suite, typecheck, lint, docs.
 
 ## Phase log
 
@@ -109,6 +109,10 @@ path is unchanged.
   the effective window (and is replaced in `terms`), and unparseable
   `startDate`/`endDate` return 400. Tests: reused-term window + persistence and
   the 400 case.
+- **P4** — `docs/architecture.md` records that graph readiness comes from the
+  queue's solver; final suite/typecheck/lint recorded below. The one suite
+  failure is the documented environmental night-tick (llama.cpp `cudaMalloc
+  failed: out of memory`, GPU already held); every other test passes.
 
 ## Verification
 
@@ -118,6 +122,7 @@ path is unchanged.
 | `npx tsx --test tests/graph.test.ts` | 31/31 pass |
 | `npx tsx --test tests/syllabus-outline.test.ts` | 14/14 pass |
 | `npx tsx --test tests/render-editorial-overhaul.test.tsx tests/render-curriculum-maintenance.test.tsx` | 17/17 pass |
-| `npm run typecheck` | pass |
-| `npm run lint` (changed files) | pass |
-| P4 checks | pending |
+| `npm run typecheck` | pass (exit 0) |
+| `npm run lint` | pass (exit 0) |
+| full suite (`tsx --test tests/*.test.ts tests/*.test.tsx`) | 6032 tests, 6027 pass, 1 pre-existing environmental failure, 4 skipped |
+| failing case | `wave5-apis.test.ts` night tick: llama.cpp `cudaMalloc failed: out of memory` (documented in `syllabus-chapter-grouping-plan.md`); passes when the GPU is free |

@@ -146,6 +146,8 @@ Deleting sources removes their graph contributions while preserving knowledge su
 
 [`graphSnapshot`](../src/core/graph.ts) derives the presentation without starting extraction. Single-premise arguments draw direct arrows; joint premises produce geometry junctions, not extra stored propositions. Clusters derive from birth-source provenance, not embeddings, Louvain, or LLM naming. Layout/render settings are server-persisted; camera state is device-local.
 
+`GET /api/graph` attaches per-node telemetry on read (retrievability, stability, grounding, course id, and an outer-fringe "ready to learn" flag). The readiness flag comes from `computeOuterFringe()`, the same solver the Today queue uses — never from a second local predicate — so deferred/dormant nodes, OR-arguments and course lifecycle cannot disagree between the graph and the queue (2026-12-11).
+
 Prober/practice graph tools require both graph and graph-tool switches; the teacher has no graph-reader registry. Explicit graph selections at session creation are a separate context path, not automatic semantic top-K injection.
 
 Extraction is the construction writer, not the only mutation: source/session/node deletion, simplification, and position commits also write graph files. Deleting a proposition removes chains using it; preserving graph on session deletion retains provenance while removing extraction bookkeeping.
