@@ -1,6 +1,6 @@
 # Courses long-list scrolling (2026-12-12)
 
-Status: **in progress** (P1–P4 done; P5 pending) — see the phase log.
+Status: **implemented** (P1–P5) — see the phase log.
 
 Owner confirmation: the ugly scrolling is in **Courses** (`/courses`). The rest
 follows the recommended design from the investigation.
@@ -61,7 +61,7 @@ notice lands at the top of the page.
       ref + reset, test.
 - [x] **P4 — expansion anchor + row feedback**: scroll/focus, inline result
       feedback, tests.
-- [ ] **P5 — final verification + docs**.
+- [x] **P5 — final verification + docs**.
 
 ## Phase log
 
@@ -83,12 +83,25 @@ notice lands at the top of the page.
   (`role="alert"`) render in the chapter row, and failure keeps the editor open
   for a retry. The now-dead top notice banner was removed. Collapsing a module
   clears a hidden editor and its feedback. Tests cover success and failure.
+- **P5** — `npm run build` passed; full suite 6036 tests (6032 pass, 4
+  skipped, 0 fail); typecheck and lint clean. Manual DOM verification against the
+  built app with a copy of the desktop profile (88 chapters / 22 modules):
+  document 900px at 1440×900, content scroller 840/7,060, TopBar `top: 0` after
+  scrolling, exactly one module header pinned per scroll position, rail stuck at
+  `top: 24px` (height 219) and returned to the top on a course click (3000 → 0),
+  the last chapter's materialize editor fully in view (659–840) with its
+  textarea focused, and 390×844 still one document-height (844) scroller.
 
 ## Verification
 
 | Check | Result |
 | --- | --- |
 | `npx tsx --test tests/render-editorial-overhaul.test.tsx` | 14/14 pass |
-| `npm run typecheck` | pass |
-| `npm run lint` (changed files) | pass |
-| P4–P5 checks | pending |
+| `npm run typecheck` | pass (exit 0) |
+| `npm run lint` | pass (exit 0) |
+| `npm run build` | pass (exit 0) |
+| full suite (`tsx --test tests/*.test.ts tests/*.test.tsx`) | 6036 tests, 6032 pass, 4 skipped, 0 fail |
+| manual 1440×900 | document 900; scroller 840/7,060; TopBar 0; one pinned module header; rail `top 24`, height 219 |
+| manual 390×844 | document 844; scroller 774/32,063; rail not sticky (static) as designed |
+| manual materialize (last chapter) | editor 659–840 inside the 840px scrollport; textarea focused |
+| manual course switch | content scroller 3000 → 0 |
