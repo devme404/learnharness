@@ -220,6 +220,15 @@ export async function POST(req: Request) {
 	if (body.endDate !== undefined && typeof body.endDate !== "string") {
 		return Response.json({ error: "endDate must be a string" }, { status: 400 });
 	}
+	// Invalid dates used to fall through to "today" silently while the term kept
+	// the caller's string. Reject them instead: the term window and the chapter
+	// target dates are written from the same parsed values.
+	if (typeof body.startDate === "string" && body.startDate.trim() && parseDateMs(body.startDate) === null) {
+		return Response.json({ error: "startDate must be a parseable date" }, { status: 400 });
+	}
+	if (typeof body.endDate === "string" && body.endDate.trim() && parseDateMs(body.endDate) === null) {
+		return Response.json({ error: "endDate must be a parseable date" }, { status: 400 });
+	}
 
 	const rawMilestones: RawMilestoneInput[] = [];
 	if (body.milestones !== undefined) {
@@ -290,15 +299,20 @@ export async function POST(req: Request) {
 		existingTerm?.endDate ||
 		defaultEndDate;
 
-	const term: Term = existingTerm ?? {
-		termId: requestedTermId || `term_${randomBytes(4).toString("hex")}`,
-		name:
-			(typeof body.termTitle === "string" && body.termTitle.trim()) ||
-			"Imported Term",
-		startDate: effectiveStartDate,
-		endDate: effectiveEndDate,
-		active: !overview.terms.some((t) => t.active),
-	};
+	// A reused term takes the requested window: the chapter target dates below are
+	// distributed over `effectiveStartDate`/`effectiveEndDate`, and the term record
+	// must describe the same window or chapters fall outside it.
+	const term: Term = existingTerm
+		? { ...existingTerm, startDate: effectiveStartDate, endDate: effectiveEndDate }
+		: {
+				termId: requestedTermId || `term_${randomBytes(4).toString("hex")}`,
+				name:
+					(typeof body.termTitle === "string" && body.termTitle.trim()) ||
+					"Imported Term",
+				startDate: effectiveStartDate,
+				endDate: effectiveEndDate,
+				active: !overview.terms.some((t) => t.active),
+			};
 
 	const courseId =
 		(typeof body.courseId === "string" && body.courseId.trim()) ||
@@ -343,7 +357,9 @@ export async function POST(req: Request) {
 		targetRetentionBand: [0.8, 0.9],
 	};
 
-	const nextTerms = existingTerm ? overview.terms : [...overview.terms, term];
+	const nextTerms = existingTerm
+		? overview.terms.map((t) => (t.termId === term.termId ? term : t))
+		: [...overview.terms, term];
 	const nextCourses = [
 		...overview.courses.filter((c) => c.courseId !== courseId),
 		course,

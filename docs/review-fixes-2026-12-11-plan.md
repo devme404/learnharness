@@ -1,6 +1,6 @@
 # Review fixes (2026-12-11)
 
-Status: **in progress** (P1–P2 done; P3–P4 pending) — see the phase log.
+Status: **in progress** (P1–P3 done; P4 pending) — see the phase log.
 
 Source: the independent code review of this session's work (worker packaging +
 syllabus grouping + Editorial Instrument redesign). The whole-project sample
@@ -91,9 +91,24 @@ path is unchanged.
       scheduler-derived `isOuterFringe`, logged fallback, unit tests.
 - [x] **P2 — Module grouping order (F2)**: adjacent-run grouping, parser/model
       tests.
-- [ ] **P3 — Import term window (F4)**: term update + date validation, route
+- [x] **P3 — Import term window (F4)**: term update + date validation, route
       tests.
 - [ ] **P4 — Final verification**: full suite, typecheck, lint, docs.
+
+## Phase log
+
+- **P1** — `src/server/graph.ts`: `buildNodeTelemetry()` (pure, exported) calls
+  `computeOuterFringe()` with the queue's inputs; `graphView()` delegates to it
+  and warns on fallback. Tests: `tests/graph-telemetry.test.ts` (7 cases:
+  root, OR-chain, AND-blocked, deferred, dormant/retired, archived course,
+  grounded-node memory).
+- **P2** — `src/core/curriculum/model.ts`: adjacency-only merging; keys gain a
+  `#<occurrence>` suffix. Tests: repeated-label document order in the parser
+  and in `groupChapters`/`buildChapterTimeline`.
+- **P3** — `app/api/curriculum/import-syllabus/route.ts`: a reused term takes
+  the effective window (and is replaced in `terms`), and unparseable
+  `startDate`/`endDate` return 400. Tests: reused-term window + persistence and
+  the 400 case.
 
 ## Verification
 
@@ -101,8 +116,8 @@ path is unchanged.
 | --- | --- |
 | `npx tsx --test tests/graph-telemetry.test.ts` | 7/7 pass |
 | `npx tsx --test tests/graph.test.ts` | 31/31 pass |
-| `npx tsx --test tests/syllabus-outline.test.ts` | 12/12 pass |
+| `npx tsx --test tests/syllabus-outline.test.ts` | 14/14 pass |
 | `npx tsx --test tests/render-editorial-overhaul.test.tsx tests/render-curriculum-maintenance.test.tsx` | 17/17 pass |
 | `npm run typecheck` | pass |
 | `npm run lint` (changed files) | pass |
-| P3–P4 checks | pending |
+| P4 checks | pending |

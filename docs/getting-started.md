@@ -52,7 +52,7 @@ Open **Courses → Import Syllabus**, name the course and term window, then uplo
 - **Two heading levels group chapters.** The shallowest heading level names a module (`## 第十一章 · 真空中的静电场`) and every deeper heading or marker (`### 07 · 电荷…`, `Chapter 2`, `第4章`, `N.`) is a schedulable chapter. Module labels are never scheduled or materialized on their own; a heading with nothing under it is imported as a plain chapter.
 - **Bullet lines become the chapter's key points.** Lines starting with `-`, `*`, `+`, `·`, or `•` under a chapter heading are stored and prefilled into the Materialize source box, so L1 extraction can start from the syllabus outline instead of a pasted excerpt.
 - **One heading level stays flat**, and a document with no structural markers falls back to one chapter per non-empty line. PDF text extraction does not preserve Markdown heading markers, so the two-level parse applies to pasted outlines and Markdown/plain-text uploads.
-- Re-importing the same course ID replaces its chapters and keeps the term and milestones you pass in.
+- Re-importing the same course ID replaces its chapters and keeps the milestones you pass in. Reusing an existing term and supplying dates updates that term's window, so the chapter target dates and the term stay aligned.
 
 ## Extract into the graph
 

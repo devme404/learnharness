@@ -349,4 +349,70 @@ describe("POST /api/curriculum/import-syllabus — module grouping", () => {
 		);
 		assert.deepEqual(persisted[1]!.keyPoints, ["相位关系"]);
 	});
+
+	it("applies a supplied window to a reused term so chapters and the term agree", async () => {
+		const importCourse = (dates: { startDate: string; endDate: string }, syllabusText: string) =>
+			importSyllabusRoute.POST(
+				new Request("http://localhost/api/curriculum/import-syllabus", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						courseTitle: "Reused Term Course",
+						courseId: "course_reused_term",
+						termId: "term_reused_window",
+						termTitle: "Reused Term",
+						...dates,
+						syllabusText,
+					}),
+				}),
+			);
+
+		const first = await importCourse(
+			{ startDate: "2027-01-01", endDate: "2027-01-11" },
+			["# Week 1", "# Week 2"].join("\n"),
+		);
+		assert.equal(first.status, 200);
+
+		const second = await importCourse(
+			{ startDate: "2027-02-01", endDate: "2027-02-03" },
+			["# Week 1", "# Week 2", "# Week 3"].join("\n"),
+		);
+		assert.equal(second.status, 200);
+		const body = (await second.json()) as {
+			term: { termId: string; startDate: string; endDate: string };
+			chapters: Array<{ targetDate: string }>;
+		};
+		assert.equal(body.term.termId, "term_reused_window");
+		assert.equal(body.term.startDate, "2027-02-01");
+		assert.equal(body.term.endDate, "2027-02-03");
+		assert.deepEqual(
+			body.chapters.map((c) => c.targetDate),
+			["2027-02-01", "2027-02-02", "2027-02-03"],
+		);
+
+		// The term is updated in place, never duplicated, and matches the chapters.
+		const persistedTerms = stores.curriculumStore
+			.readTerms()
+			.filter((term) => term.termId === "term_reused_window");
+		assert.equal(persistedTerms.length, 1);
+		assert.equal(persistedTerms[0]!.startDate, "2027-02-01");
+		assert.equal(persistedTerms[0]!.endDate, "2027-02-03");
+	});
+
+	it("rejects unparseable term dates instead of silently using today", async () => {
+		const res = await importSyllabusRoute.POST(
+			new Request("http://localhost/api/curriculum/import-syllabus", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					courseTitle: "Bad Date Course",
+					startDate: "definitely-not-a-date",
+					syllabusText: ["# Week 1", "# Week 2"].join("\n"),
+				}),
+			}),
+		);
+		assert.equal(res.status, 400);
+		const body = (await res.json()) as { error: string };
+		assert.match(body.error, /startDate/);
+	});
 });
