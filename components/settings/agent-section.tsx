@@ -579,7 +579,7 @@ export function AgentSection({
 			type="button"
 			data-testid={`engine-option-${id}`}
 			onClick={onPick}
-			className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted ${
+			className={`flex w-full items-center justify-between rounded-card px-2 py-1.5 text-left transition-colors hover:bg-muted ${
 				active ? "bg-muted/60 text-card-foreground" : "text-card-foreground"
 			}`}
 		>
@@ -679,7 +679,7 @@ export function AgentSection({
 									anchorTestid={`slot-cache-${slot}`}
 									testid={`slot-cache-menu-${slot}`}
 									onClose={() => { setOpenMenu(null); return "closed"; }}
-									menuClass="flex w-80 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+									menuClass="flex w-80 flex-col gap-0.5 rounded-card border border-border bg-card p-2 text-xs shadow-[var(--shadow-popover)]"
 								>
 									<CacheRetentionMenu value={override?.cacheRetention} onPick={(value) => {
 										onModelsChange(composeSlotCacheRetention(models, slot, value));
@@ -692,7 +692,7 @@ export function AgentSection({
 											anchorTestid={`slot-model-${slot}`}
 										testid={`slot-model-menu-${slot}`}
 										onClose={() => { setOpenMenu(null); return "closed"; }}
-										menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+										menuClass="flex w-[22rem] flex-col rounded-card border border-border bg-card p-2 text-xs shadow-[var(--shadow-popover)]"
 									>
 										<ModelMenuList
 											models={catalog ?? undefined}
@@ -721,7 +721,7 @@ export function AgentSection({
 											anchorTestid={`slot-thinking-${slot}`}
 										testid={`slot-thinking-menu-${slot}`}
 										onClose={() => { setOpenMenu(null); return "closed"; }}
-										menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+										menuClass="flex w-44 flex-col gap-0.5 rounded-card border border-border bg-card p-2 text-xs shadow-[var(--shadow-popover)]"
 									>
 										<ThinkingMenuList
 											levels={levels.map(String)}
@@ -860,8 +860,8 @@ export function AgentSection({
 								<input value={folderInput} aria-label="Allowed folder path" data-testid="file-access-add" placeholder="Absolute path or ~/folder"
 									onChange={(event) => { setFolderInput(event.target.value); setFolderError(null); }}
 									onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addFolder(); } }}
-									className="min-w-0 flex-1 rounded-sm border border-border bg-background px-2 py-1 font-ui text-xs" />
-								<button type="button" data-testid="file-access-add-button" disabled={!folderInput.trim()} onClick={addFolder} className="rounded-sm border border-border px-2 text-xs disabled:opacity-40">Add folder</button>
+									className="min-w-0 flex-1 rounded-control border border-border bg-background px-2 py-1 font-ui text-xs" />
+								<button type="button" data-testid="file-access-add-button" disabled={!folderInput.trim()} onClick={addFolder} className="rounded-control border border-border px-2 text-xs disabled:opacity-40">Add folder</button>
 							</div>
 							{folderError && <p role="alert" data-testid="file-access-input-error" className="pl-3 text-xs text-error">{folderError}</p>}
 							{folders.map((folder) => (
@@ -869,7 +869,7 @@ export function AgentSection({
 									<span title={folder} className="min-w-0 truncate font-ui text-muted-foreground">{folder}</span>
 									<button type="button" aria-label={`Remove ${folder}`} data-testid="file-access-remove"
 										onClick={() => onSectionChange(composeRemoveFolder(effectiveAgent, folder))}
-										className="rounded-sm px-1.5 text-muted-foreground hover:text-foreground">Remove</button>
+										className="rounded-control px-1.5 text-muted-foreground hover:text-foreground">Remove</button>
 								</div>
 							))}
 						</div>
@@ -903,7 +903,7 @@ export function AgentSection({
 											anchorTestid="search-engine-trigger"
 										testid="search-engine-menu"
 										onClose={() => { setOpenMenu(null); return "closed"; }}
-										menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+										menuClass="flex w-44 flex-col gap-0.5 rounded-card border border-border bg-card p-2 text-xs shadow-[var(--shadow-popover)]"
 									>
 										{engineOption("auto", "Automatic", engine === null, null, () => {
 											onSectionChange(composeSearchEngine(agent, null));

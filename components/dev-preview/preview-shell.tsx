@@ -71,7 +71,7 @@ export function PreviewSidebar({
 		>
 			<div className="flex h-14 items-center justify-between gap-2 px-3">
 				{!collapsed && (
-					<span className="text-[13px] font-semibold tracking-tight text-ink-primary">Dtudy</span>
+					<span className="text-sm font-semibold tracking-tight text-ink-primary">Dtudy</span>
 				)}
 				<button
 					type="button"
@@ -102,7 +102,7 @@ export function PreviewSidebar({
 								if (item.id === "today" || item.id === "courses") onNavigate(item.id);
 							}}
 							className={cn(
-								"flex h-8 items-center gap-2.5 rounded-[6px] px-2 text-[13px] transition-colors disabled:cursor-default disabled:opacity-45",
+								"flex h-8 items-center gap-2.5 rounded-[6px] px-2 text-sm transition-colors disabled:cursor-default disabled:opacity-45",
 								active
 									? "bg-surface-elevated font-medium text-ink-primary"
 									: "text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
@@ -120,7 +120,7 @@ export function PreviewSidebar({
 				<button
 					type="button"
 					className={cn(
-						"flex h-8 w-full items-center gap-2 rounded-[6px] bg-accent-solid px-2.5 text-[13px] font-medium text-ink-on-accent transition-opacity hover:opacity-90",
+						"flex h-8 w-full items-center gap-2 rounded-[6px] bg-accent-solid px-2.5 text-sm font-medium text-ink-on-accent transition-opacity hover:opacity-90",
 						collapsed && "justify-center px-0",
 					)}
 				>
@@ -132,12 +132,12 @@ export function PreviewSidebar({
 			<div className="mt-5 flex min-h-0 flex-1 flex-col px-2">
 				{!collapsed && (
 					<>
-						<p className="px-1 pb-2 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-tertiary">
+						<p className="px-1 pb-2 text-xs font-medium uppercase tracking-[0.08em] text-ink-tertiary">
 							{context.title}
 						</p>
 						<label className="mb-2 flex h-7 items-center gap-1.5 rounded-[6px] border border-border-subtle bg-surface-canvas px-2">
 							<SearchIcon className="size-3.5 text-ink-tertiary" strokeWidth={1.6} />
-							<span className="text-[12.5px] text-ink-tertiary">Search</span>
+							<span className="text-sm text-ink-tertiary">Search</span>
 						</label>
 						<ul className="flex flex-col">
 							{context.rows.map((row, index) => (
@@ -146,7 +146,7 @@ export function PreviewSidebar({
 										type="button"
 										onClick={() => onNavigate("session")}
 										className={cn(
-											"flex h-8 w-full items-center truncate rounded-[6px] px-1.5 text-left text-[13px]",
+											"flex h-8 w-full items-center truncate rounded-[6px] px-1.5 text-left text-sm",
 											index === 0
 												? "bg-surface-elevated text-ink-primary"
 												: "text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
@@ -172,14 +172,14 @@ export function PreviewSidebar({
 						type="button"
 						aria-label={item.label}
 						className={cn(
-							"flex h-8 items-center gap-2.5 rounded-[6px] px-2 text-[13px] text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary",
+							"flex h-8 items-center gap-2.5 rounded-[6px] px-2 text-sm text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary",
 							collapsed && "justify-center px-0",
 						)}
 					>
 						<item.icon className="size-4 shrink-0" strokeWidth={1.6} />
 						{!collapsed && <span className="flex-1 text-left">{item.label}</span>}
 						{!collapsed && item.hint && (
-							<span className="text-[11px] text-ink-tertiary">{item.hint}</span>
+							<span className="text-xs text-ink-tertiary">{item.hint}</span>
 						)}
 					</button>
 				))}
@@ -201,11 +201,11 @@ export function PreviewPageHeader({
 	return (
 		<header className="flex h-14 shrink-0 items-center gap-3 border-b border-border-subtle px-6 select-none">
 			<div className="min-w-0">
-				<h1 className="truncate text-[20px] font-semibold leading-tight tracking-tight text-ink-primary">
+				<h1 className="truncate text-xl font-semibold leading-tight tracking-tight text-ink-primary">
 					{title}
 				</h1>
 				{subtitle && (
-					<p className="truncate text-[12.5px] leading-tight text-ink-secondary">{subtitle}</p>
+					<p className="truncate text-sm leading-tight text-ink-secondary">{subtitle}</p>
 				)}
 			</div>
 			<div className="flex-1" aria-hidden="true" />
@@ -227,7 +227,7 @@ export function PreviewButton({
 		<button
 			type="button"
 			className={cn(
-				"inline-flex h-7 items-center gap-1.5 rounded-[6px] px-2.5 text-[12.5px] font-medium transition-colors",
+				"inline-flex h-7 items-center gap-1.5 rounded-[6px] px-2.5 text-sm font-medium transition-colors",
 				variant === "solid" &&
 					"bg-accent-solid text-ink-on-accent hover:opacity-90",
 				variant === "quiet" &&
@@ -260,7 +260,7 @@ export function PreviewDot({
 						? "var(--info-fg)"
 						: "var(--ink-tertiary)";
 	return (
-		<span className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-secondary">
+		<span className="inline-flex items-center gap-1.5 text-sm text-ink-secondary">
 			<span
 				aria-hidden="true"
 				className="size-1.5 shrink-0 rounded-full"
@@ -326,7 +326,7 @@ export function PreviewSegmented<T extends string>({
 					aria-pressed={value === option.value}
 					onClick={() => onChange(option.value)}
 					className={cn(
-						"h-6 rounded-[4px] px-2 text-[12px] transition-colors",
+						"h-6 rounded-[4px] px-2 text-xs transition-colors",
 						value === option.value
 							? "bg-surface-elevated font-medium text-ink-primary shadow-[0_1px_1px_rgb(0_0_0/0.06)]"
 							: "text-ink-secondary hover:text-ink-primary",

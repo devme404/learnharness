@@ -38,7 +38,7 @@ function Preview({ theme }: { theme: Theme }) {
 	return (
 		<span
 			aria-hidden
-			className="flex h-11 items-center justify-between rounded-md border px-3"
+			className="flex h-11 items-center justify-between rounded-control border px-3"
 			style={{ background: c.background, borderColor: c.border }}
 		>
 			<span className="font-prose text-xl font-semibold" style={{ color: c.text }}>
@@ -136,7 +136,7 @@ export function ThemeCards({
 					type="button"
 					data-testid="theme-export"
 					onClick={() => downloadJson(`${active.id}.json`, exportThemeFile(active, appearance))}
-					className="flex h-7 shrink-0 items-center gap-2 rounded-sm border border-border bg-background px-2 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50"
+					className="flex h-7 shrink-0 items-center gap-2 rounded-control border border-border bg-background px-2 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50"
 				>
 					<DownloadIcon className="size-3.5" />
 					Export JSON
@@ -153,7 +153,7 @@ export function ThemeCards({
 								aria-pressed={selected}
 								onClick={() => onSelect(theme.id)}
 								className={cn(
-									"flex w-full flex-col gap-2.5 rounded-lg border border-border bg-background p-3 text-left transition-colors",
+									"flex w-full flex-col gap-2.5 rounded-card border border-border bg-background p-3 text-left transition-colors",
 									selected ? SELECTED_FRAME : "hover:border-muted-foreground/50",
 								)}
 							>
@@ -163,7 +163,7 @@ export function ThemeCards({
 										{selected && <CheckIcon className="size-3.5 shrink-0" strokeWidth={2.5} />}
 										<span className="truncate">{theme.name}</span>
 									</span>
-									<span className="shrink-0 rounded-sm border border-border px-1.5 font-ui text-xs uppercase tracking-wider text-muted-foreground">
+									<span className="shrink-0 rounded-control border border-border px-1.5 font-ui text-xs uppercase tracking-wider text-muted-foreground">
 										{theme.builtin ? theme.mode : "custom"}
 									</span>
 								</span>
@@ -174,7 +174,7 @@ export function ThemeCards({
 									aria-label={`Remove ${theme.name}`}
 									data-testid={`theme-remove-${theme.id}`}
 									onClick={() => void remove(theme)}
-									className="absolute right-3 bottom-3 flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-error"
+									className="absolute right-3 bottom-3 flex size-5 items-center justify-center rounded-control text-muted-foreground transition-colors hover:text-error"
 								>
 									<Trash2Icon className="size-3.5" />
 								</button>
@@ -187,7 +187,7 @@ export function ThemeCards({
 					data-testid="theme-import"
 					disabled={busy}
 					onClick={() => fileRef.current?.click()}
-					className="flex min-h-27 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-muted-foreground/50 p-3 text-center font-ui text-xs text-muted-foreground transition-colors hover:text-foreground"
+					className="flex min-h-27 flex-col items-center justify-center gap-1.5 rounded-card border border-dashed border-muted-foreground/50 p-3 text-center font-ui text-xs text-muted-foreground transition-colors hover:text-foreground"
 				>
 					<UploadIcon className="size-4" />
 					<span>Import JSON</span>

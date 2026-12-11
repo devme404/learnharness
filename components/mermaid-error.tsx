@@ -19,7 +19,7 @@ export const MermaidError = ({
 }: MermaidErrorComponentProps & { className?: string; displayOnly?: boolean }) => (
 	<div
 		className={cn(
-			"my-4 rounded-xl border border-destructive/40 bg-destructive/5 p-4",
+			"my-4 rounded-card border border-destructive/40 bg-destructive/5 p-4",
 			className,
 		)}
 		data-streamdown="mermaid-error"
@@ -31,14 +31,14 @@ export const MermaidError = ({
 			{error}
 		</p>
 		{displayOnly ? (
-			<pre className="mt-3 overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs text-foreground">
+			<pre className="mt-3 overflow-x-auto rounded-card bg-muted p-3 font-mono text-xs text-foreground">
 				{chart}
 			</pre>
 		) : <details className="mt-3">
 			<summary className="cursor-pointer text-xs text-muted-foreground">
 				Show diagram source
 			</summary>
-			<pre className="mt-2 overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs text-foreground">
+			<pre className="mt-2 overflow-x-auto rounded-card bg-muted p-3 font-mono text-xs text-foreground">
 				{chart}
 			</pre>
 		</details>}

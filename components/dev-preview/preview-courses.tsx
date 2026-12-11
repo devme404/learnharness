@@ -84,12 +84,12 @@ export function PreviewCourses() {
 					{/* Course overview band: one line, one rule. */}
 					<section data-testid="preview-course-band" className="pb-5">
 						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-							<h2 className="text-[20px] font-semibold tracking-tight text-ink-primary">
+							<h2 className="text-xl font-semibold tracking-tight text-ink-primary">
 								{course.name}
 							</h2>
 							<PreviewDot>{course.term}</PreviewDot>
 						</div>
-						<div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-[12.5px] text-ink-secondary">
+						<div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-ink-secondary">
 							<span className="inline-flex items-center gap-1.5">
 								<GraduationCapIcon className="size-3.5" strokeWidth={1.6} />
 								Midterm · in 18 days
@@ -111,7 +111,7 @@ export function PreviewCourses() {
 								type="button"
 								onClick={() => setSelected(item.id)}
 								className={cn(
-									"shrink-0 rounded-[6px] px-2.5 py-1 text-[12.5px] transition-colors",
+									"shrink-0 rounded-[6px] px-2.5 py-1 text-sm transition-colors",
 									item.id === selected
 										? "bg-surface-hover font-medium text-ink-primary"
 										: "text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
@@ -125,7 +125,7 @@ export function PreviewCourses() {
 					<div className="border-t border-border-subtle">
 						{MODULES.map((module) => (
 							<section key={module.title}>
-								<h3 className="sticky top-0 z-10 bg-surface-canvas py-2 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-tertiary">
+								<h3 className="sticky top-0 z-10 bg-surface-canvas py-2 text-xs font-medium uppercase tracking-[0.08em] text-ink-tertiary">
 									{module.title}
 								</h3>
 								<ul>
@@ -136,10 +136,10 @@ export function PreviewCourses() {
 													className="size-3.5 shrink-0 text-ink-tertiary"
 													strokeWidth={1.6}
 												/>
-												<span className="w-5 shrink-0 text-right text-[12px] tabular-nums text-ink-tertiary">
+												<span className="w-5 shrink-0 text-right text-xs tabular-nums text-ink-tertiary">
 													{index + 1}
 												</span>
-												<span className="min-w-0 flex-1 truncate text-[14px] text-ink-primary">
+												<span className="min-w-0 flex-1 truncate text-base text-ink-primary">
 													{chapter.title}
 												</span>
 												<PreviewDot
@@ -153,7 +153,7 @@ export function PreviewCourses() {
 												>
 													{STATUS_TEXT[chapter.status]}
 												</PreviewDot>
-												<span className="w-20 shrink-0 text-right text-[12.5px] tabular-nums text-ink-secondary">
+												<span className="w-20 shrink-0 text-right text-sm tabular-nums text-ink-secondary">
 													{chapter.concepts > 0 ? `${chapter.concepts} concepts` : "—"}
 												</span>
 												<span className="flex w-[150px] shrink-0 items-center justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
@@ -168,7 +168,7 @@ export function PreviewCourses() {
 						))}
 					</div>
 
-					<p className="mt-4 text-[12.5px] text-ink-tertiary">
+					<p className="mt-4 text-sm text-ink-tertiary">
 						14 rows visible at 1440×900 — hover a row for its actions.
 					</p>
 				</div>

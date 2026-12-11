@@ -76,7 +76,7 @@ function DispatchRefusedCard({ label, line, button }: { label: string; line: str
 					type="button"
 					data-testid="dispatch-setup-link"
 					onClick={ctx.openSetup}
-					className="ml-1 rounded-sm border border-border bg-card px-2 py-0.5 font-ui normal-case tracking-normal text-foreground transition-colors hover:border-muted-foreground/50"
+					className="ml-1 rounded-control border border-border bg-card px-2 py-0.5 font-ui normal-case tracking-normal text-foreground transition-colors hover:border-muted-foreground/50"
 				>
 					{button}
 				</button>
@@ -102,7 +102,7 @@ function DispatchActivityCard({ job, label }: { job: JobRecord | null; label: st
 	const elapsed = Number.isFinite(createdMs) ? Math.max(0, Math.round((now - createdMs) / 1000)) : null;
 	return (
 		<div
-			className="rounded-xl border bg-card p-4 text-card-foreground"
+			className="rounded-card border bg-card p-4 text-card-foreground"
 			data-testid="dispatch-card"
 		>
 			<div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">

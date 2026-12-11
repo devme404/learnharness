@@ -31,14 +31,14 @@ const mocha = BUILTIN_THEMES.find((t) => t.id === "catppuccin-mocha")!;
 describe("resolveAppearance — delta over factory", () => {
 	it("absent everything = the factory view", () => {
 		const a = resolveAppearance(undefined);
-		assert.equal(a.theme, "default");
+		assert.equal(a.theme, "warm-paper");
 		assert.equal(a.background, null);
 		assert.deepEqual(a.colors, {});
 		assert.equal(a.fontFamily, null);
 		assert.equal(a.proseFontSize, 16);
 		assert.equal(a.sessionNameSerif, true);
 		assert.equal(a.telemetryMode, false);
-		assert.deepEqual(a.mdRendering, { headingWeight: 900, boldColor: null, italicColor: null });
+		assert.deepEqual(a.mdRendering, { headingWeight: 650, boldColor: null, italicColor: null });
 	});
 
 	it("explicit deltas win field-by-field", () => {
@@ -51,15 +51,15 @@ describe("resolveAppearance — delta over factory", () => {
 });
 
 describe("appearanceVars — the mapping the provider applies", () => {
-	it("factory appearance on Default: the Default palette plus the type tokens", () => {
+	it("factory appearance on Warm Paper: the light palette plus the type tokens", () => {
 		const vars = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
-		assert.equal(vars["--background"], "#0b0d12");
-		assert.equal(vars["--accent"], "#20232c", "the hover surface derives from surface");
-		assert.equal(vars["--lh-ink-strong"], "#f7f9fc", "bold emphasis ink on Default");
+		assert.equal(vars["--background"], "#fafaf8");
+		assert.equal(vars["--accent"], "#e6e5e1", "the hover surface derives from surface");
+		assert.equal(vars["--lh-ink-strong"], "#0e0d0b", "bold emphasis ink on Warm Paper");
 		assert.equal(vars["--lh-prose-size"], "16px");
-		assert.equal(vars["--lh-heading-weight"], "900");
+		assert.equal(vars["--lh-heading-weight"], "650");
 		assert.equal(vars["--font-prose"], undefined, "no font override at factory");
-		assert.equal(vars["--font-title"], undefined, "CMU stays");
+		assert.equal(vars["--font-title"], undefined, "titles stay on the stylesheet family");
 	});
 
 	it("JetBrains Mono renders from the bundled face when it is not installed", () => {
@@ -87,17 +87,15 @@ describe("appearanceVars — the mapping the provider applies", () => {
 		assert.equal(vars["--lh-warning"], "#fab387");
 		assert.equal(vars["--font-prose"], `"Georgia", var(--font-sans3), ui-sans-serif, system-ui, sans-serif`);
 		assert.equal(vars["--lh-prose-size"], "18px");
-		assert.equal(vars["--font-title"], "var(--font-prose)", "serif off → titles follow the prose font");
+		
 		assert.equal(vars["--lh-heading-weight"], "700");
 		assert.equal(vars["--lh-ink-strong"], "#ff0000");
 		assert.equal(vars["--lh-ink-italic"], "#00ff00");
 	});
 
-	it("sessionNameSerif false alone: only the title token changes", () => {
+	it("sessionNameSerif is retired: it no longer moves any font token", () => {
 		const factory = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
-		assert.deepEqual(appearanceVars(resolveAppearance({ sessionNameSerif: false }), DEFAULT_THEME), {
-			...factory, "--font-title": "var(--font-prose)",
-		});
+		assert.deepEqual(appearanceVars(resolveAppearance({ sessionNameSerif: false }), DEFAULT_THEME), factory);
 	});
 });
 
@@ -115,9 +113,9 @@ describe("staleVarNames — the removal half of application (owner repro: resets
 		const factory = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
 		const stale = staleVarNames(Object.keys(fullDelta), factory);
 		assert.ok(stale.includes("--font-prose"));
-		assert.ok(stale.includes("--font-title"), "serif toggle back ON must clear the title override");
+		assert.ok(!stale.includes("--font-title"), "titles have no per-profile override to clear");
 		assert.ok(!stale.includes("--background"), "a theme always sets every color");
-		assert.equal(factory["--background"], "#0b0d12", "an emptied background is the theme's again");
+		assert.equal(factory["--background"], "#fafaf8", "an emptied background is the theme's again");
 		assert.ok(!stale.includes("--lh-prose-size"), "always-applied tokens never go stale");
 	});
 

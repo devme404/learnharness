@@ -59,16 +59,16 @@ describe("first paint follows the theme", () => {
 		assert.match(out, /--lh-warning:#123456/);
 	});
 
-	it("no record = the Default dark theme", () => {
+	it("no record = the light-first Warm Paper default", () => {
 		fs.rmSync(path.join(TMP_DATA, "settings.json"), { force: true });
 		const out = html();
-		assert.match(out, /<html class="dark"/);
-		assert.match(out, /--background:#0b0d12/);
+		assert.match(out, /<html class="light"/);
+		assert.match(out, /--background:#fafaf8/);
 	});
 });
 
 describe("status chrome speaks the theme tokens", () => {
-	it("an answered quiz's correct chip uses the success token", () => {
+	it("an answered quiz's correct status uses the success token on its dot", () => {
 		const out = renderToStaticMarkup(
 			<AnsweredCard
 				answer={{
@@ -78,7 +78,9 @@ describe("status chrome speaks the theme tokens", () => {
 				}}
 			/>,
 		);
-		assert.match(out, /data-slot="status-badge"[^>]*color:var\(--lh-success\);background-color:color-mix\(in oklab, var\(--lh-success\) 15%, transparent\)/);
+		assert.match(out, /data-variant="dot"/);
+		assert.match(out, /data-slot="status-badge"/);
+		assert.match(out, /style="background-color:var\(--lh-success\)"/);
 		assert.doesNotMatch(out, /green-500/);
 	});
 });

@@ -151,13 +151,13 @@ export function CodeDefenseDiffPane({
 							{context.projectName}
 						</span>
 						{context.branch && (
-							<span className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-background/70 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+							<span className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-background/70 px-2 py-0.5 font-mono text-xs text-muted-foreground">
 								<GitBranchIcon className="size-2.5 shrink-0" aria-hidden />
 								{context.branch}
 							</span>
 						)}
 						{shortSha && (
-							<span className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-background/70 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+							<span className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-background/70 px-2 py-0.5 font-mono text-xs text-muted-foreground">
 								<GitCommitIcon className="size-2.5 shrink-0" aria-hidden />
 								{shortSha}
 							</span>
@@ -185,13 +185,13 @@ export function CodeDefenseDiffPane({
 
 				{context.selectedSymbols.length > 0 && (
 					<div className="flex flex-wrap items-center gap-1.5">
-						<span className="font-ui text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+						<span className="font-ui text-xs font-medium uppercase tracking-wider text-muted-foreground">
 							Hotspots
 						</span>
 						{context.selectedSymbols.map((sym) => (
 							<span
 								key={sym}
-								className="inline-flex items-center rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground"
+								className="inline-flex items-center rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-xs font-medium text-foreground"
 							>
 								{sym}
 							</span>
@@ -225,7 +225,7 @@ export function CodeDefenseDiffPane({
 								data-testid={`diff-file-tab-${idx}`}
 								onClick={() => setSelectedIndex(idx)}
 								className={cn(
-									"flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 font-ui text-xs transition-colors",
+									"flex shrink-0 cursor-pointer items-center gap-1.5 rounded-control border px-2 py-1 font-ui text-xs transition-colors",
 									active
 										? "border-border bg-card font-medium text-foreground shadow-xs"
 										: "border-transparent text-muted-foreground hover:bg-card/60 hover:text-foreground",
@@ -233,7 +233,7 @@ export function CodeDefenseDiffPane({
 							>
 								<FileCode2Icon className="size-3 shrink-0 opacity-75" aria-hidden />
 								<span className="max-w-[11rem] truncate">{fileBasename(slice.filePath)}</span>
-								<span className="flex items-center gap-1 font-mono text-[10px] tabular-nums">
+								<span className="flex items-center gap-1 font-mono text-xs tabular-nums">
 									<span className="text-success">+{added}</span>
 									<span className="text-error">-{removed}</span>
 								</span>
@@ -247,7 +247,7 @@ export function CodeDefenseDiffPane({
 			<div className="min-h-0 flex-1 overflow-auto bg-background/50">
 				{activeSlice ? (
 					<div className="flex flex-col">
-						<div className="border-b border-border/50 bg-muted/30 px-3.5 py-1.5 font-mono text-[11px] text-muted-foreground">
+						<div className="border-b border-border/50 bg-muted/30 px-3.5 py-1.5 font-mono text-xs text-muted-foreground">
 							{activeSlice.filePath}
 						</div>
 						<div className="overflow-x-auto py-1 font-mono text-xs leading-5">
@@ -266,7 +266,7 @@ export function CodeDefenseDiffPane({
 											kind === "context" && "text-foreground/85",
 										)}
 									>
-										<span className="mr-3 w-7 shrink-0 select-none text-right text-[10px] tabular-nums text-muted-foreground/55">
+										<span className="mr-3 w-7 shrink-0 select-none text-right text-xs tabular-nums text-muted-foreground/55">
 											{idx + 1}
 										</span>
 										<span
@@ -317,12 +317,12 @@ export function CodeDefenseDiffPane({
 					{failureOpen && (
 						<div className="flex max-h-44 flex-col gap-1.5 overflow-auto border-t border-border/60 bg-background/70 px-3.5 py-2.5">
 							{context.command && (
-								<div className="rounded border border-border/70 bg-muted/40 px-2.5 py-1 font-mono text-[11px] text-foreground">
+								<div className="rounded border border-border/70 bg-muted/40 px-2.5 py-1 font-mono text-xs text-foreground">
 									$ {context.command}
 								</div>
 							)}
 							{context.stderrExcerpt && (
-								<pre className="overflow-x-auto whitespace-pre-wrap rounded border border-error/30 bg-error/5 p-2.5 font-mono text-[11px] leading-4 text-foreground/90">
+								<pre className="overflow-x-auto whitespace-pre-wrap rounded border border-error/30 bg-error/5 p-2.5 font-mono text-xs leading-4 text-foreground/90">
 									{context.stderrExcerpt}
 								</pre>
 							)}

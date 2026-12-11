@@ -68,8 +68,8 @@ describe("presets", () => {
 			assert.equal(t.builtin, true);
 		}
 		assert.deepEqual([...ids], [
-			"default", "editorial-paper", "catppuccin-latte", "catppuccin-frappe", "catppuccin-macchiato", "catppuccin-mocha",
-			"rose-pine", "rose-pine-dawn", "gruvbox-dark", "ivory", "pastel", "nvchad-onedark",
+			"warm-paper", "warm-charcoal", "editorial-paper", "catppuccin-latte", "catppuccin-frappe", "catppuccin-macchiato",
+			"catppuccin-mocha", "rose-pine", "rose-pine-dawn", "gruvbox-dark", "ivory", "pastel", "nvchad-onedark",
 		]);
 	});
 
@@ -92,10 +92,19 @@ function cssBlock(css: string, selector: string): Map<string, string> {
 }
 
 describe("themeVars — the adapter", () => {
-	it("Default reproduces app/globals.css's literals exactly", () => {
+	it("Warm Paper reproduces app/globals.css's :root literals exactly", () => {
 		const css = fs.readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
-		const block = cssBlock(css, ":root,\n.dark");
-		for (const [token, value] of Object.entries(themeVars(DEFAULT_THEME.colors, "dark"))) {
+		const block = cssBlock(css, ":root");
+		for (const [token, value] of Object.entries(themeVars(DEFAULT_THEME.colors, DEFAULT_THEME.mode))) {
+			assert.equal(block.get(token), value, token);
+		}
+	});
+
+	it("Warm Charcoal reproduces app/globals.css's .dark literals exactly", () => {
+		const css = fs.readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+		const charcoal = BUILTIN_THEMES.find((t) => t.id === "warm-charcoal")!;
+		const block = cssBlock(css, ".dark");
+		for (const [token, value] of Object.entries(themeVars(charcoal.colors, "dark"))) {
 			assert.equal(block.get(token), value, token);
 		}
 	});

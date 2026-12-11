@@ -79,7 +79,7 @@ export function MaintenancePanelDrawer({
 				aria-modal="true"
 				aria-label="Maintenance Panel"
 				data-testid="maintenance-panel-drawer"
-				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border bg-card text-card-foreground shadow-2xl"
+				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border bg-card text-card-foreground shadow-[var(--shadow-popover)]"
 			>
 				<div className="flex items-center justify-between border-b border-border px-4 py-3">
 					<div className="flex items-center gap-2">

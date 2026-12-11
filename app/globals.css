@@ -46,52 +46,56 @@ textarea:focus-visible,
    appearance provider), so these literals are the Default theme's —
    themeVars(DEFAULT_THEME) in src/core/themes.ts; tests/themes.test.ts
    pins the two equal. */
-:root,
-.dark {
-	color-scheme: dark;
+/* DESIGN SYSTEM v2 palette (2026-12-11): :root is the LIGHT default
+   (Warm Paper), .dark is the dark default (Warm Charcoal). Both must equal
+   themeVars(DEFAULT_THEME)/themeVars(Warm Charcoal) in src/core/themes.ts —
+   tests/themes.test.ts pins :root; the two blocks are also the no-JS first
+   paint before the layout's inline theme variables land. */
+:root {
+	color-scheme: light;
 	--radius: 8px;
-	--background: #0b0d12;
-	--foreground: #edf0f7;
-	--card: #12151e;
-	--card-foreground: #edf0f7;
-	--popover: #12151e;
-	--popover-foreground: #edf0f7;
-	--primary: #edf0f7;
-	--primary-foreground: #0b0d12;
-	--secondary: #12151e;
-	--secondary-foreground: #edf0f7;
-	--muted: #12151e;
-	--muted-foreground: #8790a8;
-	--accent: #20232c;
-	--accent-foreground: #edf0f7;
-	--destructive: #f06470;
-	--border: #232838;
-	--border-subtle: color-mix(in oklab, var(--border) 60%, transparent);
-	--input: #232838;
-	--ring: #7c8cff;
+	--background: #fafaf8;
+	--foreground: #1c1b18;
+	--card: #f4f3ef;
+	--card-foreground: #1c1b18;
+	--popover: #f4f3ef;
+	--popover-foreground: #1c1b18;
+	--primary: #1c1b18;
+	--primary-foreground: #fafaf8;
+	--secondary: #f4f3ef;
+	--secondary-foreground: #1c1b18;
+	--muted: #f4f3ef;
+	--muted-foreground: #6b685f;
+	--accent: #e6e5e1;
+	--accent-foreground: #1c1b18;
+	--destructive: #c4454d;
+	--border: #e5e3dc;
+	--input: #e5e3dc;
+	--ring: #3b5b8c;
 	/* The theme accent (rings, toggles, the selected theme card). The
 	   shadcn --accent above is the HOVER surface, not this. */
-	--lh-accent: #7c8cff;
+	--lh-accent: #3b5b8c;
 	/* The strong line ink: plan-map outlines, callout borders, the LH mark. */
-	--lh-line-strong: #edf0f7;
+	--lh-line-strong: #1c1b18;
 	/* Emphasis inks default to the REGULAR TEXT COLOR (owner ruling,
 	   appearance wave 2026-09-26); themes give them their own colors. */
-	--lh-ink-strong: #f7f9fc;
-	--lh-ink-italic: #c9d1e4;
-	--lh-ink-code: #7dd3fc;
+	--lh-ink-strong: #0e0d0b;
+	--lh-ink-italic: #4a4740;
+	--lh-ink-code: #35507a;
 	/* Status inks (text-error, bg-success/15, border-warning/40, …). */
-	--lh-error: #f06470;
-	--lh-success: #3ecf8e;
-	--lh-warning: #f2b84b;
-	/* THE READING SIZE = the ladder's 16px rung (--text-lg). Can't be
-	   var()-linked: @theme inline inlines literals into utilities without
-	   emitting runtime vars — so this is the one documented duplication:
-	   change one, change both. (owner, typography round 4: snapped from
-	   the reskin's hand-tuned 16.5 to the ladder's 16.) */
+	--lh-error: #c4454d;
+	--lh-success: #2e7d5b;
+	--lh-warning: #b8731e;
+	/* THE READING SIZE = the ladder's 16px rung. Can't be var()-linked:
+	   @theme inline inlines literals into utilities without emitting
+	   runtime vars — so this is the one documented duplication:
+	   change one, change both. */
 	--lh-prose-size: 16px;
-	--lh-prose-leading: 1.5;
-	/* Markdown heading weight (appearance settings; 900 = the Black cut). */
-	--lh-heading-weight: 900;
+	--lh-prose-leading: 1.65;
+	/* Markdown heading weight (appearance settings). 650 = the semibold
+	   rung: clarified from the old 900 Black cut by the redesign — body
+	   headings should separate by weight, not shout. */
+	--lh-heading-weight: 650;
 	/* Chat diagrams (Pele): bind to house tokens so dark, light, and custom
 	   themes cascade into SVGs without re-rendering. */
 	--pele-bg: var(--background);
@@ -107,6 +111,37 @@ textarea:focus-visible,
 	--pele-radius: var(--radius);
 }
 
+/* Warm Charcoal — the dark default. */
+.dark {
+	color-scheme: dark;
+	--background: #141413;
+	--foreground: #eceae4;
+	--card: #1c1b19;
+	--card-foreground: #eceae4;
+	--popover: #1c1b19;
+	--popover-foreground: #eceae4;
+	--primary: #eceae4;
+	--primary-foreground: #141413;
+	--secondary: #1c1b19;
+	--secondary-foreground: #eceae4;
+	--muted: #1c1b19;
+	--muted-foreground: #9a968c;
+	--accent: #2a2927;
+	--accent-foreground: #eceae4;
+	--destructive: #e56b73;
+	--border: #2c2a27;
+	--input: #2c2a27;
+	--ring: #7d9ce0;
+	--lh-accent: #7d9ce0;
+	--lh-line-strong: #eceae4;
+	--lh-ink-strong: #fbfaf6;
+	--lh-ink-italic: #c7c2b7;
+	--lh-ink-code: #9fbbea;
+	--lh-error: #e56b73;
+	--lh-success: #4bb584;
+	--lh-warning: #e09f42;
+}
+
 /* The light variant: the colors come from the active light theme (inline
    on <html>); the class only flips the UA color scheme and the `.light`
    rules below. Must follow the block above: :root still matches
@@ -115,21 +150,16 @@ textarea:focus-visible,
 	color-scheme: light;
 }
 
-/* CMU Serif bold (titles) — bundled local file, no CDN dependency. */
-@font-face {
-	font-family: "lh-cmu";
-	src: url("/fonts/cmunbx.ttf") format("truetype");
-	font-weight: 700;
-	font-style: normal;
-	font-display: swap;
-}
-
 @theme inline {
 	/* Chrome/code = JetBrains Mono; sans surfaces follow the reading font
 	   (Source Sans 3 by default). The loading-face variables attach in
 	   app/layout.tsx. Keep the sans alias pointed at the RUNTIME prose token,
 	   not the loading face, so font-sans also honors Appearance changes. */
-	--font-ui: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+	/* The single UI face plus the platform CJK pairing (design system v2):
+	   Inter has no Chinese glyphs, so a mixed title otherwise falls to a
+	   random system face and its baseline/weight break. Order follows the
+	   OS families first, then the open Noto cut. */
+	--font-ui: var(--font-inter), "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", ui-sans-serif, system-ui, -apple-system, sans-serif;
 	--font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
 	--font-sans: var(--font-ui);
 	/* The modular type ladder — each size carries its own line-height.
@@ -142,19 +172,19 @@ textarea:focus-visible,
 	/* --font-prose and --font-title live in the NON-inline @theme below:
 	   their utilities must read the runtime variables, not bake in the
 	   defaults and bypass the Appearance reading-font/serif overrides. */
-	--text-xs: 11px;
+	--text-xs: 12px;
 	--text-xs--line-height: 1.4;
-	--text-sm: 12.5px;
-	--text-sm--line-height: 1.4;
+	--text-sm: 13px;
+	--text-sm--line-height: 1.45;
 	--text-base: 14px;
-	--text-base--line-height: 1.45;
+	--text-base--line-height: 1.5;
 	--text-lg: 16px;
-	--text-lg--line-height: 1.45;
+	--text-lg--line-height: 1.6;
 	--text-xl: 20px;
 	--text-xl--line-height: 1.4;
-	--text-2xl: 25px;
+	--text-2xl: 24px;
 	--text-2xl--line-height: 1.3;
-	--text-3xl: 32px;
+	--text-3xl: 30px;
 	--text-3xl--line-height: 1.25;
 	/* Radii ladder — 4/8/12/16 multiples of the 4px base. */
 	--radius-sm: 4px;
@@ -242,9 +272,9 @@ textarea:focus-visible,
 	--info-border: color-mix(in oklab, var(--lh-accent) 42%, transparent);
 
 	/* Shape and elevation: 3 radii, 3 elevations. In-page elements are flat. */
-	--radius-control: 6px;
-	--radius-card: 10px;
-	--radius-overlay: 14px;
+	--lh-radius-control: 6px;
+	--lh-radius-card: 10px;
+	--lh-radius-overlay: 14px;
 	--shadow-popover: 0 1px 2px rgb(0 0 0 / 0.06), 0 6px 20px -8px rgb(0 0 0 / 0.18);
 	--shadow-dialog: 0 2px 6px rgb(0 0 0 / 0.08), 0 24px 60px -18px rgb(0 0 0 / 0.34);
 }
@@ -282,6 +312,9 @@ textarea:focus-visible,
 	--color-danger-fg: var(--danger-fg);
 	--color-danger-subtle: var(--danger-subtle);
 	--color-danger-border: var(--danger-border);
+	--radius-control: var(--lh-radius-control);
+	--radius-card: var(--lh-radius-card);
+	--radius-overlay: var(--lh-radius-overlay);
 	--color-info-fg: var(--info-fg);
 	--color-info-subtle: var(--info-subtle);
 	--color-info-border: var(--info-border);
@@ -295,54 +328,6 @@ body {
 	background: var(--color-background);
 	color: var(--color-foreground);
 	font-family: var(--font-ui);
-}
-
-/* Editorial Instrument surface helpers: hairline borders and tactile surface depth. */
-.editorial-card {
-	border: 1px solid var(--border-subtle);
-	background: var(--card);
-	border-radius: var(--radius-lg);
-	box-shadow:
-		inset 0 1px 0 color-mix(in oklab, var(--foreground) 6%, transparent),
-		0 1px 2px rgba(0, 0, 0, 0.28),
-		0 8px 24px -12px rgba(0, 0, 0, 0.45);
-}
-
-.editorial-panel {
-	border: 1px solid var(--border-subtle);
-	background: color-mix(in oklab, var(--card) 80%, var(--background));
-	border-radius: var(--radius-md);
-	box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 4%, transparent);
-}
-
-.editorial-pill {
-	border: 1px solid var(--border-subtle);
-	background: color-mix(in oklab, var(--muted) 75%, transparent);
-	border-radius: 9999px;
-	box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 5%, transparent);
-}
-
-.editorial-hero {
-	background-image: radial-gradient(
-		640px 260px at 0% 0%,
-		color-mix(in oklab, var(--lh-accent) 9%, transparent),
-		transparent 70%
-	);
-}
-
-.light .editorial-card {
-	box-shadow:
-		inset 0 1px 0 color-mix(in oklab, #ffffff 70%, transparent),
-		0 1px 2px rgba(15, 23, 42, 0.05),
-		0 6px 18px -10px rgba(15, 23, 42, 0.08);
-}
-
-.light .editorial-panel {
-	box-shadow: inset 0 1px 0 color-mix(in oklab, #ffffff 60%, transparent);
-}
-
-.light .editorial-pill {
-	box-shadow: inset 0 1px 0 color-mix(in oklab, #ffffff 60%, transparent);
 }
 
 /* Teaching prose (the markdown renderer's container gets .lh-prose):
@@ -364,14 +349,13 @@ body {
 	max-width: calc(var(--lh-transcript-max) + 1rem);
 }
 
-/* Session-name weight (owner, fix wave round 3): with the serif toggle
-   OFF, --font-title resolves to the prose font — Source Sans 3 is loaded
-   as a VARIABLE font, and without an explicit weight the titles render at
-   400, a whisper next to CMU's bold-only face. Request 900: the variable
-   font takes it, and CMU (a single 700 face) snaps to its nearest
-   available weight — the same rendering it already had. */
+/* Titles are UI text (design system v2): the interface sans at 600, never a
+   bundled serif. The class survives as the one title hook (headers, session
+   names, plugin views) so a future title-token change stays a one-liner. */
 .font-title {
-	font-weight: 900;
+	font-family: var(--font-ui);
+	font-weight: 600;
+	letter-spacing: -0.011em;
 }
 
 .lh-prose :where(strong, b) {
@@ -400,7 +384,7 @@ body {
    :where keeps specificity zero. Chrome titles (CMU Serif) don't live
    under .lh-prose and stay untouched. */
 .lh-prose :where(h1, h2, h3, h4, h5, h6) {
-	font-weight: var(--lh-heading-weight, 900);
+	font-weight: var(--lh-heading-weight, 650);
 }
 
 /* lh-input (owner, typography round 2): lh-prose's 1.5 READING leading
@@ -968,8 +952,8 @@ body {
    independently, whether titles use serif or the reading family. Non-inline
    utilities read these vars; Source Sans 3 remains the default/loading face. */
 @theme {
-	--font-prose: var(--font-sans3), ui-sans-serif, system-ui, sans-serif;
-	--font-title: "lh-cmu", serif;
+	--font-prose: var(--font-sans3), "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+	--font-title: var(--font-ui);
 }
 
 /* Card enter (owner round, 2026-10-05): the transcript cards' one-shot

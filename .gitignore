@@ -32,3 +32,6 @@ xai-credentials.json*
 
 # Local working design and planning docs (kept locally, not committed)
 docs/cognitive-harness-v2-*.md
+
+# UI screenshot regression output (scripts/ui-snapshots.mjs)
+.ui-snapshots/

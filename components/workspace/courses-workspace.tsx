@@ -588,7 +588,7 @@ export function CoursesWorkspace({
 			const pct = Math.round(forecast.projectedReadiness * 100);
 			return (
 				<div className="mt-2.5 space-y-1.5">
-					<div className="flex items-center justify-between text-[11px]">
+					<div className="flex items-center justify-between text-xs">
 						<span className="font-mono text-muted-foreground">{pct}% ready</span>
 						<StatusBadge
 							text={forecast.feasible ? "On Track" : "At Risk"}
@@ -617,7 +617,7 @@ export function CoursesWorkspace({
 
 		return (
 			<div className="mt-2.5 space-y-1.5">
-				<div className="flex items-center justify-between text-[11px]">
+				<div className="flex items-center justify-between text-xs">
 					<span className="font-mono text-muted-foreground">
 						{totalLinked > 0
 							? `${readyChapters}/${totalLinked} chapters ready`
@@ -659,12 +659,12 @@ export function CoursesWorkspace({
 			<li
 				key={ch.chapterId}
 				data-testid={`workspace-chapter-${ch.chapterId}`}
-				className="scroll-mt-16 rounded-xl border border-border/80 bg-card p-4 transition-colors"
+				className="scroll-mt-16 rounded-card border border-border/80 bg-card p-4 transition-colors"
 			>
 				<div className="flex flex-wrap items-start justify-between gap-3">
 					<div className="min-w-0 flex-1">
 						<div className="flex flex-wrap items-center gap-2">
-							<span className="inline-flex size-6 items-center justify-center rounded-md border border-border/80 bg-background font-mono text-[11px] font-medium text-muted-foreground">
+							<span className="inline-flex size-6 items-center justify-center rounded-control border border-border/80 bg-background font-mono text-xs font-medium text-muted-foreground">
 								{ch.order}
 							</span>
 							<h3 className="text-sm font-medium text-foreground">
@@ -682,7 +682,7 @@ export function CoursesWorkspace({
 								/>
 							)}
 						</div>
-						<div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-8 font-mono text-[11px] text-muted-foreground">
+						<div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-8 font-mono text-xs text-muted-foreground">
 							<span>Target {ch.targetDate.slice(0, 10)}</span>
 							<span>{ch.nodeIds.length} concept(s)</span>
 							{ch.estimatedMinutes ? (
@@ -741,7 +741,7 @@ export function CoursesWorkspace({
 							Paste lecture notes or textbook excerpt to extract concepts
 						</label>
 						{ch.keyPoints && ch.keyPoints.length > 0 ? (
-							<p className="text-[11px] text-muted-foreground">
+							<p className="text-xs text-muted-foreground">
 								Prefilled from the imported syllabus outline.
 							</p>
 						) : null}
@@ -752,10 +752,10 @@ export function CoursesWorkspace({
 							value={sourceText}
 							onChange={(e) => setSourceText(e.target.value)}
 							placeholder="Paste lecture notes, textbook section, or bullet outline…"
-							className="w-full resize-y rounded-lg border border-border/80 bg-background/70 px-3 py-2 text-xs outline-none focus:border-[var(--lh-accent)]"
+							className="w-full resize-y rounded-card border border-border/80 bg-background/70 px-3 py-2 text-xs outline-none focus:border-[var(--lh-accent)]"
 						/>
 						<div className="flex flex-wrap items-center justify-between gap-2">
-							<label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+							<label className="flex items-center gap-1.5 text-xs text-muted-foreground">
 								<input
 									type="checkbox"
 									checked={deterministic}
@@ -793,7 +793,7 @@ export function CoursesWorkspace({
 						role={materializeFeedback.kind === "error" ? "alert" : "status"}
 						data-testid={`ws-materialize-feedback-${ch.chapterId}`}
 						className={cn(
-							"mt-3 rounded-lg border px-3 py-2 text-[11px]",
+							"mt-3 rounded-card border px-3 py-2 text-xs",
 							materializeFeedback.kind === "error"
 								? "border-destructive/40 bg-destructive/10 text-destructive"
 								: "border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 text-foreground",
@@ -865,7 +865,7 @@ export function CoursesWorkspace({
 						<p
 							role="alert"
 							data-testid="courses-error"
-							className="rounded-xl border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-xs text-destructive"
+							className="rounded-card border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-xs text-destructive"
 						>
 							{error}
 						</p>
@@ -874,7 +874,7 @@ export function CoursesWorkspace({
 					{activeTab === "import" ? (
 						<section
 							data-testid="courses-import-view"
-							className="mx-auto w-full max-w-3xl rounded-2xl border border-border/80 bg-card p-6 shadow-xs"
+							className="mx-auto w-full max-w-3xl rounded-overlay border border-border/80 bg-card p-6 shadow-xs"
 						>
 							<div className="mb-5 border-b border-border/70 pb-4">
 								<h2 className="font-title text-2xl tracking-tight text-foreground">
@@ -888,7 +888,7 @@ export function CoursesWorkspace({
 							{importSummary && (
 								<div
 									data-testid="courses-import-summary"
-									className="mb-5 rounded-xl border border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 p-4 text-xs"
+									className="mb-5 rounded-card border border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 p-4 text-xs"
 								>
 									<div className="flex flex-wrap items-center justify-between gap-2">
 										<div className="flex items-center gap-2 font-semibold text-foreground">
@@ -941,7 +941,7 @@ export function CoursesWorkspace({
 											value={courseTitle}
 											onChange={(e) => setCourseTitle(e.target.value)}
 											placeholder="e.g. Signals & Systems"
-											className="h-9 w-full rounded-lg border border-border/80 bg-background/70 px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-card border border-border/80 bg-background/70 px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 									<div>
@@ -957,7 +957,7 @@ export function CoursesWorkspace({
 											value={courseCode}
 											onChange={(e) => setCourseCode(e.target.value)}
 											placeholder="e.g. EE201"
-											className="h-9 w-full rounded-lg border border-border/80 bg-background/70 px-3 font-mono text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-card border border-border/80 bg-background/70 px-3 font-mono text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 								</div>
@@ -976,7 +976,7 @@ export function CoursesWorkspace({
 											value={termTitle}
 											onChange={(e) => setTermTitle(e.target.value)}
 											placeholder="e.g. Fall 2026"
-											className="h-9 w-full rounded-lg border border-border/80 bg-background/70 px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-card border border-border/80 bg-background/70 px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 									<div>
@@ -991,7 +991,7 @@ export function CoursesWorkspace({
 											type="date"
 											value={startDate}
 											onChange={(e) => setStartDate(e.target.value)}
-											className="h-9 w-full rounded-lg border border-border/80 bg-background/70 px-3 font-mono text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-card border border-border/80 bg-background/70 px-3 font-mono text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 									<div>
@@ -1006,13 +1006,13 @@ export function CoursesWorkspace({
 											type="date"
 											value={endDate}
 											onChange={(e) => setEndDate(e.target.value)}
-											className="h-9 w-full rounded-lg border border-border/80 bg-background/70 px-3 font-mono text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-card border border-border/80 bg-background/70 px-3 font-mono text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 								</div>
 
 								{/* Dynamic Milestone Rows */}
-								<div className="rounded-xl border border-border/80 bg-background/45 p-3.5">
+								<div className="rounded-card border border-border/80 bg-background/45 p-3.5">
 									<div className="mb-2 text-xs font-medium text-muted-foreground">
 										Milestones &amp; Exam Dates (optional)
 									</div>
@@ -1021,7 +1021,7 @@ export function CoursesWorkspace({
 											{milestones.map((ms, idx) => (
 												<li
 													key={idx}
-													className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-card px-2.5 py-1.5 text-xs"
+													className="flex items-center justify-between gap-2 rounded-card border border-border/70 bg-card px-2.5 py-1.5 text-xs"
 												>
 													<span className="flex items-center gap-2">
 														<StatusBadge text={milestoneKindLabel(ms.kind)} color="var(--lh-accent)" />
@@ -1049,20 +1049,20 @@ export function CoursesWorkspace({
 											value={msTitle}
 											onChange={(e) => setMsTitle(e.target.value)}
 											placeholder="Milestone title (e.g. Midterm Exam)"
-											className="h-8 min-w-44 flex-1 rounded-lg border border-border/80 bg-background px-2.5 text-xs outline-none focus:border-[var(--lh-accent)]"
+											className="h-8 min-w-44 flex-1 rounded-card border border-border/80 bg-background px-2.5 text-xs outline-none focus:border-[var(--lh-accent)]"
 										/>
 										<input
 											type="date"
 											aria-label="Milestone Due Date"
 											value={msDueDate}
 											onChange={(e) => setMsDueDate(e.target.value)}
-											className="h-8 rounded-lg border border-border/80 bg-background px-2.5 font-mono text-xs outline-none focus:border-[var(--lh-accent)]"
+											className="h-8 rounded-card border border-border/80 bg-background px-2.5 font-mono text-xs outline-none focus:border-[var(--lh-accent)]"
 										/>
 										<select
 											aria-label="Milestone Kind"
 											value={msKind}
 											onChange={(e) => setMsKind(e.target.value as DraftMilestone["kind"])}
-											className="h-8 rounded-lg border border-border/80 bg-background px-2.5 text-xs outline-none focus:border-[var(--lh-accent)]"
+											className="h-8 rounded-card border border-border/80 bg-background px-2.5 text-xs outline-none focus:border-[var(--lh-accent)]"
 										>
 											<option value="exam">Exam</option>
 											<option value="quiz">Quiz</option>
@@ -1106,7 +1106,7 @@ export function CoursesWorkspace({
 											handleFileSelect(e.dataTransfer.files?.[0]);
 										}}
 										className={cn(
-											"mb-2.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed px-4 py-3 text-xs transition-colors",
+											"mb-2.5 flex flex-wrap items-center justify-between gap-3 rounded-card border border-dashed px-4 py-3 text-xs transition-colors",
 											dragActive
 												? "border-[var(--lh-accent)] bg-[var(--lh-accent)]/10"
 												: "border-border/80 bg-background/45",
@@ -1120,7 +1120,7 @@ export function CoursesWorkspace({
 												<span className="font-mono text-foreground">.txt</span> syllabus here
 											</span>
 										</div>
-										<label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border/80 bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent">
+										<label className="inline-flex cursor-pointer items-center gap-1.5 rounded-card border border-border/80 bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent">
 											<FileUpIcon className="size-3.5" />
 											Choose File
 											<input
@@ -1134,13 +1134,13 @@ export function CoursesWorkspace({
 									</div>
 
 									{selectedFile && (
-										<div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/40 px-3 py-2 text-xs">
+										<div className="mb-2.5 flex items-center justify-between gap-2 rounded-card border border-border/80 bg-muted/40 px-3 py-2 text-xs">
 											<div className="flex min-w-0 items-center gap-2">
 												<FileTextIcon className="size-3.5 shrink-0 text-[var(--lh-accent)]" />
 												<span className="truncate font-medium text-foreground">
 													{selectedFile.name}
 												</span>
-												<span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+												<span className="shrink-0 font-mono text-xs text-muted-foreground">
 													{formatFileSize(selectedFile.size)}
 												</span>
 											</div>
@@ -1167,7 +1167,7 @@ export function CoursesWorkspace({
 												? "PDF attached — optionally add notes or extra chapters…"
 												: "# Week 1: Linear Time-Invariant Systems\n# Week 2: Fourier Series\n# Week 3: Laplace Transform"
 										}
-										className="w-full resize-y rounded-xl border border-border/80 bg-background/70 px-3.5 py-2.5 font-mono text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
+										className="w-full resize-y rounded-card border border-border/80 bg-background/70 px-3.5 py-2.5 font-mono text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 									/>
 								</div>
 
@@ -1202,7 +1202,7 @@ export function CoursesWorkspace({
 							{sortedMilestones.length > 0 && (
 								<section aria-label="Milestone Horizon" data-testid="milestone-horizon-bar">
 									<div className="mb-2.5 flex items-center justify-between">
-										<h2 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+										<h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
 											Milestone Horizon{" "}
 											<span className="font-mono">({sortedMilestones.length})</span>
 										</h2>
@@ -1219,7 +1219,7 @@ export function CoursesWorkspace({
 													data-testid={`horizon-milestone-${ms.milestoneId}`}
 													onClick={() => selectCourse(ms.courseId)}
 													className={cn(
-														"flex flex-col justify-between rounded-xl border p-3.5 text-left transition-colors",
+														"flex flex-col justify-between rounded-card border p-3.5 text-left transition-colors",
 														isSelectedCourse
 															? "border-[var(--lh-accent)]/50 bg-card shadow-xs"
 															: "border-border/75 bg-card/75 hover:border-border hover:bg-card",
@@ -1227,7 +1227,7 @@ export function CoursesWorkspace({
 												>
 													<div>
 														<div className="flex items-center justify-between gap-2">
-															<span className="truncate font-mono text-[11px] text-muted-foreground">
+															<span className="truncate font-mono text-xs text-muted-foreground">
 																{course?.title || ms.courseId}
 															</span>
 															<StatusBadge
@@ -1238,7 +1238,7 @@ export function CoursesWorkspace({
 														<div className="mt-1.5 font-medium text-sm text-foreground">
 															{ms.title}
 														</div>
-														<div className="mt-1 flex items-center gap-2 font-mono text-[11px]">
+														<div className="mt-1 flex items-center gap-2 font-mono text-xs">
 															<span className="text-muted-foreground">
 																{ms.dueDate.slice(0, 10)}
 															</span>
@@ -1263,13 +1263,13 @@ export function CoursesWorkspace({
 
 							{/* Empty state or Master-Detail 2-Column Layout */}
 							{loading && !curriculum ? (
-								<div className="rounded-2xl border border-border/75 bg-card p-8 text-center text-xs text-muted-foreground">
+								<div className="rounded-overlay border border-border/75 bg-card p-8 text-center text-xs text-muted-foreground">
 									Loading courses and syllabi…
 								</div>
 							) : courses.length === 0 ? (
 								<div
 									data-testid="courses-empty-state"
-									className="rounded-2xl border border-dashed border-border/80 bg-card/60 p-10 text-center"
+									className="rounded-overlay border border-dashed border-border/80 bg-card/60 p-10 text-center"
 								>
 									<BookOpenIcon className="mx-auto size-7 text-muted-foreground/70" />
 									<h2 className="mt-3 font-title text-xl tracking-tight text-foreground">
@@ -1293,21 +1293,21 @@ export function CoursesWorkspace({
 									{/* Left Column: Terms & Courses */}
 									<aside className="flex flex-col gap-4 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-6rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:pr-2">
 										{terms.length > 0 && (
-											<div className="rounded-xl border border-border/75 bg-card/70 p-3.5">
-												<div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+											<div className="rounded-card border border-border/75 bg-card/70 p-3.5">
+												<div className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
 													Active Terms
 												</div>
 												<div className="flex flex-col gap-2">
 													{terms.map((term) => (
 														<div
 															key={term.termId}
-															className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5 py-2 text-xs"
+															className="flex items-center justify-between gap-2 rounded-card border border-border/60 bg-background/50 px-2.5 py-2 text-xs"
 														>
 															<div className="min-w-0">
 																<div className="truncate font-medium text-foreground">
 																	{term.name}
 																</div>
-																<div className="mt-0.5 font-mono text-[10.5px] text-muted-foreground">
+																<div className="mt-0.5 font-mono text-xs text-muted-foreground">
 																	{term.startDate.slice(0, 10)} → {term.endDate.slice(0, 10)}
 																</div>
 															</div>
@@ -1321,7 +1321,7 @@ export function CoursesWorkspace({
 										)}
 
 										<div className="flex flex-col gap-2">
-											<div className="px-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+											<div className="px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
 												Courses <span className="font-mono">({courses.length})</span>
 											</div>
 											{courses.map((course) => {
@@ -1340,7 +1340,7 @@ export function CoursesWorkspace({
 														aria-pressed={isSelected}
 														onClick={() => selectCourse(course.courseId)}
 														className={cn(
-															"flex flex-col gap-1.5 rounded-xl border p-3.5 text-left transition-colors",
+															"flex flex-col gap-1.5 rounded-card border p-3.5 text-left transition-colors",
 															isSelected
 																? "border-[var(--lh-accent)]/60 bg-card shadow-xs"
 																: "border-border/75 bg-card/60 hover:border-border hover:bg-card",
@@ -1355,13 +1355,13 @@ export function CoursesWorkspace({
 																color={lifecycleColor(course.lifecycle)}
 															/>
 														</div>
-														<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[11px] text-muted-foreground">
+														<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-xs text-muted-foreground">
 															<span>{courseChCount} chapters</span>
 															<span>· {deferredCount} deferred</span>
 															{term && <span>· {term.name}</span>}
 														</div>
 														{telemetryMode && (
-															<div className="font-mono text-[10.5px] text-muted-foreground/80">
+															<div className="font-mono text-xs text-muted-foreground/80">
 																{course.courseId} · pool:{course.memoryPoolId}
 															</div>
 														)}
@@ -1377,7 +1377,7 @@ export function CoursesWorkspace({
 											data-testid={`course-detail-${selectedCourse.courseId}`}
 											className="flex flex-col gap-4"
 										>
-											<div className="rounded-2xl border border-border/80 bg-card p-5">
+											<div className="rounded-overlay border border-border/80 bg-card p-5">
 												<div className="flex flex-wrap items-start justify-between gap-3">
 													<div>
 														<div className="flex flex-wrap items-center gap-2.5">
@@ -1413,7 +1413,7 @@ export function CoursesWorkspace({
 														{selectedCourseMilestones.map((ms) => (
 															<span
 																key={ms.milestoneId}
-																className="inline-flex items-center gap-1.5 rounded-lg border border-border/75 bg-background/60 px-2.5 py-1 text-xs"
+																className="inline-flex items-center gap-1.5 rounded-card border border-border/75 bg-background/60 px-2.5 py-1 text-xs"
 															>
 																<StatusBadge
 																	text={milestoneKindLabel(ms.kind)}
@@ -1422,7 +1422,7 @@ export function CoursesWorkspace({
 																<span className="font-medium text-foreground">
 																	{ms.title}
 																</span>
-																<span className="font-mono text-[11px] text-muted-foreground">
+																<span className="font-mono text-xs text-muted-foreground">
 																	{ms.dueDate.slice(0, 10)}
 																</span>
 															</span>
@@ -1433,7 +1433,7 @@ export function CoursesWorkspace({
 
 											{/* Chapter Timeline */}
 											{selectedCourseChapters.length === 0 ? (
-												<div className="rounded-xl border border-border/75 bg-card/60 p-6 text-center text-xs text-muted-foreground">
+												<div className="rounded-card border border-border/75 bg-card/60 p-6 text-center text-xs text-muted-foreground">
 													No chapters mapped to this course yet.
 												</div>
 											) : (
@@ -1445,7 +1445,7 @@ export function CoursesWorkspace({
 																{group.title ? (
 																	<h3
 																		data-testid={`workspace-chapter-group-${groupIndex}`}
-																		className="sticky top-0 z-10 rounded-xl border border-border/60 bg-background px-3.5 py-2.5"
+																		className="sticky top-0 z-10 rounded-card border border-border/60 bg-background px-3.5 py-2.5"
 																	>
 																		<button
 																			type="button"
@@ -1473,7 +1473,7 @@ export function CoursesWorkspace({
 																			<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
 																				{group.title}
 																			</span>
-																			<span className="font-mono text-[11px] text-muted-foreground">
+																			<span className="font-mono text-xs text-muted-foreground">
 																				{group.chapters.length} chapter(s)
 																			</span>
 																		</button>

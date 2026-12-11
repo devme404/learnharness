@@ -517,7 +517,7 @@ describe("artifact chrome — scrollbar, invert toggles, downloads (release poli
 		// Document material: the outer box carries no card styling.
 		const rootAt = html.indexOf('data-testid="visual-card"');
 		const root = html.slice(rootAt - 200, rootAt);
-		assert.ok(!root.includes("rounded-xl border"), "no card container");
+		assert.ok(!root.includes("rounded-card border"), "no card container");
 		// Image BEFORE the caption row; the caption label and the controls follow it.
 		const svgAt = html.indexOf('data-testid="visual-svg"');
 		const captionAt = html.indexOf(">Figure<");

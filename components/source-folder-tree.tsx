@@ -27,7 +27,7 @@ export function SourceDragRow({ kind, id, name, enabled, children, ...props }: H
 				event.dataTransfer.effectAllowed = "move";
 				const preview = event.currentTarget.ownerDocument.createElement("div");
 				preview.dataset.sourceDragPreview = "";
-				preview.className = "pointer-events-none fixed z-50 flex w-max max-w-72 items-center gap-1.5 rounded-md border border-border/70 bg-card px-2 py-1 text-sm font-medium text-foreground shadow-md";
+				preview.className = "pointer-events-none fixed z-50 flex w-max max-w-72 items-center gap-1.5 rounded-control border border-border/70 bg-card px-2 py-1 text-sm font-medium text-foreground shadow-md";
 				preview.style.left = `${event.clientX - 12}px`;
 				preview.style.top = `${event.clientY - 12}px`;
 				preview.style.fontFamily = getComputedStyle(event.currentTarget).fontFamily;
@@ -91,7 +91,7 @@ export function EditableSourceName({ name, onSave, onCancel, initiallyEditing = 
 				if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelled.current = true; setEditing(false); setFailure(""); onCancel?.(); }
 				if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); void commit(); }
 			}} onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }} />
-			: <button type="button" className={`block max-w-full truncate rounded-sm text-left text-sm font-medium leading-5 transition-colors hover:bg-accent${muted ? " text-muted-foreground/60" : ""}`} title="Rename"
+			: <button type="button" className={`block max-w-full truncate rounded-control text-left text-sm font-medium leading-5 transition-colors hover:bg-accent${muted ? " text-muted-foreground/60" : ""}`} title="Rename"
 				onClick={() => { cancelled.current = false; setDraft(name); setEditing(true); }}>{name}</button>}
 		{failure && <span role="alert" className="block text-xs text-error">{failure}</span>}
 	</span>;

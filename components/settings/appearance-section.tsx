@@ -101,7 +101,7 @@ function TranscriptWidthSlider({ value, onCommit }: { value: number | null; onCo
 				onChange={(e) => setDraft(Number(e.target.value))}
 				className="h-1.5 w-40 accent-primary"
 			/>
-			<span data-testid="transcript-width-value" className="w-12 text-right text-[11px] tabular-nums text-muted-foreground">{transcriptWidthLabel(draftRem)}</span>
+			<span data-testid="transcript-width-value" className="w-12 text-right text-xs tabular-nums text-muted-foreground">{transcriptWidthLabel(draftRem)}</span>
 		</span>
 	);
 }
@@ -231,7 +231,7 @@ function ColorOverrideRow({
 				<span
 					aria-hidden
 					data-testid={`swatch-${colorKey}`}
-					className="size-4 shrink-0 rounded-sm border border-border"
+					className="size-4 shrink-0 rounded-control border border-border"
 					style={{ background: effective }}
 				/>
 				<CommitInput
@@ -365,7 +365,7 @@ export function AppearanceSection({
 						type="button"
 						data-testid="colors-reset"
 						onClick={() => onSectionChange(clearColorOverrides(appearance))}
-						className="h-6 shrink-0 rounded-sm px-2 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						className="h-6 shrink-0 rounded-control px-2 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
 						Reset all
 					</button>
@@ -421,7 +421,7 @@ export function AppearanceSection({
 							anchorTestid="font-trigger"
 							testid="font-menu"
 							onClose={() => { setFontMenuOpen(false); return "closed"; }}
-							menuClass="flex w-[18rem] flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+							menuClass="flex w-[18rem] flex-col gap-0.5 rounded-card border border-border bg-card p-2 text-xs shadow-[var(--shadow-popover)]"
 						>
 							<FontMenuList
 								families={localFonts === undefined ? undefined : (localFonts ?? [...CURATED_FALLBACK_FONTS])}
@@ -468,13 +468,6 @@ export function AppearanceSection({
 					onChange={(on) => onSectionChange({ ...appearance, codeLigatures: on })}
 				/>
 			</SettingsRow>
-			<SettingsRow label="Session names in serif" testid="row-session-serif">
-				<Toggle
-					checked={appearance?.sessionNameSerif ?? true}
-					label="session names serif"
-					onChange={(on) => onSectionChange({ ...appearance, sessionNameSerif: on })}
-				/>
-			</SettingsRow>
 			<SettingsRow label="Compact session list" testid="row-compact-session-list">
 				<Toggle
 					checked={resolved.compactSessionList}
@@ -486,7 +479,7 @@ export function AppearanceSection({
 				<CommitInput
 					type="number"
 					value={String(md?.headingWeight ?? "")}
-					placeholder="900"
+					placeholder="650"
 					ariaLabel="heading weight"
 					testid="input-heading-weight"
 					onCommit={(v) => {

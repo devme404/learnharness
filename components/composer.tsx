@@ -13,7 +13,7 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
  * the chat view's overlay, so the shell can later morph chat → question
  * without remounting).
  *
- * Corner-radius math (concentric with the shell): shell rounded-2xl (16px) −
+ * Corner-radius math (concentric with the shell): shell rounded-overlay (16px) −
  * row padding p-1.5 (6px) = button rounded-[10px] = 25% of the 40px button.
  */
 /** What one Enter press does, in precedence order: stop a busy stream,

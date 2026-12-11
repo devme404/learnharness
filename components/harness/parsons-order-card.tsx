@@ -213,7 +213,7 @@ export function ParsonsOrderCard({
 	return (
 		<section
 			data-testid="parsons-order-card"
-			className={cn("rounded-xl border border-border/75 bg-card p-4 text-card-foreground", className)}
+			className={cn("rounded-card border border-border/75 bg-card p-4 text-card-foreground", className)}
 		>
 			<div className="mb-2 flex flex-wrap items-center justify-between gap-2">
 				<div className="flex items-center gap-2">
@@ -222,7 +222,7 @@ export function ParsonsOrderCard({
 					</span>
 					{examMode && <StatusBadge text="Closed-book" color="var(--lh-warning)" />}
 				</div>
-				<span className="font-mono text-[11px] text-muted-foreground">
+				<span className="font-mono text-xs text-muted-foreground">
 					↑/↓ reorder · →/Del exclude distractor
 				</span>
 			</div>
@@ -242,7 +242,7 @@ export function ParsonsOrderCard({
 				<div
 					data-testid="parsons-sequence-zone"
 					aria-label="Ordered solution steps"
-					className="rounded-lg border border-border/75 bg-background/60 p-2.5"
+					className="rounded-card border border-border/75 bg-background/60 p-2.5"
 				>
 					<div className="mb-2 flex items-center justify-between font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 						<span>Solution Sequence (<span className="font-mono tabular-nums">{sequenceIds.length}</span>)</span>
@@ -263,7 +263,7 @@ export function ParsonsOrderCard({
 										data-testid={`parsons-step-${id}`}
 										data-order-index={idx}
 										onKeyDown={(e) => onSequenceKeyDown(e, id)}
-										className="flex items-center gap-2 rounded-md border border-border/75 bg-card px-2.5 py-2 text-sm outline-none transition-colors focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40"
+										className="flex items-center gap-2 rounded-control border border-border/75 bg-card px-2.5 py-2 text-sm outline-none transition-colors focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40"
 									>
 										<span className="w-5 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
 											{idx + 1}.
@@ -317,7 +317,7 @@ export function ParsonsOrderCard({
 				<div
 					data-testid="parsons-distractor-zone"
 					aria-label="Distractor exclusion bin"
-					className="rounded-lg border border-dashed border-border/75 bg-background/35 p-2.5"
+					className="rounded-card border border-dashed border-border/75 bg-background/35 p-2.5"
 				>
 					<div className="mb-2 flex items-center justify-between font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 						<span>Distractor Bin (<span className="font-mono tabular-nums">{excludedIds.length}</span>)</span>
@@ -337,7 +337,7 @@ export function ParsonsOrderCard({
 										tabIndex={disabled ? -1 : 0}
 										data-testid={`parsons-excluded-${id}`}
 										onKeyDown={(e) => onExcludedKeyDown(e, id)}
-										className="flex items-center gap-2 rounded-md border border-border/65 bg-muted/40 px-2.5 py-2 text-xs text-muted-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40"
+										className="flex items-center gap-2 rounded-control border border-border/65 bg-muted/40 px-2.5 py-2 text-xs text-muted-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40"
 									>
 										<span className="min-w-0 flex-1 break-words font-mono line-through">
 											{item.text}
@@ -371,12 +371,12 @@ export function ParsonsOrderCard({
 					{submittedEval && !examMode && (
 						<div data-testid="parsons-evaluation-feedback" className="flex flex-wrap items-center gap-2">
 							{submittedEval.passed ? (
-								<span className="inline-flex items-center gap-1.5 rounded-md border border-success/40 bg-success/10 px-2.5 py-1 font-medium text-foreground">
+								<span className="inline-flex items-center gap-1.5 rounded-control border border-success/40 bg-success/10 px-2.5 py-1 font-medium text-foreground">
 									<CheckCircle2Icon className="size-3.5 text-success" />
 									Exact sequence &amp; distractors rejected (<span className="font-mono">100%</span>)
 								</span>
 							) : (
-								<span className="inline-flex items-center gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-1 font-medium text-foreground">
+								<span className="inline-flex items-center gap-1.5 rounded-control border border-warning/40 bg-warning/10 px-2.5 py-1 font-medium text-foreground">
 									<XCircleIcon className="size-3.5 text-warning" />
 									Accuracy <span className="font-mono">{Math.round(submittedEval.orderAccuracy * 100)}%</span>
 									{submittedEval.includedDistractors.length > 0 &&

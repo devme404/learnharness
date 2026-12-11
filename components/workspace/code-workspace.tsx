@@ -346,7 +346,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 						<p
 							role="alert"
 							data-testid="code-error"
-							className="rounded-xl border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-xs text-destructive"
+							className="rounded-card border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-xs text-destructive"
 						>
 							{error}
 						</p>
@@ -355,7 +355,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 					{notice && (
 						<div
 							data-testid="code-notice"
-							className="flex items-center gap-2 rounded-xl border border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 px-4 py-2.5 text-xs text-foreground"
+							className="flex items-center gap-2 rounded-card border border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 px-4 py-2.5 text-xs text-foreground"
 						>
 							<CheckCircle2Icon className="size-4 shrink-0 text-[var(--lh-success)]" aria-hidden />
 							<span>{notice}</span>
@@ -366,7 +366,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 					{dailySummary?.hasRecommendation && (
 						<section
 							data-testid="code-daily-hero"
-							className="editorial-card editorial-hero relative overflow-hidden p-6 shadow-xs"
+							className="rounded-[10px] border border-border-subtle bg-surface-elevated relative overflow-hidden p-6 shadow-xs"
 						>
 							<div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
 								<div className="flex min-w-0 flex-1 flex-col gap-3">
@@ -462,7 +462,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 								<form
 									data-testid="code-connect-form"
 									onSubmit={(e) => void handleRegisterProject(e)}
-									className="editorial-card flex flex-col gap-3 p-4 text-xs"
+									className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col gap-3 p-4 text-xs"
 								>
 									<div className="flex items-center justify-between border-b border-border/60 pb-2.5">
 										<div className="flex items-center gap-2">
@@ -488,7 +488,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 											value={repoPath}
 											onChange={(e) => setRepoPath(e.target.value)}
 											placeholder="/home/user/projects/my-repo"
-											className="h-9 w-full rounded-md border border-border/80 bg-background/80 px-2.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-control border border-border/80 bg-background/80 px-2.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 
@@ -506,7 +506,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 											value={projectName}
 											onChange={(e) => setProjectName(e.target.value)}
 											placeholder="Auto-detected from folder"
-											className="h-9 w-full rounded-md border border-border/80 bg-background/80 px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-control border border-border/80 bg-background/80 px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 
@@ -524,7 +524,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 											value={courseId}
 											onChange={(e) => setCourseId(e.target.value)}
 											placeholder="e.g. cs162"
-											className="h-9 w-full rounded-md border border-border/80 bg-background/80 px-2.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-control border border-border/80 bg-background/80 px-2.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 
@@ -550,7 +550,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 							)}
 
 							{/* Registered Local Repositories */}
-							<section data-testid="code-repos-list" className="editorial-card flex flex-col gap-3 p-4">
+							<section data-testid="code-repos-list" className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col gap-3 p-4">
 								<div className="flex items-center justify-between gap-2">
 									<div className="flex items-center gap-2">
 										<FolderGit2Icon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
@@ -570,7 +570,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 								</div>
 
 								{projects.length === 0 ? (
-									<p className="editorial-panel p-3.5 text-xs leading-relaxed text-muted-foreground">
+									<p className="rounded-[8px] bg-surface-subtle p-3.5 text-xs leading-relaxed text-muted-foreground">
 										No local repositories connected yet. Add a repository directory to capture commits and launch oral code defense sessions.
 									</p>
 								) : (
@@ -588,7 +588,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 															)
 														}
 														className={cn(
-															"w-full cursor-pointer rounded-lg border p-3 text-left text-xs transition-colors",
+															"w-full cursor-pointer rounded-card border p-3 text-left text-xs transition-colors",
 															isSelected
 																? "border-[var(--lh-accent)] bg-[var(--lh-accent)]/10"
 																: "border-border/70 bg-background/60 hover:border-border",
@@ -621,7 +621,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 							{/* Quick CLI Setup Card */}
 							<section
 								data-testid="code-cli-setup"
-								className="editorial-card flex flex-col gap-3 p-4 text-xs"
+								className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col gap-3 p-4 text-xs"
 							>
 								<div className="flex items-center gap-2">
 									<TerminalIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
@@ -647,7 +647,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 											},
 										] as const
 									).map((item) => (
-										<div key={item.key} className="editorial-panel px-3 py-2.5">
+										<div key={item.key} className="rounded-[8px] bg-surface-subtle px-3 py-2.5">
 											<div className="mb-1 flex items-center justify-between gap-2">
 												<span className="font-medium text-muted-foreground">{item.label}</span>
 												<Button
@@ -697,13 +697,13 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 							</div>
 
 							{loading && snapshots.length === 0 ? (
-								<div className="editorial-card px-6 py-12 text-center text-sm text-muted-foreground">
+								<div className="rounded-[10px] border border-border-subtle bg-surface-elevated px-6 py-12 text-center text-sm text-muted-foreground">
 									Loading captured snapshots…
 								</div>
 							) : visibleSnapshots.length === 0 ? (
 								<div
 									data-testid="code-snapshots-empty"
-									className="editorial-card flex flex-col items-center px-6 py-14 text-center"
+									className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col items-center px-6 py-14 text-center"
 								>
 									<FileCode2Icon className="mb-3 size-8 text-muted-foreground/70" aria-hidden />
 									<p className="font-title text-lg tracking-tight text-foreground">
@@ -733,7 +733,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 											<li
 												key={snapshot.snapshotId}
 												data-testid={`code-snapshot-${snapshot.snapshotId}`}
-												className="editorial-card flex flex-col gap-3.5 p-5"
+												className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col gap-3.5 p-5"
 											>
 												<div className="flex flex-wrap items-start justify-between gap-3">
 													<div className="min-w-0 flex-1">
@@ -742,13 +742,13 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 																{resolvedName}
 															</span>
 															{sha && (
-																<span className="editorial-pill inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-foreground">
+																<span className="rounded-[4px] border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-foreground">
 																	<GitCommitHorizontalIcon className="size-3" aria-hidden />
 																	{sha}
 																</span>
 															)}
 															{snapshot.branch && (
-																<span className="editorial-pill inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-muted-foreground">
+																<span className="rounded-[4px] border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-muted-foreground">
 																	<GitBranchIcon className="size-3" aria-hidden />
 																	{snapshot.branch}
 																</span>
@@ -826,7 +826,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 															{snapshot.diffSlices.map((slice, idx) => (
 																<li
 																	key={`${slice.filePath}-${idx}`}
-																	className="editorial-panel flex items-center justify-between gap-2 px-2.5 py-1.5 font-mono text-xs"
+																	className="rounded-[8px] bg-surface-subtle flex items-center justify-between gap-2 px-2.5 py-1.5 font-mono text-xs"
 																>
 																	<span className="min-w-0 truncate text-foreground">
 																		{slice.filePath}
@@ -852,7 +852,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 																{snapshot.diffSlices.map((slice, idx) => (
 																	<div
 																		key={`${slice.filePath}-diff-${idx}`}
-																		className="overflow-hidden rounded-lg border border-border/70 bg-background/85"
+																		className="overflow-hidden rounded-card border border-border/70 bg-background/85"
 																	>
 																		<div className="flex items-center justify-between gap-2 border-b border-border/60 bg-card/80 px-3 py-1.5 font-mono text-xs">
 																			<span className="truncate font-medium text-foreground">

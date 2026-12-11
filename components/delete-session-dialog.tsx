@@ -179,7 +179,7 @@ export function DeleteSessionBody({
 			aria-label={copy.label}
 			data-testid={copy.testid}
 			onClick={(e) => e.stopPropagation()}
-			className="w-[32rem] max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-5 shadow-xl"
+			className="w-[32rem] max-w-[calc(100vw-2rem)] rounded-card border bg-card p-5 shadow-[var(--shadow-popover)]"
 		>
 			<h2 className="text-sm font-semibold text-destructive">{copy.heading}</h2>
 			{/* The session name below the title in JetBrains Mono (owner,
@@ -195,7 +195,7 @@ export function DeleteSessionBody({
 			<p className="mt-2 text-sm text-muted-foreground">{copy.body}</p>
 			<label
 				data-testid={TRACES_COPY.testid}
-				className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/60 px-4 py-3"
+				className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-card border border-border/60 px-4 py-3"
 			>
 				<input
 					type="checkbox"
@@ -214,7 +214,7 @@ export function DeleteSessionBody({
 				<div
 					role="alert"
 					data-testid="delete-failure"
-					className="mt-3 rounded-sm border border-border/60 px-3 py-2 text-xs"
+					className="mt-3 rounded-control border border-border/60 px-3 py-2 text-xs"
 				>
 					<span className="text-foreground">{failure.error}</span>
 					<button
@@ -237,7 +237,7 @@ export function DeleteSessionBody({
 					data-testid="delete-cancel"
 					onClick={onClose}
 					disabled={busy}
-					className="rounded-sm px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+					className="rounded-control px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
 				>
 					Cancel
 				</button>
@@ -246,7 +246,7 @@ export function DeleteSessionBody({
 					data-testid="delete-confirm"
 					onClick={onRun}
 					disabled={busy}
-					className="rounded-sm border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40"
+					className="rounded-control border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40"
 				>
 					{busy ? "Deleting…" : "Delete"}
 				</button>

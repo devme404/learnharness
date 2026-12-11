@@ -126,7 +126,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 
 	if (answer.dismissed) {
 		return (
-			<div className="rounded-xl border border-border/75 bg-card p-4 text-sm text-muted-foreground">
+			<div className="rounded-card border border-border/75 bg-card p-4 text-sm text-muted-foreground">
 				<span className="font-medium">{answer.questionText}</span> — skipped
 			</div>
 		);
@@ -162,7 +162,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 		    the bottom rhythm when a row ends the card. */}
 		<div
 			ref={cardRef}
-			className="rounded-xl border border-border/75 bg-card p-4 text-card-foreground [&>*:last-child]:mb-0"
+			className="rounded-card border border-border/75 bg-card p-4 text-card-foreground [&>*:last-child]:mb-0"
 			data-testid="answered-card"
 			data-question-layout={columns ? "columns" : "stacked"}
 		>
@@ -209,7 +209,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 							<div
 								key={opt.index}
 								className={cn(
-									"flex items-center gap-2 rounded-lg border px-3 py-1.5",
+									"flex items-center gap-2 rounded-card border px-3 py-1.5",
 									sel && key && "border-success/60 bg-success/10",
 									sel && !key && isQuiz && "border-error/60 bg-error/10",
 									sel && !isQuiz && "border-primary bg-accent",
@@ -255,7 +255,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 					{answer.other && (
 						<div
 							data-testid="answered-other"
-							className="flex items-center gap-2 rounded-lg border border-primary bg-accent px-3 py-1.5"
+							className="flex items-center gap-2 rounded-card border border-primary bg-accent px-3 py-1.5"
 						>
 							<span>“<PathText text={answer.other} />”</span>
 						</div>
@@ -320,7 +320,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 						{whyOpen ? "Hide why" : "Why"}
 					</button>
 					{whyOpen && (
-						<div className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
+						<div className="mt-1.5 rounded-card bg-muted py-2 text-sm text-foreground/50">
 							<span className="font-medium text-muted-foreground">Why: </span>
 							{/* Keep the first paragraph beside the label, not every paragraph:
 							   later paragraphs must retain their recovered document structure. */}
@@ -334,7 +334,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			    — one field, reasoning included — shown on submit; no verdict,
 			    the model's next reply IS the grading. */}
 			{isExplain && answer.committed && (
-				<div className="mt-3 rounded-lg bg-muted py-2 text-sm text-muted-foreground">
+				<div className="mt-3 rounded-card bg-muted py-2 text-sm text-muted-foreground">
 					<span className="font-medium text-foreground">The answer: </span>
 					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
 				</div>

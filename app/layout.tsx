@@ -11,8 +11,9 @@ import UpdateBanner from "@/components/update-banner";
 import { PluginsProvider } from "@/components/plugins";
 import { readThemeBoot } from "@/src/server";
 
-// Chrome = JetBrains Mono, teaching prose = Source Sans 3, titles = CMU
-// Serif (the bundled lh-cmu @font-face in globals.css — no CDN).
+// UI = Inter (with the CJK stack in globals.css), code = JetBrains Mono,
+// teaching prose = Source Sans 3. Titles are UI sans 600 (design system v2):
+// no serif face is bundled.
 const sansUi = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const ui = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" });
 const prose = Source_Sans_3({ subsets: ["latin"], variable: "--font-sans3" });

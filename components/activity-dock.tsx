@@ -446,7 +446,7 @@ function ActivityBlobRow({
 		<div
 			data-testid={`activity-blob-${blob.process}`}
 			data-activity-id={blob.id}
-			className="rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-accent"
+			className="rounded-card px-2 py-1.5 text-xs transition-colors hover:bg-accent"
 		>
 			<div className="relative">
 				<button
@@ -483,7 +483,7 @@ function ActivityBlobRow({
 					disabled={abortState !== undefined}
 					title={abortState === "failed" ? "Abort failed — try again" : "End this background process"}
 					aria-label={`End ${label} in ${blob.title}`}
-					className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+					className="absolute right-1 top-1/2 -translate-y-1/2 rounded-control p-1 text-muted-foreground/70 transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
 				>
 					<SquareIcon className="size-3" />
 				</button>
@@ -492,7 +492,7 @@ function ActivityBlobRow({
 			{detailOpen && (
 				<div
 					data-testid="activity-blob-detail"
-					className="mt-1 flex flex-col gap-1 rounded-lg bg-accent/40 p-2 text-muted-foreground"
+					className="mt-1 flex flex-col gap-1 rounded-card bg-accent/40 p-2 text-muted-foreground"
 				>
 					<div className="mb-1.5 flex items-center gap-2">
 						<Icon className="size-3.5 text-muted-foreground" />

@@ -30,7 +30,7 @@ export function PromptText({ text, preview, fieldRef, onChange, busy }: {
 		observer.observe(field);
 		return () => observer.disconnect();
 	}, [fieldRef, preview]);
-	return <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-border bg-background">
+	return <div className="min-h-0 flex-1 overflow-hidden rounded-control border border-border bg-background">
 		<div className={cn("h-full font-mono text-xs leading-5", preview ? "hidden" : "flex")}>
 			<div aria-hidden="true" className="shrink-0 border-r border-border bg-muted/40 px-3">
 				<span className="invisible">{lines.length}</span>

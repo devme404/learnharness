@@ -353,9 +353,9 @@ export function TodayQueueHome({
 					{activeQueue && (
 						<div
 							data-testid="today-queue-budget"
-							className="flex min-w-44 flex-col gap-1 rounded-lg border border-border/70 bg-card/80 px-3 py-1.5"
+							className="flex min-w-44 flex-col gap-1 rounded-card border border-border/70 bg-card/80 px-3 py-1.5"
 						>
-							<div className="flex items-center justify-between gap-3 text-[11px]">
+							<div className="flex items-center justify-between gap-3 text-xs">
 								<span className="text-muted-foreground">Daily Budget</span>
 								<span className="font-mono font-medium text-foreground">
 									{activeQueue.totalMinutes} / {activeQueue.budgetMinutes} min
@@ -380,7 +380,7 @@ export function TodayQueueHome({
 						data-testid="today-queue-energy"
 						role="group"
 						aria-label="Daily energy pacing"
-						className="flex items-center gap-0.5 rounded-lg border border-border/80 bg-card p-0.5"
+						className="flex items-center gap-0.5 rounded-card border border-border/80 bg-card p-0.5"
 					>
 						{ENERGY_OPTIONS.map((opt) => (
 							<button
@@ -390,7 +390,7 @@ export function TodayQueueHome({
 								data-testid={`energy-${opt.value}`}
 								onClick={() => setEnergyChoice(opt.value)}
 								className={cn(
-									"cursor-pointer rounded-md px-2.5 py-1 text-xs transition-colors",
+									"cursor-pointer rounded-control px-2.5 py-1 text-xs transition-colors",
 									energyChoice === opt.value
 										? "bg-accent font-medium text-foreground"
 										: "text-muted-foreground hover:text-foreground",
@@ -421,7 +421,7 @@ export function TodayQueueHome({
 					>
 						<SearchIcon className="size-3.5" />
 						Quick Ask
-						<kbd className="ml-0.5 rounded border border-border/80 bg-muted px-1 font-mono text-[10px] text-muted-foreground">
+						<kbd className="ml-0.5 rounded border border-border/80 bg-muted px-1 font-mono text-xs text-muted-foreground">
 							⌘K
 						</kbd>
 					</Button>
@@ -431,7 +431,7 @@ export function TodayQueueHome({
 			{actionError && (
 				<p
 					role="alert"
-					className="mb-5 rounded-xl border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-xs text-destructive"
+					className="mb-5 rounded-card border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-xs text-destructive"
 				>
 					{actionError}
 				</p>
@@ -442,13 +442,13 @@ export function TodayQueueHome({
 				{/* Left Column: Hero + Timeline */}
 				<div className="flex flex-col gap-6">
 					{loading ? (
-						<div className="rounded-2xl border border-border/80 bg-card p-6 text-sm text-muted-foreground">
+						<div className="rounded-overlay border border-border/80 bg-card p-6 text-sm text-muted-foreground">
 							Preparing today&apos;s focus brief…
 						</div>
 					) : hero ? (
 						<section
 							data-testid="today-queue-hero"
-							className="editorial-hero relative overflow-hidden rounded-2xl border border-border/80 bg-card p-6 shadow-sm"
+							className="relative overflow-hidden rounded-overlay border border-border/80 bg-card p-6 shadow-sm"
 						>
 							<span
 								aria-hidden="true"
@@ -457,7 +457,7 @@ export function TodayQueueHome({
 							/>
 							<div className="flex flex-wrap items-center justify-between gap-2">
 								<div className="flex flex-wrap items-center gap-2">
-									<span className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+									<span className="font-mono text-xs font-medium uppercase tracking-wider text-muted-foreground">
 										UP NEXT · PRIORITY #1
 									</span>
 									<StatusBadge
@@ -477,7 +477,7 @@ export function TodayQueueHome({
 							</h2>
 
 							{/* Memory Strength Bar */}
-							<div className="mt-4 rounded-xl border border-border/60 bg-background/50 p-3.5">
+							<div className="mt-4 rounded-card border border-border/60 bg-background/50 p-3.5">
 								<div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
 									<span className="font-medium text-foreground">
 										Memory Strength
@@ -532,7 +532,7 @@ export function TodayQueueHome({
 					) : (
 						<section
 							data-testid="today-queue-empty"
-							className="rounded-2xl border border-border/80 bg-card p-8 text-center"
+							className="rounded-overlay border border-border/80 bg-card p-8 text-center"
 						>
 							<div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-full border border-border/70 bg-background text-muted-foreground">
 								<SparklesIcon className="size-4" />
@@ -585,7 +585,7 @@ export function TodayQueueHome({
 									<li
 										key={item.itemId}
 										data-testid={`today-queue-item-${item.nodeId}`}
-										className="relative flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/85 px-4 py-3 text-sm transition-colors hover:border-border"
+										className="relative flex flex-wrap items-center justify-between gap-3 rounded-card border border-border/80 bg-card/85 px-4 py-3 text-sm transition-colors hover:border-border"
 									>
 										<span
 											aria-hidden="true"
@@ -602,13 +602,13 @@ export function TodayQueueHome({
 													color={ACTION_COLOR[item.actionKind]}
 												/>
 												{item.courseId && (
-													<span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+													<span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
 														{item.courseId}
 													</span>
 												)}
 											</div>
 											{telemetry && (
-												<div className="mt-1 font-mono text-[11px] text-muted-foreground">
+												<div className="mt-1 font-mono text-xs text-muted-foreground">
 													{item.nodeId} · R={Math.round(item.retrievability * 100)}% · +
 													{item.expectedReadinessGain.toFixed(2)} readiness
 												</div>
@@ -644,7 +644,7 @@ export function TodayQueueHome({
 					</div>
 
 					{/* Upcoming Milestones Strip */}
-					<section className="rounded-xl border border-border/80 bg-card p-4">
+					<section className="rounded-card border border-border/80 bg-card p-4">
 						<div className="mb-3 flex items-center justify-between gap-2">
 							<div className="flex items-center gap-2">
 								<TargetIcon className="size-4 text-muted-foreground" />
@@ -675,14 +675,14 @@ export function TodayQueueHome({
 									return (
 										<li
 											key={m.milestoneId}
-											className="rounded-lg border border-border/60 bg-background/50 p-3"
+											className="rounded-card border border-border/60 bg-background/50 p-3"
 										>
 											<div className="flex flex-wrap items-start justify-between gap-2">
 												<div className="min-w-0 flex-1">
 													<div className="truncate text-xs font-medium text-foreground">
 														{m.title}
 													</div>
-													<div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
+													<div className="mt-0.5 flex items-center gap-2 font-mono text-xs text-muted-foreground">
 														<span>{m.courseId}</span>
 														<span>·</span>
 														<span>Due {m.dueDate.slice(0, 10)}</span>
@@ -694,7 +694,7 @@ export function TodayQueueHome({
 												/>
 											</div>
 											<div className="mt-2.5">
-												<div className="mb-1 flex items-center justify-between text-[11px]">
+												<div className="mb-1 flex items-center justify-between text-xs">
 													<span className="text-muted-foreground">
 														{telemetry
 															? `${m.coveredNodeCount}/${m.totalActiveNodeCount} nodes · target ${targetPct}%`
@@ -727,7 +727,7 @@ export function TodayQueueHome({
 					{triage && (
 						<section
 							data-testid="triage-proposal-banner"
-							className="rounded-xl border border-warning/40 bg-warning/10 p-4"
+							className="rounded-card border border-warning/40 bg-warning/10 p-4"
 						>
 							<div className="flex items-start gap-2.5">
 								<AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning" />
@@ -757,7 +757,7 @@ export function TodayQueueHome({
 										.
 									</p>
 									{telemetry && triage.preservedHubNodeIds.length > 0 && (
-										<p className="mt-1 font-mono text-[11px] text-muted-foreground">
+										<p className="mt-1 font-mono text-xs text-muted-foreground">
 											Protected hubs: {triage.preservedHubNodeIds.join(", ")}
 										</p>
 									)}
@@ -769,12 +769,12 @@ export function TodayQueueHome({
 									{triage.recommendedDeferrals.slice(0, 4).map((cand) => (
 										<li
 											key={cand.nodeId}
-											className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-background/70 px-2.5 py-1.5 text-xs"
+											className="flex items-center justify-between gap-2 rounded-control border border-border/60 bg-background/70 px-2.5 py-1.5 text-xs"
 										>
 											<span className="truncate font-medium text-foreground">
 												{cand.title}
 											</span>
-											<span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+											<span className="shrink-0 font-mono text-xs text-muted-foreground">
 												{cand.courseId} · ~{cand.estimatedMinutes}m
 											</span>
 										</li>
@@ -818,7 +818,7 @@ export function TodayQueueHome({
 					{pendingChapters.length > 0 && (
 						<section
 							data-testid="external-sync-prompt"
-							className="rounded-xl border border-border/80 bg-card p-4"
+							className="rounded-card border border-border/80 bg-card p-4"
 						>
 							<div className="mb-2.5 flex items-center justify-between gap-2">
 								<div className="flex items-center gap-2">
@@ -839,7 +839,7 @@ export function TodayQueueHome({
 									<li
 										key={ch.chapterId}
 										data-testid={`external-chapter-${ch.chapterId}`}
-										className="flex flex-col gap-2 rounded-lg border border-border/70 bg-background/60 p-3 text-xs"
+										className="flex flex-col gap-2 rounded-card border border-border/70 bg-background/60 p-3 text-xs"
 									>
 										<div>
 											<div className="font-medium text-foreground">
@@ -865,7 +865,7 @@ export function TodayQueueHome({
 												}))
 											}
 											placeholder="Optional note (e.g. skipped proof)…"
-											className="h-7 w-full rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-primary"
+											className="h-7 w-full rounded-control border border-border bg-background px-2 text-xs outline-none focus:border-primary"
 										/>
 										<div className="flex flex-wrap items-center gap-1.5">
 											<Button
@@ -908,7 +908,7 @@ export function TodayQueueHome({
 					{showCodeDefense && codeDefense && (
 						<section
 							data-testid="code-defense-entry"
-							className="rounded-xl border border-border/80 bg-card p-4"
+							className="rounded-card border border-border/80 bg-card p-4"
 						>
 							<div className="flex items-start justify-between gap-2">
 								<div className="flex items-start gap-2.5">
@@ -924,7 +924,7 @@ export function TodayQueueHome({
 											/>
 										</div>
 										{codeDefense.projects.length > 0 && (
-											<p className="mt-1 font-mono text-[11px] text-muted-foreground">
+											<p className="mt-1 font-mono text-xs text-muted-foreground">
 												{codeDefense.projects.map((p) => p.name).join(" · ")}
 											</p>
 										)}

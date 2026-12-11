@@ -74,8 +74,9 @@ export interface Theme extends ThemeFile {
 	builtin: boolean;
 }
 
-/** The theme a record without `appearance.theme` renders. */
-export const DEFAULT_THEME_ID = "default";
+/** The theme a record without `appearance.theme` renders (design system v2:
+ *  light-first, Warm Paper). */
+export const DEFAULT_THEME_ID = "warm-paper";
 
 /** #rgb / #rrggbb (case-insensitive). Mirrors settings.isHexColor without
  *  importing it (settings.ts imports this module's types). */
@@ -129,8 +130,13 @@ function builtin(name: string, mode: ThemeMode, c: ThemeColors): Theme {
 	return { id: themeIdFromName(name), name, mode, colors: c, builtin: true };
 }
 
-/** The presets, in grid order. Default = the app's original dark palette
- *  (app/globals.css carries it as literals; tests pin the two equal).
+/** The presets, in grid order. The design-system-v2 defaults lead:
+ *  Warm Paper (light, the startup theme) and Warm Charcoal (dark), the
+ *  quiet academic workbench palette — warm paper neutrals, one slate-indigo
+ *  accent, and no decoration. They replace the original cold-blue Default;
+ *  a saved `theme: "default"` resolves to Warm Paper (light-first) and the
+ *  next appearance save writes the new id.
+ *  The eleven original presets keep their ids and colors unchanged.
  *  Catppuccin: base/surface0/surface1, mauve accent, lavender/pink/peach
  *  emphasis; Latte takes mantle/surface0 instead, because surface0 on a
  *  light page reads as a heavy gray slab, and Frappé's bold is flamingo
@@ -140,19 +146,27 @@ function builtin(name: string, mode: ThemeMode, c: ThemeColors): Theme {
  *  accents; orange accent, blue/purple/aqua emphasis. Ivory: warm ivory
  *  page, terracotta accent, blue/green/clay emphasis. Pastel: a gray-cream
  *  page with soft green, purple and orange inks. NvChad Onedark: base46's
- *  onedark. */
+ *  onedark.
+ *  The three inks the redesign brief leaves open (bold/italic/code) stay
+ *  in the same family: bold is a deeper (light) / brighter (dark) paper
+ *  ink, italic a softened text ink, code the accent pulled toward ink. */
 export const BUILTIN_THEMES: readonly Theme[] = [
 	{
 		id: DEFAULT_THEME_ID,
-		name: "Default",
-		mode: "dark",
+		name: "Warm Paper",
+		mode: "light",
 		builtin: true,
 		colors: {
-			background: "#0b0d12", surface: "#12151e", border: "#232838", text: "#edf0f7", textMuted: "#8790a8",
-			accent: "#7c8cff", bold: "#f7f9fc", italic: "#c9d1e4", code: "#7dd3fc",
-			error: "#f06470", success: "#3ecf8e", warning: "#f2b84b",
+			background: "#fafaf8", surface: "#f4f3ef", border: "#e5e3dc", text: "#1c1b18", textMuted: "#6b685f",
+			accent: "#3b5b8c", bold: "#0e0d0b", italic: "#4a4740", code: "#35507a",
+			error: "#c4454d", success: "#2e7d5b", warning: "#b8731e",
 		},
 	},
+	builtin("Warm Charcoal", "dark", {
+		background: "#141413", surface: "#1c1b19", border: "#2c2a27", text: "#eceae4", textMuted: "#9a968c",
+		accent: "#7d9ce0", bold: "#fbfaf6", italic: "#c7c2b7", code: "#9fbbea",
+		error: "#e56b73", success: "#4bb584", warning: "#e09f42",
+	}),
 	builtin("Editorial Paper", "light", {
 		background: "#f8f9fc", surface: "#eef1f6", border: "#dce1ec", text: "#141824", textMuted: "#606a80",
 		accent: "#5462f6", bold: "#0b0d12", italic: "#333c52", code: "#0369a1",
@@ -213,9 +227,12 @@ export const BUILTIN_THEMES: readonly Theme[] = [
 /** The app's original dark palette, and the fallback for a missing id. */
 export const DEFAULT_THEME: Theme = BUILTIN_THEMES[0]!;
 
-/** Preset ids are reserved: imports never take them, DELETE refuses them. */
+/** Preset ids are reserved: imports never take them, DELETE refuses them.
+ *  `default` stays reserved too even though the id no longer names a preset:
+ *  a saved pre-redesign selection still means "the app default", so a
+ *  custom theme must never hijack that alias. */
 export function isBuiltinThemeId(id: string): boolean {
-	return BUILTIN_THEMES.some((t) => t.id === id);
+	return id === "default" || BUILTIN_THEMES.some((t) => t.id === id);
 }
 
 /** The active theme: the record's id among builtins and customs, or

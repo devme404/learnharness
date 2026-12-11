@@ -203,7 +203,7 @@ export function Home({
 								<button
 									type="button"
 									onClick={() => setSetupOpen(true)}
-									className="cursor-pointer rounded-sm border border-border bg-card px-2.5 py-1 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent"
+									className="cursor-pointer rounded-control border border-border bg-card px-2.5 py-1 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent"
 								>
 									Set up your models
 								</button>
@@ -226,7 +226,7 @@ export function Home({
 						>
 							<SearchIcon className="size-3.5" />
 							Quick Ask
-							<kbd className="ml-0.5 rounded border border-border/80 bg-muted px-1 font-mono text-[10px] text-muted-foreground">
+							<kbd className="ml-0.5 rounded border border-border/80 bg-muted px-1 font-mono text-xs text-muted-foreground">
 								⌘K
 							</kbd>
 						</Button>
@@ -238,9 +238,9 @@ export function Home({
 				<main className="min-h-0 flex-1 overflow-y-auto">
 					{(!configured || zeroKeys) && (
 						<div className="mx-auto w-full max-w-6xl px-6 pt-6">
-							<section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/80 bg-card/90 px-5 py-4">
+							<section className="flex flex-wrap items-center justify-between gap-3 rounded-overlay border border-border/80 bg-card/90 px-5 py-4">
 								<div className="flex items-start gap-3">
-									<div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background text-muted-foreground">
+									<div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-card border border-border/70 bg-background text-muted-foreground">
 										{zeroKeys ? (
 											<KeyRoundIcon className="size-4" />
 										) : (
@@ -278,7 +278,7 @@ export function Home({
 							{codeDefenseNotice && (
 								<p
 									role="status"
-									className="rounded-xl border border-border/80 bg-card px-4 py-2.5 text-xs text-muted-foreground"
+									className="rounded-card border border-border/80 bg-card px-4 py-2.5 text-xs text-muted-foreground"
 								>
 									{codeDefenseNotice}
 								</p>
@@ -286,7 +286,7 @@ export function Home({
 							{startError && (
 								<p
 									role="alert"
-									className="rounded-xl border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-sm text-destructive"
+									className="rounded-card border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-sm text-destructive"
 								>
 									{OPENING_PROMPT_FAILURE}
 								</p>

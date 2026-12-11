@@ -349,7 +349,7 @@ export function QuickDrillModal({
 				aria-modal="true"
 				aria-label="Quick Micro-Drill"
 				data-testid="quick-drill-modal"
-				className="relative z-10 flex w-full max-w-xl flex-col rounded-2xl border border-border/80 bg-card text-card-foreground shadow-2xl"
+				className="relative z-10 flex w-full max-w-xl flex-col rounded-overlay border border-border/80 bg-card text-card-foreground shadow-[var(--shadow-popover)]"
 			>
 				<div className="flex items-center justify-between border-b border-border/70 px-5 py-3.5">
 					<div className="flex items-center gap-2.5">
@@ -406,7 +406,7 @@ export function QuickDrillModal({
 					{loading ? (
 						<div
 							data-testid="quick-drill-loading"
-							className="editorial-panel px-4 py-10 text-center text-sm text-muted-foreground"
+							className="rounded-[8px] bg-surface-subtle px-4 py-10 text-center text-sm text-muted-foreground"
 						>
 							Loading compiled drills…
 						</div>
@@ -414,7 +414,7 @@ export function QuickDrillModal({
 						<div
 							role="alert"
 							data-testid="quick-drill-fetch-error"
-							className="flex items-center justify-between gap-3 rounded-xl border border-destructive/50 bg-destructive/10 px-4 py-3 text-xs text-destructive"
+							className="flex items-center justify-between gap-3 rounded-card border border-destructive/50 bg-destructive/10 px-4 py-3 text-xs text-destructive"
 						>
 							<span>{fetchError}</span>
 							<Button type="button" variant="outline" size="xs" onClick={() => void loadDrills()}>
@@ -425,7 +425,7 @@ export function QuickDrillModal({
 					) : !currentDrill ? (
 						<div
 							data-testid="quick-drill-empty"
-							className="editorial-panel border-dashed px-5 py-9 text-center"
+							className="rounded-[8px] bg-surface-subtle border-dashed px-5 py-9 text-center"
 						>
 							<p className="font-title text-base tracking-tight text-foreground">
 								No compiled drills available yet.
@@ -437,7 +437,7 @@ export function QuickDrillModal({
 								<p
 									role="alert"
 									data-testid="quick-drill-generate-error"
-									className="mx-auto mt-3 max-w-md rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+									className="mx-auto mt-3 max-w-md rounded-card border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
 								>
 									{generateError}
 								</p>
@@ -445,7 +445,7 @@ export function QuickDrillModal({
 							{generateMessage && (
 								<p
 									data-testid="quick-drill-generate-message"
-									className="mx-auto mt-3 max-w-md rounded-lg border border-[var(--lh-warning)]/40 bg-[var(--lh-warning)]/10 px-3 py-2 text-xs text-foreground"
+									className="mx-auto mt-3 max-w-md rounded-card border border-[var(--lh-warning)]/40 bg-[var(--lh-warning)]/10 px-3 py-2 text-xs text-foreground"
 								>
 									{generateMessage}
 								</p>
@@ -483,7 +483,7 @@ export function QuickDrillModal({
 								</div>
 								<div
 									data-testid="quick-drill-timer"
-									className="editorial-pill flex items-center gap-1.5 px-2.5 py-0.5 font-mono text-xs tabular-nums text-foreground"
+									className="rounded-[4px] border border-border-subtle flex items-center gap-1.5 px-2.5 py-0.5 font-mono text-xs tabular-nums text-foreground"
 								>
 									<ClockIcon className="size-3 text-[var(--lh-accent)]" aria-hidden />
 									<span>{feedback ? feedback.latencyMs : elapsedMs} ms</span>
@@ -497,7 +497,7 @@ export function QuickDrillModal({
 
 							<div
 								data-testid="quick-drill-prompt"
-								className="editorial-panel p-4 font-prose text-base leading-relaxed text-foreground"
+								className="rounded-[8px] bg-surface-subtle p-4 font-prose text-base leading-relaxed text-foreground"
 							>
 								{currentDrill.prompt}
 							</div>
@@ -518,7 +518,7 @@ export function QuickDrillModal({
 													setConfidenceLevel((prev) => (prev === level ? null : level))
 												}
 												className={cn(
-													"size-7 cursor-pointer rounded-md border font-mono text-xs transition-colors disabled:cursor-default disabled:opacity-60",
+													"size-7 cursor-pointer rounded-control border font-mono text-xs transition-colors disabled:cursor-default disabled:opacity-60",
 													selected
 														? "border-[var(--lh-accent)] bg-[var(--lh-accent)]/15 font-semibold text-foreground"
 														: "border-border/70 bg-background/80 text-muted-foreground hover:border-[var(--lh-accent)]/50 hover:text-foreground",
@@ -564,7 +564,7 @@ export function QuickDrillModal({
 											}
 										}}
 										placeholder="Type your answer and press Enter…"
-										className="h-9 min-w-0 flex-1 rounded-lg border border-border/80 bg-background/80 px-3 text-sm text-foreground outline-none transition-colors focus:border-[var(--lh-accent)] disabled:opacity-60"
+										className="h-9 min-w-0 flex-1 rounded-card border border-border/80 bg-background/80 px-3 text-sm text-foreground outline-none transition-colors focus:border-[var(--lh-accent)] disabled:opacity-60"
 									/>
 									<Button
 										type="button"
@@ -582,7 +582,7 @@ export function QuickDrillModal({
 								<p
 									role="alert"
 									data-testid="quick-drill-submit-error"
-									className="rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+									className="rounded-card border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
 								>
 									{submitError}
 								</p>
@@ -591,7 +591,7 @@ export function QuickDrillModal({
 							{feedback && (
 								<div
 									data-testid="quick-drill-feedback"
-									className="flex flex-col gap-2.5 rounded-xl border p-3.5 text-xs"
+									className="flex flex-col gap-2.5 rounded-card border p-3.5 text-xs"
 									style={{
 										borderColor: feedback.correct
 											? "color-mix(in oklab, var(--lh-success) 45%, transparent)"

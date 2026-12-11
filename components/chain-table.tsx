@@ -104,18 +104,18 @@ function memoryStrengthBadge(telemetry: GraphNodeTelemetry | undefined): {
 } {
 	if (!telemetry || telemetry.grounding === "unseen" || telemetry.grounding === "imported_only") {
 		return telemetry?.isOuterFringe
-			? { label: "Ready", color: "#6366f1" }
-			: { label: "Unseen", color: "#666a73" };
+			? { label: "Ready", color: "var(--accent-solid)" }
+			: { label: "Unseen", color: "var(--ink-tertiary)" };
 	}
 	const pct = Math.round(telemetry.retrievability * 100);
 	const color =
 		telemetry.retrievability >= 0.8
-			? "#34b37e"
+			? "var(--success-fg)"
 			: telemetry.retrievability >= 0.55
-				? "#6366f1"
+				? "var(--accent-solid)"
 				: telemetry.retrievability >= 0.3
-					? "#e5a03d"
-					: "#e55353";
+					? "var(--warning-fg)"
+					: "var(--danger-fg)";
 	return { label: `${pct}%`, color };
 }
 
@@ -357,7 +357,7 @@ export function ChainTableBody({
 					{chains.length} {chains.length === 1 ? "chain" : "chains"} · {nodes.length} {nodes.length === 1 ? "node" : "nodes"}
 				</span>
 				{onOrganizationChange && <button type="button" aria-label="Add folder" data-testid="add-source-folder"
-					onClick={() => setCreatingFolder(true)} className="lh-no-drag rounded-lg p-2 text-muted-foreground hover:bg-accent"><FolderPlusIcon className="size-4" /></button>}
+					onClick={() => setCreatingFolder(true)} className="lh-no-drag rounded-card p-2 text-muted-foreground hover:bg-accent"><FolderPlusIcon className="size-4" /></button>}
 				<div className="relative shrink-0">
 					<SearchIcon className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
 					<input
@@ -368,7 +368,7 @@ export function ChainTableBody({
 						placeholder="Search nodes…"
 						aria-label="Search nodes"
 						spellCheck={false}
-						className="lh-no-drag h-8 w-56 rounded-lg border bg-background pl-8 pr-3 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
+						className="lh-no-drag h-8 w-56 rounded-card border bg-background pl-8 pr-3 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
 					/>
 				</div>
 				{!inline && (
@@ -377,7 +377,7 @@ export function ChainTableBody({
 						data-testid="chain-table-close"
 						onClick={onClose}
 						aria-label="Close chains"
-						className="lh-no-drag flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-card/80 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						className="lh-no-drag flex size-8 shrink-0 items-center justify-center rounded-card border border-border/70 bg-card/80 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
 						<XIcon className="size-4" />
 					</button>
@@ -488,7 +488,7 @@ export function ChainTableBody({
 								{onOrganizationChange && group.birth && group.kind !== null
 									? <EditableSourceName name={group.label ?? ""} muted={empty} onSave={(name) => onOrganizationChange({ action: "rename-source", id: group.birth!, name })} />
 									: <span className={`min-w-0 flex-1 truncate text-sm font-medium${empty ? " text-muted-foreground/60" : ""}`}>{group.label ?? <span className="text-muted-foreground/60">unlabeled</span>}</span>}
-								{group.kind === "notes" && <span className="text-[11px] uppercase tracking-widest text-muted-foreground/60">notes</span>}
+								{group.kind === "notes" && <span className="text-xs uppercase tracking-widest text-muted-foreground/60">notes</span>}
 								<TreeCell widthClassName="w-14" align="right" className="text-xs tabular-nums text-muted-foreground">
 									{group.nodeIds.length}
 								</TreeCell>
@@ -539,7 +539,7 @@ export function ChainTableBody({
 												    (white), not the old dim gray. A lonely chip reads
 												    as a standalone proposition (no glyphs at all);
 												    the row's aria-label keeps the plain-text form. */}
-												<span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-0.5 gap-y-1 text-[13px] leading-tight">
+												<span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-0.5 gap-y-1 text-sm leading-tight">
 													{memberIds.map((id, i) => {
 														const isConclusion = i === memberIds.length - 1;
 														const badge = nodeTelemetry ? memoryStrengthBadge(nodeTelemetry[id]) : null;
@@ -619,7 +619,7 @@ export function ChainTableBody({
 																<TreeCell widthClassName="w-20" align="right">
 																	<span
 																		data-testid={`prop-memory-${id}`}
-																		className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-card/70 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground"
+																		className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-card/70 px-1.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground"
 																	>
 																		<span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: badge.color }} />
 																		<span>{badge.label}</span>
@@ -647,7 +647,7 @@ export function ChainTableBody({
 				<div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center pb-4">
 					<div
 						data-testid="chain-selection-bar"
-						className="pointer-events-auto flex items-center gap-3 rounded-full border bg-card py-2 pl-4 pr-2 shadow-lg"
+						className="pointer-events-auto flex items-center gap-3 rounded-full border bg-card py-2 pl-4 pr-2 shadow-[var(--shadow-popover)]"
 					>
 						<span data-testid="chain-selected-summary" className="text-xs font-medium">
 							{selectMode ? <>{selection.size} {selection.size === 1 ? "node" : "nodes"} → {derived.length} {derived.length === 1 ? "chain" : "chains"}</>

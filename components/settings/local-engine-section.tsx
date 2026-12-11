@@ -420,7 +420,7 @@ export function LocalEngineSection({
 				<p
 					role="alert"
 					data-testid="maintenance-error"
-					className="rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+					className="rounded-card border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
 				>
 					{error}
 				</p>
@@ -429,7 +429,7 @@ export function LocalEngineSection({
 			{notice && (
 				<div
 					data-testid="maintenance-notice"
-					className="flex items-center gap-2 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-xs text-foreground"
+					className="flex items-center gap-2 rounded-card border border-success/40 bg-success/10 px-3 py-2 text-xs text-foreground"
 				>
 					<CheckCircle2Icon className="size-4 shrink-0 text-success" />
 					<span>{notice}</span>
@@ -456,8 +456,8 @@ export function LocalEngineSection({
 					</div>
 				)}
 				<div data-testid="maintenance-metrics" className="grid grid-cols-3 gap-2.5 text-xs">
-					<div className="rounded-xl border border-border/70 bg-background/60 p-3">
-						<div className="text-[11px] text-muted-foreground">Drills Bank</div>
+					<div className="rounded-card border border-border/70 bg-background/60 p-3">
+						<div className="text-xs text-muted-foreground">Drills Bank</div>
 						<div
 							data-testid="maintenance-drill-count"
 							className="mt-1 font-mono text-base font-semibold tabular-nums text-foreground"
@@ -465,8 +465,8 @@ export function LocalEngineSection({
 							{status ? status.drillCount : "—"}
 						</div>
 					</div>
-					<div className="rounded-xl border border-border/70 bg-background/60 p-3">
-						<div className="text-[11px] text-muted-foreground">Unmaterialized</div>
+					<div className="rounded-card border border-border/70 bg-background/60 p-3">
+						<div className="text-xs text-muted-foreground">Unmaterialized</div>
 						<div
 							data-testid="maintenance-unmaterialized-count"
 							className="mt-1 font-mono text-base font-semibold tabular-nums text-foreground"
@@ -474,8 +474,8 @@ export function LocalEngineSection({
 							{status ? status.unmaterializedChapters : "—"}
 						</div>
 					</div>
-					<div className="rounded-xl border border-border/70 bg-background/60 p-3">
-						<div className="text-[11px] text-muted-foreground">llama.cpp</div>
+					<div className="rounded-card border border-border/70 bg-background/60 p-3">
+						<div className="text-xs text-muted-foreground">llama.cpp</div>
 						<div data-testid="maintenance-llama-status" className="mt-1.5">
 							{status ? (
 								<StatusBadge
@@ -498,7 +498,7 @@ export function LocalEngineSection({
 				<form
 					data-testid="maintenance-config-form"
 					onSubmit={(e) => void handleSaveConfig(e)}
-					className="rounded-xl border border-border/70 bg-background/60 p-3.5"
+					className="rounded-card border border-border/70 bg-background/60 p-3.5"
 				>
 					<div className="mb-2.5 flex items-center justify-between gap-2">
 						<div className="flex items-center gap-2">
@@ -523,7 +523,7 @@ export function LocalEngineSection({
 							<div>
 								<label
 									htmlFor="maintenance-start-hour"
-									className="mb-1 block text-[11px] text-muted-foreground"
+									className="mb-1 block text-xs text-muted-foreground"
 								>
 									Start Hour (0–23)
 								</label>
@@ -535,13 +535,13 @@ export function LocalEngineSection({
 									max={23}
 									value={startHour}
 									onChange={(e) => setStartHour(clampHour(Number(e.target.value)))}
-									className="h-8 w-20 rounded-md border border-border bg-background px-2 font-mono text-xs outline-none focus:border-primary"
+									className="h-8 w-20 rounded-control border border-border bg-background px-2 font-mono text-xs outline-none focus:border-primary"
 								/>
 							</div>
 							<div>
 								<label
 									htmlFor="maintenance-end-hour"
-									className="mb-1 block text-[11px] text-muted-foreground"
+									className="mb-1 block text-xs text-muted-foreground"
 								>
 									End Hour (0–23)
 								</label>
@@ -553,7 +553,7 @@ export function LocalEngineSection({
 									max={23}
 									value={endHour}
 									onChange={(e) => setEndHour(clampHour(Number(e.target.value)))}
-									className="h-8 w-20 rounded-md border border-border bg-background px-2 font-mono text-xs outline-none focus:border-primary"
+									className="h-8 w-20 rounded-control border border-border bg-background px-2 font-mono text-xs outline-none focus:border-primary"
 								/>
 							</div>
 						</div>
@@ -576,7 +576,7 @@ export function LocalEngineSection({
 				<form
 					data-testid="maintenance-llama-form"
 					onSubmit={(e) => void handleSaveLlamaConfig(e)}
-					className="rounded-xl border border-border/70 bg-background/60 p-3.5 text-xs"
+					className="rounded-card border border-border/70 bg-background/60 p-3.5 text-xs"
 				>
 					<div className="mb-2.5 flex items-center justify-between gap-2">
 						<div className="flex items-center gap-2">
@@ -597,7 +597,7 @@ export function LocalEngineSection({
 						<div>
 							<label
 								htmlFor="maintenance-llama-mode"
-								className="mb-1 block text-[11px] text-muted-foreground"
+								className="mb-1 block text-xs text-muted-foreground"
 							>
 								Mode
 							</label>
@@ -606,7 +606,7 @@ export function LocalEngineSection({
 								data-testid="maintenance-llama-mode"
 								value={llamaMode}
 								onChange={(e) => setLlamaMode(e.target.value as LlamaEmbedModeClient)}
-								className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
+								className="h-8 w-full rounded-control border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
 							>
 								<option value="auto">auto</option>
 								<option value="managed">managed</option>
@@ -617,7 +617,7 @@ export function LocalEngineSection({
 						<div>
 							<label
 								htmlFor="maintenance-llama-binary"
-								className="mb-1 block text-[11px] text-muted-foreground"
+								className="mb-1 block text-xs text-muted-foreground"
 							>
 								Server Binary Path
 							</label>
@@ -628,10 +628,10 @@ export function LocalEngineSection({
 								value={llamaBinaryPath}
 								onChange={(e) => setLlamaBinaryPath(e.target.value)}
 								placeholder="/data/llama.cpp/build/bin/llama-server"
-								className="h-8 w-full rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-primary"
+								className="h-8 w-full rounded-control border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-primary"
 							/>
 							{status?.llamaDetected?.binaryPath && (
-								<p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+								<p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
 									Detected: {status.llamaDetected.binaryPath}
 								</p>
 							)}
@@ -640,7 +640,7 @@ export function LocalEngineSection({
 						<div>
 							<label
 								htmlFor="maintenance-llama-model"
-								className="mb-1 block text-[11px] text-muted-foreground"
+								className="mb-1 block text-xs text-muted-foreground"
 							>
 								Model GGUF Path
 							</label>
@@ -651,7 +651,7 @@ export function LocalEngineSection({
 								value={llamaModelPath}
 								onChange={(e) => setLlamaModelPath(e.target.value)}
 								placeholder="/data/models/bge-m3-q4_k_m.gguf"
-								className="h-8 w-full rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-primary"
+								className="h-8 w-full rounded-control border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-primary"
 							/>
 							{candidateModels.length > 0 && (
 								<select
@@ -663,7 +663,7 @@ export function LocalEngineSection({
 											setLlamaModelPath(e.target.value);
 										}
 									}}
-									className="mt-1.5 h-8 w-full rounded-md border border-border bg-background px-2 font-mono text-[11px] text-foreground outline-none focus:border-primary"
+									className="mt-1.5 h-8 w-full rounded-control border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-primary"
 								>
 									<option value="">Quick-pick detected model…</option>
 									{candidateModels.map((model) => (
@@ -678,7 +678,7 @@ export function LocalEngineSection({
 						<div>
 							<label
 								htmlFor="maintenance-llama-endpoint"
-								className="mb-1 block text-[11px] text-muted-foreground"
+								className="mb-1 block text-xs text-muted-foreground"
 							>
 								Endpoint URL
 							</label>
@@ -689,14 +689,14 @@ export function LocalEngineSection({
 								value={llamaEndpointUrl}
 								onChange={(e) => setLlamaEndpointUrl(e.target.value)}
 								placeholder="http://127.0.0.1:8080/embedding"
-								className="h-8 w-full rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-primary"
+								className="h-8 w-full rounded-control border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-primary"
 							/>
 						</div>
 
 						<div>
 							<label
 								htmlFor="maintenance-llama-args"
-								className="mb-1 block text-[11px] text-muted-foreground"
+								className="mb-1 block text-xs text-muted-foreground"
 							>
 								Extra CLI Args
 							</label>
@@ -707,7 +707,7 @@ export function LocalEngineSection({
 								value={llamaExtraArgs}
 								onChange={(e) => setLlamaExtraArgs(e.target.value)}
 								placeholder="-ngl all"
-								className="h-8 w-full rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-primary"
+								className="h-8 w-full rounded-control border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus:border-primary"
 							/>
 						</div>
 					</div>
@@ -715,7 +715,7 @@ export function LocalEngineSection({
 					{probeResult && (
 						<div
 							data-testid="maintenance-llama-probe-result"
-							className="mt-2.5 flex items-center gap-2 rounded-lg border border-border bg-muted/60 px-2.5 py-1.5 text-xs text-foreground"
+							className="mt-2.5 flex items-center gap-2 rounded-card border border-border bg-muted/60 px-2.5 py-1.5 text-xs text-foreground"
 						>
 							<StatusBadge
 								text={`OK · ${probeResult.dimensions}-dim · ${probeResult.latencyMs}ms`}
@@ -728,7 +728,7 @@ export function LocalEngineSection({
 						<p
 							role="alert"
 							data-testid="maintenance-llama-probe-error"
-							className="mt-2.5 rounded-lg border border-destructive/50 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
+							className="mt-2.5 rounded-card border border-destructive/50 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
 						>
 							{probeError}
 						</p>
@@ -773,7 +773,7 @@ export function LocalEngineSection({
 							<div
 								key={spec.kind}
 								data-testid={`maintenance-card-${spec.kind}`}
-								className="rounded-xl border border-border/70 bg-background/60 p-3 text-xs"
+								className="rounded-card border border-border/70 bg-background/60 p-3 text-xs"
 							>
 								<div className="flex items-start justify-between gap-2">
 									<div className="min-w-0 flex-1">
@@ -812,7 +812,7 @@ export function LocalEngineSection({
 								</div>
 
 								{lastRun && (
-									<div className="mt-2 border-t border-border/60 pt-1.5 text-[11px] text-muted-foreground">
+									<div className="mt-2 border-t border-border/60 pt-1.5 text-xs text-muted-foreground">
 										<span className="font-mono">Last run: {formatTimestamp(lastRun.at)}</span>
 										{lastRun.error && (
 											<p className="mt-0.5 text-destructive">{lastRun.error}</p>

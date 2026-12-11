@@ -189,7 +189,7 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 				className: "fixed inset-0 z-50 flex items-center justify-center bg-black/50",
 			}}
 			frame={<div
-				className="max-h-[80vh] w-full max-w-[36rem] overflow-y-auto rounded-xl border bg-card p-5 shadow-2xl"
+				className="max-h-[80vh] w-full max-w-[36rem] overflow-y-auto rounded-card border bg-card p-5 shadow-[var(--shadow-popover)]"
 				onClick={(e) => e.stopPropagation()}
 			/>}
 		>
@@ -211,7 +211,7 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 									return (
 										<div key={a.id} className="flex items-center justify-between gap-4 text-sm">
 											<span className="text-muted-foreground">{a.label}</span>
-											<kbd className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">
+											<kbd className="rounded-control border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">
 												{binding ? formatBinding(binding) : "Unbound"}
 											</kbd>
 										</div>
@@ -224,7 +224,7 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 				{[...new Set(pluginRows.map(row => row.pluginId))].map(pluginId => <div key={pluginId} className="mb-4" data-testid={`kbd-cheat-plugin-${pluginId}`}>
 					<div className="mb-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">{pluginRows.find(row => row.pluginId === pluginId)!.pluginName}</div>
 					{pluginRows.filter(row => row.pluginId === pluginId).map(row => <div key={row.id} className="mb-1 text-sm">
-						<div className="flex items-center justify-between gap-4"><span className="text-muted-foreground">{row.name}</span><kbd className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">{row.binding ? formatBinding(row.binding) : "Unbound"}</kbd></div>
+						<div className="flex items-center justify-between gap-4"><span className="text-muted-foreground">{row.name}</span><kbd className="rounded-control border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">{row.binding ? formatBinding(row.binding) : "Unbound"}</kbd></div>
 						<div className="text-xs text-muted-foreground/70">{pluginShortcutScopeLabel(row)}{row.reason ? ` · Inactive: ${row.reason}` : ""}</div>
 					</div>)}
 				</div>)}

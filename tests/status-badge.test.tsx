@@ -13,7 +13,8 @@ import { buildAnswer, type QuestionData } from "../src/core/question-core.ts";
 import type { ArtifactPartProps } from "../src/core";
 
 const badgeSelector = '[data-slot="status-badge"]';
-const baseClasses = ["rounded", "px-1.5", "py-0.5", "font-ui", "text-xs", "font-medium", "uppercase", "tracking-wide"];
+/** The quiet contract: dot + secondary text, no capsule, no uppercase. */
+const baseClasses = ["inline-flex", "items-center", "gap-1.5", "text-xs", "text-ink-secondary"];
 
 function badgeFrom(html: string) {
 	const { document } = parseHTML(html);
@@ -26,16 +27,11 @@ function assertAppearance(badge: HTMLElement, text: string, color?: string) {
 	assert.equal(badge.tagName, "SPAN");
 	assert.equal(badge.textContent, text);
 	for (const token of baseClasses) assert.ok(badge.classList.contains(token), token);
-	if (color === undefined) {
-		assert.ok(badge.classList.contains("bg-muted"));
-		assert.ok(badge.classList.contains("text-muted-foreground"));
-		assert.equal(badge.hasAttribute("style"), false);
-	} else {
-		assert.equal(badge.style.color, color);
-		assert.equal(badge.style.backgroundColor, `color-mix(in oklab, ${color} 15%, transparent)`);
-		assert.equal(badge.classList.contains("bg-muted"), false);
-		assert.equal(badge.classList.contains("text-muted-foreground"), false);
-	}
+	assert.equal(badge.hasAttribute("style"), false, "the badge itself carries no color");
+	// The tone lives on the leading dot; text stays quiet secondary ink.
+	const dot = badge.querySelector<HTMLElement>('span[aria-hidden="true"]')!;
+	assert.ok(dot, "status dot");
+	assert.equal(dot.style.backgroundColor, color ?? "var(--ink-tertiary)");
 }
 
 // Dynamic loading lets the native/source regression pins run during the RED
@@ -46,7 +42,8 @@ it("StatusBadge renders arbitrary text literally, without markdown, HTML, icons 
 	const html = renderToStaticMarkup(<StatusBadge text={text} />);
 	const badge = badgeFrom(html);
 	assert.equal(badge.textContent, text);
-	assert.equal(badge.children.length, 0);
+	assert.equal(badge.children.length, 2, "the dot + the literal text span");
+	assert.equal(badge.querySelector("img, a, button, [role], [aria-live]"), null);
 	assert.equal(badge.tagName, "SPAN");
 	assert.match(html, /&lt;img/);
 	for (const attribute of ["role", "aria-live", "tabindex", "onclick", "color", "text"]) {
@@ -59,12 +56,25 @@ it("StatusBadge has self-contained native typography and shape with neutral omit
 	assertAppearance(badgeFrom(renderToStaticMarkup(<StatusBadge text="Waiting" />)), "Waiting");
 });
 
-it("StatusBadge uses the supplied CSS color and exact 15% oklab background, safely during SSR", async () => {
+it("the dot takes any supplied CSS color without a browser color API", async () => {
 	const { StatusBadge } = await import("../components/ui/status-badge.tsx");
 	assert.equal(typeof window, "undefined", "the component needs no browser color API");
 	for (const color of ["rebeccapurple", "#123456", "rgb(10 20 30 / 70%)", "var(--color-green-500)"]) {
 		assertAppearance(badgeFrom(renderToStaticMarkup(<StatusBadge text="Custom" color={color} />)), "Custom", color);
 	}
+});
+
+it("variant=\"chip\" keeps the plugin badge contract: tinted capsule with the exact 15% oklab background", async () => {
+	const { StatusBadge } = await import("../components/ui/status-badge.tsx");
+	const chip = badgeFrom(renderToStaticMarkup(<StatusBadge text="Tests" color="#123456" variant="chip" />));
+	assert.ok(chip.classList.contains("rounded"));
+	assert.ok(chip.classList.contains("text-xs"));
+	assert.equal(chip.style.color, "#123456");
+	assert.equal(chip.style.backgroundColor, "color-mix(in oklab, #123456 15%, transparent)");
+	const neutral = badgeFrom(renderToStaticMarkup(<StatusBadge text="Tests" variant="chip" />));
+	assert.ok(neutral.classList.contains("bg-muted"));
+	assert.ok(neutral.classList.contains("text-muted-foreground"));
+	assert.equal(neutral.hasAttribute("style"), false);
 });
 
 for (const file of ["answered-card.tsx", "practice-cards.tsx"]) {

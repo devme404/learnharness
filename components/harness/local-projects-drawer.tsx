@@ -217,7 +217,7 @@ export function LocalProjectsDrawer({
 				aria-modal="true"
 				aria-label="Local Projects & Code Defense"
 				data-testid="local-projects-drawer"
-				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border/80 bg-card text-card-foreground shadow-2xl"
+				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border/80 bg-card text-card-foreground shadow-[var(--shadow-popover)]"
 			>
 				<div className="flex items-center justify-between border-b border-border/70 px-5 py-3.5">
 					<div className="flex items-center gap-2.5">
@@ -256,7 +256,7 @@ export function LocalProjectsDrawer({
 						<p
 							role="alert"
 							data-testid="local-projects-error"
-							className="mb-3.5 rounded-xl border border-destructive/50 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+							className="mb-3.5 rounded-card border border-destructive/50 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
 						>
 							{error}
 						</p>
@@ -265,7 +265,7 @@ export function LocalProjectsDrawer({
 					{notice && (
 						<div
 							data-testid="local-projects-notice"
-							className="mb-3.5 flex items-center gap-2 rounded-xl border border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 px-3.5 py-2.5 text-xs text-foreground"
+							className="mb-3.5 flex items-center gap-2 rounded-card border border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 px-3.5 py-2.5 text-xs text-foreground"
 						>
 							<CheckCircle2Icon className="size-4 shrink-0 text-[var(--lh-success)]" aria-hidden />
 							<span>{notice}</span>
@@ -276,7 +276,7 @@ export function LocalProjectsDrawer({
 					<form
 						data-testid="local-projects-register-form"
 						onSubmit={(e) => void handleRegisterProject(e)}
-						className="editorial-panel mb-5 p-4 text-xs"
+						className="rounded-[8px] bg-surface-subtle mb-5 p-4 text-xs"
 					>
 						<div className="mb-3 flex items-center gap-2">
 							<PlusIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
@@ -301,7 +301,7 @@ export function LocalProjectsDrawer({
 									value={repoPath}
 									onChange={(e) => setRepoPath(e.target.value)}
 									placeholder="/home/user/projects/my-repo"
-									className="h-8 w-full rounded-md border border-border/80 bg-background/80 px-2.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
+									className="h-8 w-full rounded-control border border-border/80 bg-background/80 px-2.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
 								/>
 							</div>
 
@@ -319,7 +319,7 @@ export function LocalProjectsDrawer({
 									value={projectName}
 									onChange={(e) => setProjectName(e.target.value)}
 									placeholder="Auto-detected from directory name"
-									className="h-8 w-full rounded-md border border-border/80 bg-background/80 px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
+									className="h-8 w-full rounded-control border border-border/80 bg-background/80 px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
 								/>
 							</div>
 
@@ -347,7 +347,7 @@ export function LocalProjectsDrawer({
 							</h3>
 						</div>
 						{projects.length === 0 ? (
-							<p className="editorial-panel p-3.5 text-xs text-muted-foreground">
+							<p className="rounded-[8px] bg-surface-subtle p-3.5 text-xs text-muted-foreground">
 								No local repositories registered yet. Add a repository path above to track
 								commits and test runs.
 							</p>
@@ -357,7 +357,7 @@ export function LocalProjectsDrawer({
 									<li
 										key={project.projectId}
 										data-testid={`local-project-${project.projectId}`}
-										className="editorial-panel p-3.5 text-xs"
+										className="rounded-[8px] bg-surface-subtle p-3.5 text-xs"
 									>
 										<div className="flex flex-wrap items-center justify-between gap-2">
 											<span className="font-semibold text-foreground">{project.name}</span>
@@ -387,7 +387,7 @@ export function LocalProjectsDrawer({
 							</h3>
 						</div>
 						{snapshots.length === 0 ? (
-							<p className="editorial-panel p-3.5 text-xs text-muted-foreground">
+							<p className="rounded-[8px] bg-surface-subtle p-3.5 text-xs text-muted-foreground">
 								No snapshots captured yet. Use the CLI commands below to capture a build or
 								git hook snapshot.
 							</p>
@@ -403,7 +403,7 @@ export function LocalProjectsDrawer({
 										<li
 											key={snapshot.snapshotId}
 											data-testid={`local-snapshot-${snapshot.snapshotId}`}
-											className="editorial-panel p-3.5 text-xs"
+											className="rounded-[8px] bg-surface-subtle p-3.5 text-xs"
 										>
 											<div className="flex items-start justify-between gap-2">
 												<div className="min-w-0 flex-1">
@@ -412,13 +412,13 @@ export function LocalProjectsDrawer({
 															{resolvedName}
 														</span>
 														{snapshot.branch && (
-															<span className="editorial-pill inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-muted-foreground">
+															<span className="rounded-[4px] border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-muted-foreground">
 																<GitBranchIcon className="size-3" />
 																{snapshot.branch}
 															</span>
 														)}
 														{sha && (
-															<span className="editorial-pill px-2 py-0.5 font-mono text-xs text-foreground">
+															<span className="rounded-[4px] border border-border-subtle px-2 py-0.5 font-mono text-xs text-foreground">
 																{sha}
 															</span>
 														)}
@@ -459,7 +459,7 @@ export function LocalProjectsDrawer({
 					{/* CLI Quick Setup */}
 					<section
 						data-testid="local-projects-cli-setup"
-						className="editorial-panel p-4 text-xs"
+						className="rounded-[8px] bg-surface-subtle p-4 text-xs"
 					>
 						<div className="mb-2 flex items-center gap-2">
 							<TerminalIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
@@ -487,7 +487,7 @@ export function LocalProjectsDrawer({
 							).map((item) => (
 								<div
 									key={item.key}
-									className="rounded-lg border border-border/70 bg-background/60 px-3 py-2"
+									className="rounded-card border border-border/70 bg-background/60 px-3 py-2"
 								>
 									<div className="mb-1 flex items-center justify-between gap-2">
 										<span className="font-medium text-muted-foreground">

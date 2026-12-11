@@ -42,10 +42,10 @@ export interface OpenCommandPaletteDetail {
 }
 
 const ITEM_CLASS =
-	"flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs text-foreground outline-none transition-colors aria-selected:bg-accent aria-selected:text-foreground data-[selected=true]:bg-accent data-[selected=true]:text-foreground";
+	"flex cursor-pointer items-center gap-2.5 rounded-card px-2.5 py-2 text-xs text-foreground outline-none transition-colors aria-selected:bg-accent aria-selected:text-foreground data-[selected=true]:bg-accent data-[selected=true]:text-foreground";
 
 const GROUP_HEADING_CLASS =
-	"[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10.5px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-muted-foreground/75";
+	"[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-muted-foreground/75";
 
 export function CommandPalette() {
 	const router = useRouter();
@@ -185,7 +185,7 @@ export function CommandPalette() {
 				frame={
 					<div
 						data-testid="command-palette"
-						className="settings-dialog-pop w-full max-w-xl overflow-hidden rounded-2xl border border-border/80 bg-card/95 shadow-2xl backdrop-blur-xl"
+						className="settings-dialog-pop w-full max-w-xl overflow-hidden rounded-overlay border border-border/80 bg-card/95 shadow-[var(--shadow-popover)] backdrop-blur-xl"
 						onClick={(e) => e.stopPropagation()}
 					/>
 				}
@@ -204,7 +204,7 @@ export function CommandPalette() {
 							data-testid="command-palette-input"
 							className="h-7 min-w-0 flex-1 bg-transparent font-ui text-sm text-foreground outline-none placeholder:text-muted-foreground/60"
 						/>
-						<kbd className="rounded border border-border/80 bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+						<kbd className="rounded border border-border/80 bg-background/80 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
 							Esc
 						</kbd>
 					</div>
@@ -288,7 +288,7 @@ export function CommandPalette() {
 							>
 								<NetworkIcon className="size-3.5 shrink-0 text-muted-foreground" />
 								<span className="flex-1 truncate">Cognitive Graph</span>
-								<kbd className="font-mono text-[10px] text-muted-foreground">
+								<kbd className="font-mono text-xs text-muted-foreground">
 									{formatBinding("mod+g")}
 								</kbd>
 							</Command.Item>
@@ -330,7 +330,7 @@ export function CommandPalette() {
 							>
 								<PlusIcon className="size-3.5 shrink-0 text-muted-foreground" />
 								<span className="flex-1 truncate">New Teaching Session</span>
-								<kbd className="font-mono text-[10px] text-muted-foreground">
+								<kbd className="font-mono text-xs text-muted-foreground">
 									{formatBinding("mod+n")}
 								</kbd>
 							</Command.Item>
@@ -351,7 +351,7 @@ export function CommandPalette() {
 							>
 								<SettingsIcon className="size-3.5 shrink-0 text-muted-foreground" />
 								<span className="flex-1 truncate">Open Settings</span>
-								<kbd className="font-mono text-[10px] text-muted-foreground">
+								<kbd className="font-mono text-xs text-muted-foreground">
 									{formatBinding("mod+,")}
 								</kbd>
 							</Command.Item>
@@ -372,7 +372,7 @@ export function CommandPalette() {
 							>
 								<SlidersHorizontalIcon className="size-3.5 shrink-0 text-muted-foreground" />
 								<span className="flex-1 truncate">Model Selector</span>
-								<kbd className="font-mono text-[10px] text-muted-foreground">
+								<kbd className="font-mono text-xs text-muted-foreground">
 									{formatBinding("mod+shift+m")}
 								</kbd>
 							</Command.Item>
@@ -420,7 +420,7 @@ export function CommandPalette() {
 										)}
 										<span className="flex-1 truncate">{chat.title}</span>
 										{chat.kind && chat.kind !== "teach" && (
-											<span className="font-mono text-[10px] text-muted-foreground/75">
+											<span className="font-mono text-xs text-muted-foreground/75">
 												{chat.kind === "code_defense"
 													? "Code"
 													: chat.kind === "free_explore"

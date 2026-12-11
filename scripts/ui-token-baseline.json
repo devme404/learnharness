@@ -1,0 +1,397 @@
+{
+	"components/abort-turn-dialog.tsx": {
+		"surface-alpha": 2
+	},
+	"components/activity-dock.tsx": {
+		"uppercase": 1,
+		"surface-alpha": 4
+	},
+	"components/ai-elements/reasoning.tsx": {
+		"uppercase": 1
+	},
+	"components/answered-card.tsx": {
+		"font-mono": 1,
+		"uppercase": 1,
+		"surface-alpha": 4
+	},
+	"components/artifacts/demo-card.tsx": {
+		"font-mono": 1,
+		"uppercase": 2
+	},
+	"components/artifacts/dispatch-card.tsx": {
+		"uppercase": 3
+	},
+	"components/artifacts/image-card.tsx": {
+		"uppercase": 1
+	},
+	"components/artifacts/job-card.tsx": {
+		"uppercase": 3
+	},
+	"components/artifacts/live-tool-card.tsx": {
+		"font-mono": 1,
+		"uppercase": 1
+	},
+	"components/artifacts/plugin-worker-card.tsx": {
+		"font-mono": 1
+	},
+	"components/artifacts/probe-done-card.tsx": {
+		"uppercase": 2,
+		"surface-alpha": 3
+	},
+	"components/artifacts/steer-card.tsx": {
+		"uppercase": 3
+	},
+	"components/artifacts/tool-call-card.tsx": {
+		"font-mono": 3,
+		"uppercase": 4
+	},
+	"components/artifacts/visual-card.tsx": {
+		"uppercase": 2
+	},
+	"components/artifacts/worker-result-presentation.tsx": {
+		"surface-alpha": 2
+	},
+	"components/chain-table.tsx": {
+		"uppercase": 1,
+		"surface-alpha": 10
+	},
+	"components/chat.tsx": {
+		"uppercase": 12,
+		"surface-alpha": 12
+	},
+	"components/compaction-divider.tsx": {
+		"uppercase": 1,
+		"surface-alpha": 4
+	},
+	"components/composer-actions.tsx": {
+		"surface-alpha": 1
+	},
+	"components/composer.tsx": {
+		"uppercase": 1
+	},
+	"components/delete-node-dialog.tsx": {
+		"font-mono": 2,
+		"surface-alpha": 2
+	},
+	"components/delete-session-dialog.tsx": {
+		"font-mono": 1,
+		"surface-alpha": 4
+	},
+	"components/delete-source-dialog.tsx": {
+		"font-mono": 1,
+		"surface-alpha": 2
+	},
+	"components/dev-preview/preview-courses.tsx": {
+		"uppercase": 1
+	},
+	"components/dev-preview/preview-session.tsx": {
+		"font-mono": 4
+	},
+	"components/dev-preview/preview-today.tsx": {
+		"uppercase": 1
+	},
+	"components/dictation.tsx": {
+		"surface-alpha": 3
+	},
+	"components/extraction-coverage.tsx": {
+		"uppercase": 1
+	},
+	"components/file-path-drop-zone.tsx": {
+		"shadow-sm": 1,
+		"surface-alpha": 1
+	},
+	"components/graph-context-card.tsx": {
+		"font-mono": 1,
+		"surface-alpha": 3
+	},
+	"components/graph-folder-filter.tsx": {
+		"uppercase": 1,
+		"surface-alpha": 2
+	},
+	"components/harness/curriculum-manager-drawer.tsx": {
+		"font-mono": 11,
+		"uppercase": 1,
+		"shadow-xs": 2,
+		"surface-alpha": 25
+	},
+	"components/harness/exam-simulation-bar.tsx": {
+		"font-mono": 7,
+		"uppercase": 4,
+		"surface-alpha": 13
+	},
+	"components/harness/local-projects-drawer.tsx": {
+		"font-mono": 7,
+		"uppercase": 4,
+		"surface-alpha": 9
+	},
+	"components/harness/maintenance-panel-drawer.tsx": {
+		"surface-alpha": 1
+	},
+	"components/harness/parsons-order-card.tsx": {
+		"font-mono": 8,
+		"uppercase": 3,
+		"surface-alpha": 7
+	},
+	"components/harness/quick-drill-modal.tsx": {
+		"font-mono": 8,
+		"surface-alpha": 9
+	},
+	"components/harness/reading-summary-drawer.tsx": {
+		"font-mono": 9,
+		"uppercase": 9,
+		"surface-alpha": 16
+	},
+	"components/harness/schedule-negotiate-drawer.tsx": {
+		"font-mono": 9,
+		"uppercase": 7,
+		"surface-alpha": 23
+	},
+	"components/harness/sidecar-promote-card.tsx": {
+		"font-mono": 2,
+		"shadow-sm": 1,
+		"surface-alpha": 7
+	},
+	"components/harness/today-queue-home.tsx": {
+		"font-mono": 17,
+		"uppercase": 3,
+		"shadow-sm": 1,
+		"surface-alpha": 22
+	},
+	"components/home.tsx": {
+		"font-mono": 1,
+		"surface-alpha": 5
+	},
+	"components/keyboard-shortcuts.tsx": {
+		"font-mono": 2,
+		"uppercase": 2,
+		"surface-alpha": 3
+	},
+	"components/malformed-question.tsx": {
+		"surface-alpha": 1
+	},
+	"components/mermaid-error.tsx": {
+		"font-mono": 3
+	},
+	"components/minimal-home.tsx": {
+		"surface-alpha": 2
+	},
+	"components/model-picker-pill.tsx": {
+		"surface-alpha": 1
+	},
+	"components/notes-import.tsx": {
+		"surface-alpha": 1
+	},
+	"components/phase-divider.tsx": {
+		"uppercase": 2,
+		"surface-alpha": 3
+	},
+	"components/plan-block.tsx": {
+		"surface-alpha": 8
+	},
+	"components/plugin-chrome.tsx": {
+		"uppercase": 1,
+		"surface-alpha": 1
+	},
+	"components/plugin-problem-submitted.tsx": {
+		"uppercase": 1
+	},
+	"components/plugin-question-dock.tsx": {
+		"uppercase": 2,
+		"surface-alpha": 4
+	},
+	"components/plugin-question-slots.tsx": {
+		"uppercase": 1
+	},
+	"components/plugin-surface-shell.tsx": {
+		"surface-alpha": 1
+	},
+	"components/plugin-ui-host.tsx": {
+		"surface-alpha": 1
+	},
+	"components/practice-cards.tsx": {
+		"font-mono": 6,
+		"uppercase": 4,
+		"surface-alpha": 2
+	},
+	"components/practice-dock.tsx": {
+		"uppercase": 2,
+		"surface-alpha": 2
+	},
+	"components/question-dock.tsx": {
+		"font-mono": 1,
+		"uppercase": 4,
+		"surface-alpha": 7
+	},
+	"components/question-preview.tsx": {
+		"font-mono": 1
+	},
+	"components/queued-steers.tsx": {
+		"surface-alpha": 1
+	},
+	"components/reading-thinking.tsx": {
+		"uppercase": 1,
+		"surface-alpha": 2
+	},
+	"components/selection-toolbar.tsx": {
+		"shadow-md": 1
+	},
+	"components/session-overlay.tsx": {
+		"surface-alpha": 8
+	},
+	"components/settings/agent-section.tsx": {
+		"uppercase": 1,
+		"surface-alpha": 1
+	},
+	"components/settings/appearance-section.tsx": {
+		"uppercase": 3,
+		"surface-alpha": 1
+	},
+	"components/settings/community-plugin-browser.tsx": {
+		"surface-alpha": 1
+	},
+	"components/settings/connection-controls.tsx": {
+		"surface-alpha": 1
+	},
+	"components/settings/controls.tsx": {
+		"uppercase": 2,
+		"shadow-sm": 1,
+		"surface-alpha": 4
+	},
+	"components/settings/keyboard-section.tsx": {
+		"uppercase": 2,
+		"surface-alpha": 5
+	},
+	"components/settings/keys-section.tsx": {
+		"font-mono": 13,
+		"surface-alpha": 19
+	},
+	"components/settings/local-engine-section.tsx": {
+		"font-mono": 13,
+		"uppercase": 1,
+		"surface-alpha": 13
+	},
+	"components/settings/model-menu.tsx": {
+		"font-mono": 1
+	},
+	"components/settings/plugins-section.tsx": {
+		"uppercase": 2,
+		"surface-alpha": 3
+	},
+	"components/settings/prompt-segment-dialog.tsx": {
+		"surface-alpha": 1
+	},
+	"components/settings/prompt-segment-row.tsx": {
+		"surface-alpha": 1
+	},
+	"components/settings/prompt-text.tsx": {
+		"font-mono": 1
+	},
+	"components/settings/settings-dialog.tsx": {
+		"surface-alpha": 3
+	},
+	"components/settings/subscription-connections.tsx": {
+		"font-mono": 1
+	},
+	"components/settings/theme-cards.tsx": {
+		"uppercase": 1,
+		"surface-alpha": 2
+	},
+	"components/setup-dialog.tsx": {
+		"font-mono": 1,
+		"surface-alpha": 4
+	},
+	"components/side-thread.tsx": {
+		"surface-alpha": 1
+	},
+	"components/sidebar-folders.tsx": {
+		"surface-alpha": 3
+	},
+	"components/sidebar.tsx": {
+		"uppercase": 5,
+		"surface-alpha": 10
+	},
+	"components/source-folder-tree.tsx": {
+		"shadow-md": 1,
+		"surface-alpha": 2
+	},
+	"components/startup-message.tsx": {
+		"surface-alpha": 1
+	},
+	"components/stats-bar.tsx": {
+		"font-mono": 1,
+		"uppercase": 2,
+		"surface-alpha": 1
+	},
+	"components/thinking-block.tsx": {
+		"uppercase": 1,
+		"surface-alpha": 1
+	},
+	"components/top-bar.tsx": {
+		"surface-alpha": 1
+	},
+	"components/tree-presentation.tsx": {
+		"uppercase": 1,
+		"surface-alpha": 6
+	},
+	"components/ui/button-group.tsx": {
+		"shadow-xs": 1
+	},
+	"components/ui/button.tsx": {
+		"shadow-xs": 1,
+		"surface-alpha": 3
+	},
+	"components/ui/input.tsx": {
+		"shadow-xs": 1,
+		"surface-alpha": 2
+	},
+	"components/ui/primitives.tsx": {
+		"font-mono": 1
+	},
+	"components/ui/textarea.tsx": {
+		"shadow-xs": 1
+	},
+	"components/ui/tooltip.tsx": {
+		"surface-alpha": 1
+	},
+	"components/workspace/app-rail.tsx": {
+		"surface-alpha": 2
+	},
+	"components/workspace/code-defense-diff-pane.tsx": {
+		"font-mono": 8,
+		"uppercase": 1,
+		"shadow-xs": 1,
+		"surface-alpha": 24
+	},
+	"components/workspace/code-workspace.tsx": {
+		"font-mono": 18,
+		"uppercase": 4,
+		"shadow-xs": 1,
+		"surface-alpha": 15
+	},
+	"components/workspace/command-palette.tsx": {
+		"font-mono": 6,
+		"uppercase": 1,
+		"surface-alpha": 10
+	},
+	"components/workspace/courses-workspace.tsx": {
+		"font-mono": 25,
+		"uppercase": 3,
+		"shadow-xs": 3,
+		"surface-alpha": 49
+	},
+	"components/workspace/drills-workspace.tsx": {
+		"font-mono": 15,
+		"uppercase": 6,
+		"shadow-xs": 1,
+		"surface-alpha": 12
+	},
+	"components/workspace/graph-workspace.tsx": {
+		"surface-alpha": 6
+	},
+	"components/workspace/session-studio-panel.tsx": {
+		"font-mono": 2,
+		"uppercase": 1,
+		"shadow-xs": 3,
+		"surface-alpha": 14
+	}
+}

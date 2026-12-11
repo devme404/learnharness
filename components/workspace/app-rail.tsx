@@ -107,7 +107,7 @@ function ActivityPopoverFrame({
 			aria-label="Background activity"
 			data-testid="rail-activity-popover"
 			style={{ left: coords.left, bottom: coords.bottom, zIndex }}
-			className="lh-no-drag fixed w-80 max-w-[calc(100vw-5rem)] overflow-hidden rounded-xl border border-border bg-card shadow-2xl [&>section]:border-t-0"
+			className="lh-no-drag fixed w-80 max-w-[calc(100vw-5rem)] overflow-hidden rounded-card border border-border bg-card shadow-[var(--shadow-popover)] [&>section]:border-t-0"
 		>
 			<ActivitySection />
 		</div>
@@ -262,7 +262,7 @@ export function AppRail() {
 								aria-current={active ? "page" : undefined}
 								data-testid={`rail-nav-${item.id}`}
 								className={cn(
-									"lh-no-drag relative flex size-10 items-center justify-center rounded-xl transition-colors",
+									"lh-no-drag relative flex size-10 items-center justify-center rounded-card transition-colors",
 									active
 										? "bg-accent text-foreground"
 										: "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
@@ -295,7 +295,7 @@ export function AppRail() {
 						aria-label="Command palette"
 						data-testid="rail-command-palette"
 						onClick={() => window.dispatchEvent(new CustomEvent(kbdEventForAction("open-command-palette")))}
-						className="lh-no-drag flex size-10 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
+						className="lh-no-drag flex size-10 items-center justify-center rounded-card text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
 					>
 						<SearchIcon className="size-[18px]" />
 					</button>
@@ -309,7 +309,7 @@ export function AppRail() {
 						data-testid="rail-sidebar-toggle"
 						onClick={toggleSidebar}
 						className={cn(
-							"lh-no-drag flex size-10 items-center justify-center rounded-xl transition-colors",
+							"lh-no-drag flex size-10 items-center justify-center rounded-card transition-colors",
 							sidebarOpen
 								? "bg-accent/70 text-foreground"
 								: "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
@@ -328,7 +328,7 @@ export function AppRail() {
 						data-testid="rail-activity-trigger"
 						onClick={() => setActivityOpen((prev) => !prev)}
 						className={cn(
-							"lh-no-drag relative flex size-10 items-center justify-center rounded-xl transition-colors",
+							"lh-no-drag relative flex size-10 items-center justify-center rounded-card transition-colors",
 							activityOpen
 								? "bg-accent text-foreground"
 								: "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
@@ -349,7 +349,7 @@ export function AppRail() {
 						aria-label="Settings"
 						data-testid="settings-entry"
 						onClick={() => openSettings()}
-						className="lh-no-drag flex size-10 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
+						className="lh-no-drag flex size-10 items-center justify-center rounded-card text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
 					>
 						<SettingsIcon className="size-[18px]" />
 					</button>

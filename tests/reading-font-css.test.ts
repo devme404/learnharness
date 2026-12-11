@@ -33,30 +33,31 @@ it("reading utilities consume the live appearance variable, not a baked Source S
 	assert.match(rules(".font-prose")[0]!, /font-family:\s*var\(--font-prose\);/);
 	assert.equal(rules(".font-sans").length, 1, ".font-sans");
 	assert.match(rules(".font-sans")[0]!, /font-family:\s*var\(--font-ui\);/);
-	assert.match(css, /--font-prose:\s*var\(--font-sans3\), ui-sans-serif, system-ui, sans-serif;/,
-		"reset/unset retains the bundled default and its fallback stack");
+	assert.match(css, /--font-prose:\s*var\(--font-sans3\), "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;/,
+		"reset/unset retains the bundled default and its CJK fallback stack");
 });
 
 it("no compiled font-family declaration bypasses the reading setting via the loading-face variable", () => {
 	assert.doesNotMatch(css, /(?:^|[;{])\s*font-family:[^;{}]*var\(--font-sans3\)/m);
 });
 
-it("UI chrome, mono code, and the independent serif title remain separate font contracts", () => {
-	assert.match(rules(".font-ui")[0]!, /font-family:\s*var\(--font-inter\), ui-sans-serif, system-ui, -apple-system, sans-serif;/);
+it("UI chrome, mono code, and the UI-sans title are separate font contracts (no bundled serif)", () => {
+	assert.match(rules(".font-ui")[0]!, /font-family:\s*var\(--font-inter\), "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", ui-sans-serif, system-ui, -apple-system, sans-serif;/);
 	assert.match(rules(".font-mono")[0]!, /font-family:\s*var\(--font-jetbrains\), ui-monospace, SFMono-Regular, monospace;/);
 	assert.match(rules("body")[0]!, /font-family:\s*var\(--font-ui\);/);
 	assert.match(rules(".font-title").join("\n"), /font-family:\s*var\(--font-title\);/);
-	assert.match(css, /--font-title:\s*"lh-cmu", serif;/);
+	assert.match(css, /--font-title:\s*var\(--font-ui\);/);
+	assert.doesNotMatch(css, /lh-cmu|CMU Serif/, "the bundled serif face is gone");
 });
 
-it("reading-family repair does not change reading/input size, leading, or title weight", () => {
+it("reading-family repair does not change reading/input size or leading; titles stay 600", () => {
 	assert.match(rules(".lh-prose")[0]!, /font-family:\s*var\(--font-prose\);/);
 	assert.match(rules(".lh-prose")[0]!, /font-size:\s*var\(--lh-prose-size\);/);
 	assert.match(rules(".lh-prose")[0]!, /line-height:\s*var\(--lh-prose-leading\);/);
 	assert.match(rules(".lh-input")[0]!, /font-family:\s*var\(--font-prose\);/);
 	assert.match(rules(".lh-input")[0]!, /font-size:\s*var\(--lh-prose-size\);/);
 	assert.match(rules(".lh-input")[0]!, /line-height:\s*1\.25;/);
-	assert.match(rules(".font-title").join("\n"), /font-weight:\s*900;/);
+	assert.match(rules(".font-title").join("\n"), /font-weight:\s*600;/);
 	for (const selector of [".font-prose", ".font-sans"]) {
 		assert.doesNotMatch(rules(selector).join("\n"), /font-size:|line-height:/);
 	}

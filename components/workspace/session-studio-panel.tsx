@@ -132,7 +132,7 @@ export function SessionStudioPanel({
 							data-testid="studio-tab-plan"
 							onClick={() => onTabChange("plan")}
 							className={cn(
-								"flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-ui text-xs transition-colors",
+								"flex cursor-pointer items-center gap-1.5 rounded-control border px-2.5 py-1 font-ui text-xs transition-colors",
 								resolvedTab === "plan"
 									? "border-border bg-background font-medium text-foreground shadow-xs"
 									: "border-transparent text-muted-foreground hover:bg-background/50 hover:text-foreground",
@@ -150,7 +150,7 @@ export function SessionStudioPanel({
 							data-testid="studio-tab-recall"
 							onClick={() => onTabChange("recall")}
 							className={cn(
-								"flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-ui text-xs transition-colors",
+								"flex cursor-pointer items-center gap-1.5 rounded-control border px-2.5 py-1 font-ui text-xs transition-colors",
 								resolvedTab === "recall"
 									? "border-border bg-background font-medium text-foreground shadow-xs"
 									: "border-transparent text-muted-foreground hover:bg-background/50 hover:text-foreground",
@@ -168,7 +168,7 @@ export function SessionStudioPanel({
 							data-testid="studio-tab-promote"
 							onClick={() => onTabChange("promote")}
 							className={cn(
-								"flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-ui text-xs transition-colors",
+								"flex cursor-pointer items-center gap-1.5 rounded-control border px-2.5 py-1 font-ui text-xs transition-colors",
 								resolvedTab === "promote"
 									? "border-border bg-background font-medium text-foreground shadow-xs"
 									: "border-transparent text-muted-foreground hover:bg-background/50 hover:text-foreground",
@@ -177,7 +177,7 @@ export function SessionStudioPanel({
 							<GitBranchPlusIcon className="size-3.5 text-primary" aria-hidden />
 							<span>Promote</span>
 							{sidecarCandidates.length > 0 && (
-								<span className="rounded-full bg-primary/15 px-1.5 py-0.2 font-mono text-[10px] font-medium text-primary">
+								<span className="rounded-full bg-primary/15 px-1.5 py-0.2 font-mono text-xs font-medium text-primary">
 									{sidecarCandidates.length}
 								</span>
 							)}
@@ -206,7 +206,7 @@ export function SessionStudioPanel({
 								<span className="font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 									Lesson Plan
 								</span>
-								<span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+								<span className="font-mono text-xs tabular-nums text-muted-foreground">
 									{visitedCount}/{livePlanData.nodes.length} visited
 								</span>
 							</div>
@@ -222,7 +222,7 @@ export function SessionStudioPanel({
 							</Button>
 						</div>
 
-						<div className="rounded-xl border border-border/75 bg-background/50 p-3">
+						<div className="rounded-card border border-border/75 bg-background/50 p-3">
 							<PlanBlock data={livePlanData} onOpen={onOpenPlan} />
 						</div>
 					</div>
@@ -257,7 +257,7 @@ export function SessionStudioPanel({
 						) : (
 							<div
 								data-testid="studio-promote-empty"
-								className="rounded-xl border border-dashed border-border/75 bg-background/40 p-5 text-center"
+								className="rounded-card border border-dashed border-border/75 bg-background/40 p-5 text-center"
 							>
 								<SparklesIcon className="mx-auto mb-2 size-4 text-muted-foreground/75" aria-hidden />
 								<p className="font-ui text-xs font-medium text-foreground">

@@ -364,3 +364,27 @@ flowchart LR
 2. **主题契约未给出的三个墨水色**（`bold`/`italic`/`code`）按同一色族推导：Warm Paper `#0E0D0B` / `#4A4740` / `#35507A`，Warm Charcoal `#FBFAF6` / `#C7C2B7` / `#9FBBEA`。
 3. **语义令牌命名**：在计划正文之外补 `--accent-ink`（强调色文字）与 `--text-…` 之外的 3 级圆角/海拔令牌；`--border-subtle` 保留既有拼写以避免大规模改名。
 4. **原型外壳**：由于根布局对全部路由套了 `AppShell`，`/dev/preview` 以 `fixed inset-0 z-[100]` 覆盖旧外壳，而不是重构根布局；P6 移除或锁定该入口时一并处理。
+
+### P1 — 设计系统地基（已完成 2026-12-11）
+
+**交付**
+
+- **三层令牌落地**：`src/core/themes.ts` 新增 `warm-paper`（默认，浅色）与 `warm-charcoal`（深色）两个内置主题并保留其余 11 个预设置；`DEFAULT_THEME_ID = "warm-paper"`；`FACTORY_SETTINGS.appearance.theme = "warm-paper"`。`app/globals.css` 的 `:root` 等于 `themeVars(Warm Paper)`、`.dark` 等于 `themeVars(Warm Charcoal)`，层 2 语义令牌（表面/墨水/边框/强调/状态/圆角/海拔）由层 3 兼容变量 `color-mix` 派生。`electron/appearance-chrome.cjs` 的 `PRESET_APPEARANCE` 同步，并新增 `DEFAULT_APPEARANCE` 让原生首帧就是浅色默认；`themes.test.ts` 同时钉住 `:root` 与 `.dark` 两份字面量。
+- **字体与排版**：删除 `public/fonts/cmunbx.ttf`（含 OFL）与 `lh-cmu` 字体面；`.font-title` 改为 UI 无衬线 `600` + `-0.011em`；移除「Session names in serif」设置项（字段保留在记录/sanitizer 中以兼容旧配置）。UI 与阅读字体栈补齐 `PingFang SC` / `Hiragino Sans GB` / `Noto Sans SC` / `Microsoft YaHei`。字号阶梯统一为 `12/13/14/16/20/24/30`，214 处 `text-[Npx]` 全部映射到阶梯；正文标题默认字重 `650`。
+- **形状与层次降噪**：圆角收敛为 `rounded-control`(6) / `rounded-card`(10) / `rounded-overlay`(14)，全局替换 461 处旧阶梯；`shadow-lg/xl/2xl` 全部改为 `--shadow-popover` 令牌；删除 `.editorial-card/.editorial-panel/.editorial-pill/.editorial-hero` 及 34 处调用；`StatusBadge` 默认改为「6px 圆点 + 次级文字」，`variant="chip"` 仅保留给插件徽章公开契约与必须打断的异常态；新增 `StatusDot`/`Badge`。
+- **组件库**：新增 `Card`、`Badge`/`StatusDot`/`CounterBadge`、`SegmentedControl`、`EmptyState`、`ListRow`、`Kbd`/`ProgressBar`/`Stat`、`SettingRow`、`Sheet`（基于 `HostDialog`，继承 Esc 所有权、焦点返回、滚动锁定与遮罩关闭契约）。
+- **防腐机制**：`scripts/check-ui-tokens.mjs` 接入 `npm run lint` —— 硬规则拦截任意像素字号、`editorial-*`、非阶梯圆角、深阴影、硬编码 hex（画布渲染白名单除外）；软规则（`font-mono`/`uppercase`/小阴影/透明度拼凑）以 `scripts/ui-token-baseline.json` 冻结，只允许下降。`scripts/ui-snapshots.mjs` 以 puppeteer-core + 系统 Chromium 抓取核心路由 × 主题矩阵（`npm run snapshots:ui`），主题以注入 CSS 变量实现，不写用户设置。
+- **组件画廊**：`/dev/preview` 新增 Gallery 页，实时渲染全部原语在浅/深默认主题下的常态与异常态。
+
+**验证**
+
+- `npm run typecheck` 通过；`npm run lint`（ESLint + token 检查）通过。
+- `npm test` 全绿：6038 项、0 失败；运行后仓库 `data/chats` 仍为 0（隔离生效）。
+- 1440×900 实拍 `/dev/preview` 的 Today/Courses/Session/Gallery × Warm Paper/Warm Charcoal，控制台无页面错误。
+- `scripts/ui-snapshots.mjs` 已对 `/`、`/courses` 实际出图；P3–P6 逐阶段补齐矩阵。
+
+**落地时补充的决定**
+
+1. 圆角/字号/透明度等机械替换涉及 100+ 文件，均以「令牌名替换 + 全量 `tsc`/测试」验证；`rounded`（4px 默认）仅保留在插件徽章 chip 契约中。
+2. `sessionNameSerif` 字段与 `headingWeight` 的取值区间（100–900）保持不变，仅把默认值改为 `650`，避免破坏既有设置记录。
+3. 旧的 `default` 主题 id 永久保留为保留字（不能被导入主题占用）；`src/core/themes.ts` 的 `isBuiltinThemeId` 同时识别它，避免旧选择的语义被劫持。

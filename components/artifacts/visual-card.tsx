@@ -74,7 +74,7 @@ export function VisualOutputCard({
 	const natural = result && typeof result.svg === "string" ? svgNaturalWidth(result.svg) : null;
 	if (!result || typeof result.svg !== "string") {
 		return (
-			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
+			<div className="rounded-card border bg-card p-4 text-sm text-muted-foreground">
 				Figure completed, but the result could not be displayed.
 			</div>
 		);
@@ -86,7 +86,7 @@ export function VisualOutputCard({
 	const shownInverted = invertible && inverted;
 	if (failed) {
 		return (
-			<div className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="visual-card-failed">
+			<div className="rounded-card border bg-card p-4 text-card-foreground" data-testid="visual-card-failed">
 				<div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 					Figure
 					<span className="rounded bg-error/15 px-1.5 py-0.5 text-error">failed</span>
@@ -119,8 +119,8 @@ export function VisualOutputCard({
 			<div
 				className={
 					!invertible || natural !== null
-						? "w-fit max-w-full overflow-hidden rounded-lg bg-white"
-						: "w-full overflow-hidden rounded-lg bg-white"
+						? "w-fit max-w-full overflow-hidden rounded-card bg-white"
+						: "w-full overflow-hidden rounded-card bg-white"
 				}
 				style={{ filter: shownInverted ? "invert(1) hue-rotate(180deg)" : undefined }}
 				data-testid="visual-svg"
@@ -159,7 +159,7 @@ export function VisualOutputCard({
 						title="Download as SVG"
 						onClick={() => downloadFile("figure.svg", svg, "image/svg+xml")}
 						data-testid="visual-download"
-						className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						className="rounded-control p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
 						<DownloadIcon className="size-3.5" />
 					</button>
@@ -170,7 +170,7 @@ export function VisualOutputCard({
 							title="Open fullscreen"
 							onClick={() => overlay.openFigure(svg, shownInverted)}
 							data-testid="visual-open"
-							className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							className="rounded-control p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						>
 							<MaximizeIcon className="size-3.5" />
 						</button>

@@ -6,7 +6,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const PRESET_APPEARANCE = {
-	default: { mode: "dark", background: "#0b0d12" },
+	"warm-paper": { mode: "light", background: "#fafaf8" },
+	"warm-charcoal": { mode: "dark", background: "#141413" },
 	"editorial-paper": { mode: "light", background: "#f8f9fc" },
 	"catppuccin-latte": { mode: "light", background: "#eff1f5" },
 	"catppuccin-frappe": { mode: "dark", background: "#303446" },
@@ -19,8 +20,14 @@ const PRESET_APPEARANCE = {
 	pastel: { mode: "light", background: "#f2f0e8" },
 	"nvchad-onedark": { mode: "dark", background: "#1e222a" },
 };
+/** The startup theme id (design system v2: light-first Warm Paper). Kept in
+ * sync with core's DEFAULT_THEME_ID by appearance-chrome.test.ts. */
+const DEFAULT_THEME_ID = "warm-paper";
 const HEX = /^#[0-9a-f]{3}([0-9a-f]{3})?$/i;
 const COLOR_KEYS = ["background", "surface", "border", "text", "textMuted", "accent", "bold", "italic", "code", "error", "success", "warning"];
+
+/** The native window's appearance before any record or renderer report. */
+const DEFAULT_APPEARANCE = { mode: PRESET_APPEARANCE[DEFAULT_THEME_ID].mode, background: PRESET_APPEARANCE[DEFAULT_THEME_ID].background };
 
 function normalizeAppearance(a) {
 	return {
@@ -47,7 +54,7 @@ function readAppearance(dataDir) {
 	try { a = JSON.parse(fs.readFileSync(path.join(dataDir, "settings.json"), "utf8"))?.appearance; }
 	catch { /* absent/corrupt record = factory */ }
 	const id = typeof a?.theme === "string" ? a.theme : undefined;
-	let theme = Object.hasOwn(PRESET_APPEARANCE, id) ? PRESET_APPEARANCE[id] : PRESET_APPEARANCE.default;
+	let theme = Object.hasOwn(PRESET_APPEARANCE, id) ? PRESET_APPEARANCE[id] : PRESET_APPEARANCE[DEFAULT_THEME_ID];
 	if (typeof id === "string" && id.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && !Object.hasOwn(PRESET_APPEARANCE, id)) {
 		try {
 			const custom = JSON.parse(fs.readFileSync(path.join(dataDir, "themes", `${id}.json`), "utf8"));
@@ -74,10 +81,11 @@ function luminance(hex) {
 /** Title-bar glyph contrast follows the actual final background, including
  * overrides that do not match the selected theme's dark/light label. */
 function chromeColors(appearance) {
-	const color = appearance.background ?? (appearance.mode === "light" ? "#f8f9fc" : "#0b0d12");
+	const color = appearance.background ?? (appearance.mode === "light" ? "#fafaf8" : "#141413");
 	const bg = luminance(color);
 	const contrast = ink => (Math.max(bg, luminance(ink)) + 0.05) / (Math.min(bg, luminance(ink)) + 0.05);
 	return { color, symbolColor: contrast("#e5e5e5") > contrast("#1a1a1a") ? "#e5e5e5" : "#1a1a1a" };
 }
 
-module.exports = { PRESET_APPEARANCE, COLOR_KEYS, normalizeAppearance, themeSourceFor, serverDataDir, readAppearance, chromeColors };
+module.exports = {
+	DEFAULT_APPEARANCE, PRESET_APPEARANCE, COLOR_KEYS, normalizeAppearance, themeSourceFor, serverDataDir, readAppearance, chromeColors };

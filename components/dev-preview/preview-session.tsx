@@ -48,7 +48,7 @@ export function PreviewSession() {
 
 			{/* Phase stepper: quiet, text-first, no pills. */}
 			<div className="flex shrink-0 items-center gap-2 border-b border-border-subtle px-6 py-2">
-				<div className="mx-auto flex w-full max-w-[740px] items-center gap-2 text-[12px]">
+				<div className="mx-auto flex w-full max-w-[740px] items-center gap-2 text-xs">
 					<Phase label="Probing" state="done" />
 					<span className="h-px flex-1 bg-border-subtle" aria-hidden="true" />
 					<Phase label="Planning" state="done" />
@@ -60,7 +60,7 @@ export function PreviewSession() {
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto flex w-full max-w-[740px] flex-col gap-7 px-2 py-7">
 					{/* Tutor: a lecture paragraph, no bubble. */}
-					<article className="font-prose text-[16px] leading-[1.65] text-ink-primary">
+					<article className="font-prose text-lg leading-[1.65] text-ink-primary">
 						<p>
 							Let&apos;s pick up where the reflection coefficient left off. On a lossy line
 							the propagation constant is complex,{" "}
@@ -73,7 +73,7 @@ export function PreviewSession() {
 							<span className="font-mono text-[0.9em] text-accent-ink">α = 0</span> recover,
 							and why does that make the Smith chart a circle?
 						</p>
-						<div className="mt-4 flex items-center gap-2 text-[12.5px] text-ink-secondary">
+						<div className="mt-4 flex items-center gap-2 text-sm text-ink-secondary">
 							<span className="rounded-[4px] border border-border-subtle px-1.5 py-0.5">
 								Chapter 7 · Transmission lines
 							</span>
@@ -85,14 +85,14 @@ export function PreviewSession() {
 
 					{/* The learner: soft right-aligned bubble, no label, no rule. */}
 					<div className="flex justify-end">
-						<div className="max-w-[75%] rounded-[10px] bg-surface-subtle px-4 py-2.5 text-[16px] leading-[1.5] text-ink-primary">
+						<div className="max-w-[75%] rounded-[10px] bg-surface-subtle px-4 py-2.5 text-lg leading-[1.5] text-ink-primary">
 							It recovers the lossless line, so the reflection coefficient keeps unit
 							magnitude and only rotates in phase — that&apos;s the circle.
 						</div>
 					</div>
 
 					{/* A tool/disclosure row: one quiet line. */}
-					<details className="group text-[12.5px] text-ink-secondary">
+					<details className="group text-sm text-ink-secondary">
 						<summary className="flex cursor-pointer list-none items-center gap-1.5 py-1">
 							<ChevronDownIcon
 								className="size-3.5 transition-transform group-open:rotate-180"
@@ -105,12 +105,12 @@ export function PreviewSession() {
 						</p>
 					</details>
 
-					<article className="font-prose text-[16px] leading-[1.65] text-ink-primary">
+					<article className="font-prose text-lg leading-[1.65] text-ink-primary">
 						<p>
 							Exactly right. With <span className="font-mono text-[0.9em]">α = 0</span> the
 							Smith chart&apos;s unit circle is a constant-|Γ| locus. Now add loss:
 						</p>
-						<pre className="mt-3 overflow-x-auto rounded-[10px] border border-border-subtle bg-surface-subtle p-3 font-mono text-[13px] leading-relaxed">
+						<pre className="mt-3 overflow-x-auto rounded-[10px] border border-border-subtle bg-surface-subtle p-3 font-mono text-sm leading-relaxed">
 							{`|Γ(d)| = |Γ_L| · e^(-2αd)
 SWR(d) = (1 + |Γ(d)|) / (1 − |Γ(d)|)`}
 						</pre>
@@ -130,7 +130,7 @@ SWR(d) = (1 + |Γ(d)|) / (1 − |Γ(d)|)`}
 							aria-label="Message"
 							rows={2}
 							placeholder="Ask, answer, or paste a derivation…"
-							className="block w-full resize-none bg-transparent px-2 py-1.5 text-[15px] leading-[1.5] text-ink-primary outline-none placeholder:text-ink-tertiary"
+							className="block w-full resize-none bg-transparent px-2 py-1.5 text-base leading-[1.5] text-ink-primary outline-none placeholder:text-ink-tertiary"
 						/>
 						<div className="mt-1 flex items-center gap-1">
 							<IconAction label="Attach files">
@@ -141,14 +141,14 @@ SWR(d) = (1 + |Γ(d)|) / (1 − |Γ(d)|)`}
 							</IconAction>
 							<button
 								type="button"
-								className="ml-1 inline-flex h-6 items-center gap-1 rounded-[4px] px-1.5 text-[12px] text-ink-secondary hover:bg-surface-hover hover:text-ink-primary"
+								className="ml-1 inline-flex h-6 items-center gap-1 rounded-[4px] px-1.5 text-xs text-ink-secondary hover:bg-surface-hover hover:text-ink-primary"
 							>
 								<SparklesIcon className="size-3.5" strokeWidth={1.6} />
 								Strong slot
 								<ChevronDownIcon className="size-3" strokeWidth={1.6} />
 							</button>
 							<div className="flex-1" />
-							<span className="px-2 text-[11.5px] tabular-nums text-ink-tertiary">
+							<span className="px-2 text-xs tabular-nums text-ink-tertiary">
 								⌘↵ to send
 							</span>
 							<button
@@ -160,7 +160,7 @@ SWR(d) = (1 + |Γ(d)|) / (1 − |Γ(d)|)`}
 							</button>
 						</div>
 					</div>
-					<p className="mt-1.5 text-center text-[11px] tabular-nums text-ink-tertiary">
+					<p className="mt-1.5 text-center text-xs tabular-nums text-ink-tertiary">
 						1,284 / 200,000 tokens · $0.014 this session
 					</p>
 				</div>

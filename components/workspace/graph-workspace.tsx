@@ -19,11 +19,11 @@ export interface GraphWorkspaceProps {
 }
 
 const MEMORY_LEGEND_ITEMS = [
-	{ label: "Strong (≥80%)", color: "#3ecf8e" },
-	{ label: "Steady (55–79%)", color: "#7c8cff" },
-	{ label: "Fading (30–54%)", color: "#f2b84b" },
-	{ label: "Critical (<30%)", color: "#f06470" },
-	{ label: "Unseen", color: "#64708a" },
+	{ label: "Strong (≥80%)", color: "var(--success-fg)" },
+	{ label: "Steady (55–79%)", color: "var(--accent-solid)" },
+	{ label: "Fading (30–54%)", color: "var(--warning-fg)" },
+	{ label: "Critical (<30%)", color: "var(--danger-fg)" },
+	{ label: "Unseen", color: "var(--ink-tertiary)" },
 ] as const;
 
 export function GraphWorkspace({
@@ -137,8 +137,8 @@ export function GraphWorkspace({
 		<div
 			role="group"
 			aria-label="View mode"
-			className={`lh-no-drag flex shrink-0 items-center rounded-xl border border-border/80 bg-card/85 p-0.5 ${
-				floating ? "shadow-lg backdrop-blur" : ""
+			className={`lh-no-drag flex shrink-0 items-center rounded-card border border-border/80 bg-card/85 p-0.5 ${
+				floating ? "shadow-[var(--shadow-popover)] backdrop-blur" : ""
 			}`}
 		>
 			<button
@@ -146,7 +146,7 @@ export function GraphWorkspace({
 				data-testid="graph-mode-canvas"
 				aria-pressed={viewMode === "canvas"}
 				onClick={() => setViewMode("canvas")}
-				className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+				className={`rounded-card px-2.5 py-1 text-xs font-medium transition-colors ${
 					viewMode === "canvas"
 						? "bg-primary text-primary-foreground"
 						: "text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -159,7 +159,7 @@ export function GraphWorkspace({
 				data-testid="graph-mode-table"
 				aria-pressed={viewMode === "table"}
 				onClick={() => setViewMode("table")}
-				className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+				className={`rounded-card px-2.5 py-1 text-xs font-medium transition-colors ${
 					viewMode === "table"
 						? "bg-primary text-primary-foreground"
 						: "text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -195,7 +195,7 @@ export function GraphWorkspace({
 						<div
 							role="group"
 							aria-label="Color lens"
-							className="flex shrink-0 items-center rounded-xl border border-border/80 bg-card/85 p-0.5 shadow-lg backdrop-blur"
+							className="flex shrink-0 items-center rounded-card border border-border/80 bg-card/85 p-0.5 shadow-[var(--shadow-popover)] backdrop-blur"
 						>
 							{(
 								[
@@ -210,7 +210,7 @@ export function GraphWorkspace({
 									data-testid={`graph-lens-${lens.id}`}
 									aria-pressed={colorLens === lens.id}
 									onClick={() => setColorLens(lens.id)}
-									className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+									className={`rounded-card px-2.5 py-1 text-xs font-medium transition-colors ${
 										colorLens === lens.id
 											? "bg-primary text-primary-foreground"
 											: "text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -227,7 +227,7 @@ export function GraphWorkspace({
 					{colorLens !== "clusters" && (
 						<div
 							data-testid="graph-lens-legend"
-							className="lh-no-drag pointer-events-none absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-border/80 bg-card/90 px-3 py-2 text-[11px] text-muted-foreground shadow-lg backdrop-blur"
+							className="lh-no-drag pointer-events-none absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-card border border-border/80 bg-card/90 px-3 py-2 text-xs text-muted-foreground shadow-[var(--shadow-popover)] backdrop-blur"
 						>
 							{colorLens === "memory" ? (
 								MEMORY_LEGEND_ITEMS.map((item) => (
@@ -243,15 +243,15 @@ export function GraphWorkspace({
 								<>
 									<span className="inline-flex items-center gap-1.5 text-foreground">
 										<span
-											className="size-2 shrink-0 rounded-full ring-2 ring-[#7c8cff]/35"
-											style={{ backgroundColor: "#7c8cff" }}
+											className="size-2 shrink-0 rounded-full ring-2 ring-accent-border"
+											style={{ backgroundColor: "var(--accent-solid)" }}
 										/>
 										<span>Ready to Learn (Outer Fringe)</span>
 									</span>
 									<span className="inline-flex items-center gap-1.5">
 										<span
 											className="size-2 shrink-0 rounded-full"
-											style={{ backgroundColor: "#484c56" }}
+											style={{ backgroundColor: "var(--ink-tertiary)" }}
 										/>
 										<span>Other Concepts</span>
 									</span>

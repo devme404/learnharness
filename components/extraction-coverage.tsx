@@ -292,7 +292,7 @@ export function CoverageMenuBody({
 			{visibleError && (
 				<span
 					data-testid="ctx-coverage-error"
-					className="text-[11px] leading-snug text-destructive break-words"
+					className="text-xs leading-snug text-destructive break-words"
 				>
 					{visibleError}
 				</span>
@@ -302,7 +302,7 @@ export function CoverageMenuBody({
 				data-testid="ctx-extract"
 				onClick={onExtract}
 				disabled={busy || complete}
-				className="flex items-center justify-center rounded-lg border px-2 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent"
+				className="flex items-center justify-center rounded-card border px-2 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent"
 			>
 				{busy ? "Running" : "Extract"}
 			</button>
@@ -411,7 +411,7 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 					ref={panelRef}
 					data-testid="coverage-ring-popover"
 					style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
-					className="absolute top-full right-0 mt-1.5 w-64 rounded-xl border bg-card p-3 text-xs shadow-xl"
+					className="absolute top-full right-0 mt-1.5 w-64 rounded-card border bg-card p-3 text-xs shadow-[var(--shadow-popover)]"
 				>
 					<CoverageRingDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
 				</div>
@@ -496,7 +496,7 @@ export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: Sessio
 				{!coverage.running && coverage.lastError && (
 					<div
 						data-testid="coverage-ring-error"
-						className="mt-1 border-t pt-1.5 text-[11px] leading-snug text-destructive break-words"
+						className="mt-1 border-t pt-1.5 text-xs leading-snug text-destructive break-words"
 					>
 						{coverage.lastError}
 					</div>

@@ -83,7 +83,7 @@ describe("picking a preset recolors the app and keeps my overrides", () => {
 
 		const html = renderSection();
 		assert.ok(pressed(html, "catppuccin-latte"));
-		assert.ok(!pressed(html, "default"));
+		assert.ok(!pressed(html, "warm-paper"));
 
 		const { theme } = readThemeBoot();
 		assert.equal(theme.mode, "light");
@@ -95,16 +95,16 @@ describe("picking a preset recolors the app and keeps my overrides", () => {
 	});
 
 	for (const missing of ["deleted", "malformed"]) {
-		it(`an active ${missing} custom theme heals to Default while other appearance edits save`, async () => {
+		it(`an active ${missing} custom theme heals to Warm Paper while other appearance edits save`, async () => {
 			await post(ayu);
 			await put("appearance", { theme: "my-ayu", background: "#123456", codeLigatures: true });
 			if (missing === "deleted") fs.unlinkSync(path.join(THEMES_DIR, "my-ayu.json"));
 			else fs.writeFileSync(path.join(THEMES_DIR, "my-ayu.json"), "{truncated");
-			assert.equal(readThemeBoot().theme.id, "default");
+			assert.equal(readThemeBoot().theme.id, "warm-paper");
 			const res = await put("appearance", { ...readSettingsRecord()!.appearance, proseFontSize: 20 });
 			assert.equal(res.status, 200);
 			assert.deepEqual(readSettingsRecord()!.appearance, {
-				theme: "default", background: "#123456", codeLigatures: true, proseFontSize: 20,
+				theme: "warm-paper", background: "#123456", codeLigatures: true, proseFontSize: 20,
 			});
 			assert.equal((await put("appearance", { theme: "another-missing" })).status, 400, "new unknown selections still fail");
 		});
@@ -178,17 +178,17 @@ describe("importing a theme file makes it a selectable card; a bad file leaves n
 	});
 });
 
-describe("removing the active custom theme falls back to Default without losing anything else", () => {
-	it("file gone, record on default, the warning override intact", async () => {
+describe("removing the active custom theme falls back to Warm Paper without losing anything else", () => {
+	it("file gone, record on the default theme, the warning override intact", async () => {
 		await post(ayu);
 		await put("appearance", { theme: "my-ayu", colors: { warning: "#123456" } });
 		const res = await del("my-ayu");
 		assert.equal(res.status, 200);
 		assert.ok(!fs.existsSync(path.join(THEMES_DIR, "my-ayu.json")));
 		const stored = readSettingsRecord()!.appearance!;
-		assert.equal(stored.theme, "default");
+		assert.equal(stored.theme, "warm-paper");
 		assert.deepEqual(stored.colors, { warning: "#123456" });
-		assert.ok(pressed(renderSection(), "default"));
+		assert.ok(pressed(renderSection(), "warm-paper"));
 	});
 
 	it("presets cannot be removed; unknown ids are a 404", async () => {

@@ -66,7 +66,7 @@ const QC_LABEL = "mb-1 text-xs font-medium uppercase tracking-wide text-muted-fo
 const QC_QUESTION = "mb-3 font-medium";
 const QC_CONTEXT = "mb-3 text-sm text-muted-foreground";
 const QC_OPTION_LIST = "flex flex-col gap-2 pb-2";
-const QC_OPTION_ROW = "flex items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm outline-none transition-colors";
+const QC_OPTION_ROW = "flex items-center gap-3 rounded-card border px-3 py-2 text-left text-sm outline-none transition-colors";
 const QC_OPTION_MARK = "flex size-4 shrink-0 items-center justify-center border";
 const QC_OPTION_LETTER = "text-[0.625rem] font-medium leading-none";
 const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
@@ -125,7 +125,7 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 		el("div", QC_QUESTION, ...contents(c.question)),
 	);
 	if (c.context) question.append(el("div", QC_CONTEXT, ...contents(c.context)));
-	const mark = (round: boolean) => el("span", cn(QC_OPTION_MARK, round ? "rounded-full" : "rounded-sm", "border-muted-foreground/40"));
+	const mark = (round: boolean) => el("span", cn(QC_OPTION_MARK, round ? "rounded-full" : "rounded-control", "border-muted-foreground/40"));
 	const list = el("div", QC_OPTION_LIST);
 	for (const [i, option] of c.options.entries()) {
 		const icon = mark(!c.multiSelect);
@@ -930,7 +930,7 @@ function QuestionDockForm({
 							<span
 								className={cn(
 									QC_OPTION_MARK,
-									qd.mode === "multi-select" ? "rounded-sm" : "rounded-full",
+									qd.mode === "multi-select" ? "rounded-control" : "rounded-full",
 									isSel ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40",
 								)}
 							>
@@ -1009,7 +1009,7 @@ function QuestionDockForm({
 						<span
 							className={cn(
 								QC_OPTION_MARK,
-								qd.mode === "multi-select" ? "rounded-sm" : "rounded-full",
+								qd.mode === "multi-select" ? "rounded-control" : "rounded-full",
 								sel.otherSelected
 									? "border-primary bg-primary text-primary-foreground"
 									: "border-muted-foreground/40",

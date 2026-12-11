@@ -25,7 +25,7 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 		{snapshot.error && snapshot.error !== snapshot.communityModeError && <p role="alert" className="text-xs text-destructive">{snapshot.error}</p>}
 		{core ? installed : <div className="flex flex-col gap-3 [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-border/60 [&>*:not(:last-child)]:pb-4">
 			<div>
-				<div className={allowed ? undefined : "rounded-lg border border-border bg-muted/25 p-4"}>
+				<div className={allowed ? undefined : "rounded-card border border-border bg-muted/25 p-4"}>
 					<PluginSettingsAction
 						label={<span className="flex items-center gap-2">{!allowed && <Shield aria-hidden="true" className="size-4 text-muted-foreground" />}Restricted mode</span>}
 						hint={allowed ? "Turn off community plugins without changing your saved choices." : "Community plugins are off."}>

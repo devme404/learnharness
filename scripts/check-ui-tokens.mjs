@@ -1,0 +1,161 @@
+#!/usr/bin/env node
+/**
+ * Static style guard (frontend-redesign P1, plan §4.6).
+ *
+ * Tailwind makes it trivial to re-introduce the noise this redesign removed:
+ * one-off pixel sizes, ad-hoc hex inks, a fifth radius, a deep shadow on an
+ * in-page card, or the old `editorial-*` helpers. This script fails `npm run
+ * lint` on the hard rules and freezes the remaining "soft" counts in a
+ * baseline, so a surface can shrink its noise but never grow it without an
+ * explicit baseline edit (which is the reviewable act).
+ *
+ * Run: node scripts/check-ui-tokens.mjs [--update-baseline]
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const SCAN_DIRS = ["app", "components"];
+const BASELINE_PATH = path.join(ROOT, "scripts", "ui-token-baseline.json");
+
+/** Renderers that paint literal colors into canvas/SVG by design, and the
+ *  files allowed to read the raw type scale for math/prose surfaces. */
+const ALLOW_HEX = new Set([
+	"components/graph-view.tsx", // canvas fillStyle needs resolvable literals
+	"components/confidence-rail.tsx", // continuous confidence gradient
+]);
+/** Files where a deep shadow is a canvas/overlay paint, not an in-page card. */
+const ALLOW_DEEP_SHADOW = new Set(["components/graph-view.tsx"]);
+const ALLOW_ARBITRARY_TEXT = new Set();
+const ALLOW_SOFT = new Set([
+	"components/graph-view.tsx",
+	"components/md-blocks.tsx", // markdown surface: upper-case lives in content
+	"components/dev-preview/preview-shell.tsx", // prototype shell documents state
+]);
+
+const RULES = {
+	"font-mono": /\bfont-mono\b/g,
+	uppercase: /\buppercase\b/g,
+	"shadow-xs": /\bshadow-xs\b/g,
+	"shadow-sm": /\bshadow-sm\b/g,
+	"shadow-md": /\bshadow-md\b/g,
+	"surface-alpha":
+		/\b(?:text-muted-foreground|bg-background|text-foreground|bg-card|border-border)\/\d{2,3}\b/g,
+};
+
+const HARD = [
+	{
+		id: "arbitrary-text-size",
+		pattern: /text-\[\d+(?:\.\d+)?px\]/g,
+		message: "use the type ladder (text-xs/sm/base/lg/xl/2xl/3xl), never arbitrary pixels",
+	},
+	{
+		id: "editorial-helper",
+		pattern: /\beditorial-(?:card|panel|pill|hero)\b/g,
+		message: "the editorial-* helpers were removed in design system v2; use tokens/components",
+	},
+	{
+		id: "off-ladder-radius",
+		pattern: /\brounded-(?:sm|md|lg|xl|2xl)\b/g,
+		message: "use rounded-control / rounded-card / rounded-overlay",
+	},
+	{
+		id: "deep-shadow",
+		pattern: /\bshadow-(?:lg|xl|2xl)\b/g,
+		message: "use shadow-[var(--shadow-popover)] or shadow-[var(--shadow-dialog)]",
+	},
+	{
+		id: "hardcoded-hex",
+		pattern: /#[0-9a-fA-F]{6}\b/g,
+		message: "use a semantic token (surface/ink/border/accent/status), not a hex literal",
+	},
+];
+
+function* walk(dir) {
+	const absolute = path.join(ROOT, dir);
+	if (!fs.existsSync(absolute)) return;
+	for (const entry of fs.readdirSync(absolute, { withFileTypes: true })) {
+		const rel = path.join(dir, entry.name);
+		if (entry.isDirectory()) {
+			if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
+			yield* walk(rel);
+		} else if (/\.(?:ts|tsx)$/.test(entry.name)) {
+			yield rel.split(path.sep).join("/");
+		}
+	}
+}
+
+/** Strip comments so prose and doc-blocks never count as implementation. */
+function classSurface(source) {
+	return source
+		.replace(/\/\*[\s\S]*?\*\//g, "")
+		.replace(/^\s*\/\/.*$/gm, "");
+}
+
+function count(source, pattern) {
+	const matches = source.match(pattern);
+	return matches ? matches.length : 0;
+}
+
+const updateBaseline = process.argv.includes("--update-baseline");
+const baseline = fs.existsSync(BASELINE_PATH)
+	? JSON.parse(fs.readFileSync(BASELINE_PATH, "utf8"))
+	: {};
+
+let failures = 0;
+const nextBaseline = {};
+const stale = [];
+
+for (const file of SCAN_DIRS.flatMap((dir) => [...walk(dir)])) {
+	const raw = fs.readFileSync(path.join(ROOT, file), "utf8");
+	const source = classSurface(raw);
+	const soft = {};
+
+	for (const rule of HARD) {
+		if (rule.id === "hardcoded-hex" && ALLOW_HEX.has(file)) continue;
+		if (rule.id === "deep-shadow" && ALLOW_DEEP_SHADOW.has(file)) continue;
+		if (rule.id === "arbitrary-text-size" && ALLOW_ARBITRARY_TEXT.has(file)) continue;
+		const n = count(raw, rule.pattern);
+		if (n === 0) continue;
+		failures += n;
+		console.error(`${file}: ${n} × ${rule.id} — ${rule.message}`);
+	}
+
+	for (const [rule, pattern] of Object.entries(RULES)) {
+		if (ALLOW_SOFT.has(file)) continue;
+		const n = count(source, pattern);
+		if (n > 0) soft[rule] = n;
+		const allowed = baseline[file]?.[rule] ?? 0;
+		if (n > allowed) {
+			failures += n - allowed;
+			console.error(
+				`${file}: ${n} × ${rule} (baseline ${allowed}) — new style noise; shrink the baseline or use the component token`,
+			);
+		} else if (n < allowed) {
+			stale.push(`${file}: ${rule} ${allowed} → ${n}`);
+		}
+	}
+
+	if (Object.keys(soft).length > 0) nextBaseline[file] = soft;
+}
+
+if (updateBaseline) {
+	fs.writeFileSync(BASELINE_PATH, `${JSON.stringify(nextBaseline, null, "\t")}\n`);
+	console.log(`Wrote ${path.relative(ROOT, BASELINE_PATH)} (${Object.keys(nextBaseline).length} files).`);
+	if (failures > 0) {
+		console.error(`Hard-rule violations remain: ${failures}. Fix them; the baseline only covers soft rules.`);
+		process.exit(1);
+	}
+	process.exit(0);
+}
+
+if (failures > 0) {
+	console.error(`\n${failures} UI token violation(s). See scripts/check-ui-tokens.mjs.`);
+	process.exit(1);
+}
+if (stale.length > 0) {
+	console.log(`${stale.length} baseline entr${stale.length === 1 ? "y is" : "ies are"} stale (counts only ever shrink — nice).`);
+	console.log("Refresh with: node scripts/check-ui-tokens.mjs --update-baseline");
+}
+console.log("UI tokens OK.");

@@ -402,7 +402,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 						data-testid="drills-course-filter"
 						value={selectedCourseId}
 						onChange={(e) => setSelectedCourseId(e.target.value)}
-						className="h-8 rounded-md border border-border/70 bg-background/80 px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
+						className="h-8 rounded-control border border-border/70 bg-background/80 px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
 					>
 						<option value="">All Courses</option>
 						{knownCourseIds.map((courseId) => (
@@ -441,7 +441,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 					{/* Live mono telemetry strip */}
 					<div
 						data-testid="drills-telemetry-strip"
-						className="editorial-card grid grid-cols-2 gap-3 px-5 py-3.5 sm:grid-cols-4"
+						className="rounded-[10px] border border-border-subtle bg-surface-elevated grid grid-cols-2 gap-3 px-5 py-3.5 sm:grid-cols-4"
 					>
 						<div className="flex flex-col gap-0.5">
 							<span className="text-xs uppercase tracking-wider text-muted-foreground">
@@ -492,7 +492,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 						<p
 							role="alert"
 							data-testid="drills-precompile-error"
-							className="rounded-xl border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-xs text-destructive"
+							className="rounded-card border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-xs text-destructive"
 						>
 							{precompileError}
 						</p>
@@ -501,7 +501,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 					{precompileMessage && !precompileError && (
 						<div
 							data-testid="drills-precompile-message"
-							className="rounded-xl border border-border/70 bg-card px-4 py-2.5 text-xs text-foreground"
+							className="rounded-card border border-border/70 bg-card px-4 py-2.5 text-xs text-foreground"
 						>
 							{precompileMessage}
 						</div>
@@ -510,7 +510,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 					{loading ? (
 						<div
 							data-testid="drills-loading"
-							className="editorial-card px-6 py-14 text-center text-sm text-muted-foreground"
+							className="rounded-[10px] border border-border-subtle bg-surface-elevated px-6 py-14 text-center text-sm text-muted-foreground"
 						>
 							Loading timed recall drills…
 						</div>
@@ -518,7 +518,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 						<div
 							role="alert"
 							data-testid="drills-fetch-error"
-							className="flex items-center justify-between gap-3 rounded-xl border border-destructive/50 bg-destructive/10 px-4 py-3 text-xs text-destructive"
+							className="flex items-center justify-between gap-3 rounded-card border border-destructive/50 bg-destructive/10 px-4 py-3 text-xs text-destructive"
 						>
 							<span>{fetchError}</span>
 							<Button
@@ -534,7 +534,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 					) : drills.length === 0 ? (
 						<section
 							data-testid="drills-empty"
-							className="editorial-card flex flex-col items-center px-6 py-14 text-center"
+							className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col items-center px-6 py-14 text-center"
 						>
 							<div className="mb-3 flex size-10 items-center justify-center rounded-full border border-border/70 bg-background/80">
 								<ZapIcon className="size-5 text-[var(--lh-accent)]" aria-hidden />
@@ -567,7 +567,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 					) : sessionComplete ? (
 						<section
 							data-testid="drills-summary"
-							className="editorial-card flex flex-col gap-6 p-6"
+							className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col gap-6 p-6"
 						>
 							<div className="flex items-start justify-between gap-4 border-b border-border/70 pb-4">
 								<div>
@@ -588,20 +588,20 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 							</div>
 
 							<div className="grid grid-cols-3 gap-3">
-								<div className="editorial-panel p-3.5">
+								<div className="rounded-[8px] bg-surface-subtle p-3.5">
 									<span className="text-xs text-muted-foreground">Accuracy</span>
 									<div className="mt-1 font-mono text-xl font-semibold tabular-nums text-foreground">
 										{stats.accuracyPct !== null ? `${stats.accuracyPct}%` : "—"}
 									</div>
 								</div>
-								<div className="editorial-panel p-3.5">
+								<div className="rounded-[8px] bg-surface-subtle p-3.5">
 									<span className="text-xs text-muted-foreground">Best Streak</span>
 									<div className="mt-1 flex items-center gap-1.5 font-mono text-xl font-semibold tabular-nums text-foreground">
 										<FlameIcon className="size-4 text-[var(--lh-warning)]" aria-hidden />
 										{bestStreak}
 									</div>
 								</div>
-								<div className="editorial-panel p-3.5">
+								<div className="rounded-[8px] bg-surface-subtle p-3.5">
 									<span className="text-xs text-muted-foreground">Median Latency</span>
 									<div className="mt-1 font-mono text-xl font-semibold tabular-nums text-foreground">
 										{stats.medianLatencyMs !== null ? `${stats.medianLatencyMs} ms` : "—"}
@@ -622,7 +622,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 										return (
 											<li
 												key={`${item.drillId}-${idx}`}
-												className="editorial-panel flex flex-col gap-1.5 p-3 text-xs"
+												className="rounded-[8px] bg-surface-subtle flex flex-col gap-1.5 p-3 text-xs"
 											>
 												<div className="flex items-center justify-between gap-3">
 													<div className="flex min-w-0 items-center gap-2">
@@ -684,7 +684,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 						currentDrill && (
 							<section
 								data-testid="drills-prompt-card"
-								className="editorial-card flex flex-col gap-5 p-6 shadow-xs"
+								className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col gap-5 p-6 shadow-xs"
 							>
 								<div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3.5">
 									<div className="flex flex-wrap items-center gap-2">
@@ -757,7 +757,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 												}
 											}}
 											placeholder="Type your answer and press Enter…"
-											className="h-10 min-w-0 flex-1 rounded-lg border border-border/80 bg-background/80 px-3.5 text-sm text-foreground outline-none transition-colors focus:border-[var(--lh-accent)] disabled:opacity-60"
+											className="h-10 min-w-0 flex-1 rounded-card border border-border/80 bg-background/80 px-3.5 text-sm text-foreground outline-none transition-colors focus:border-[var(--lh-accent)] disabled:opacity-60"
 										/>
 										<Button
 											type="button"
@@ -788,7 +788,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 															setConfidenceLevel((prev) => (prev === level ? null : level))
 														}
 														className={cn(
-															"size-7 cursor-pointer rounded-md border font-mono text-xs transition-colors disabled:cursor-default disabled:opacity-60",
+															"size-7 cursor-pointer rounded-control border font-mono text-xs transition-colors disabled:cursor-default disabled:opacity-60",
 															selected
 																? "border-[var(--lh-accent)] bg-[var(--lh-accent)]/15 font-semibold text-foreground"
 																: "border-border/70 bg-background/70 text-muted-foreground hover:border-[var(--lh-accent)]/50 hover:text-foreground",
@@ -809,7 +809,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 									<p
 										role="alert"
 										data-testid="drills-submit-error"
-										className="rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+										className="rounded-card border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
 									>
 										{submitError}
 									</p>
@@ -818,7 +818,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 								{feedback && (
 									<div
 										data-testid="drills-feedback"
-										className="flex flex-col gap-3 rounded-xl border p-4 text-xs"
+										className="flex flex-col gap-3 rounded-card border p-4 text-xs"
 										style={{
 											borderColor: feedback.correct
 												? "color-mix(in oklab, var(--lh-success) 45%, transparent)"

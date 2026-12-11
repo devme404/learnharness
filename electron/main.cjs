@@ -58,8 +58,8 @@ const DATA_DIR = () => path.join(app.getPath("userData"), "data");
 
 // Resolve the saved palette before window creation; renderer reports keep
 // it current after live saves. This helper needs no compiled server bundle.
-const { normalizeAppearance, themeSourceFor, serverDataDir, readAppearance, chromeColors } = require("./appearance-chrome.cjs");
-let appearance = normalizeAppearance(null);
+const { normalizeAppearance, themeSourceFor, serverDataDir, readAppearance, chromeColors, DEFAULT_APPEARANCE } = require("./appearance-chrome.cjs");
+let appearance = normalizeAppearance(DEFAULT_APPEARANCE);
 
 function applyChrome(win) {
 	if (win.isDestroyed()) return;

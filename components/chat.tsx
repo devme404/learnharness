@@ -1902,7 +1902,7 @@ export function Chat({
 								setRenaming(true);
 							}}
 							data-plugin-chrome-title
-							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-md px-1.5 text-left font-title text-3xl tracking-tight transition-colors hover:bg-accent"
+							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-control px-1.5 text-left font-title text-3xl tracking-tight transition-colors hover:bg-accent"
 						>
 							{titleText}
 							</button>
@@ -1912,7 +1912,7 @@ export function Chat({
 									data-testid="phase-chip"
 									data-phase="practice"
 									aria-hidden="true"
-									className="pointer-events-none flex shrink-0 select-none items-center gap-1 rounded-full border border-border/75 bg-card/70 px-2 py-0.5 font-ui text-[11px] font-medium uppercase tracking-wide text-muted-foreground"
+									className="pointer-events-none flex shrink-0 select-none items-center gap-1 rounded-full border border-border/75 bg-card/70 px-2 py-0.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
 								>
 									<DumbbellIcon className="size-3" />
 									Practice
@@ -1922,7 +1922,7 @@ export function Chat({
 									data-testid="phase-chip"
 									data-phase={sidecarKind}
 									aria-hidden="true"
-									className="pointer-events-none flex shrink-0 select-none items-center gap-1 rounded-full border border-border/75 bg-card/70 px-2 py-0.5 font-ui text-[11px] font-medium uppercase tracking-wide text-muted-foreground"
+									className="pointer-events-none flex shrink-0 select-none items-center gap-1 rounded-full border border-border/75 bg-card/70 px-2 py-0.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
 								>
 									{sidecarKind === "code_defense" ? (
 										<Code2Icon className="size-3 text-primary" />
@@ -2306,7 +2306,7 @@ export function Chat({
 																	<div
 																		key={pi}
 																		data-testid="exam-recorded-answer"
-																		className="rounded-xl border bg-card p-4 text-sm text-muted-foreground"
+																		className="rounded-card border bg-card p-4 text-sm text-muted-foreground"
 																	>
 																		<div className="mb-1 text-xs font-medium uppercase tracking-wide">
 																			Closed-Book Response Recorded
@@ -2341,7 +2341,7 @@ export function Chat({
 																<div
 																	key={pi}
 																	data-testid="exam-recorded-conclude"
-																	className="my-1 rounded-xl border bg-card p-4 text-sm text-muted-foreground"
+																	className="my-1 rounded-card border bg-card p-4 text-sm text-muted-foreground"
 																>
 																	Solution recorded — verdict, R0–R5 rung metadata, and model solution will be revealed after exam submission.
 																</div>
@@ -2395,7 +2395,7 @@ export function Chat({
 							)}
 							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 							{error && (
-								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
+								<div className="flex items-center justify-between gap-3 rounded-card border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
 									<span>Something went wrong: {error.message}</span>
 									{retryable && (
 										<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
@@ -2420,7 +2420,7 @@ export function Chat({
 								sidecarCandidates.length === 0 &&
 								messages.length > 0 &&
 								!busy && (
-									<div className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-card/60 px-4 py-2.5 text-xs text-muted-foreground">
+									<div className="flex items-center justify-between gap-3 rounded-card border border-dashed border-border bg-card/60 px-4 py-2.5 text-xs text-muted-foreground">
 										<span>
 											Sidecar {kind === "code_defense" ? "code defense" : "exploration"} active —
 											wrap up when ready to review concepts for graph promotion.
@@ -2524,7 +2524,7 @@ export function Chat({
 										type="button"
 										data-testid="setup-cta"
 										onClick={() => setSetupOpen(true)}
-										className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
+										className="rounded-control border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 									>
 										Set up your models
 									</button>
@@ -3347,7 +3347,7 @@ export function DockOverlay({
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
 					{setupCta}
-					{reconciliation === "failed" && <div role="alert" className="mb-2 rounded-2xl border bg-card px-4 py-3 text-sm">Could not sync the saved session. <Button type="button" variant="ghost" onClick={onRetrySync}>Retry syncing</Button></div>}
+					{reconciliation === "failed" && <div role="alert" className="mb-2 rounded-overlay border bg-card px-4 py-3 text-sm">Could not sync the saved session. <Button type="button" variant="ghost" onClick={onRetrySync}>Retry syncing</Button></div>}
 					{/* The queued-steer indicator (owner spec 2026-10-03): quiet
 					    one-liners above the shell - right-aligned to where its corner
 					    rounding starts, truncated, no background, no container. A
@@ -3376,7 +3376,7 @@ export function DockOverlay({
 							claim={revealPending}
 						/>
 					)}
-					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
+					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-overlay border bg-card shadow-[var(--shadow-popover)]">
 						{examShieldActive && (
 							<div
 								data-testid="exam-dock-shield"

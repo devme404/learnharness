@@ -51,7 +51,7 @@ export function ImageCard({ part }: ArtifactPartProps) {
 	const image = part.output;
 	if (!isShowImageDetails(image)) {
 		return (
-			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
+			<div className="rounded-card border bg-card p-4 text-sm text-muted-foreground">
 				Image shown, but it could not be displayed.
 			</div>
 		);
@@ -77,7 +77,7 @@ export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowI
 		   proportionally, never enlarge it. The wrapper hugs its displayed width;
 		   w-0 + min-w-full keeps the caption from widening the card. */
 		<figure className="my-4 mx-auto w-fit max-w-full" data-testid="image-card">
-			<div className="w-fit max-w-full overflow-hidden rounded-lg">
+			<div className="w-fit max-w-full overflow-hidden rounded-card">
 				{/* An in-memory image from the record; no Next image optimization. */}
 				{/* eslint-disable-next-line @next/next/no-img-element */}
 				<img
@@ -105,7 +105,7 @@ export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowI
 						title="Download image"
 						onClick={save}
 						data-testid="image-download"
-						className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						className="rounded-control p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
 						<DownloadIcon className="size-3.5" />
 					</button>
@@ -116,7 +116,7 @@ export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowI
 							title="Open fullscreen"
 							onClick={() => overlay.openFigure(imageSvgDocument(image), false)}
 							data-testid="image-open"
-							className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							className="rounded-control p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						>
 							<MaximizeIcon className="size-3.5" />
 						</button>

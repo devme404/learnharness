@@ -396,7 +396,7 @@ export function CurriculumManagerDrawer({
 				aria-modal="true"
 				aria-label="Curriculum & Syllabus Manager"
 				data-testid="curriculum-manager-drawer"
-				className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-border/80 bg-card text-card-foreground shadow-2xl"
+				className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-border/80 bg-card text-card-foreground shadow-[var(--shadow-popover)]"
 			>
 				<div className="flex items-center justify-between border-b border-border/80 px-5 py-3.5">
 					<div className="flex items-center gap-2.5">
@@ -437,7 +437,7 @@ export function CurriculumManagerDrawer({
 						data-testid="curriculum-tab-courses"
 						onClick={() => setActiveTab("courses")}
 						className={cn(
-							"flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+							"flex items-center gap-1.5 rounded-card px-3 py-1.5 text-xs font-medium transition-colors",
 							activeTab === "courses"
 								? "border border-border/80 bg-card text-foreground shadow-xs"
 								: "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
@@ -451,7 +451,7 @@ export function CurriculumManagerDrawer({
 						data-testid="curriculum-tab-import"
 						onClick={() => setActiveTab("import")}
 						className={cn(
-							"flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+							"flex items-center gap-1.5 rounded-card px-3 py-1.5 text-xs font-medium transition-colors",
 							activeTab === "import"
 								? "border border-border/80 bg-card text-foreground shadow-xs"
 								: "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
@@ -467,7 +467,7 @@ export function CurriculumManagerDrawer({
 						<p
 							role="alert"
 							data-testid="curriculum-error"
-							className="mb-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+							className="mb-3 rounded-card border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
 						>
 							{error}
 						</p>
@@ -476,7 +476,7 @@ export function CurriculumManagerDrawer({
 					{notice && (
 						<div
 							data-testid="curriculum-notice"
-							className="mb-3 flex items-center gap-2 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-xs text-foreground"
+							className="mb-3 flex items-center gap-2 rounded-card border border-success/40 bg-success/10 px-3 py-2 text-xs text-foreground"
 						>
 							<CheckCircle2Icon className="size-4 shrink-0 text-success" />
 							<span>{notice}</span>
@@ -488,7 +488,7 @@ export function CurriculumManagerDrawer({
 							{/* Terms Overview */}
 							{curriculum && curriculum.terms.length > 0 && (
 								<section>
-									<h3 className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+									<h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
 										Terms <span className="font-mono">({curriculum.terms.length})</span>
 									</h3>
 									<div className="flex flex-wrap gap-2">
@@ -496,10 +496,10 @@ export function CurriculumManagerDrawer({
 											<div
 												key={term.termId}
 												data-testid={`term-card-${term.termId}`}
-												className="flex items-center gap-2 rounded-xl border border-border/75 bg-background/50 px-3 py-1.5 text-xs"
+												className="flex items-center gap-2 rounded-card border border-border/75 bg-background/50 px-3 py-1.5 text-xs"
 											>
 												<span className="font-medium text-foreground">{term.name}</span>
-												<span className="font-mono text-[11px] text-muted-foreground">
+												<span className="font-mono text-xs text-muted-foreground">
 													{term.startDate.slice(0, 10)} → {term.endDate.slice(0, 10)}
 												</span>
 												{term.active && (
@@ -512,13 +512,13 @@ export function CurriculumManagerDrawer({
 							)}
 
 							{loading && !curriculum ? (
-								<p className="rounded-xl border border-border/70 bg-background/40 p-4 text-xs text-muted-foreground">
+								<p className="rounded-card border border-border/70 bg-background/40 p-4 text-xs text-muted-foreground">
 									Loading curriculum skeleton…
 								</p>
 							) : courses.length === 0 ? (
 								<div
 									data-testid="curriculum-empty"
-									className="rounded-xl border border-dashed border-border/80 bg-background/40 p-6 text-center"
+									className="rounded-card border border-dashed border-border/80 bg-background/40 p-6 text-center"
 								>
 									<p className="font-title text-base text-foreground">
 										No courses imported yet.
@@ -555,7 +555,7 @@ export function CurriculumManagerDrawer({
 											<section
 												key={course.courseId}
 												data-testid={`course-card-${course.courseId}`}
-												className="rounded-xl border border-border/80 bg-background/50 p-4"
+												className="rounded-card border border-border/80 bg-background/50 p-4"
 											>
 												<div className="flex flex-wrap items-start justify-between gap-2">
 													<div>
@@ -568,13 +568,13 @@ export function CurriculumManagerDrawer({
 																color={lifecycleBadgeColor(course.lifecycle)}
 															/>
 														</div>
-														<p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+														<p className="mt-0.5 font-mono text-xs text-muted-foreground">
 															{course.courseId}
 															{term ? ` · ${term.name}` : ""}
 															{` · pool: ${course.memoryPoolId}`}
 														</p>
 													</div>
-													<span className="rounded-md border border-border/60 bg-card px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+													<span className="rounded-control border border-border/60 bg-card px-2 py-0.5 font-mono text-xs text-muted-foreground">
 														{courseChapters.length} chapter(s)
 													</span>
 												</div>
@@ -586,7 +586,7 @@ export function CurriculumManagerDrawer({
 															<span
 																key={ms.milestoneId}
 																data-testid={`milestone-chip-${ms.milestoneId}`}
-																className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2 py-0.5 text-[11px]"
+																className="inline-flex items-center gap-1.5 rounded-card border border-border/70 bg-card px-2 py-0.5 text-xs"
 															>
 																<StatusBadge text={ms.kind} color="var(--lh-accent)" />
 																<span className="font-medium text-foreground">{ms.title}</span>
@@ -607,7 +607,7 @@ export function CurriculumManagerDrawer({
 																	<li
 																		key={entry.key}
 																		data-testid={`chapter-group-${course.courseId}-${entry.groupIndex}`}
-																		className="rounded-xl border border-border/60 bg-background/40 px-3 py-2"
+																		className="rounded-card border border-border/60 bg-background/40 px-3 py-2"
 																	>
 																		<button
 																			type="button"
@@ -624,10 +624,10 @@ export function CurriculumManagerDrawer({
 																					entry.collapsed && "-rotate-90",
 																				)}
 																			/>
-																			<span className="min-w-0 flex-1 truncate text-[11px] font-medium text-foreground">
+																			<span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
 																				{entry.title}
 																			</span>
-																			<span className="font-mono text-[10.5px] text-muted-foreground">
+																			<span className="font-mono text-xs text-muted-foreground">
 																				{entry.chapterCount} ch
 																			</span>
 																		</button>
@@ -645,7 +645,7 @@ export function CurriculumManagerDrawer({
 																<li
 																	key={ch.chapterId}
 																	data-testid={`chapter-row-${ch.chapterId}`}
-																	className="rounded-xl border border-border/75 bg-card p-3 text-xs transition-colors"
+																	className="rounded-card border border-border/75 bg-card p-3 text-xs transition-colors"
 																>
 																	<div className="flex flex-wrap items-center justify-between gap-2">
 																		<div className="min-w-0 flex-1">
@@ -664,7 +664,7 @@ export function CurriculumManagerDrawer({
 																					/>
 																				)}
 																			</div>
-																			<div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+																			<div className="mt-0.5 font-mono text-xs text-muted-foreground">
 																				Target {ch.targetDate.slice(0, 10)}
 																				{ch.nodeIds.length > 0
 																					? ` · ${ch.nodeIds.length} concept(s)`
@@ -701,12 +701,12 @@ export function CurriculumManagerDrawer({
 																		>
 																			<label
 																				htmlFor={`materialize-src-${ch.chapterId}`}
-																				className="text-[11px] font-medium text-muted-foreground"
+																				className="text-xs font-medium text-muted-foreground"
 																			>
 																				Chapter notes / excerpt for L1 concept extraction
 																			</label>
 																			{ch.keyPoints && ch.keyPoints.length > 0 ? (
-																				<p className="text-[10.5px] text-muted-foreground">
+																				<p className="text-xs text-muted-foreground">
 																					Prefilled from the imported syllabus outline.
 																				</p>
 																			) : null}
@@ -717,10 +717,10 @@ export function CurriculumManagerDrawer({
 																				value={sourceText}
 																				onChange={(e) => setSourceText(e.target.value)}
 																				placeholder="Paste lecture notes, textbook section, or bullet outline…"
-																				className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-1.5 text-xs outline-none focus:border-primary"
+																				className="w-full resize-y rounded-control border border-border bg-background px-2.5 py-1.5 text-xs outline-none focus:border-primary"
 																			/>
 																			<div className="flex flex-wrap items-center justify-between gap-2">
-																				<label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+																				<label className="flex items-center gap-1.5 text-xs text-muted-foreground">
 																					<input
 																						type="checkbox"
 																						data-testid={`materialize-deterministic-${ch.chapterId}`}
@@ -772,7 +772,7 @@ export function CurriculumManagerDrawer({
 							{importSummary && (
 								<div
 									data-testid="import-summary-banner"
-									className="rounded-xl border border-success/40 bg-success/10 p-3 text-xs"
+									className="rounded-card border border-success/40 bg-success/10 p-3 text-xs"
 								>
 									<div className="flex items-center gap-2 font-semibold text-foreground">
 										<CheckCircle2Icon className="size-4 text-success" />
@@ -811,7 +811,7 @@ export function CurriculumManagerDrawer({
 										value={courseTitle}
 										onChange={(e) => setCourseTitle(e.target.value)}
 										placeholder="e.g. Signals & Systems (EE201)"
-										className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-xs outline-none focus:border-primary"
+										className="h-8 w-full rounded-control border border-border bg-background px-2.5 text-xs outline-none focus:border-primary"
 									/>
 								</div>
 								<div>
@@ -828,7 +828,7 @@ export function CurriculumManagerDrawer({
 										value={termTitle}
 										onChange={(e) => setTermTitle(e.target.value)}
 										placeholder="e.g. Fall 2026"
-										className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-xs outline-none focus:border-primary"
+										className="h-8 w-full rounded-control border border-border bg-background px-2.5 text-xs outline-none focus:border-primary"
 									/>
 								</div>
 							</div>
@@ -847,7 +847,7 @@ export function CurriculumManagerDrawer({
 										type="date"
 										value={startDate}
 										onChange={(e) => setStartDate(e.target.value)}
-										className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-xs outline-none focus:border-primary"
+										className="h-8 w-full rounded-control border border-border bg-background px-2.5 text-xs outline-none focus:border-primary"
 									/>
 								</div>
 								<div>
@@ -863,13 +863,13 @@ export function CurriculumManagerDrawer({
 										type="date"
 										value={endDate}
 										onChange={(e) => setEndDate(e.target.value)}
-										className="h-8 w-full rounded-md border border-border bg-background px-2.5 text-xs outline-none focus:border-primary"
+										className="h-8 w-full rounded-control border border-border bg-background px-2.5 text-xs outline-none focus:border-primary"
 									/>
 								</div>
 							</div>
 
 							{/* Optional Milestones */}
-							<div className="rounded-lg border border-border/80 bg-background/40 p-3">
+							<div className="rounded-card border border-border/80 bg-background/40 p-3">
 								<div className="mb-2 text-xs font-medium text-muted-foreground">
 									Milestones (optional)
 								</div>
@@ -908,7 +908,7 @@ export function CurriculumManagerDrawer({
 										value={msTitle}
 										onChange={(e) => setMsTitle(e.target.value)}
 										placeholder="Milestone title (e.g. Midterm)"
-										className="h-7 min-w-36 flex-1 rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-primary"
+										className="h-7 min-w-36 flex-1 rounded-control border border-border bg-background px-2 text-xs outline-none focus:border-primary"
 									/>
 									<input
 										type="date"
@@ -916,14 +916,14 @@ export function CurriculumManagerDrawer({
 										data-testid="import-milestone-date"
 										value={msDueDate}
 										onChange={(e) => setMsDueDate(e.target.value)}
-										className="h-7 rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-primary"
+										className="h-7 rounded-control border border-border bg-background px-2 text-xs outline-none focus:border-primary"
 									/>
 									<select
 										aria-label="Milestone Kind"
 										data-testid="import-milestone-kind"
 										value={msKind}
 										onChange={(e) => setMsKind(e.target.value as DraftMilestone["kind"])}
-										className="h-7 rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-primary"
+										className="h-7 rounded-control border border-border bg-background px-2 text-xs outline-none focus:border-primary"
 									>
 										<option value="exam">exam</option>
 										<option value="quiz">quiz</option>
@@ -953,7 +953,7 @@ export function CurriculumManagerDrawer({
 									>
 										Syllabus / Chapters{selectedFile ? " (optional with PDF)" : " *"}
 									</label>
-									<label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground">
+									<label className="inline-flex cursor-pointer items-center gap-1 rounded-control border border-border bg-background px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground">
 										<FileUpIcon className="size-3" />
 										Load .pdf / .md / .txt
 										<input
@@ -969,14 +969,14 @@ export function CurriculumManagerDrawer({
 								{selectedFile && (
 									<div
 										data-testid="import-selected-pdf"
-										className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/50 px-2.5 py-1.5 text-xs"
+										className="mb-2 flex items-center justify-between gap-2 rounded-card border border-border bg-muted/50 px-2.5 py-1.5 text-xs"
 									>
 										<div className="flex min-w-0 items-center gap-2">
 											<FileTextIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
 											<span className="truncate font-medium text-foreground">
 												{selectedFile.name}
 											</span>
-											<span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+											<span className="shrink-0 font-mono text-xs text-muted-foreground">
 												{formatFileSize(selectedFile.size)}
 											</span>
 										</div>
@@ -1003,7 +1003,7 @@ export function CurriculumManagerDrawer({
 											? "PDF attached — optionally add notes or fallback syllabus text…"
 											: "# Week 1: Linear Time-Invariant Systems\n# Week 2: Fourier Series\n# Week 3: Laplace Transform"
 									}
-									className="w-full resize-y rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs outline-none focus:border-primary"
+									className="w-full resize-y rounded-card border border-border bg-background px-3 py-2 font-mono text-xs outline-none focus:border-primary"
 								/>
 							</div>
 

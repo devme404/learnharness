@@ -22,7 +22,7 @@ export default function UpdateBanner() {
 	return (
 		<div
 			data-testid="update-banner"
-			className="fixed right-4 bottom-4 z-50 flex items-center gap-3 rounded-lg border border-border bg-popover px-4 py-3 shadow-lg"
+			className="fixed right-4 bottom-4 z-50 flex items-center gap-3 rounded-card border border-border bg-popover px-4 py-3 shadow-[var(--shadow-popover)]"
 		>
 			<div className="text-sm">
 				<span className="font-medium">LearnHarness {ready.version ?? "update"} is ready</span>
@@ -31,7 +31,7 @@ export default function UpdateBanner() {
 			<button
 				type="button"
 				onClick={() => window.lh?.installUpdate?.()}
-				className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium transition-colors hover:bg-accent/80"
+				className="rounded-control bg-accent px-3 py-1.5 text-sm font-medium transition-colors hover:bg-accent/80"
 			>
 				Restart
 			</button>
@@ -39,7 +39,7 @@ export default function UpdateBanner() {
 				type="button"
 				aria-label="Dismiss update notification"
 				onClick={() => setDismissedVersion(ready.version)}
-				className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				className="rounded-control p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				<XIcon className="size-4" aria-hidden="true" />
 			</button>

@@ -182,7 +182,7 @@ export function ReadingSummaryForm({
 			<div>
 				<label
 					htmlFor="reading-summary-nodeids"
-					className="mb-1 block font-ui text-[11px] font-medium uppercase tracking-wide text-muted-foreground"
+					className="mb-1 block font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
 				>
 					Target Node IDs
 				</label>
@@ -197,13 +197,13 @@ export function ReadingSummaryForm({
 						setNodeIdsRaw(e.target.value);
 					}}
 					placeholder="n_abc123, n_def456"
-					className="w-full rounded-lg border border-border/75 bg-background px-3 py-1.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-primary disabled:opacity-60"
+					className="w-full rounded-card border border-border/75 bg-background px-3 py-1.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-primary disabled:opacity-60"
 				/>
 			</div>
 			<div>
 				<label
 					htmlFor="reading-summary-chapter"
-					className="mb-1 block font-ui text-[11px] font-medium uppercase tracking-wide text-muted-foreground"
+					className="mb-1 block font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
 				>
 					Chapter ID (optional)
 				</label>
@@ -215,7 +215,7 @@ export function ReadingSummaryForm({
 					disabled={submitting}
 					onChange={(e) => setChapterId(e.target.value)}
 					placeholder="ch_..."
-					className="w-full rounded-lg border border-border/75 bg-background px-3 py-1.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-primary disabled:opacity-60"
+					className="w-full rounded-card border border-border/75 bg-background px-3 py-1.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-primary disabled:opacity-60"
 				/>
 			</div>
 		</div>
@@ -232,7 +232,7 @@ export function ReadingSummaryForm({
 						>
 							Concise Recall Summary
 						</label>
-						<span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+						<span className="font-mono text-xs tabular-nums text-muted-foreground">
 							{wordCount} word{wordCount === 1 ? "" : "s"}
 						</span>
 					</div>
@@ -244,7 +244,7 @@ export function ReadingSummaryForm({
 						disabled={submitting}
 						onChange={(e) => setSummaryText(e.target.value)}
 						placeholder="Without peeking at notes, recall the core mechanism, invariant, or conclusion in 2–4 concise sentences (30–60s)…"
-						className="w-full resize-y rounded-lg border border-border/75 bg-background px-3 py-2 text-sm text-foreground outline-none transition-colors focus:border-primary disabled:opacity-60"
+						className="w-full resize-y rounded-card border border-border/75 bg-background px-3 py-2 text-sm text-foreground outline-none transition-colors focus:border-primary disabled:opacity-60"
 					/>
 				</div>
 
@@ -263,7 +263,7 @@ export function ReadingSummaryForm({
 						disabled={submitting}
 						onChange={(e) => setKeyPointsRaw(e.target.value)}
 						placeholder="e.g. invariant, boundary case, time complexity"
-						className="w-full rounded-lg border border-border/75 bg-background px-3 py-2 text-sm text-foreground outline-none transition-colors focus:border-primary disabled:opacity-60"
+						className="w-full rounded-card border border-border/75 bg-background px-3 py-2 text-sm text-foreground outline-none transition-colors focus:border-primary disabled:opacity-60"
 					/>
 				</div>
 
@@ -285,7 +285,7 @@ export function ReadingSummaryForm({
 										setConfidenceLevel((prev) => (prev === level ? null : level))
 									}
 									className={cn(
-										"size-8 cursor-pointer rounded-md border font-mono text-xs tabular-nums transition-colors disabled:opacity-60",
+										"size-8 cursor-pointer rounded-control border font-mono text-xs tabular-nums transition-colors disabled:opacity-60",
 										selected
 											? "border-primary bg-primary/15 font-semibold text-foreground"
 											: "border-border/75 bg-background text-muted-foreground hover:border-primary/50 hover:text-foreground",
@@ -299,7 +299,7 @@ export function ReadingSummaryForm({
 				</div>
 
 				{collapsibleAdvanced ? (
-					<div className="rounded-lg border border-border/70 bg-background/40">
+					<div className="rounded-card border border-border/70 bg-background/40">
 						<button
 							type="button"
 							aria-expanded={advancedOpen}
@@ -315,7 +315,7 @@ export function ReadingSummaryForm({
 								)}
 								<span>Advanced / Telemetry</span>
 							</span>
-							<span className="font-mono text-[11px] tabular-nums text-muted-foreground/80">
+							<span className="font-mono text-xs tabular-nums text-muted-foreground/80">
 								{parsedNodeIds.length > 0
 									? `${parsedNodeIds.length} node${parsedNodeIds.length === 1 ? "" : "s"} linked`
 									: "Auto-linked"}
@@ -333,7 +333,7 @@ export function ReadingSummaryForm({
 					<p
 						role="alert"
 						data-testid="reading-summary-error"
-						className="rounded-lg border border-error/40 bg-error/10 px-3 py-2 text-xs text-error"
+						className="rounded-card border border-error/40 bg-error/10 px-3 py-2 text-xs text-error"
 					>
 						{error}
 					</p>
@@ -342,7 +342,7 @@ export function ReadingSummaryForm({
 				{result && (
 					<div
 						data-testid="reading-summary-feedback"
-						className="rounded-xl border border-success/40 bg-success/10 p-3 text-xs text-foreground"
+						className="rounded-card border border-success/40 bg-success/10 p-3 text-xs text-foreground"
 					>
 						<div className="mb-1.5 flex items-center justify-between gap-2">
 							<div className="flex items-center gap-1.5 font-ui font-medium">
@@ -389,7 +389,7 @@ export function ReadingSummaryForm({
 									data-testid="reading-summary-evaluation-mode"
 									className="flex items-center justify-between gap-2"
 								>
-									<span className="font-ui text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+									<span className="font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 										Recall Evaluation
 									</span>
 									<StatusBadge
@@ -407,9 +407,9 @@ export function ReadingSummaryForm({
 								{result.evaluation.coveredPoints.length > 0 && (
 									<div
 										data-testid="reading-summary-covered-points"
-										className="rounded-lg border border-success/30 bg-card/75 p-2.5"
+										className="rounded-card border border-success/30 bg-card/75 p-2.5"
 									>
-										<div className="mb-1 font-ui text-[11px] font-semibold uppercase tracking-wide text-success">
+										<div className="mb-1 font-ui text-xs font-semibold uppercase tracking-wide text-success">
 											Covered Points
 										</div>
 										<ul className="flex flex-col gap-1">
@@ -429,9 +429,9 @@ export function ReadingSummaryForm({
 								{result.evaluation.missedPoints.length > 0 && (
 									<div
 										data-testid="reading-summary-missed-points"
-										className="rounded-lg border border-warning/40 bg-warning/10 p-2.5"
+										className="rounded-card border border-warning/40 bg-warning/10 p-2.5"
 									>
-										<div className="mb-1 font-ui text-[11px] font-semibold uppercase tracking-wide text-warning">
+										<div className="mb-1 font-ui text-xs font-semibold uppercase tracking-wide text-warning">
 											Missed Points
 										</div>
 										<ul className="flex flex-col gap-1">
@@ -451,9 +451,9 @@ export function ReadingSummaryForm({
 								{result.evaluation.followUpPrompt !== null && (
 									<div
 										data-testid="reading-summary-followup-prompt"
-										className="rounded-lg border border-border/75 bg-card p-2.5"
+										className="rounded-card border border-border/75 bg-card p-2.5"
 									>
-										<div className="mb-1 flex items-center gap-1.5 font-ui text-[11px] font-semibold uppercase tracking-wide text-primary">
+										<div className="mb-1 flex items-center gap-1.5 font-ui text-xs font-semibold uppercase tracking-wide text-primary">
 											<MessageSquareIcon className="size-3.5 shrink-0" aria-hidden />
 											<span>Follow-Up Check</span>
 										</div>
@@ -538,7 +538,7 @@ export function ReadingSummaryDrawer({
 				aria-modal="true"
 				aria-label="Reading Summary"
 				data-testid="reading-summary-drawer"
-				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border/75 bg-card text-card-foreground shadow-2xl"
+				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border/75 bg-card text-card-foreground shadow-[var(--shadow-popover)]"
 			>
 				<div className="flex items-center justify-between border-b border-border/75 px-4 py-3">
 					<div className="flex items-center gap-2">

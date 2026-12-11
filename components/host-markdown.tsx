@@ -23,7 +23,7 @@ function StaticMarkdownImage({ className, src, alt, node, onLoad, onError, ...pr
 			{/* eslint-disable-next-line @next/next/no-img-element */}
 			<img
 				alt={alt}
-				className={cn("max-w-full rounded-lg", fallback && "hidden", className)}
+				className={cn("max-w-full rounded-card", fallback && "hidden", className)}
 				data-streamdown="image"
 				onError={event => { setFailed(true); onError?.(event); }}
 				onLoad={event => { setFailed(false); onLoad?.(event); }}
@@ -32,7 +32,7 @@ function StaticMarkdownImage({ className, src, alt, node, onLoad, onError, ...pr
 				{...props}
 			/>
 			{fallback && <span className="text-muted-foreground text-xs italic" data-streamdown="image-fallback">Image not available</span>}
-			<div className="pointer-events-none absolute inset-0 hidden rounded-lg bg-black/10 group-hover:block" />
+			<div className="pointer-events-none absolute inset-0 hidden rounded-card bg-black/10 group-hover:block" />
 		</div>
 	);
 }
