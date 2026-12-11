@@ -137,6 +137,30 @@ describe("parseSyllabusOutline — two-level syllabus", () => {
 			],
 		);
 	});
+
+	it("preserves document order when a module label returns later", () => {
+		const outline = parseSyllabusOutline(
+			[
+				"## Module A",
+				"### 01 Alpha",
+				"- a1",
+				"## Module B",
+				"### 02 Beta",
+				"- b1",
+				"## Module A",
+				"### 03 Gamma",
+				"- a2",
+			].join("\n"),
+		);
+		assert.deepEqual(
+			outline.chapters.map((c) => [c.groupTitle, c.title, c.keyPoints]),
+			[
+				["Module A", "01 Alpha", ["a1"]],
+				["Module B", "02 Beta", ["b1"]],
+				["Module A", "03 Gamma", ["a2"]],
+			],
+		);
+	});
 });
 
 describe("parseSyllabusOutline — flat documents keep their old shape", () => {
@@ -228,6 +252,31 @@ describe("groupChapters / buildChapterTimeline", () => {
 				"chapter:ch_4",
 				"chapter:ch_5",
 			],
+		);
+	});
+
+	it("keeps a returning module label in document order instead of merging its runs", () => {
+		const repeated = [
+			chapter("ch_a1", 1, "Alpha", "Module A"),
+			chapter("ch_b1", 2, "Beta", "Module B"),
+			chapter("ch_a2", 3, "Gamma", "Module A"),
+		];
+		const groups = groupChapters(repeated);
+		assert.deepEqual(
+			groups.map((g) => [g.title, g.chapters.map((c) => c.chapterId)]),
+			[
+				["Module A", ["ch_a1"]],
+				["Module B", ["ch_b1"]],
+				["Module A", ["ch_a2"]],
+			],
+		);
+		assert.notEqual(groups[0]!.key, groups[2]!.key);
+		// The documented invariant: the rendered timeline equals the order sequence.
+		assert.deepEqual(
+			buildChapterTimeline(groups).map((e) =>
+				e.kind === "group" ? `group:${e.title}` : e.chapter.chapterId,
+			),
+			["group:Module A", "ch_a1", "group:Module B", "ch_b1", "group:Module A", "ch_a2"],
 		);
 	});
 });

@@ -143,7 +143,9 @@ export function applySchedulePatch(
 
 /** One rendered L0 block: a syllabus module label, or a single ungrouped chapter. */
 export interface ChapterGroup {
-	/** Stable identity for collapse state: `group:<title>` or `chapter:<id>`. */
+	/** Stable identity for collapse state: `group:<title>#<occurrence>` or
+	 *  `chapter:<id>`. The occurrence suffix keeps two separate runs of the same
+	 *  module label distinct. */
 	key: string;
 	/** Module label; `null` for chapters the syllabus did not group. */
 	title: string | null;
@@ -152,26 +154,38 @@ export interface ChapterGroup {
 
 /**
  * Groups a course's chapters by their syllabus module label, preserving chapter
- * order. Ungrouped chapters stay in their own position as a single-chapter
- * group, so the rendered timeline matches `order` exactly.
+ * order. Only ADJACENT chapters sharing a label merge: a module label that
+ * returns after another module opens a new group at its own document position,
+ * so the rendered timeline always matches `order`. Ungrouped chapters stay in
+ * their own position as a single-chapter group.
  */
 export function groupChapters(chapters: ReadonlyArray<NaturalChapter>): ChapterGroup[] {
 	const groups: ChapterGroup[] = [];
-	const byTitle = new Map<string, ChapterGroup>();
+	const occurrences = new Map<string, number>();
+	let previousTitle: string | null = null;
+	let previousGroup: ChapterGroup | null = null;
 	for (const chapter of [...chapters].sort((a, b) => a.order - b.order)) {
 		const title = chapter.groupTitle?.trim();
 		if (!title) {
 			groups.push({ key: `chapter:${chapter.chapterId}`, title: null, chapters: [chapter] });
+			previousTitle = null;
+			previousGroup = null;
 			continue;
 		}
-		const existing = byTitle.get(title);
-		if (existing) {
-			existing.chapters.push(chapter);
+		if (previousGroup && previousTitle === title) {
+			previousGroup.chapters.push(chapter);
 			continue;
 		}
-		const group: ChapterGroup = { key: `group:${title}`, title, chapters: [chapter] };
-		byTitle.set(title, group);
+		const occurrence = (occurrences.get(title) ?? 0) + 1;
+		occurrences.set(title, occurrence);
+		const group: ChapterGroup = {
+			key: `group:${title}#${occurrence}`,
+			title,
+			chapters: [chapter],
+		};
 		groups.push(group);
+		previousTitle = title;
+		previousGroup = group;
 	}
 	return groups;
 }

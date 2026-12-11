@@ -51,7 +51,11 @@ materialization. Both chapter lists (`components/workspace/courses-workspace.tsx
 - `src/core/curriculum/model.ts` — `groupChapters()` groups an ordered chapter
   list by `groupTitle` (ungrouped chapters stay in place as their own group) and
   `buildChapterTimeline()` flattens groups into render entries with a collapse
-  predicate, so both UIs share one ordering rule.
+  predicate, so both UIs share one ordering rule. Only **adjacent** chapters
+  sharing a label merge: a label that returns after another module opens a new
+  group (keyed `group:<title>#<occurrence>`), so the timeline never reorders
+  `order`. (Fixed 2026-12-11 — the first cut merged non-adjacent runs, see
+  `review-fixes-2026-12-11-plan.md` F2.)
 - Both chapter lists render a collapsible module header (expanded by default,
   `aria-expanded`) and keep the existing per-chapter rows untouched.
 - Expanding "Materialize" prefills the source textarea with the stored

@@ -1,6 +1,6 @@
 # Review fixes (2026-12-11)
 
-Status: **in progress** (P1 done; P2–P4 pending) — see the phase log.
+Status: **in progress** (P1–P2 done; P3–P4 pending) — see the phase log.
 
 Source: the independent code review of this session's work (worker packaging +
 syllabus grouping + Editorial Instrument redesign). The whole-project sample
@@ -89,7 +89,7 @@ path is unchanged.
 
 - [x] **P1 — Graph readiness parity (F1 + F3)**: pure `buildNodeTelemetry()`,
       scheduler-derived `isOuterFringe`, logged fallback, unit tests.
-- [ ] **P2 — Module grouping order (F2)**: adjacent-run grouping, parser/model
+- [x] **P2 — Module grouping order (F2)**: adjacent-run grouping, parser/model
       tests.
 - [ ] **P3 — Import term window (F4)**: term update + date validation, route
       tests.
@@ -101,6 +101,8 @@ path is unchanged.
 | --- | --- |
 | `npx tsx --test tests/graph-telemetry.test.ts` | 7/7 pass |
 | `npx tsx --test tests/graph.test.ts` | 31/31 pass |
+| `npx tsx --test tests/syllabus-outline.test.ts` | 12/12 pass |
+| `npx tsx --test tests/render-editorial-overhaul.test.tsx tests/render-curriculum-maintenance.test.tsx` | 17/17 pass |
 | `npm run typecheck` | pass |
 | `npm run lint` (changed files) | pass |
-| P2–P4 checks | pending |
+| P3–P4 checks | pending |
