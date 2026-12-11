@@ -99,8 +99,9 @@ Rejected alternatives:
 | `npx tsx --test tests/derived-index.test.ts` | pass (9 tests incl. packaged layout) |
 | `node scripts/smoke-server.mjs --electron` | pass, `materialized "01 · Smoke topic" (2 node(s))` |
 | `node scripts/smoke-server.mjs --electron --isolated` | pass outside the checkout |
-| `npm test` (full suite) | see the note below |
+| `npm test` (full suite) | 6021 tests: 6016 pass, 4 skipped, 1 pre-existing environmental failure |
 | `npm run typecheck` / `npm run lint` | pass |
+| `tests/desktop-payload.test.ts` / `tests/provider-tracing.test.ts` | pass (payload + include-list expectations updated) |
 | `npm run build` | pass (no `standalone/data` leak) |
 | Packaged `chapter_materialize` (temp copy of desktop data) | `materialized: true`, 4 nodes |
 
