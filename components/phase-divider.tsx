@@ -44,7 +44,7 @@ export function PhaseChip({ phase }: { phase: Phase3 }) {
 			data-testid="phase-chip"
 			data-phase={phase}
 			aria-hidden="true"
-			className="pointer-events-none flex shrink-0 select-none items-center text-xs font-medium uppercase tracking-wide text-muted-foreground"
+			className="pointer-events-none flex shrink-0 select-none items-center text-xs font-medium text-ink-secondary"
 		>
 			{CHIP_LABEL[phase]}
 		</span>
@@ -68,9 +68,7 @@ export function PhaseDivider({ phase, nodeCount }: { phase: Phase3; nodeCount?: 
 	return (
 		<div className="my-4 flex w-full items-center gap-3" data-testid={`phase-divider-${phase}`}>
 			<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />
-			<span className="rounded-full border border-border/80 px-2.5 py-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				{label}
-			</span>
+			<span className="text-xs font-medium text-ink-tertiary">{label}</span>
 			<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />
 		</div>
 	);
@@ -90,4 +88,38 @@ export function planNodeCount(
 		if (tree && Array.isArray(tree.nodes) && tree.nodes.length > 0) return tree.nodes.length;
 	}
 	return undefined;
+}
+
+/**
+ * The header's phase stepper (design system v2): Probing → Planning →
+ * Teaching as quiet text on a hairline track, the current phase in primary
+ * ink. It replaces the single uppercase chip in the session header; the
+ * transcript's PhaseDivider still marks the seams.
+ */
+export function PhaseStepper({ phase }: { phase: Phase3 }) {
+	const order: Phase3[] = ["probe", "plan", "teach"];
+	const current = Math.max(0, order.indexOf(phase));
+	return (
+		<span
+			data-testid="phase-stepper"
+			data-phase={phase}
+			aria-label={`Session phase: ${CHIP_LABEL[phase]}`}
+			className="hidden shrink-0 items-center gap-1.5 select-none md:flex"
+		>
+			{order.map((step, index) => (
+				<span key={step} className="flex items-center gap-1.5">
+					{index > 0 && <span aria-hidden="true" className="h-px w-3 bg-border-subtle" />}
+					<span
+						className={
+							index === current
+								? "text-xs font-medium text-ink-primary"
+								: "text-xs text-ink-tertiary"
+						}
+					>
+						{CHIP_LABEL[step]}
+					</span>
+				</span>
+			))}
+		</span>
+	);
 }

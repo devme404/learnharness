@@ -62,11 +62,11 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 // ─── The question card's static geometry ────────────────────────────────────
 // Shared by the card's JSX and by questionCardStandIn below (answered cards
 // measure a stand-in of the question card, so both solve the same layout).
-const QC_LABEL = "mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground";
+const QC_LABEL = "mb-1 text-xs font-medium text-ink-secondary";
 const QC_QUESTION = "mb-3 font-medium";
-const QC_CONTEXT = "mb-3 text-sm text-muted-foreground";
+const QC_CONTEXT = "mb-3 text-sm text-ink-secondary";
 const QC_OPTION_LIST = "flex flex-col gap-2 pb-2";
-const QC_OPTION_ROW = "flex items-center gap-3 rounded-card border px-3 py-2 text-left text-sm outline-none transition-colors";
+const QC_OPTION_ROW = "flex items-center gap-3 rounded-card border border-border-subtle px-3 py-2 text-left text-sm outline-none transition-colors";
 const QC_OPTION_MARK = "flex size-4 shrink-0 items-center justify-center border";
 const QC_OPTION_LETTER = "text-[0.625rem] font-medium leading-none";
 const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
@@ -75,13 +75,13 @@ const OTHER_PLACEHOLDER = "Type your own answer…";
 // question-layout.ts) centers the slider between the last option (whose
 // list ends in 8px) and whatever follows — 8+6 above, 14 below (owner).
 const QC_CONFIDENCE_ROW = "flex items-center gap-3";
-const QC_CONFIDENCE_LABEL = "shrink-0 text-xs font-medium uppercase tracking-wide";
+const QC_CONFIDENCE_LABEL = "shrink-0 text-xs font-medium text-ink-secondary";
 const QC_CONFIDENCE_TRACK = "relative h-4 min-w-0 flex-1";
 // Balanced gaps (owner): the rail is inset 8px in its track on both ends,
 // so label→rail is the 12px flex gap + 8px. The slot fits "100%" exactly,
 // so rail→"100%" is that same 12px + 8px; shorter values sit CENTERED in
 // it, splitting their spare width across both sides.
-const QC_CONFIDENCE_VALUE = "w-[4ch] shrink-0 text-center font-mono text-sm tabular-nums";
+const QC_CONFIDENCE_VALUE = "w-[4ch] shrink-0 text-center text-sm tabular-nums text-ink-secondary";
 
 /** The question card's label: the tool's own name for probe-phase calls. */
 export function questionCardLabel(tool: string | undefined, kind: string, questionType: string | undefined): string {
@@ -923,15 +923,15 @@ function QuestionDockForm({
 							onClick={() => toggle(i)}
 							className={cn(
 								QC_OPTION_ROW,
-								isSel ? "border-primary bg-accent" : "hover:bg-accent/50",
-								i === kbdIdx && !isSel && "ring-1 ring-border bg-accent/40",
+								isSel ? "border-accent-border bg-accent-subtle" : "hover:bg-surface-hover",
+								i === kbdIdx && !isSel && "ring-1 ring-accent-border bg-accent-subtle",
 							)}
 						>
 							<span
 								className={cn(
 									QC_OPTION_MARK,
 									qd.mode === "multi-select" ? "rounded-control" : "rounded-full",
-									isSel ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40",
+									isSel ? "border-accent-solid bg-accent-solid text-ink-on-accent" : "border-border-strong",
 								)}
 							>
 								{letter ? (
@@ -976,7 +976,7 @@ function QuestionDockForm({
 							// outline stays — this is the deliberate non-answer.
 							QC_OPTION_ROW, "border-dashed",
 							sel.dontKnow ? "border-primary text-foreground" : "text-muted-foreground",
-							kbdIdx === optionCount && !sel.dontKnow && "ring-1 ring-border bg-accent/40",
+							kbdIdx === optionCount && !sel.dontKnow && "ring-1 ring-accent-border bg-accent-subtle",
 						)}
 					>
 						<span
@@ -1003,7 +1003,7 @@ function QuestionDockForm({
 						className={cn(
 							QC_OPTION_ROW,
 							sel.otherSelected ? "border-primary bg-accent" : "border-dashed hover:bg-accent/50",
-							kbdIdx === optionCount && !sel.otherSelected && "ring-1 ring-border bg-accent/40",
+							kbdIdx === optionCount && !sel.otherSelected && "ring-1 ring-accent-border bg-accent-subtle",
 						)}
 					>
 						<span
@@ -1122,9 +1122,9 @@ function QuestionDockForm({
 			>
 				<div
 					data-testid={qd.mode === "text" ? "answer-field" : "thinking-field"}
-					className="rounded-[10px] border border-border/75 bg-background/60 transition-colors focus-within:border-primary/50"
+					className="rounded-card border border-border-subtle bg-surface-canvas transition-colors focus-within:border-accent-border"
 				>
-					<div className="px-2.5 pt-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+					<div className="px-2.5 pt-2 font-ui text-xs font-medium text-ink-secondary">
 						{qd.mode === "text" ? "Your answer" : "YOUR THINKING"}
 					</div>
 					{qd.mode === "text" ? (

@@ -103,7 +103,7 @@ export function StatsBar({
 			// (so its transparent gradient area never blocks scrolling) — this row
 			// must re-enable events or every control on it is dead (the model-
 			// control wave caught this live: buttons rendered, clicks never landed).
-			className="pointer-events-auto relative flex items-center justify-between gap-3 px-3 pt-2 font-ui text-xs text-muted-foreground"
+			className="pointer-events-auto relative flex items-center justify-between gap-3 px-2.5 pb-1.5 pt-1 font-ui text-xs text-ink-tertiary"
 		>
 			{/* The summary button + its popover: the popover anchors to this
 			    wrapper, CENTERED over the button itself (owner, stats round 2)
@@ -125,7 +125,7 @@ export function StatsBar({
 				onClick={() => setOpen((o) => !o)}
 				aria-expanded={open}
 				data-testid="stats-summary"
-				className="flex items-center gap-1.5 font-mono tabular-nums transition-colors hover:text-foreground"
+				className="flex items-center gap-1.5 tabular-nums transition-colors hover:text-ink-primary"
 			>
 				<span data-testid="stats-context">
 					{contextLabel}
@@ -138,9 +138,9 @@ export function StatsBar({
 						ref={panelRef}
 						data-testid="stats-detail"
 						style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
-						className="absolute bottom-full left-1/2 mb-1.5 w-72 -translate-x-1/2 rounded-card border border-border/75 bg-card p-3 font-ui text-xs shadow-[var(--shadow-popover)]"
+						className="absolute bottom-full left-1/2 mb-1.5 w-72 -translate-x-1/2 rounded-card border border-border-subtle bg-surface-elevated p-3 font-ui text-xs shadow-[var(--shadow-popover)]"
 					>
-						<div className="mb-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+						<div className="mb-2 font-ui text-xs font-medium text-ink-secondary">
 							Session stats
 						</div>
 						<div className="flex flex-col gap-1 text-muted-foreground">
@@ -173,7 +173,7 @@ export function StatsBar({
 						</div>
 						{turns.length > 0 && (
 							<>
-								<div className="mb-1 mt-2.5 border-t pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+								<div className="mb-1 mt-2.5 border-t pt-2 text-xs font-medium text-ink-secondary">
 									Turns
 								</div>
 								<ul className="flex max-h-56 flex-col gap-1 overflow-y-auto">

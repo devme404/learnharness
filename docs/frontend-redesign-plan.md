@@ -443,3 +443,25 @@ flowchart LR
 - `npm run typecheck`、`npm run lint`、`npm test`（6038 项，0 失败）全绿。
 - 1440×900 实拍浅/深两套默认主题：Today 空态、Courses（真实中文课程数据，14 行）、Drills 空态、Code 绑定引导；无控制台页面错误。
 - 迁移了两处旧断言：课程长列表改为切换器断言、Drills 空态 testid 由 `EmptyState` 承载。
+
+### P4 — 会话页与核心学习交互重写（已完成 2026-12-11）
+
+**交付**
+
+- **用户消息**：`chat.tsx` 中的「文档行」（左竖线 + 全大写 YOU + 全宽底带）改为**轻柔右对齐气泡**：`max-w-[75%]`、`rounded-card`、`bg-surface-subtle`、无边框/无标签；学习者文本仍走纯文本路径（不套 LaTeX）。该回合抽为 `components/session/user-turn.tsx`（首个从 chat.tsx 拆出的表现模块）。
+- **会话头部**：标题 30px → `20px / 600`；Probing/Planning/Teaching 由单枚全大写 chip 改为 `PhaseStepper`（细线连接、当前阶段主墨色）；Plan/Recall/Exam/Studio/Code Diff 统一为安静 ghost 工具按钮（无胶囊、无全大写、共享 active 态）。
+- **同轴 740px**：`.lh-transcript-column` 改为 `min(var(--lh-transcript-max, 46.25rem), 46.25rem)`，`COLUMN` 与 `DOCK` 同为 `max-w-[46.25rem] px-4`，transcript 与 composer 左右边界严格对齐；Appearance 的宽度设置仍可收窄，但不能突破阅读测度。
+- **Composer**：stats/dictate/model 行从容器外移入同一个圆角容器（`border-t` 分隔的底栏操作行），shell 改为 `rounded-card` + `border-subtle`、去掉页面阴影；模型/思考触发器改为安静文字按钮；计费与上下文以低对比度小字留在容器底行。
+- **问题停靠栏**：选项行统一 `rounded-card`，选中态改为强调色细边 + `accent-subtle` 底、键盘行走用同色 ring；选项标记选中时使用 `accent-solid` 实心；置信度滑块与轨道改用主题强调色（移除与主题脱节的红→绿固定六档）；“你的回答/思考”标签去除全大写。
+- **阶段接缝**：保留点线分隔（旧契约），标签去胶囊化。
+
+**验证**
+
+- `npm run typecheck`、`npm run lint`、`npm test`（6038 项，0 失败）全绿。
+- 1440×900 实拍：会话页空态与 Warm Paper 注入下的页头、740px 轴、一体化 composer、安静工具组；`getComputedStyle` 核对标题/正文/统计行为 Inter + CJK 栈。
+- 迁移旧断言：模型触发器 token（`text-ink-primary`）、stats 触发器圆角、transcript 宽度 CSS 契约、PhaseChip 去大写。
+
+**未完成/后续**
+
+- `chat.tsx` 仍约 3300 行；本轮拆出了用户回合与阶段步进器，`SessionHeader`/`TranscriptStream`/`ComposerBar` 的进一步拆分留待后续迭代（行为与契约已由现有测试覆盖）。
+- 长对话性能回归（P6）尚未跑真机大数据集。

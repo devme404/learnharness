@@ -26,6 +26,7 @@ import {
 } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
+import { UserTurn } from "@/components/session/user-turn";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { BrailleSpinner } from "@/components/braille-spinner";
@@ -120,7 +121,7 @@ import { createPluginSessionActionContext, type PluginSessionViewInput } from "@
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
-import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
+import { PhaseChip, PhaseDivider, PhaseStepper } from "@/components/phase-divider";
 import {
 	CompactionCutDivider,
 	CompactionMomentDivider,
@@ -154,8 +155,14 @@ import { toggleAllDisclosures } from "@/components/disclosure-store";
  * on the whole transcript, centered (globals.css .lh-transcript-column).
  * Full (unset) is exactly the full-bleed column above.
  */
-const COLUMN = "lh-transcript-column mx-auto w-full px-6";
-const DOCK = "mx-auto w-full max-w-[46rem] px-4";
+const COLUMN = "lh-transcript-column mx-auto w-full px-4";
+const DOCK = "mx-auto w-full max-w-[46.25rem] px-4";
+// Header session tools (design system v2): one quiet ghost control, no
+// capsules, no uppercase. Active = the hover surface plus primary ink.
+const HEADER_TOOL =
+	"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-control px-2 py-1 font-ui text-xs font-medium transition-colors";
+const HEADER_TOOL_IDLE = "text-ink-secondary hover:bg-surface-hover hover:text-ink-primary";
+const HEADER_TOOL_ACTIVE = "bg-surface-hover text-ink-primary";
 // The DOCK container's fixed width (46rem, questionCardGeometry at the
 // root font size — with its horizontal chrome, px-4 + the shell's 1px
 // borders: an adapted card's content width plus that chrome is the
@@ -1880,7 +1887,7 @@ export function Chat({
 								data-plugin-chrome-title
 								aria-label="Session title"
 								title="Rename this session"
-								className="lh-no-drag min-w-[8ch] max-w-[70%] shrink-0 bg-transparent font-title text-3xl tracking-tight caret-current outline-none [field-sizing:content]"
+								className="lh-no-drag min-w-[8ch] max-w-[70%] shrink-0 bg-transparent font-title text-xl tracking-tight caret-current outline-none [field-sizing:content]"
 							/>
 							{/* flex-1 spacer during rename too, so the chips stay at
 							    the right edge; clicks here commit via the header
@@ -1902,7 +1909,7 @@ export function Chat({
 								setRenaming(true);
 							}}
 							data-plugin-chrome-title
-							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-control px-1.5 text-left font-title text-3xl tracking-tight transition-colors hover:bg-accent"
+							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-control px-1.5 text-left font-title text-xl tracking-tight transition-colors hover:bg-surface-hover"
 						>
 							{titleText}
 							</button>
@@ -1950,12 +1957,7 @@ export function Chat({
 									blurAfterPointerClick(e);
 									setPlanOpen((open) => !open);
 								}}
-								className={cn(
-									"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 font-ui text-xs font-medium uppercase tracking-wide transition-colors",
-									planOpen
-										? "border-border bg-accent text-foreground"
-										: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
-								)}
+								className={cn(HEADER_TOOL, planOpen ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
 							>
 								<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
 								Plan
@@ -1970,7 +1972,7 @@ export function Chat({
 				    practice never extracts, so an ever-filling ring with no
 				    run behind it would lie. */}
 					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
-					{kind !== "practice" && !sidecarKind && <PhaseChip phase={phases.at(-1) ?? "probe"} />}
+					{kind !== "practice" && !sidecarKind && <PhaseStepper phase={phases.at(-1) ?? "probe"} />}
 					{!sidecarKind && (!kind || kind === "teach") && (
 						<button
 							type="button"
@@ -1985,12 +1987,7 @@ export function Chat({
 									setStudioOpen(true);
 								}
 							}}
-							className={cn(
-								"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 font-ui text-xs font-medium uppercase tracking-wide transition-colors",
-								studioOpen && effectiveStudioTab === "recall"
-									? "border-border bg-accent text-foreground"
-									: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
-							)}
+							className={cn(HEADER_TOOL, studioOpen && effectiveStudioTab === "recall" ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
 						>
 							<BookOpenIcon className="size-3 text-primary" aria-hidden />
 							Recall
@@ -2001,10 +1998,8 @@ export function Chat({
 						data-testid="exam-simulation-toggle"
 						onClick={() => handleToggleExam(!examActive)}
 						className={cn(
-							"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 font-ui text-xs font-medium uppercase tracking-wide transition-colors",
-							examActive
-								? "border-warning/60 bg-warning/15 text-foreground"
-								: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
+							HEADER_TOOL,
+							examActive ? "bg-warning-subtle text-warning-fg" : HEADER_TOOL_IDLE,
 						)}
 					>
 						<LockIcon className="size-3" aria-hidden />
@@ -2020,12 +2015,7 @@ export function Chat({
 								setDiffUserToggled(true);
 								setDiffOpen((open) => !open);
 							}}
-							className={cn(
-								"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 font-ui text-xs font-medium uppercase tracking-wide transition-colors",
-								diffOpen
-									? "border-primary/50 bg-primary/10 text-foreground"
-									: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
-							)}
+							className={cn(HEADER_TOOL, diffOpen ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
 						>
 							<Code2Icon className="size-3 text-primary" aria-hidden />
 							Code Diff
@@ -2039,12 +2029,7 @@ export function Chat({
 							blurAfterPointerClick(e);
 							setStudioOpen((open) => !open);
 						}}
-						className={cn(
-							"lh-no-drag relative flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-ui text-xs font-medium uppercase tracking-wide transition-colors",
-							studioOpen
-								? "border-border bg-accent text-foreground"
-								: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground",
-						)}
+						className={cn(HEADER_TOOL, "relative", studioOpen ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
 					>
 						<PanelRightIcon className="size-3.5 text-primary" aria-hidden />
 						Studio
@@ -2188,36 +2173,20 @@ export function Chat({
 										<PhaseDivider key={`teach-${m.id || `m-${mi}`}`} phase="teach" />
 									) : null}
 									{m.role === "user" ? (
-										/* THE DOCUMENT ROW (owner round, 2026-10-05): no right-aligned
-										    bubble — the transcript reads as a document. User text is a
-										    full-width quote block: muted "You" label, muted rail,
-										    FULL-opacity text (learner words are content, not whisper).
-										    Distinguished from user thinking at a glance: thinking is
-										    collapsed + 50% italic; this is upright and present.
-										    User text renders plain — the model's LaTeX pipeline is not
-										    applied to learner-authored text ($ stays $, no surprises).
-										    Rendered WITHOUT the Message wrapper — that is the bubble. */
-											<div
-										data-testid="user-message"
-										data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
-										/* THE DOCUMENT, ALL-IN (owner rounds two+three, 2026-10-07):
-										    no chat side — the user message is a full-width card-color
-										    BAND, the IDENTICAL geometry as the thinking rows: 5px band
-										    padding, the left gap matches it, the rail fills the 3ch
-										    inset (the band is the authorship mark against the agent's
-										    transparent prose). The "You" label stays — one register
-										    with the thinking labels. */
-										className="my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs"
-									>
-												{/* The rail GROUPS (owner round 4, 2026-10-05): the YOU heading
-												    sits INSIDE the rail, same mono-xs register and same 1ch
-												    rail as the thinking rows — one quote geometry. */}
-												<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
-												<div className="lh-prose whitespace-pre-wrap text-foreground">
-													<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
-												</div>
-												<SubmittedImages images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
-											</div>
+										/* THE LEARNER BUBBLE (design system v2): soft,
+										    right-aligned, 75% max — the learner's voice is
+										    answered content, not a quoted document. No rail,
+										    no uppercase label; the wrap is the authorship mark.
+										    Learner text stays plain (no LaTeX pipeline). */
+										<div
+											data-testid="user-message"
+											data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
+										>
+											<UserTurn
+												text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")}
+												images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))}
+											/>
+										</div>
 									) : (
 									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
 									<MessageContent className="w-full">
@@ -3339,6 +3308,21 @@ export function DockOverlay({
 		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock);
 	});
 
+	// One stats row, placed INSIDE the composer shell (the unified composer
+	// container) when the composer owns the band, and beneath the shell when
+	// a question/practice dock owns it.
+	const statsBar = (
+		<StatsBar
+			turns={turns}
+			contextTokens={contextTokens}
+			cliContextWindow={cliContextWindow}
+			pricing={pricing}
+			dictationSlot={dictationSlot}
+			chatId={chatId}
+			onModelChange={onModelChange}
+		/>
+	);
+
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
 			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
@@ -3376,7 +3360,7 @@ export function DockOverlay({
 							claim={revealPending}
 						/>
 					)}
-					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-overlay border bg-card shadow-[var(--shadow-popover)]">
+					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-card border border-border-subtle bg-surface-elevated">
 						{examShieldActive && (
 							<div
 								data-testid="exam-dock-shield"
@@ -3472,21 +3456,14 @@ export function DockOverlay({
 								composer
 							)}
 						</div>
+						{!ownsDock && <div className="border-t border-border-subtle">{statsBar}</div>}
 					</div>
 					</div>
 					</div>
 					{/* The stats row: beneath the composer/question shell, not
 					    flush to the screen bottom — static height, outside the
 					    morphing shell so it never joins a height animation. */}
-					<StatsBar
-						turns={turns}
-						contextTokens={contextTokens}
-						cliContextWindow={cliContextWindow}
-						pricing={pricing}
-						dictationSlot={dictationSlot}
-						chatId={chatId}
-						onModelChange={onModelChange}
-					/>
+{ownsDock && statsBar}
 					{/* The scroll-down disc (moved here from the Conversation,
 					    owner refinement round 2026-09-24): anchored to the BLOCK's
 					    top edge — above the composer shell AND the stats row, in

@@ -23,7 +23,6 @@ const BASELINE_PATH = path.join(ROOT, "scripts", "ui-token-baseline.json");
  *  files allowed to read the raw type scale for math/prose surfaces. */
 const ALLOW_HEX = new Set([
 	"components/graph-view.tsx", // canvas fillStyle needs resolvable literals
-	"components/confidence-rail.tsx", // continuous confidence gradient
 ]);
 /** Files where a deep shadow is a canvas/overlay paint, not an in-page card. */
 const ALLOW_DEEP_SHADOW = new Set(["components/graph-view.tsx"]);

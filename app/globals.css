@@ -346,7 +346,11 @@ body {
    X - 2rem of content plus its own px-6 (3rem). Unset = Full: the calc is
    invalid at computed-value time and max-width falls back to none. */
 .lh-transcript-column {
-	max-width: calc(var(--lh-transcript-max) + 1rem);
+	/* Reading column (design system v2): the transcript and the composer
+	   share this exact 740px axis. The Appearance width slider can narrow
+	   it; nothing can widen it past the reading measure. Unset (the
+	   default) = 46.25rem = 740px. */
+	max-width: min(var(--lh-transcript-max, 46.25rem), 46.25rem);
 }
 
 /* Titles are UI text (design system v2): the interface sans at 600, never a

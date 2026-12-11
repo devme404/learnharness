@@ -69,12 +69,12 @@ it("the appearance mapping sets the transcript variable only when capped", () =>
 	assert.deepEqual(appearanceVars(resolveAppearance({ adaptiveQuestions: false }), DEFAULT_THEME), full);
 });
 
-it("the transcript column reads the variable; unset leaves today's full-bleed column", () => {
+it("the transcript column shares the composer's 740px reading axis and honors a narrower setting", () => {
 	const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
-	assert.match(css, /\.lh-transcript-column \{\s*max-width: calc\(var\(--lh-transcript-max\) \+ 1rem\);\s*\}/);
+	assert.match(css, /max-width: min\(var\(--lh-transcript-max, 46\.25rem\), 46\.25rem\);/);
 	const chat = readFileSync(new URL("../components/chat.tsx", import.meta.url), "utf8");
-	assert.match(chat, /const COLUMN = "lh-transcript-column mx-auto w-full px-6";/);
-	assert.match(chat, /const DOCK = "mx-auto w-full max-w-\[46rem\] px-4";/);
+	assert.match(chat, /const COLUMN = "lh-transcript-column mx-auto w-full px-4";/);
+	assert.match(chat, /const DOCK = "mx-auto w-full max-w-\[46\.25rem\] px-4";/);
 });
 
 it("inline code and inline math never wrap on the session page; a span wider than its column scrolls", () => {

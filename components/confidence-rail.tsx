@@ -21,15 +21,13 @@ import { CONFIDENCE_STOPS } from "@/src/core";
  * color. Ticks skip 0 and 100 (the rail's ends already say those).
  */
 
-/** The six-step ramp (owner ruling): 0 red → 100 emerald, indexed by stop. */
-export const CONFIDENCE_COLORS: readonly string[] = [
-	"#ef4444", // 0
-	"#f97316", // 30
-	"#eab308", // 50
-	"#84cc16", // 70
-	"#22c55e", // 90
-	"#10b981", // 100
-];
+/** The theme accent for every stop (design system v2): confidence is a
+ *  quantity, not a verdict — the red→green ramp read as grading, and it
+ *  could not follow the active theme. The fill LENGTH is the signal. */
+export const CONFIDENCE_COLORS: readonly string[] = Array.from(
+	{ length: 6 },
+	() => "var(--accent-solid)",
+);
 
 /** The stop ticks: the foreground ink at 35% (the old fixed
  *  rgba(230,230,230,.35) was the dark foreground's value). */

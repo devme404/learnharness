@@ -56,8 +56,8 @@
 		"surface-alpha": 10
 	},
 	"components/chat.tsx": {
-		"uppercase": 12,
-		"surface-alpha": 12
+		"uppercase": 6,
+		"surface-alpha": 7
 	},
 	"components/compaction-divider.tsx": {
 		"uppercase": 1,
@@ -171,15 +171,11 @@
 	"components/minimal-home.tsx": {
 		"surface-alpha": 2
 	},
-	"components/model-picker-pill.tsx": {
-		"surface-alpha": 1
-	},
 	"components/notes-import.tsx": {
 		"surface-alpha": 1
 	},
 	"components/phase-divider.tsx": {
-		"uppercase": 2,
-		"surface-alpha": 3
+		"surface-alpha": 2
 	},
 	"components/plan-block.tsx": {
 		"surface-alpha": 8
@@ -214,9 +210,8 @@
 		"surface-alpha": 2
 	},
 	"components/question-dock.tsx": {
-		"font-mono": 1,
-		"uppercase": 4,
-		"surface-alpha": 7
+		"uppercase": 1,
+		"surface-alpha": 5
 	},
 	"components/question-preview.tsx": {
 		"font-mono": 1
@@ -311,11 +306,6 @@
 		"surface-alpha": 2
 	},
 	"components/startup-message.tsx": {
-		"surface-alpha": 1
-	},
-	"components/stats-bar.tsx": {
-		"font-mono": 1,
-		"uppercase": 2,
 		"surface-alpha": 1
 	},
 	"components/thinking-block.tsx": {
