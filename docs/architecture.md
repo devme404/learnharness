@@ -18,6 +18,10 @@ This reference describes the [repository source](README.md#about-these-docs). Se
 
 [`eslint.config.mjs`](../eslint.config.mjs) restricts shell imports into `src/` to the core/server barrels, prevents core imports from IO layers, and prevents agents importing server/store adapters. Dependencies arrive through injected contexts/ports. These rules are not a proof of pure core, one composition root, or one writer per store: some core modules are Node-bound and excluded from the browser barrel; server modules can import adapters. Scripts, Electron, and tests are outside these zones.
 
+## Page shell and scroll ownership
+
+`AppShell` pins the app to the viewport (`components/sidebar.tsx` renders `flex h-dvh`) and each page owns its own scroll surface. Page roots declare `h-dvh` and keep the shared `TopBar` outside the scrolling region, so only the content scrolls and the window drag band plus course/module context never scroll away. The page host (`components/file-path-drop-zone.tsx`) is a block-level `<main>`, not a flex column: a root that relies on `flex-1` alone grows the document instead of establishing a scroller (the 2026-12-12 long-syllabus fix; `courses`, `drills` and `code` all had it). Long grouped lists render per module with a sticky header scoped to its group, and the course rail sticks at `lg` with its own bounded, overscroll-contained scroll.
+
 ## Conversations and turns
 
 A **conversation** is a durable `ChatRecord` with native `LhMessage[]`, settings, optional plan, and usage logs. Missing `kind` means teaching; `practice` selects the practitioner. An **engine** is the resolved Pi model, stream function, and thinking level. An application **turn** constructs a fresh native Pi `Agent` from saved history; it can make several model calls and execute tools. It is not an HTTP connection or a single generation.

@@ -1,0 +1,81 @@
+# Courses long-list scrolling (2026-12-12)
+
+Status: **in progress** (P1 done; P2–P5 pending) — see the phase log.
+
+Owner confirmation: the ugly scrolling is in **Courses** (`/courses`). The rest
+follows the recommended design from the investigation.
+
+## Problem (measured, not guessed)
+
+The Courses/drills/code workspaces assumed a flex parent, but `AppShell`'s page
+host is a block (`components/file-path-drop-zone.tsx:42-46` renders
+`<main class="relative isolate min-w-0 flex-1">` with `display:block`). Their
+roots (`courses-workspace.tsx:613`, `drills-workspace.tsx:388`,
+`code-workspace.tsx:312`) use `flex min-h-0 flex-1 flex-col`, so `flex-1` is
+inert and the **document** grows instead of the inner content region:
+
+| Measured on the desktop profile (88 chapters / 22 modules) | Value |
+| --- | --- |
+| viewport | 1440×900 |
+| `documentElement.scrollHeight` | 7,120px |
+| inner `overflow-y-auto` | client 7,060 = scroll 7,060 (inert) |
+| TopBar `top` after 2,400px scroll | −2,400px (scrolled away) |
+| left `aside` | 6,819px (203px of content, grid stretch) |
+
+Injecting `height:100dvh; overflow:hidden` on the workspace root (no file edit)
+produced: document 900, inner scroller 840/7,060, TopBar `top: 0` after
+scrolling — the fix direction is proven.
+
+Secondary findings: flat module headers carry no position context; a flat
+`position:sticky` on them pins every header for the whole `<ol>` and overlaps
+(two headers measured at the same offset), so grouping needs a per-module
+wrapper; expanding Materialize opens the editor below the fold and the success
+notice lands at the top of the page.
+
+## Decisions
+
+- **P1** — restore the viewport-height scroll contract on all three workspaces
+  with `h-dvh` (the pattern `home`, `chat`, `graph` and plugin views already
+  use). Rejected the shell-level `flex` fix: it changes the flex context of
+  every page and contradicts per-page scroll ownership.
+- **P2** — render chapters per module (`groupChapters`) with a sticky module
+  header constrained to its own group. Keep every group expanded by default (no
+  collapse-all), keep the existing test ids and collapse state.
+- **P3** — sticky course rail at `lg` (`self-start` + capped height + its own
+  scroll with `overscroll-contain`), and reset the chapter scroller to the top
+  when the selected course changes (otherwise a switch lands mid-list).
+- **P4** — expansion anchors itself (`scrollIntoView({block:"nearest"})` + focus
+  the textarea) and materialization feedback is rendered in the chapter row
+  (`role="status"` / `role="alert"`), not in the off-screen top banner.
+- **Out of scope** — `components/harness/curriculum-manager-drawer.tsx` is not
+  mounted in production (only tests render it); leave it untouched. No
+  virtualization at 88–200 rows; no new dependencies; no data/API changes.
+
+## Phases
+
+- [x] **P1 — viewport scroll contract**: `h-dvh` on the three workspace roots;
+      structural test; architecture note.
+- [ ] **P2 — sticky module headers**: per-group render, sticky header, scroll
+      margins, collapse-state cleanup; tests.
+- [ ] **P3 — sticky course rail + switch reset**: rail sticky at `lg`, scroller
+      ref + reset, test.
+- [ ] **P4 — expansion anchor + row feedback**: scroll/focus, inline result
+      feedback, tests.
+- [ ] **P5 — final verification + docs**.
+
+## Phase log
+
+- **P1** — `courses-workspace.tsx`, `drills-workspace.tsx`, `code-workspace.tsx`
+  roots now `flex h-dvh min-h-0 flex-col` (the `home`/`chat`/`graph` pattern).
+  `tests/render-editorial-overhaul.test.tsx` pins root height, the `TopBar` as
+  first child, and the sibling `overflow-y-auto` scroller for all three.
+  `docs/architecture.md` gains "Page shell and scroll ownership".
+
+## Verification
+
+| Check | Result |
+| --- | --- |
+| `npx tsx --test tests/render-editorial-overhaul.test.tsx` | 11/11 pass |
+| `npm run typecheck` | pass |
+| `npm run lint` (changed files) | pass |
+| P2–P5 checks | pending |

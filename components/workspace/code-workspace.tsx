@@ -311,7 +311,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 	return (
 		<div
 			data-testid="code-workspace"
-			className="flex min-h-0 flex-1 flex-col bg-background font-ui text-foreground"
+			className="flex h-dvh min-h-0 flex-col bg-background font-ui text-foreground"
 		>
 			<TopBar>
 				<h1 className="font-title text-2xl tracking-tight text-foreground">Code Defense</h1>

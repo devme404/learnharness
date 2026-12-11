@@ -511,6 +511,30 @@ describe("Editorial Overhaul — CoursesWorkspace syllabus groups", () => {
 	});
 });
 
+describe("Editorial Overhaul — page scroll contract", () => {
+	it("workspaces fill the viewport so the top bar never scrolls with the content", () => {
+		const pages = [
+			["courses-workspace", <CoursesWorkspace initialCurriculum={sampleCurriculum()} />],
+			["drills-workspace", <DrillsWorkspace />],
+			["code-workspace", <CodeWorkspace initialData={sampleCodeOverview()} />],
+		] as const;
+		for (const [testId, node] of pages) {
+			const html = renderToStaticMarkup(wrapApp(node));
+			const { document: doc } = parseHTML(`<html><body>${html}</body></html>`);
+			const root = doc.querySelector(`[data-testid="${testId}"]`);
+			assert.ok(root, `${testId} missing`);
+			// The root owns the viewport height; the document must not grow with
+			// the content (the 2026-12-12 long-syllabus bug).
+			assert.match(root.className, /(^|\s)h-dvh(\s|$)/, `${testId} must be height-constrained`);
+			const header = root.firstElementChild;
+			assert.equal(header?.tagName, "HEADER", `${testId} top bar must stay outside the scroller`);
+			const scroller = header?.nextElementSibling;
+			assert.ok(scroller, `${testId} has no content scroller`);
+			assert.match(scroller.className, /(^|\s)overflow-y-auto(\s|$)/);
+		}
+	});
+});
+
 describe("Editorial Overhaul — GraphWorkspace", () => {
 	it("renders Canvas/Table mode switch, Clusters/Memory/Frontier color lenses, and KnowledgeTableContent in table mode", async () => {
 		installMockFetch((url) => {
