@@ -77,7 +77,7 @@ export function PreviewSidebar({
 					type="button"
 					onClick={onToggle}
 					aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-					className="flex size-7 items-center justify-center rounded-[6px] text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+					className="flex size-7 items-center justify-center rounded-control text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
 				>
 					{collapsed ? (
 						<PanelLeftOpenIcon className="size-4" strokeWidth={1.6} />
@@ -102,7 +102,7 @@ export function PreviewSidebar({
 								if (item.id === "today" || item.id === "courses") onNavigate(item.id);
 							}}
 							className={cn(
-								"flex h-8 items-center gap-2.5 rounded-[6px] px-2 text-sm transition-colors disabled:cursor-default disabled:opacity-45",
+								"flex h-8 items-center gap-2.5 rounded-control px-2 text-sm transition-colors disabled:cursor-default disabled:opacity-45",
 								active
 									? "bg-surface-elevated font-medium text-ink-primary"
 									: "text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
@@ -120,7 +120,7 @@ export function PreviewSidebar({
 				<button
 					type="button"
 					className={cn(
-						"flex h-8 w-full items-center gap-2 rounded-[6px] bg-accent-solid px-2.5 text-sm font-medium text-ink-on-accent transition-opacity hover:opacity-90",
+						"flex h-8 w-full items-center gap-2 rounded-control bg-accent-solid px-2.5 text-sm font-medium text-ink-on-accent transition-opacity hover:opacity-90",
 						collapsed && "justify-center px-0",
 					)}
 				>
@@ -135,7 +135,7 @@ export function PreviewSidebar({
 						<p className="px-1 pb-2 text-xs font-medium uppercase tracking-[0.08em] text-ink-tertiary">
 							{context.title}
 						</p>
-						<label className="mb-2 flex h-7 items-center gap-1.5 rounded-[6px] border border-border-subtle bg-surface-canvas px-2">
+						<label className="mb-2 flex h-7 items-center gap-1.5 rounded-control border border-border-subtle bg-surface-canvas px-2">
 							<SearchIcon className="size-3.5 text-ink-tertiary" strokeWidth={1.6} />
 							<span className="text-sm text-ink-tertiary">Search</span>
 						</label>
@@ -146,7 +146,7 @@ export function PreviewSidebar({
 										type="button"
 										onClick={() => onNavigate("session")}
 										className={cn(
-											"flex h-8 w-full items-center truncate rounded-[6px] px-1.5 text-left text-sm",
+											"flex h-8 w-full items-center truncate rounded-control px-1.5 text-left text-sm",
 											index === 0
 												? "bg-surface-elevated text-ink-primary"
 												: "text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
@@ -172,7 +172,7 @@ export function PreviewSidebar({
 						type="button"
 						aria-label={item.label}
 						className={cn(
-							"flex h-8 items-center gap-2.5 rounded-[6px] px-2 text-sm text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary",
+							"flex h-8 items-center gap-2.5 rounded-control px-2 text-sm text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary",
 							collapsed && "justify-center px-0",
 						)}
 					>
@@ -227,7 +227,7 @@ export function PreviewButton({
 		<button
 			type="button"
 			className={cn(
-				"inline-flex h-7 items-center gap-1.5 rounded-[6px] px-2.5 text-sm font-medium transition-colors",
+				"inline-flex h-7 items-center gap-1.5 rounded-control px-2.5 text-sm font-medium transition-colors",
 				variant === "solid" &&
 					"bg-accent-solid text-ink-on-accent hover:opacity-90",
 				variant === "quiet" &&
@@ -317,7 +317,7 @@ export function PreviewSegmented<T extends string>({
 		<div
 			role="group"
 			aria-label={label}
-			className="inline-flex items-center gap-0.5 rounded-[6px] bg-surface-hover p-0.5"
+			className="inline-flex items-center gap-0.5 rounded-control bg-surface-hover p-0.5"
 		>
 			{options.map((option) => (
 				<button
@@ -326,7 +326,7 @@ export function PreviewSegmented<T extends string>({
 					aria-pressed={value === option.value}
 					onClick={() => onChange(option.value)}
 					className={cn(
-						"h-6 rounded-[4px] px-2 text-xs transition-colors",
+						"h-6 rounded-control px-2 text-xs transition-colors",
 						value === option.value
 							? "bg-surface-elevated font-medium text-ink-primary shadow-[0_1px_1px_rgb(0_0_0/0.06)]"
 							: "text-ink-secondary hover:text-ink-primary",

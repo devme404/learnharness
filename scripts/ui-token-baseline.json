@@ -112,7 +112,7 @@
 		"font-mono": 11,
 		"uppercase": 1,
 		"shadow-xs": 2,
-		"surface-alpha": 25
+		"surface-alpha": 22
 	},
 	"components/harness/exam-simulation-bar.tsx": {
 		"font-mono": 7,
@@ -122,10 +122,7 @@
 	"components/harness/local-projects-drawer.tsx": {
 		"font-mono": 7,
 		"uppercase": 4,
-		"surface-alpha": 9
-	},
-	"components/harness/maintenance-panel-drawer.tsx": {
-		"surface-alpha": 1
+		"surface-alpha": 7
 	},
 	"components/harness/parsons-order-card.tsx": {
 		"font-mono": 8,
@@ -139,12 +136,12 @@
 	"components/harness/reading-summary-drawer.tsx": {
 		"font-mono": 9,
 		"uppercase": 9,
-		"surface-alpha": 16
+		"surface-alpha": 15
 	},
 	"components/harness/schedule-negotiate-drawer.tsx": {
 		"font-mono": 9,
 		"uppercase": 7,
-		"surface-alpha": 23
+		"surface-alpha": 20
 	},
 	"components/harness/sidecar-promote-card.tsx": {
 		"font-mono": 2,
@@ -188,8 +185,8 @@
 		"uppercase": 1
 	},
 	"components/plugin-question-dock.tsx": {
-		"uppercase": 2,
-		"surface-alpha": 4
+		"uppercase": 1,
+		"surface-alpha": 1
 	},
 	"components/plugin-question-slots.tsx": {
 		"uppercase": 1
@@ -246,7 +243,7 @@
 	"components/settings/controls.tsx": {
 		"uppercase": 2,
 		"shadow-sm": 1,
-		"surface-alpha": 4
+		"surface-alpha": 3
 	},
 	"components/settings/keyboard-section.tsx": {
 		"uppercase": 2,
@@ -362,9 +359,6 @@
 		"font-mono": 5,
 		"shadow-xs": 1,
 		"surface-alpha": 10
-	},
-	"components/workspace/graph-workspace.tsx": {
-		"surface-alpha": 6
 	},
 	"components/workspace/session-studio-panel.tsx": {
 		"font-mono": 2,

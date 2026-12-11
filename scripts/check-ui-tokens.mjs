@@ -56,7 +56,7 @@ const HARD = [
 	},
 	{
 		id: "off-ladder-radius",
-		pattern: /\brounded-(?:sm|md|lg|xl|2xl)\b/g,
+		pattern: /\brounded-(?:sm|md|lg|xl|2xl)\b|\brounded-\[\d+px\]/g,
 		message: "use rounded-control / rounded-card / rounded-overlay",
 	},
 	{

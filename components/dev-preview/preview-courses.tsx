@@ -111,7 +111,7 @@ export function PreviewCourses() {
 								type="button"
 								onClick={() => setSelected(item.id)}
 								className={cn(
-									"shrink-0 rounded-[6px] px-2.5 py-1 text-sm transition-colors",
+									"shrink-0 rounded-control px-2.5 py-1 text-sm transition-colors",
 									item.id === selected
 										? "bg-surface-hover font-medium text-ink-primary"
 										: "text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",

@@ -371,7 +371,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 					{dailySummary?.hasRecommendation && (
 						<section
 							data-testid="code-daily-hero"
-							className="rounded-[10px] border border-border-subtle bg-surface-elevated relative overflow-hidden p-6 shadow-xs"
+							className="rounded-card border border-border-subtle bg-surface-elevated relative overflow-hidden p-6 shadow-xs"
 						>
 							<div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
 								<div className="flex min-w-0 flex-1 flex-col gap-3">
@@ -479,7 +479,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 								<form
 									data-testid="code-connect-form"
 									onSubmit={(e) => void handleRegisterProject(e)}
-									className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col gap-3 p-4 text-xs"
+									className="rounded-card border border-border-subtle bg-surface-elevated flex flex-col gap-3 p-4 text-xs"
 								>
 									<div className="flex items-center justify-between border-b border-border/60 pb-2.5">
 										<div className="flex items-center gap-2">
@@ -636,7 +636,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 							{/* Quick CLI Setup Card */}
 							<section
 								data-testid="code-cli-setup"
-								className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col gap-3 p-4 text-xs"
+								className="rounded-card border border-border-subtle bg-surface-elevated flex flex-col gap-3 p-4 text-xs"
 							>
 								<div className="flex items-center gap-2">
 									<TerminalIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
@@ -711,13 +711,13 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 							</div>
 
 							{loading && snapshots.length === 0 ? (
-								<div className="rounded-[10px] border border-border-subtle bg-surface-elevated px-6 py-12 text-center text-sm text-muted-foreground">
+								<div className="rounded-card border border-border-subtle bg-surface-elevated px-6 py-12 text-center text-sm text-muted-foreground">
 									Loading captured snapshots…
 								</div>
 							) : visibleSnapshots.length === 0 ? (
 								<div
 									data-testid="code-snapshots-empty"
-									className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col items-center px-6 py-14 text-center"
+									className="rounded-card border border-border-subtle bg-surface-elevated flex flex-col items-center px-6 py-14 text-center"
 								>
 									<FileCode2Icon className="mb-3 size-8 text-muted-foreground/70" aria-hidden />
 									<p className="font-title text-lg tracking-tight text-foreground">
@@ -747,7 +747,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 											<li
 												key={snapshot.snapshotId}
 												data-testid={`code-snapshot-${snapshot.snapshotId}`}
-												className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col gap-3.5 p-5"
+												className="rounded-card border border-border-subtle bg-surface-elevated flex flex-col gap-3.5 p-5"
 											>
 												<div className="flex flex-wrap items-start justify-between gap-3">
 													<div className="min-w-0 flex-1">
@@ -756,13 +756,13 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 																{resolvedName}
 															</span>
 															{sha && (
-																<span className="rounded-[4px] border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-foreground">
+																<span className="rounded-control border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-foreground">
 																	<GitCommitHorizontalIcon className="size-3" aria-hidden />
 																	{sha}
 																</span>
 															)}
 															{snapshot.branch && (
-																<span className="rounded-[4px] border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-muted-foreground">
+																<span className="rounded-control border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-muted-foreground">
 																	<GitBranchIcon className="size-3" aria-hidden />
 																	{snapshot.branch}
 																</span>
@@ -840,7 +840,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 															{snapshot.diffSlices.map((slice, idx) => (
 																<li
 																	key={`${slice.filePath}-${idx}`}
-																	className="rounded-[8px] bg-surface-subtle flex items-center justify-between gap-2 px-2.5 py-1.5 font-mono text-xs"
+																	className="rounded-card bg-surface-subtle flex items-center justify-between gap-2 px-2.5 py-1.5 font-mono text-xs"
 																>
 																	<span className="min-w-0 truncate text-foreground">
 																		{slice.filePath}

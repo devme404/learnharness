@@ -209,7 +209,7 @@ export function LocalProjectsDrawer({
 				aria-hidden="true"
 				data-testid="local-projects-backdrop"
 				onClick={onClose}
-				className="fixed inset-0 bg-background/70 backdrop-blur-xs"
+				className="fixed inset-0 bg-[rgb(0_0_0/0.28)]"
 			/>
 			<aside
 				ref={drawerRef}
@@ -217,12 +217,12 @@ export function LocalProjectsDrawer({
 				aria-modal="true"
 				aria-label="Local Projects & Code Defense"
 				data-testid="local-projects-drawer"
-				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border/80 bg-card text-card-foreground shadow-[var(--shadow-popover)]"
+				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border-subtle bg-surface-canvas text-ink-primary shadow-[var(--shadow-dialog)]"
 			>
 				<div className="flex items-center justify-between border-b border-border/70 px-5 py-3.5">
 					<div className="flex items-center gap-2.5">
 						<FolderGit2Icon className="size-4 text-[var(--lh-accent)]" aria-hidden />
-						<h2 className="font-title text-lg tracking-tight text-foreground">
+						<h2 className="text-base font-semibold text-ink-primary">
 							Local Projects &amp; Code Defense
 						</h2>
 					</div>
@@ -276,7 +276,7 @@ export function LocalProjectsDrawer({
 					<form
 						data-testid="local-projects-register-form"
 						onSubmit={(e) => void handleRegisterProject(e)}
-						className="rounded-[8px] bg-surface-subtle mb-5 p-4 text-xs"
+						className="rounded-card bg-surface-subtle mb-5 p-4 text-xs"
 					>
 						<div className="mb-3 flex items-center gap-2">
 							<PlusIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
@@ -347,7 +347,7 @@ export function LocalProjectsDrawer({
 							</h3>
 						</div>
 						{projects.length === 0 ? (
-							<p className="rounded-[8px] bg-surface-subtle p-3.5 text-xs text-muted-foreground">
+							<p className="rounded-card bg-surface-subtle p-3.5 text-xs text-muted-foreground">
 								No local repositories registered yet. Add a repository path above to track
 								commits and test runs.
 							</p>
@@ -357,7 +357,7 @@ export function LocalProjectsDrawer({
 									<li
 										key={project.projectId}
 										data-testid={`local-project-${project.projectId}`}
-										className="rounded-[8px] bg-surface-subtle p-3.5 text-xs"
+										className="rounded-card bg-surface-subtle p-3.5 text-xs"
 									>
 										<div className="flex flex-wrap items-center justify-between gap-2">
 											<span className="font-semibold text-foreground">{project.name}</span>
@@ -387,7 +387,7 @@ export function LocalProjectsDrawer({
 							</h3>
 						</div>
 						{snapshots.length === 0 ? (
-							<p className="rounded-[8px] bg-surface-subtle p-3.5 text-xs text-muted-foreground">
+							<p className="rounded-card bg-surface-subtle p-3.5 text-xs text-muted-foreground">
 								No snapshots captured yet. Use the CLI commands below to capture a build or
 								git hook snapshot.
 							</p>
@@ -403,7 +403,7 @@ export function LocalProjectsDrawer({
 										<li
 											key={snapshot.snapshotId}
 											data-testid={`local-snapshot-${snapshot.snapshotId}`}
-											className="rounded-[8px] bg-surface-subtle p-3.5 text-xs"
+											className="rounded-card bg-surface-subtle p-3.5 text-xs"
 										>
 											<div className="flex items-start justify-between gap-2">
 												<div className="min-w-0 flex-1">
@@ -412,13 +412,13 @@ export function LocalProjectsDrawer({
 															{resolvedName}
 														</span>
 														{snapshot.branch && (
-															<span className="rounded-[4px] border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-muted-foreground">
+															<span className="rounded-control border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-muted-foreground">
 																<GitBranchIcon className="size-3" />
 																{snapshot.branch}
 															</span>
 														)}
 														{sha && (
-															<span className="rounded-[4px] border border-border-subtle px-2 py-0.5 font-mono text-xs text-foreground">
+															<span className="rounded-control border border-border-subtle px-2 py-0.5 font-mono text-xs text-foreground">
 																{sha}
 															</span>
 														)}
@@ -459,7 +459,7 @@ export function LocalProjectsDrawer({
 					{/* CLI Quick Setup */}
 					<section
 						data-testid="local-projects-cli-setup"
-						className="rounded-[8px] bg-surface-subtle p-4 text-xs"
+						className="rounded-card bg-surface-subtle p-4 text-xs"
 					>
 						<div className="mb-2 flex items-center gap-2">
 							<TerminalIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />

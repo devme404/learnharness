@@ -28,8 +28,8 @@ export function Card({
 			data-slot="card"
 			className={cn(
 				"min-w-0",
-				tone === "elevated" && "rounded-[10px] border border-border-subtle bg-surface-elevated",
-				tone === "subtle" && "rounded-[10px] bg-surface-subtle",
+				tone === "elevated" && "rounded-card border border-border-subtle bg-surface-elevated",
+				tone === "subtle" && "rounded-card bg-surface-subtle",
 				padding === "sm" && "p-3",
 				padding === "md" && "p-4",
 				padding === "lg" && "p-6",

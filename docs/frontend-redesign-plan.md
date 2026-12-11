@@ -465,3 +465,23 @@ flowchart LR
 
 - `chat.tsx` 仍约 3300 行；本轮拆出了用户回合与阶段步进器，`SessionHeader`/`TranscriptStream`/`ComposerBar` 的进一步拆分留待后续迭代（行为与契约已由现有测试覆盖）。
 - 长对话性能回归（P6）尚未跑真机大数据集。
+
+### P5 — Graph / Settings / 抽屉（已完成 2026-12-11）
+
+**交付**
+
+- **Graph**：悬浮工具条改用 `SegmentedControl`（Canvas/Table、Clusters/Memory/Frontier），去除边框容器、`backdrop-blur` 与 `shadow-lg`；搜索、Chains、Import 外壳统一为 `surface-elevated` + 细线；图例改用语义状态色（`success/accent/warning/danger/ink-tertiary`），浅色主题下不再使用旧冷色调 hex。空态在 GraphView 内新增 `Import notes` / `Start a session` 双入口（保留原有文案与图标），删除了未触发的重复覆盖卡。
+- **Settings**：修复打开弹窗时标题 `Settings` 出现焦点外框（标题保留 `tabIndex=-1` 作为无障碍焦点落点，但内联 `outline: none`）；框架改为 `rounded-overlay` + `--shadow-dialog` + `surface-canvas`，头部 56px。`SettingsRow` 统一为「14px/500 主墨 + 13px 次级说明」并加行分隔线；Providers/Claude Code/Theme/Prompt 的标签同步到同一字阶；本地引擎、订阅与键位的控件行保持一致高度。
+- **抽屉**：新增 `components/ui/sheet.tsx`（基于 `HostDialog`，继承 Esc 所有权、焦点返回、背景 inert 与滚动锁定），`schedule-negotiate-drawer` 已迁移：去除手写 portal/backdrop/Esc 监听，标题与关闭由 Sheet 提供（保留 `schedule-negotiate-drawer`、`negotiate-close-btn`、`negotiate-input` 等 testid）。
+- 其余四个 harness 抽屉（curriculum-manager / reading-summary / local-projects / maintenance）统一了外壳视觉（`surface-canvas`、`border-subtle`、`--shadow-dialog`、去模糊遮罩、16/600 标题），Esc/遮罩逻辑暂留原实现。
+- 插件问题卡（`plugin-question-dock`）的 thinking 框同步为新的选项/输入令牌（`rounded-card`、`border-subtle`、`surface-canvas`、强调色焦点边、去全大写）。
+
+**验证**
+
+- `npm run typecheck`、`npm run lint`、`npm test`（6038 项，0 失败）全绿。
+- 1440×900 实拍 Graph（空态 + 悬浮工具条）与 Settings（Providers 页、无标题焦点环）；浅色下工具条/图例对比度正常。
+- 迁移的旧断言：graph 工具条 testid 仍由 `SegmentedControl` 输出；插件 thinking 框的类名断言更新到新令牌；Settings 标签/触发器字体契约更新。
+
+**未完成/后续**
+
+- 另外四个抽屉的 `HostDialog` 迁移被 SSR 测试契约挡住：这些组件用 `renderToStaticMarkup` 断言打开态标记，而 `HostDialog` 在 SSR 无 portal 时返回 null。迁移需要先把对应测试改成带 `InteractionLayersProvider` 的挂载式断言（并补 `getComputedStyle`/`MutationObserver` shim）。本轮完成了视觉与交互外壳统一，迁移清单保留在 P6 收尾项。

@@ -65,7 +65,7 @@ export function Badge({
 			data-tone={tone}
 			data-attention={attention ? "true" : undefined}
 			className={cn(
-				"inline-flex items-center whitespace-nowrap rounded-[4px] px-1.5 py-0.5 text-xs font-medium",
+				"inline-flex items-center whitespace-nowrap rounded-control px-1.5 py-0.5 text-xs font-medium",
 				attention
 					? TONE_ATTENTION[tone]
 					: "text-ink-secondary",
@@ -84,7 +84,7 @@ export function CounterBadge({ children, className }: { children: ReactNode; cla
 		<span
 			data-slot="counter-badge"
 			className={cn(
-				"inline-flex items-center rounded-[4px] bg-surface-hover px-1.5 py-0.5 text-xs tabular-nums text-ink-secondary",
+				"inline-flex items-center rounded-control bg-surface-hover px-1.5 py-0.5 text-xs tabular-nums text-ink-secondary",
 				className,
 			)}
 		>

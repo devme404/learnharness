@@ -1200,7 +1200,7 @@ function QuestionDockForm({
 						<Button
 							type="submit"
 							disabled={!canSubmit || compactionRunning || preparing}
-							className="ml-auto h-9 rounded-[6px] px-3.5 font-ui text-sm font-medium"
+							className="ml-auto h-9 rounded-control px-3.5 font-ui text-sm font-medium"
 						>
 							Submit answer
 						</Button>

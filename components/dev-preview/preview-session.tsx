@@ -74,10 +74,10 @@ export function PreviewSession() {
 							and why does that make the Smith chart a circle?
 						</p>
 						<div className="mt-4 flex items-center gap-2 text-sm text-ink-secondary">
-							<span className="rounded-[4px] border border-border-subtle px-1.5 py-0.5">
+							<span className="rounded-control border border-border-subtle px-1.5 py-0.5">
 								Chapter 7 · Transmission lines
 							</span>
-							<span className="rounded-[4px] border border-border-subtle px-1.5 py-0.5">
+							<span className="rounded-control border border-border-subtle px-1.5 py-0.5">
 								Adaptive probe
 							</span>
 						</div>
@@ -85,7 +85,7 @@ export function PreviewSession() {
 
 					{/* The learner: soft right-aligned bubble, no label, no rule. */}
 					<div className="flex justify-end">
-						<div className="max-w-[75%] rounded-[10px] bg-surface-subtle px-4 py-2.5 text-lg leading-[1.5] text-ink-primary">
+						<div className="max-w-[75%] rounded-card bg-surface-subtle px-4 py-2.5 text-lg leading-[1.5] text-ink-primary">
 							It recovers the lossless line, so the reflection coefficient keeps unit
 							magnitude and only rotates in phase — that&apos;s the circle.
 						</div>
@@ -110,7 +110,7 @@ export function PreviewSession() {
 							Exactly right. With <span className="font-mono text-[0.9em]">α = 0</span> the
 							Smith chart&apos;s unit circle is a constant-|Γ| locus. Now add loss:
 						</p>
-						<pre className="mt-3 overflow-x-auto rounded-[10px] border border-border-subtle bg-surface-subtle p-3 font-mono text-sm leading-relaxed">
+						<pre className="mt-3 overflow-x-auto rounded-card border border-border-subtle bg-surface-subtle p-3 font-mono text-sm leading-relaxed">
 							{`|Γ(d)| = |Γ_L| · e^(-2αd)
 SWR(d) = (1 + |Γ(d)|) / (1 − |Γ(d)|)`}
 						</pre>
@@ -125,7 +125,7 @@ SWR(d) = (1 + |Γ(d)|) / (1 − |Γ(d)|)`}
 			{/* Composer: transcript axis, one container, action row inside. */}
 			<div className="shrink-0 px-6 pb-4 pt-2">
 				<div className="mx-auto w-full max-w-[740px]">
-					<div className="rounded-[12px] border border-border-default bg-surface-elevated p-2 shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
+					<div className="rounded-card border border-border-default bg-surface-elevated p-2 shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
 						<textarea
 							aria-label="Message"
 							rows={2}
@@ -141,7 +141,7 @@ SWR(d) = (1 + |Γ(d)|) / (1 − |Γ(d)|)`}
 							</IconAction>
 							<button
 								type="button"
-								className="ml-1 inline-flex h-6 items-center gap-1 rounded-[4px] px-1.5 text-xs text-ink-secondary hover:bg-surface-hover hover:text-ink-primary"
+								className="ml-1 inline-flex h-6 items-center gap-1 rounded-control px-1.5 text-xs text-ink-secondary hover:bg-surface-hover hover:text-ink-primary"
 							>
 								<SparklesIcon className="size-3.5" strokeWidth={1.6} />
 								Strong slot
@@ -154,7 +154,7 @@ SWR(d) = (1 + |Γ(d)|) / (1 − |Γ(d)|)`}
 							<button
 								type="button"
 								aria-label="Send"
-								className="flex size-8 items-center justify-center rounded-[8px] bg-accent-solid text-ink-on-accent transition-opacity hover:opacity-90"
+								className="flex size-8 items-center justify-center rounded-card bg-accent-solid text-ink-on-accent transition-opacity hover:opacity-90"
 							>
 								<ArrowUpIcon className="size-4" strokeWidth={1.8} />
 							</button>
@@ -187,7 +187,7 @@ function IconAction({ label, children }: { label: string; children: React.ReactN
 		<button
 			type="button"
 			aria-label={label}
-			className="flex size-7 items-center justify-center rounded-[6px] text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+			className="flex size-7 items-center justify-center rounded-control text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
 		>
 			{children}
 		</button>

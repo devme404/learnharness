@@ -50,6 +50,26 @@ Object.assign(globalThis, {
 		unobserve() {}
 		disconnect() {}
 	},
+	MutationObserver: class {
+		observe() {}
+		disconnect() {}
+		takeRecords() {
+			return [];
+		}
+	},
+	// HostDialog mounts RemoveScroll, which reads computed padding/borders.
+	getComputedStyle: () => ({
+		paddingLeft: "0px",
+		paddingRight: "0px",
+		paddingTop: "0px",
+		paddingBottom: "0px",
+		borderLeftWidth: "0px",
+		borderRightWidth: "0px",
+		overflow: "visible",
+		overflowX: "visible",
+		overflowY: "visible",
+		getPropertyValue: () => "",
+	}),
 	IS_REACT_ACT_ENVIRONMENT: true,
 	requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),

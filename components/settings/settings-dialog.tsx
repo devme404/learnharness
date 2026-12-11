@@ -406,12 +406,15 @@ export function SettingsDialogBody({
 			aria-modal="true"
 			aria-label="Settings"
 			data-testid="settings-dialog"
-			className="settings-dialog-pop flex h-[620px] max-h-[85vh] w-[920px] max-w-[90vw] flex-col overflow-hidden rounded-control border border-border bg-card shadow-[var(--shadow-popover)]"
+			className="settings-dialog-pop flex h-[620px] max-h-[85vh] w-[920px] max-w-[90vw] flex-col overflow-hidden rounded-overlay border border-border-subtle bg-surface-canvas shadow-[var(--shadow-dialog)]"
 			onClick={(e) => e.stopPropagation()}
 		>
-			{/* Header — the app's quiet CMU title language. */}
-			<header className="flex h-15 shrink-0 items-center gap-3 border-b border-border px-5">
-				<h2 className="font-title text-2xl tracking-tight">Settings</h2>
+			{/* Header — the one title language (UI sans, 20/600). The heading
+			    carries tabIndex -1 as the dialog's programmatic focus target;
+			    its inline outline keeps the focus ring off a non-interactive
+			    title (the old leaked ring, plan P5). */}
+			<header className="flex h-14 shrink-0 items-center gap-3 border-b border-border-subtle px-5">
+				<h2 className="text-xl font-semibold tracking-tight text-ink-primary" style={{ outline: "none" }}>Settings</h2>
 				<Hint
 						// Esc closes through the shared interaction owner.
 						label="Close"

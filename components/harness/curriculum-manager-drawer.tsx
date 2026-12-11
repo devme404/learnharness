@@ -388,7 +388,7 @@ export function CurriculumManagerDrawer({
 				aria-hidden="true"
 				data-testid="curriculum-backdrop"
 				onClick={onClose}
-				className="fixed inset-0 bg-background/70 backdrop-blur-xs"
+				className="fixed inset-0 bg-[rgb(0_0_0/0.28)]"
 			/>
 			<aside
 				ref={drawerRef}
@@ -396,12 +396,12 @@ export function CurriculumManagerDrawer({
 				aria-modal="true"
 				aria-label="Curriculum & Syllabus Manager"
 				data-testid="curriculum-manager-drawer"
-				className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-border/80 bg-card text-card-foreground shadow-[var(--shadow-popover)]"
+				className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-border-subtle bg-surface-canvas text-ink-primary shadow-[var(--shadow-dialog)]"
 			>
-				<div className="flex items-center justify-between border-b border-border/80 px-5 py-3.5">
+				<div className="flex items-center justify-between border-b border-border-subtle px-5 py-3">
 					<div className="flex items-center gap-2.5">
 						<BookOpenIcon className="size-4 text-[var(--lh-accent)]" />
-						<h2 className="font-title text-lg tracking-tight text-foreground">
+						<h2 className="text-base font-semibold text-ink-primary">
 							Curriculum &amp; Syllabus
 						</h2>
 					</div>

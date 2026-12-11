@@ -1,16 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import {
-	ArrowRightIcon,
-	CalendarClockIcon,
-	CheckCircle2Icon,
-	SparklesIcon,
-	XIcon,
-} from "lucide-react";
+import { ArrowRightIcon, CheckCircle2Icon, SparklesIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { Sheet } from "@/components/ui/sheet";
 import { useAppearance } from "@/components/settings/appearance";
 import type {
 	CurriculumState,
@@ -86,7 +80,6 @@ export function ScheduleNegotiateDrawer({
 	initialRequest = "",
 	initialPreview = null,
 }: ScheduleNegotiateDrawerProps) {
-	const controller = useOptionalInteractionLayers();
 	const { appearance } = useAppearance();
 	const telemetryMode = appearance.telemetryMode;
 	const drawerRef = useRef<HTMLElement>(null);
@@ -107,18 +100,6 @@ export function ScheduleNegotiateDrawer({
 		if (initialPreview !== undefined) setPreviewResult(initialPreview);
 	}, [initialPreview]);
 
-	useEffect(() => {
-		if (!open) return;
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				controller?.claimEscape(e);
-				e.preventDefault();
-				onClose();
-			}
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [open, onClose, controller]);
 
 	if (!open) return null;
 
@@ -177,42 +158,13 @@ export function ScheduleNegotiateDrawer({
 	const preview = previewResult?.preview;
 
 	return (
-		<div className="fixed inset-0 z-50 flex justify-end font-ui">
-			<div
-				aria-hidden="true"
-				data-testid="negotiate-backdrop"
-				onClick={onClose}
-				className="fixed inset-0 bg-background/70 backdrop-blur-xs"
-			/>
-			<aside
-				ref={drawerRef}
-				role="dialog"
-				aria-modal="true"
-				aria-label="Schedule Simulator"
-				data-testid="schedule-negotiate-drawer"
-				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border/80 bg-card text-card-foreground shadow-[var(--shadow-popover)]"
-			>
-				<div className="flex items-center justify-between border-b border-border/80 px-5 py-3.5">
-					<div className="flex items-center gap-2.5">
-						<CalendarClockIcon className="size-4 text-[var(--lh-accent)]" />
-						<div>
-							<h2 className="font-title text-lg tracking-tight text-foreground">
-								Schedule Simulator
-							</h2>
-						</div>
-					</div>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon-sm"
-						aria-label="Close schedule drawer"
-						data-testid="negotiate-close-btn"
-						onClick={onClose}
-					>
-						<XIcon className="size-4" />
-					</Button>
-				</div>
-
+		<Sheet
+			open={open}
+			onClose={onClose}
+			title="Schedule Simulator"
+			testid="schedule-negotiate-drawer"
+			closeTestid="negotiate-close-btn"
+		>
 				<div className="flex-1 overflow-y-auto px-5 py-4">
 					<label
 						htmlFor="schedule-negotiate-input"
@@ -463,7 +415,6 @@ export function ScheduleNegotiateDrawer({
 						</Button>
 					</div>
 				)}
-			</aside>
-		</div>
+		</Sheet>
 	);
 }

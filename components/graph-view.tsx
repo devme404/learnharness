@@ -853,7 +853,7 @@ export function GraphChromeRow({
 	return (
 		<>
 			{!isEmpty && (
-				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-card border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
+				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-card border border-border-subtle bg-surface-elevated px-1 py-1">
 					<Hint
 						// ⌘F focuses node search (surface-scoped registry action).
 						label="Search nodes"
@@ -861,7 +861,7 @@ export function GraphChromeRow({
 						side="bottom"
 					>
 					<div className="relative">
-						<SearchIcon className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+						<SearchIcon className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-tertiary" />
 						<input
 							ref={searchInputRef}
 							value={query}
@@ -869,24 +869,24 @@ export function GraphChromeRow({
 							placeholder="Search nodes…"
 							aria-label="Search nodes"
 							spellCheck={false}
-							className="h-7 w-full rounded-card border bg-background pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
+							className="h-7 w-full rounded-control border border-border-subtle bg-surface-canvas pl-8 text-xs text-ink-primary outline-none placeholder:text-ink-tertiary focus:border-accent-border"
 						/>
 					</div>
 					</Hint>
 					{noMatch && (
-						<div className="px-1.5 pt-1 text-xs text-muted-foreground">No matching nodes.</div>
+						<div className="px-1.5 pt-1 text-xs text-ink-tertiary">No matching nodes.</div>
 					)}
 				</div>
 			)}
 			{/* The chain table (chains overlay, owner plan 2026-09-29). Own
 			    container (36px band), between the search and Import. */}
-			<div className="graph-chrome-fade-in shrink-0 rounded-card border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
+			<div className="graph-chrome-fade-in shrink-0 rounded-card border border-border-subtle bg-surface-elevated px-1 py-1">
 					<Hint label="Every reasoning chain" side="bottom">
 						<button
 							type="button"
 							onClick={onOpenChains}
 							data-testid="open-chain-table"
-							className="flex h-7 items-center gap-1.5 rounded-card px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent"
+							className="flex h-7 items-center gap-1.5 rounded-control px-2.5 text-xs text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
 						>
 							<ListTreeIcon className="size-3" />
 							Chains
@@ -1017,6 +1017,7 @@ export function GraphView({
 	onSnapshot,
 	onStartNodeSession,
 	startingSession = false,
+	emptyActions,
 }: {
 	/** Where the folder filter control portals: the home header's top-left
 	 *  chrome, after the sidebar toggle. Absent → no folder filter control. */
@@ -1034,6 +1035,8 @@ export function GraphView({
 	colorLens?: GraphColorLens;
 	/** Optional callback invoked whenever the latest GraphSnapshot is fetched. */
 	onSnapshot?: (snapshot: GraphSnapshot | null) => void;
+	/** Optional CTAs in the empty-graph state (the workspace's import/start). */
+	emptyActions?: React.ReactNode;
 	/** Optional handler for node detail card Practice / Teach actions. */
 	onStartNodeSession?: (node: GraphNode, mode: "practice" | "teach") => void | Promise<void>;
 	/** Disables node detail quick-start buttons while a session is launching. */
@@ -1684,6 +1687,7 @@ export function GraphView({
 							<p>Start a session to begin learning.</p>
 							<p className="mt-1 text-xs">Attach your material with the paperclip or drag and drop.</p>
 						</div>
+						{emptyActions && <div className="mt-2 flex flex-wrap items-center justify-center gap-2">{emptyActions}</div>}
 					</div>
 				</div>
 			) : (

@@ -53,8 +53,8 @@ export function PreviewApp() {
 							onClick={() => setRoute(value)}
 							className={
 								route === value
-									? "rounded-[4px] bg-surface-elevated px-2 py-0.5 font-medium text-ink-primary"
-									: "rounded-[4px] px-2 py-0.5 hover:bg-surface-hover hover:text-ink-primary"
+									? "rounded-control bg-surface-elevated px-2 py-0.5 font-medium text-ink-primary"
+									: "rounded-control px-2 py-0.5 hover:bg-surface-hover hover:text-ink-primary"
 							}
 						>
 							{value === "session" ? "Session" : value === "courses" ? "Courses" : value === "gallery" ? "Gallery" : "Today"}
@@ -67,8 +67,8 @@ export function PreviewApp() {
 						aria-pressed={themeId === "warm-paper"}
 						className={
 							themeId === "warm-paper"
-								? "inline-flex items-center gap-1.5 rounded-[4px] bg-surface-elevated px-2 py-0.5 font-medium text-ink-primary"
-								: "inline-flex items-center gap-1.5 rounded-[4px] px-2 py-0.5 hover:bg-surface-hover hover:text-ink-primary"
+								? "inline-flex items-center gap-1.5 rounded-control bg-surface-elevated px-2 py-0.5 font-medium text-ink-primary"
+								: "inline-flex items-center gap-1.5 rounded-control px-2 py-0.5 hover:bg-surface-hover hover:text-ink-primary"
 						}
 					>
 						<SunIcon className="size-3.5" strokeWidth={1.6} />
@@ -80,8 +80,8 @@ export function PreviewApp() {
 						aria-pressed={themeId === "warm-charcoal"}
 						className={
 							themeId === "warm-charcoal"
-								? "inline-flex items-center gap-1.5 rounded-[4px] bg-surface-elevated px-2 py-0.5 font-medium text-ink-primary"
-								: "inline-flex items-center gap-1.5 rounded-[4px] px-2 py-0.5 hover:bg-surface-hover hover:text-ink-primary"
+								? "inline-flex items-center gap-1.5 rounded-control bg-surface-elevated px-2 py-0.5 font-medium text-ink-primary"
+								: "inline-flex items-center gap-1.5 rounded-control px-2 py-0.5 hover:bg-surface-hover hover:text-ink-primary"
 						}
 					>
 						<MoonIcon className="size-3.5" strokeWidth={1.6} />

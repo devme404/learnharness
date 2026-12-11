@@ -28,6 +28,7 @@ export function Sheet({
 	side = "right",
 	width = 460,
 	testid,
+	closeTestid,
 	className,
 }: {
 	open: boolean;
@@ -39,6 +40,8 @@ export function Sheet({
 	side?: "right" | "center";
 	width?: number;
 	testid?: string;
+	/** Test hook for the header close button (surface-specific tests). */
+	closeTestid?: string;
 	className?: string;
 }) {
 	return (
@@ -61,7 +64,7 @@ export function Sheet({
 						"fixed z-[1] flex max-h-full flex-col overflow-hidden border-border-subtle bg-surface-canvas",
 						side === "right"
 							? "inset-y-0 right-0 w-full border-l shadow-[var(--shadow-dialog)]"
-							: "left-1/2 top-1/2 max-h-[calc(100dvh-4rem)] -translate-x-1/2 -translate-y-1/2 rounded-[14px] border shadow-[var(--shadow-dialog)]",
+							: "left-1/2 top-1/2 max-h-[calc(100dvh-4rem)] -translate-x-1/2 -translate-y-1/2 rounded-overlay border shadow-[var(--shadow-dialog)]",
 						className,
 					)}
 					style={{ width: side === "right" ? `min(${width}px, 100vw)` : `min(${width}px, calc(100vw - 2rem))` }}
@@ -76,8 +79,9 @@ export function Sheet({
 				<button
 					type="button"
 					aria-label="Close"
+					data-testid={closeTestid}
 					onClick={onClose}
-					className="flex size-7 shrink-0 items-center justify-center rounded-[6px] text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+					className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
 				>
 					<XIcon className="size-4" strokeWidth={1.6} />
 				</button>

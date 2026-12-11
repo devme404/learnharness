@@ -495,7 +495,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 					{loading ? (
 						<div
 							data-testid="drills-loading"
-							className="rounded-[10px] border border-border-subtle bg-surface-elevated px-6 py-14 text-center text-sm text-muted-foreground"
+							className="rounded-card border border-border-subtle bg-surface-elevated px-6 py-14 text-center text-sm text-muted-foreground"
 						>
 							Loading timed recall drills…
 						</div>
@@ -546,7 +546,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 					) : sessionComplete ? (
 						<section
 							data-testid="drills-summary"
-							className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col gap-6 p-6"
+							className="rounded-card border border-border-subtle bg-surface-elevated flex flex-col gap-6 p-6"
 						>
 							<div className="flex items-start justify-between gap-4 border-b border-border/70 pb-4">
 								<div>
@@ -565,20 +565,20 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 							</div>
 
 							<div className="grid grid-cols-3 gap-3">
-								<div className="rounded-[8px] bg-surface-subtle p-3.5">
+								<div className="rounded-card bg-surface-subtle p-3.5">
 									<span className="text-xs text-muted-foreground">Accuracy</span>
 									<div className="mt-1 text-xl font-semibold tabular-nums text-ink-primary">
 										{stats.accuracyPct !== null ? `${stats.accuracyPct}%` : "—"}
 									</div>
 								</div>
-								<div className="rounded-[8px] bg-surface-subtle p-3.5">
+								<div className="rounded-card bg-surface-subtle p-3.5">
 									<span className="text-xs text-muted-foreground">Best Streak</span>
 									<div className="mt-1 flex items-center gap-1.5 text-xl font-semibold tabular-nums text-ink-primary">
 										<FlameIcon className="size-4 text-[var(--lh-warning)]" aria-hidden />
 										{bestStreak}
 									</div>
 								</div>
-								<div className="rounded-[8px] bg-surface-subtle p-3.5">
+								<div className="rounded-card bg-surface-subtle p-3.5">
 									<span className="text-xs text-muted-foreground">Median Latency</span>
 									<div className="mt-1 text-xl font-semibold tabular-nums text-ink-primary">
 										{stats.medianLatencyMs !== null ? `${stats.medianLatencyMs} ms` : "—"}
@@ -597,7 +597,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 										return (
 											<li
 												key={`${item.drillId}-${idx}`}
-												className="rounded-[8px] bg-surface-subtle flex flex-col gap-1.5 p-3 text-xs"
+												className="rounded-card bg-surface-subtle flex flex-col gap-1.5 p-3 text-xs"
 											>
 												<div className="flex items-center justify-between gap-3">
 													<div className="flex min-w-0 items-center gap-2">
@@ -659,7 +659,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 						currentDrill && (
 							<section
 								data-testid="drills-prompt-card"
-								className="rounded-[10px] border border-border-subtle bg-surface-elevated flex flex-col gap-5 p-6 shadow-xs"
+								className="rounded-card border border-border-subtle bg-surface-elevated flex flex-col gap-5 p-6 shadow-xs"
 							>
 								<div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3.5">
 									<div className="flex flex-wrap items-center gap-2">

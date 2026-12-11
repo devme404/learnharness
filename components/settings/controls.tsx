@@ -71,10 +71,10 @@ export function SettingsRow({
 	dimmed?: boolean;
 }) {
 	return (
-		<div data-testid={testid} className={cn("flex items-center justify-between gap-4 py-1", dimmed && "opacity-40")}>
+		<div data-testid={testid} className={cn("flex min-h-10 items-center justify-between gap-4 border-b border-border-subtle py-2 last:border-0", dimmed && "opacity-40")}>
 			<span className="min-w-0">
-				<span className="block font-prose text-(length:--lh-prose-size)">{label}</span>
-				{hint && <span className="block text-xs text-muted-foreground/70">{hint}</span>}
+				<span className="block text-base font-medium text-ink-primary">{label}</span>
+				{hint && <span className="block text-sm text-ink-secondary">{hint}</span>}
 			</span>
 			{children}
 		</div>

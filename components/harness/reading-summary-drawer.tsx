@@ -531,7 +531,7 @@ export function ReadingSummaryDrawer({
 				aria-hidden="true"
 				data-testid="reading-summary-backdrop"
 				onClick={onClose}
-				className="fixed inset-0 bg-background/60 backdrop-blur-xs"
+				className="fixed inset-0 bg-[rgb(0_0_0/0.28)]"
 			/>
 			<aside
 				role="dialog"

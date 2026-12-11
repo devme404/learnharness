@@ -71,7 +71,7 @@ export function MaintenancePanelDrawer({
 				aria-hidden="true"
 				data-testid="maintenance-backdrop"
 				onClick={onClose}
-				className="fixed inset-0 bg-background/60 backdrop-blur-xs"
+				className="fixed inset-0 bg-[rgb(0_0_0/0.28)]"
 			/>
 			<aside
 				ref={drawerRef}
@@ -79,12 +79,12 @@ export function MaintenancePanelDrawer({
 				aria-modal="true"
 				aria-label="Maintenance Panel"
 				data-testid="maintenance-panel-drawer"
-				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border bg-card text-card-foreground shadow-[var(--shadow-popover)]"
+				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border-subtle bg-surface-canvas text-ink-primary shadow-[var(--shadow-dialog)]"
 			>
-				<div className="flex items-center justify-between border-b border-border px-4 py-3">
+				<div className="flex items-center justify-between border-b border-border-subtle px-4 py-3">
 					<div className="flex items-center gap-2">
 						<WrenchIcon className="size-4 text-primary" />
-						<h2 className="text-sm font-semibold">Maintenance &amp; Local Engine</h2>
+						<h2 className="text-base font-semibold text-ink-primary">Maintenance &amp; Local Engine</h2>
 					</div>
 					<div className="flex items-center gap-1">
 						<Button

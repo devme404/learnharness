@@ -8,6 +8,9 @@ import { SurfaceRegion, usePageSurfaceBoundary } from "@/components/plugin-surfa
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import { selectedModelUnavailable, useModelSetup } from "@/components/setup-cta";
 import { SidebarToggle } from "@/components/sidebar";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Button } from "@/components/ui/button";
+import { NetworkIcon } from "lucide-react";
 import { SessionStarter } from "@/components/start-session";
 import type { GraphNode, GraphSnapshot } from "@/src/core";
 
@@ -134,40 +137,16 @@ export function GraphWorkspace({
 	);
 
 	const renderViewModeSwitch = (floating: boolean) => (
-		<div
-			role="group"
-			aria-label="View mode"
-			className={`lh-no-drag flex shrink-0 items-center rounded-card border border-border/80 bg-card/85 p-0.5 ${
-				floating ? "shadow-[var(--shadow-popover)] backdrop-blur" : ""
-			}`}
-		>
-			<button
-				type="button"
-				data-testid="graph-mode-canvas"
-				aria-pressed={viewMode === "canvas"}
-				onClick={() => setViewMode("canvas")}
-				className={`rounded-card px-2.5 py-1 text-xs font-medium transition-colors ${
-					viewMode === "canvas"
-						? "bg-primary text-primary-foreground"
-						: "text-muted-foreground hover:bg-accent hover:text-foreground"
-				}`}
-			>
-				Canvas
-			</button>
-			<button
-				type="button"
-				data-testid="graph-mode-table"
-				aria-pressed={viewMode === "table"}
-				onClick={() => setViewMode("table")}
-				className={`rounded-card px-2.5 py-1 text-xs font-medium transition-colors ${
-					viewMode === "table"
-						? "bg-primary text-primary-foreground"
-						: "text-muted-foreground hover:bg-accent hover:text-foreground"
-				}`}
-			>
-				Table
-			</button>
-		</div>
+		<SegmentedControl
+			label="View mode"
+			value={viewMode}
+			onChange={setViewMode}
+			className={floating ? "lh-no-drag" : undefined}
+			options={[
+				{ value: "canvas", label: "Canvas", testid: "graph-mode-canvas" },
+				{ value: "table", label: "Table", testid: "graph-mode-table" },
+			]}
+		/>
 	);
 
 	return (
@@ -183,6 +162,21 @@ export function GraphWorkspace({
 						onSnapshot={setSnapshot}
 						onStartNodeSession={(node, mode) => startNodesSession([node], mode)}
 						startingSession={launching}
+						emptyActions={
+							<>
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									onClick={() => document.querySelector<HTMLButtonElement>('[data-testid="import-notes"]')?.click()}
+								>
+									Import notes
+								</Button>
+								<Button type="button" size="sm" onClick={() => router.push("/chat/new")}>
+									Start a session
+								</Button>
+							</>
+						}
 					/>
 
 					{/* Floating top-left editorial control bar */}
@@ -192,34 +186,16 @@ export function GraphWorkspace({
 					>
 						<SidebarToggle />
 						{renderViewModeSwitch(true)}
-						<div
-							role="group"
-							aria-label="Color lens"
-							className="flex shrink-0 items-center rounded-card border border-border/80 bg-card/85 p-0.5 shadow-[var(--shadow-popover)] backdrop-blur"
-						>
-							{(
-								[
-									{ id: "clusters", label: "Clusters" },
-									{ id: "memory", label: "Memory" },
-									{ id: "frontier", label: "Frontier" },
-								] as const
-							).map((lens) => (
-								<button
-									key={lens.id}
-									type="button"
-									data-testid={`graph-lens-${lens.id}`}
-									aria-pressed={colorLens === lens.id}
-									onClick={() => setColorLens(lens.id)}
-									className={`rounded-card px-2.5 py-1 text-xs font-medium transition-colors ${
-										colorLens === lens.id
-											? "bg-primary text-primary-foreground"
-											: "text-muted-foreground hover:bg-accent hover:text-foreground"
-									}`}
-								>
-									{lens.label}
-								</button>
-							))}
-						</div>
+						<SegmentedControl
+							label="Color lens"
+							value={colorLens}
+							onChange={setColorLens}
+							options={[
+								{ value: "clusters", label: "Clusters", testid: "graph-lens-clusters" },
+								{ value: "memory", label: "Memory", testid: "graph-lens-memory" },
+								{ value: "frontier", label: "Frontier", testid: "graph-lens-frontier" },
+							]}
+						/>
 						<div ref={setFolderFilterSlot} className="flex items-center" />
 					</div>
 
@@ -227,7 +203,7 @@ export function GraphWorkspace({
 					{colorLens !== "clusters" && (
 						<div
 							data-testid="graph-lens-legend"
-							className="lh-no-drag pointer-events-none absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-card border border-border/80 bg-card/90 px-3 py-2 text-xs text-muted-foreground shadow-[var(--shadow-popover)] backdrop-blur"
+							className="lh-no-drag pointer-events-none absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-card border border-border-subtle bg-surface-elevated px-3 py-2 text-xs text-ink-secondary"
 						>
 							{colorLens === "memory" ? (
 								MEMORY_LEGEND_ITEMS.map((item) => (

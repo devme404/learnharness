@@ -406,7 +406,7 @@ export function QuickDrillModal({
 					{loading ? (
 						<div
 							data-testid="quick-drill-loading"
-							className="rounded-[8px] bg-surface-subtle px-4 py-10 text-center text-sm text-muted-foreground"
+							className="rounded-card bg-surface-subtle px-4 py-10 text-center text-sm text-muted-foreground"
 						>
 							Loading compiled drills…
 						</div>
@@ -425,7 +425,7 @@ export function QuickDrillModal({
 					) : !currentDrill ? (
 						<div
 							data-testid="quick-drill-empty"
-							className="rounded-[8px] bg-surface-subtle border-dashed px-5 py-9 text-center"
+							className="rounded-card bg-surface-subtle border-dashed px-5 py-9 text-center"
 						>
 							<p className="font-title text-base tracking-tight text-foreground">
 								No compiled drills available yet.
@@ -483,7 +483,7 @@ export function QuickDrillModal({
 								</div>
 								<div
 									data-testid="quick-drill-timer"
-									className="rounded-[4px] border border-border-subtle flex items-center gap-1.5 px-2.5 py-0.5 font-mono text-xs tabular-nums text-foreground"
+									className="rounded-control border border-border-subtle flex items-center gap-1.5 px-2.5 py-0.5 font-mono text-xs tabular-nums text-foreground"
 								>
 									<ClockIcon className="size-3 text-[var(--lh-accent)]" aria-hidden />
 									<span>{feedback ? feedback.latencyMs : elapsedMs} ms</span>
@@ -497,7 +497,7 @@ export function QuickDrillModal({
 
 							<div
 								data-testid="quick-drill-prompt"
-								className="rounded-[8px] bg-surface-subtle p-4 font-prose text-base leading-relaxed text-foreground"
+								className="rounded-card bg-surface-subtle p-4 font-prose text-base leading-relaxed text-foreground"
 							>
 								{currentDrill.prompt}
 							</div>

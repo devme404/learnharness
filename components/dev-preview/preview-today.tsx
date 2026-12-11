@@ -143,7 +143,7 @@ function FocusBrief({ energy, onEnergy }: { energy: Energy; onEnergy: (e: Energy
 			<div className="min-w-0">
 				<section
 					data-testid="preview-up-next"
-					className="rounded-[10px] border border-border-subtle bg-surface-elevated p-6"
+					className="rounded-card border border-border-subtle bg-surface-elevated p-6"
 				>
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<span className="text-xs font-medium uppercase tracking-[0.08em] text-ink-tertiary">
@@ -269,7 +269,7 @@ function FocusBrief({ energy, onEnergy }: { energy: Energy; onEnergy: (e: Energy
 										</p>
 									</div>
 									{milestone.tone === "danger" ? (
-										<span className="shrink-0 whitespace-nowrap rounded-[4px] bg-danger-subtle px-1.5 py-0.5 text-xs font-medium text-danger-fg">
+										<span className="shrink-0 whitespace-nowrap rounded-control bg-danger-subtle px-1.5 py-0.5 text-xs font-medium text-danger-fg">
 											{milestone.note}
 										</span>
 									) : (

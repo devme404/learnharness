@@ -31,7 +31,7 @@ export function SegmentedControl<T extends string>({
 			aria-label={label}
 			data-slot="segmented-control"
 			className={cn(
-				"inline-flex items-center gap-0.5 rounded-[6px] bg-surface-hover p-0.5",
+				"inline-flex items-center gap-0.5 rounded-control bg-surface-hover p-0.5",
 				className,
 			)}
 		>
@@ -45,7 +45,7 @@ export function SegmentedControl<T extends string>({
 					aria-pressed={value === option.value}
 					onClick={() => onChange(option.value)}
 					className={cn(
-						"rounded-[4px] font-medium transition-colors disabled:cursor-default disabled:opacity-50",
+						"rounded-control font-medium transition-colors disabled:cursor-default disabled:opacity-50",
 						size === "sm" ? "h-5 px-1.5 text-xs" : "h-6 px-2 text-xs",
 						value === option.value
 							? "bg-surface-elevated text-ink-primary shadow-[0_1px_1px_rgb(0_0_0/0.06)]"
