@@ -92,6 +92,7 @@ import {
 	type StudioTab,
 } from "@/components/workspace/session-studio-panel";
 import { QuestionDock } from "@/components/question-dock";
+import type { ClipboardImageDraft } from "@/components/clipboard-images";
 import { PluginQuestionDock } from "@/components/plugin-question-dock";
 import { PluginQuestionPart } from "@/components/plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "@/components/plugin-question-keys";
@@ -207,6 +208,7 @@ export function DockOverlay({
 	viewReader, viewTargets, unavailableOccurrence,
 	pending,
 	onPrepareBuiltin, onBuiltinPendingInput, onPrepareThinking, pendingThinkingInput, onPreparePluginQuestion, preparing, preparationStatus,
+	answerImageDraft, practiceDraftKey,
 	pluginQuestion, pluginDraft, pluginAvailable, pluginReady, onPluginMicAvailable, onPluginSend, onPluginDismiss, unreadablePlugin, reconciliation, onRetrySync,
 	initialQuestionDraft,
 	onSaveQuestionDraft,
@@ -244,6 +246,10 @@ export function DockOverlay({
 	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
 	pending: ReturnType<typeof pendingQuestionOf>;
 	onPrepareBuiltin: PrepareBuiltinSubmission;
+	/** Pending built-in answer's clipboard attachment draft. */
+	answerImageDraft?: ClipboardImageDraft;
+	/** Stable practice draft key for pasted images. */
+	practiceDraftKey?: string;
 	onBuiltinPendingInput: (question: QuestionData) => boolean;
 	onPrepareThinking: PrepareThinkingSubmission;
 	pendingThinkingInput: boolean;
@@ -413,7 +419,7 @@ export function DockOverlay({
 	const mode = pluginQuestion ? `plugin-question:${pendingId}` : unreadablePlugin ? "unreadable-plugin-question" : pending
 		? `question:${pending.key}`
 		: practice
-			? `practice:${pluginPractice?.snapshot.problemId ?? practice.toolCallId}`
+			? `practice:${pluginPractice?.snapshot.problemId ?? practiceDraftKey ?? practice.toolCallId}`
 			: "chat";
 
 	useLayoutEffect(() => {
@@ -818,6 +824,7 @@ export function DockOverlay({
 									onExpand={expandAndReveal}
 									onSubmit={onSubmitAnswer}
 									onPrepareSubmission={onPrepareBuiltin}
+									imageDraft={answerImageDraft}
 									hasPendingInput={onBuiltinPendingInput}
 									preparing={preparing}
 									initialDraft={initialQuestionDraft}
