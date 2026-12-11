@@ -180,11 +180,12 @@ export function CoursesWorkspace({
 	);
 	const [loading, setLoading] = useState(initialCurriculum === null);
 	const [error, setError] = useState<string | null>(null);
-	const [notice, setNotice] = useState<string | null>(null);
 
 	// Study Chapter session launch
 	const starterRef = useRef(new SessionStarter());
 	const contentScrollRef = useRef<HTMLDivElement | null>(null);
+	const materializeFormRef = useRef<HTMLDivElement | null>(null);
+	const materializeFeedbackRef = useRef<HTMLParagraphElement | null>(null);
 	const [startingChapterId, setStartingChapterId] = useState<string | null>(null);
 	const [setupOpen, setSetupOpen] = useState(false);
 
@@ -199,6 +200,11 @@ export function CoursesWorkspace({
 	const [sourceText, setSourceText] = useState("");
 	const [deterministic, setDeterministic] = useState(true);
 	const [materializing, setMaterializing] = useState(false);
+	const [materializeFeedback, setMaterializeFeedback] = useState<{
+		chapterId: string;
+		kind: "ok" | "error";
+		text: string;
+	} | null>(null);
 
 	// Syllabus importer state
 	const [courseTitle, setCourseTitle] = useState("");
@@ -226,6 +232,21 @@ export function CoursesWorkspace({
 			setSelectedCourseId(initialCourseId);
 		}
 	}, [initialCourseId]);
+
+	// A chapter deep in a long syllabus must not open its editor off-screen,
+	// and the result of the action must be visible where it happened.
+	useEffect(() => {
+		if (!expandedChapterId) return;
+		const form = materializeFormRef.current;
+		if (!form) return;
+		form.scrollIntoView?.({ block: "nearest" });
+		form.querySelector<HTMLTextAreaElement>("textarea")?.focus?.({ preventScroll: true });
+	}, [expandedChapterId]);
+
+	useEffect(() => {
+		if (!materializeFeedback) return;
+		materializeFeedbackRef.current?.scrollIntoView?.({ block: "nearest" });
+	}, [materializeFeedback]);
 
 	const refreshWorkspace = useCallback(async () => {
 		setLoading(true);
@@ -341,6 +362,7 @@ export function CoursesWorkspace({
 
 	const selectCourse = useCallback((courseId: string) => {
 		setSelectedCourseId(courseId);
+		setMaterializeFeedback(null);
 		// The rail is sticky: without a reset, switching while deep in one
 		// syllabus lands mid-list in the next one.
 		contentScrollRef.current?.scrollTo?.({ top: 0 });
@@ -386,7 +408,7 @@ export function CoursesWorkspace({
 		if (!trimmed || materializing) return;
 		setMaterializing(true);
 		setError(null);
-		setNotice(null);
+		setMaterializeFeedback(null);
 		try {
 			const res = await fetch("/api/maintenance", {
 				method: "POST",
@@ -408,14 +430,20 @@ export function CoursesWorkspace({
 			}
 			const createdCount = data.result?.createdNodeIds?.length ?? 0;
 			const linkedCount = data.result?.linkedNodeIds?.length ?? 0;
-			setNotice(
-				`Extracted concepts for "${chapter.title}" (${createdCount} created, ${linkedCount} linked).`,
-			);
+			setMaterializeFeedback({
+				chapterId: chapter.chapterId,
+				kind: "ok",
+				text: `Extracted concepts for "${chapter.title}" (${createdCount} created, ${linkedCount} linked).`,
+			});
 			setExpandedChapterId(null);
 			setSourceText("");
 			await refreshWorkspace();
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to materialize chapter");
+			setMaterializeFeedback({
+				chapterId: chapter.chapterId,
+				kind: "error",
+				text: err instanceof Error ? err.message : "Failed to materialize chapter",
+			});
 		} finally {
 			setMaterializing(false);
 		}
@@ -479,7 +507,6 @@ export function CoursesWorkspace({
 
 		setImporting(true);
 		setError(null);
-		setNotice(null);
 		setImportSummary(null);
 		try {
 			let res: Response;
@@ -677,6 +704,7 @@ export function CoursesWorkspace({
 										setExpandedChapterId(null);
 									} else {
 										setExpandedChapterId(ch.chapterId);
+										setMaterializeFeedback(null);
 										setSourceText(
 											(ch.keyPoints ?? []).map((point) => `- ${point}`).join("\n"),
 										);
@@ -702,6 +730,7 @@ export function CoursesWorkspace({
 
 				{isExpanded && (
 					<div
+						ref={materializeFormRef}
 						data-testid={`ws-materialize-form-${ch.chapterId}`}
 						className="mt-3.5 flex flex-col gap-2.5 border-t border-border/60 pt-3.5"
 					>
@@ -756,6 +785,22 @@ export function CoursesWorkspace({
 							</div>
 						</div>
 					</div>
+				)}
+
+				{materializeFeedback?.chapterId === ch.chapterId && (
+					<p
+						ref={materializeFeedbackRef}
+						role={materializeFeedback.kind === "error" ? "alert" : "status"}
+						data-testid={`ws-materialize-feedback-${ch.chapterId}`}
+						className={cn(
+							"mt-3 rounded-lg border px-3 py-2 text-[11px]",
+							materializeFeedback.kind === "error"
+								? "border-destructive/40 bg-destructive/10 text-destructive"
+								: "border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 text-foreground",
+						)}
+					>
+						{materializeFeedback.text}
+					</p>
 				)}
 			</li>
 		);
@@ -824,16 +869,6 @@ export function CoursesWorkspace({
 						>
 							{error}
 						</p>
-					)}
-
-					{notice && (
-						<div
-							data-testid="courses-notice"
-							className="flex items-center gap-2 rounded-xl border border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 px-4 py-2.5 text-xs text-foreground"
-						>
-							<CheckCircle2Icon className="size-4 shrink-0 text-[var(--lh-success)]" />
-							<span>{notice}</span>
-						</div>
 					)}
 
 					{activeTab === "import" ? (
@@ -1417,11 +1452,13 @@ export function CoursesWorkspace({
 																			aria-expanded={!collapsed}
 																			data-testid={`workspace-chapter-group-toggle-${groupIndex}`}
 																			onClick={() => {
-																				if (
-																					!collapsed &&
-																					group.chapters.some((c) => c.chapterId === expandedChapterId)
-																				) {
-																					setExpandedChapterId(null);
+																				if (!collapsed) {
+																					if (group.chapters.some((c) => c.chapterId === expandedChapterId)) {
+																						setExpandedChapterId(null);
+																					}
+																					if (group.chapters.some((c) => c.chapterId === materializeFeedback?.chapterId)) {
+																						setMaterializeFeedback(null);
+																					}
 																				}
 																				toggleChapterGroup(group.key);
 																			}}

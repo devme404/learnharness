@@ -561,6 +561,66 @@ describe("Editorial Overhaul — CoursesWorkspace syllabus groups", () => {
 		assert.ok(source.textContent?.includes("- Aliasing"));
 		assert.ok(document.body.textContent?.includes("Prefilled from the imported syllabus outline."));
 	});
+
+	it("anchors the materialize editor and reports the result in the chapter row", async () => {
+		const curriculum = groupedCurriculum();
+		installMockFetch((url) => (url.includes("/api/curriculum") ? Response.json(curriculum) : null));
+		const scrolled: Element[] = [];
+		const proto = dom.window.HTMLElement.prototype;
+		const originalScrollIntoView = proto.scrollIntoView;
+		proto.scrollIntoView = function (this: Element) {
+			scrolled.push(this);
+		};
+		try {
+			await mountNode(
+				wrapApp(<CoursesWorkspace initialCurriculum={curriculum} />, { telemetryMode: false }),
+			);
+			await clickEl('[data-testid="ws-materialize-toggle-ch_a1"]');
+			const form = document.querySelector('[data-testid="ws-materialize-form-ch_a1"]');
+			assert.ok(form, "expected the materialize editor");
+			assert.ok(scrolled.includes(form), "the editor scrolls itself into view");
+
+			await clickEl('[data-testid="ws-materialize-submit-ch_a1"]');
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			});
+			const feedback = document.querySelector('[data-testid="ws-materialize-feedback-ch_a1"]');
+			assert.ok(feedback, "expected row-local feedback");
+			assert.equal(feedback.getAttribute("role"), "status");
+			assert.match(feedback.textContent ?? "", /Extracted concepts for "01 · Sampling"/);
+			assert.equal(document.querySelector('[data-testid="ws-materialize-form-ch_a1"]'), null);
+		} finally {
+			proto.scrollIntoView = originalScrollIntoView;
+		}
+	});
+
+	it("reports a materialize failure in the row instead of the top banner", async () => {
+		const curriculum = groupedCurriculum();
+		installMockFetch((url) => {
+			if (url.includes("/api/curriculum")) return Response.json(curriculum);
+			if (url.includes("/api/maintenance")) {
+				return Response.json({ error: "extractor offline" }, { status: 502 });
+			}
+			return null;
+		});
+		await mountNode(
+			wrapApp(<CoursesWorkspace initialCurriculum={curriculum} />, { telemetryMode: false }),
+		);
+		await clickEl('[data-testid="ws-materialize-toggle-ch_a1"]');
+		await clickEl('[data-testid="ws-materialize-submit-ch_a1"]');
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		const feedback = document.querySelector('[data-testid="ws-materialize-feedback-ch_a1"]');
+		assert.ok(feedback, "expected row-local failure feedback");
+		assert.equal(feedback.getAttribute("role"), "alert");
+		assert.match(feedback.textContent ?? "", /extractor offline/);
+		assert.equal(document.querySelector('[data-testid="courses-error"]'), null);
+		assert.ok(
+			document.querySelector('[data-testid="ws-materialize-form-ch_a1"]'),
+			"the editor stays open for a retry",
+		);
+	});
 });
 
 describe("Editorial Overhaul — page scroll contract", () => {

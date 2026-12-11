@@ -1,6 +1,6 @@
 # Courses long-list scrolling (2026-12-12)
 
-Status: **in progress** (P1–P3 done; P4–P5 pending) — see the phase log.
+Status: **in progress** (P1–P4 done; P5 pending) — see the phase log.
 
 Owner confirmation: the ugly scrolling is in **Courses** (`/courses`). The rest
 follows the recommended design from the investigation.
@@ -59,7 +59,7 @@ notice lands at the top of the page.
       margins, collapse-state cleanup; tests.
 - [x] **P3 — sticky course rail + switch reset**: rail sticky at `lg`, scroller
       ref + reset, test.
-- [ ] **P4 — expansion anchor + row feedback**: scroll/focus, inline result
+- [x] **P4 — expansion anchor + row feedback**: scroll/focus, inline result
       feedback, tests.
 - [ ] **P5 — final verification + docs**.
 
@@ -78,12 +78,17 @@ notice lands at the top of the page.
 - **P3** — `selectCourse()` resets the content scroller to the top; the rail is
   `lg:sticky lg:top-6 lg:self-start` with a bounded, `overscroll-contain`
   scroll. Test pins the rail classes and the reset call.
+- **P4** — expanding Materialize scrolls the editor into view and focuses its
+  textarea (`block:"nearest"`); success (`role="status"`) and failure
+  (`role="alert"`) render in the chapter row, and failure keeps the editor open
+  for a retry. The now-dead top notice banner was removed. Collapsing a module
+  clears a hidden editor and its feedback. Tests cover success and failure.
 
 ## Verification
 
 | Check | Result |
 | --- | --- |
-| `npx tsx --test tests/render-editorial-overhaul.test.tsx` | 12/12 pass |
+| `npx tsx --test tests/render-editorial-overhaul.test.tsx` | 14/14 pass |
 | `npm run typecheck` | pass |
 | `npm run lint` (changed files) | pass |
 | P4–P5 checks | pending |
