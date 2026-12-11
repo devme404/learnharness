@@ -92,6 +92,18 @@ notice lands at the top of the page.
   the last chapter's materialize editor fully in view (659–840) with its
   textarea focused, and 390×844 still one document-height (844) scroller.
 
+## Local install (2026-12-11)
+
+Rebuilt and replaced the installed AppImage through the documented flow
+(`docs/local-linux-install.md`): `npm run build`, `node scripts/build-server.mjs`,
+`node scripts/smoke-server.mjs --electron` (passed, including the derived-index
+materialize), `npx electron-builder --linux --x64 --publish never`. Copied
+`dist/LearnHarness-0.8.0-x86_64.AppImage` to
+`~/Applications/LearnHarness-0.8.0-x86_64.AppImage` (sha256 `77a77f7d…`); the
+extracted payload carries `ws-materialize-feedback-` and `lg:sticky` and no
+longer carries the removed `courses-notice` banner. The desktop entry at the
+same path needs no change; a running instance must be quit and relaunched.
+
 ## Verification
 
 | Check | Result |
