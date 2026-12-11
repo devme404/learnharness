@@ -20,7 +20,7 @@ This reference describes the [repository source](README.md#about-these-docs). Se
 
 ## Page shell and scroll ownership
 
-`AppShell` pins the app to the viewport (`components/sidebar.tsx` renders `flex h-dvh`) and each page owns its own scroll surface. Page roots declare `h-dvh` and keep the shared `TopBar` outside the scrolling region, so only the content scrolls and the window drag band plus course/module context never scroll away. The page host (`components/file-path-drop-zone.tsx`) is a block-level `<main>`, not a flex column: a root that relies on `flex-1` alone grows the document instead of establishing a scroller (the 2026-12-12 long-syllabus fix; `courses`, `drills` and `code` all had it). Long grouped lists render per module with a sticky header scoped to its group, and the course rail sticks at `lg` with its own bounded, overscroll-contained scroll.
+`AppShell` pins the app to the viewport (`components/sidebar.tsx` renders `flex h-dvh`) and each page owns its own scroll surface. Page roots declare `h-dvh` and keep the shared `TopBar` outside the scrolling region, so only the content scrolls and the window drag band plus course/module context never scroll away. The page host (`components/file-path-drop-zone.tsx`) is a block-level `<main>`, not a flex column: a root that relies on `flex-1` alone grows the document instead of establishing a scroller (the 2026-12-11 long-syllabus fix; `courses`, `drills` and `code` all had it). Long grouped lists render per module with a sticky header scoped to its group, and the course rail sticks at `lg` with its own bounded, overscroll-contained scroll.
 
 ## Conversations and turns
 

@@ -636,7 +636,7 @@ describe("Editorial Overhaul — page scroll contract", () => {
 			const root = doc.querySelector(`[data-testid="${testId}"]`);
 			assert.ok(root, `${testId} missing`);
 			// The root owns the viewport height; the document must not grow with
-			// the content (the 2026-12-12 long-syllabus bug).
+			// the content (the 2026-12-11 long-syllabus bug).
 			assert.match(root.className, /(^|\s)h-dvh(\s|$)/, `${testId} must be height-constrained`);
 			const header = root.firstElementChild;
 			assert.equal(header?.tagName, "HEADER", `${testId} top bar must stay outside the scroller`);

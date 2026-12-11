@@ -1,4 +1,4 @@
-# Courses long-list scrolling (2026-12-12)
+# Courses long-list scrolling (2026-12-11)
 
 Status: **implemented** (P1–P5) — see the phase log.
 
