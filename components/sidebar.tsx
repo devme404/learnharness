@@ -1652,7 +1652,7 @@ function CanvasContextPanel({ label }: { label: string }) {
 				<span className="text-xs font-medium uppercase tracking-[0.08em] text-ink-tertiary">{label}</span>
 			</div>
 			<p className="px-3 py-2 text-sm leading-relaxed text-ink-secondary">
-				This workspace uses the full canvas — there is no list to pin here.
+				Full-canvas workspace.
 			</p>
 		</div>
 	);

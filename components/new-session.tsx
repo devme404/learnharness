@@ -197,7 +197,7 @@ export function DraftShell({
 									setup={setupCta}
 								/>
 								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
-								<div data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-overlay border bg-card shadow-[var(--shadow-popover)]">
+								<div data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-card border border-border-subtle bg-surface-elevated">
 									<Composer
 										busy={busy}
 										value={text}
@@ -214,11 +214,13 @@ export function DraftShell({
 										// flight.
 										placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
 									/>
+									<div className="border-t border-border-subtle">
+										<StatsBar
+											dictationSlot={<DictationBar dictation={dictation} />}
+											turns={[]}
+										/>
+									</div>
 								</div>
-								<StatsBar
-									dictationSlot={<DictationBar dictation={dictation} />}
-									turns={[]}
-								/>
 							</div>
 						</div>
 					</div>

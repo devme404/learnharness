@@ -110,8 +110,9 @@ For frontend failures, inspect the actual UI, requests, console, and state. A st
 ```sh
 npm test               # node:test via tsx; injected engines, fixtures, fake transports
 npm run typecheck      # tsc --noEmit
-npm run lint           # ESLint, including import restrictions
+npm run lint           # ESLint (import restrictions) + the design-token guard
 npm run build          # Next production build
+npx tsx scripts/ui-snapshots.mjs   # 1440×900 screenshots per route × theme
 ```
 
 The suite requires no paid models or real sign-in. Some tests use temporary files, native processes, or local fake endpoints: deterministic does not mean every test is pure or cannot bind a loopback port. Inspect focused-suite setup before running beside a live app.
@@ -120,7 +121,9 @@ The suite requires no paid models or real sign-in. Some tests use temporary file
 
 ### Development-only surfaces
 
-`/dev/preview` renders the frontend redesign's Today, Courses and session prototypes with real Tailwind v4 and the new semantic tokens, plus Warm Paper / Warm Charcoal switching. It exists only when `NODE_ENV !== "production"` (the route calls `notFound()` in a production build) and is linked from nowhere; open `http://localhost:3000/dev/preview` directly.
+`/dev/preview` renders the frontend redesign's Today, Courses and session prototypes plus a live component gallery with real Tailwind v4 and the semantic tokens, under Warm Paper / Warm Charcoal switching. It exists only when `NODE_ENV !== "production"` (the route calls `notFound()` in a production build) and is linked from nowhere; open `http://localhost:3000/dev/preview` directly.
+
+`scripts/check-ui-tokens.mjs` (run by `npm run lint`) fails on arbitrary pixel font sizes, off-ladder radii, deep page shadows, `editorial-*` leftovers and hardcoded hex colors, and freezes the remaining `font-mono`/`uppercase`/alpha-mixing counts in `scripts/ui-token-baseline.json`. The baseline only shrinks; refresh it intentionally with `node scripts/check-ui-tokens.mjs --update-baseline` when a surface loses noise. `scripts/ui-snapshots.mjs` writes `<out>/<theme>/<route>.png` for the core routes; it injects the theme's variables instead of writing your settings record, so it is safe beside a live profile.
 
 [Golden fixtures](../tests/fixtures/golden-data/README.md) exercise saved records through production paths. Keep compatibility expectations with intentional format changes; do not hand-edit fixture content to make tests pass. [Standalone skill-reader tests](../tests/skills/README.md) run separately with Python and no app runtime.
 

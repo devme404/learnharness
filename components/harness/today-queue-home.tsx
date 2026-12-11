@@ -474,10 +474,6 @@ export function TodayQueueHome({
 										<p className="text-base font-medium text-ink-primary">Connect an AI provider</p>
 										<p className="text-sm text-ink-secondary">Add a key to unlock tutoring, drills and code defense.</p>
 									</div>
-									<Button type="button" size="sm" variant="outline" onClick={onFreeQuestion}>
-										<SearchIcon className="size-3.5" />
-										Ask
-									</Button>
 								</li>
 								<li className="flex items-center gap-3 border-b border-border-subtle py-3.5">
 									<span className="flex size-5 items-center justify-center rounded-full border border-border-default text-xs tabular-nums text-ink-tertiary">2</span>
@@ -619,7 +615,8 @@ export function TodayQueueHome({
 												<div className="min-w-0">
 													<p className="truncate text-base font-medium text-ink-primary">{m.title}</p>
 													<p className="text-sm text-ink-secondary">
-														{courseName(m.courseId)} · <span className="tabular-nums">{due.label}</span>
+														{courseName(m.courseId)}
+														{!due.overdue && <> · <span className="tabular-nums">{due.label}</span></>}
 													</p>
 												</div>
 												{due.overdue ? (

@@ -485,3 +485,32 @@ flowchart LR
 **未完成/后续**
 
 - 另外四个抽屉的 `HostDialog` 迁移被 SSR 测试契约挡住：这些组件用 `renderToStaticMarkup` 断言打开态标记，而 `HostDialog` 在 SSR 无 portal 时返回 null。迁移需要先把对应测试改成带 `InteractionLayersProvider` 的挂载式断言（并补 `getComputedStyle`/`MutationObserver` shim）。本轮完成了视觉与交互外壳统一，迁移清单保留在 P6 收尾项。
+
+### P6 — 全量打磨与回归验收（已完成 2026-12-11）
+
+**验证矩阵**
+
+| 检查 | 结果 |
+|---|---|
+| `npm run typecheck` | 通过 |
+| `npm run lint`（ESLint + `check-ui-tokens.mjs`） | 通过；软规则基线 104 文件 |
+| `npm test` | **6038 项 / 0 失败**（P0 基线同为 EXIT 0；`data/chats` 运行前后均为 0） |
+| `npm run build` | 成功（13 个路由 + `/dev/preview`） |
+| 生产构建 `/dev/preview` | **404**（`next start` 实测；开发态 200） |
+| 截图基线 | `scripts/ui-snapshots.mjs` 6 路由 × {Warm Paper, Warm Charcoal, Catppuccin Mocha} = 18 张 1440×900，无控制台/页面错误 |
+| 主题契约 | `themes.test.ts` 钉住 `:root`/`.dark` 与 13 个预设；JSON 导入/导出、覆盖色、自定义主题删除回退均有测试 |
+| 对比度 | 新默认：Warm Paper 正文 16.5:1 / 次级 5.3:1 / 强调 6.6:1；Warm Charcoal 15.3 / 6.3 / 6.8。其余 11 个预设保持原色（部分旧预设次级墨水低于 4.5:1，属既有主题保真，不改色板） |
+| 插件 | 插件 API、徽章契约（`variant="chip"` 保留 15% oklab）、问题卡/树/Markdown/Worker 结果等测试全绿；`npm run build` 同时构建 4 个核心插件 |
+
+**交付收尾**
+
+- `/dev/preview` 保持仅开发可见（生产 404），内部升级为「原型 + 组件画廊」；`scripts/ui-snapshots.mjs` 与 token 检查脚本已接入文档。
+- 文档同步：`docs/themes.md`（13 预设、默认 Warm Paper、`default` 保留字）、`docs/development.md`（测试隔离、预览、快照与 token 检查）。
+- 计划文档新增 P0–P6 实施记录与决策补充。
+
+**遗留项（非阻塞，建议后续迭代）**
+
+1. `curriculum-manager` / `reading-summary` / `local-projects` / `maintenance` 四个抽屉仍用自带 portal/遮罩/Esc（视觉已统一）；迁移到 `Sheet` 需先把其 `renderToStaticMarkup` 打开态断言改成带 providers 的挂载式测试。
+2. `chat.tsx` 仍偏大（本轮拆出 `UserTurn` 与 `PhaseStepper`）；继续拆 `SessionHeader`/`TranscriptStream`/`ComposerBar` 属结构优化，不改变已验收行为。
+3. Electron 桌面端实机验收（拖拽带、红绿灯避让、`--lh-zoom`）只做了静态契约核对；需在目标桌面环境跑一次。
+4. 千行级长对话的性能回归未跑真实大数据集；本轮未引入模糊/重阴影，风险已按计划降低。

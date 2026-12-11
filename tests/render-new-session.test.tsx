@@ -123,7 +123,7 @@ describe("DraftShell — the sessionless surface", () => {
 		// The pointer-events pattern (953b22b): the wrapper stays inert…
 		assert.ok(html.includes("pointer-events-none"));
 		// …and the blob re-enables it.
-		assert.ok(/rounded-overlay[^>]*pointer-events-auto|pointer-events-auto[^>]*rounded-overlay/.test(html));
+		assert.ok(/rounded-card[^>]*pointer-events-auto|pointer-events-auto[^>]*rounded-card/.test(html));
 	});
 
 	it("renders the setup CTA above the composer blob when passed (fix wave chunk B: /chat/new mirrors home)", () => {
@@ -146,7 +146,7 @@ describe("DraftShell — the sessionless surface", () => {
 		assert.doesNotMatch(html, /chats start after/);
 		// Above the composer: the CTA's markup precedes the blob's.
 		const cta = html.indexOf('data-testid="setup-cta"');
-		const blob = html.search(/rounded-overlay[^>]*pointer-events-auto|pointer-events-auto[^>]*rounded-overlay/);
+		const blob = html.search(/rounded-card[^>]*pointer-events-auto|pointer-events-auto[^>]*rounded-card/);
 		assert.ok(cta !== -1 && blob !== -1 && cta < blob, "CTA above the blob");
 	});
 
