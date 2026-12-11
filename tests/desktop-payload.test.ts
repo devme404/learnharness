@@ -66,6 +66,22 @@ function withPayload(test: (fixture: {
 		write(path.join(STANDALONE, "src", "agent", "prompts", "teacher", "20-teaching.md"));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "00-base.md"));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "90-style.md"));
+		// Derived-index worker: spawned from source inside a type:module scope
+		// (its CommonJS .next asset cannot load); the payload must carry it.
+		for (const file of [
+			path.join("src", "store", "derived-index", "worker.ts"),
+			path.join("src", "store", "derived-index", "fallback-driver.ts"),
+			path.join("src", "store", "derived-index", "sqlite-driver.ts"),
+			path.join("src", "store", "atomic-write.ts"),
+			path.join("src", "core", "search", "bm25.ts"),
+			path.join("src", "core", "search", "rrf.ts"),
+			path.join("src", "core", "search", "tokenize.ts"),
+		]) {
+			write(
+				path.join(STANDALONE, file),
+				fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8"),
+			);
+		}
 		test({ root, write, run: () => spawnSync(process.execPath, [path.join(root, "scripts", "build-server.mjs")], {
 			cwd: root, encoding: "utf8", timeout: 10_000,
 		}) });
@@ -250,6 +266,15 @@ describe("desktop standalone payload", () => {
 			if (mode === "missing") fs.rmSync(path.join(root, "core-plugins", "flashcards"), { recursive: true });
 			else write("core-plugins/ui-showcase/main.js");
 			assert.equal(run().status, 1);
+		});
+	});
+
+	it("still refuses a payload that lost the derived-index worker source", () => {
+		withPayload(({ root, run }) => {
+			fs.rmSync(path.join(root, STANDALONE, "src", "store", "derived-index", "worker.ts"));
+			const result = run();
+			assert.equal(result.status, 1);
+			assert.match(String(result.stderr), /missing from the trace: .*derived-index[\\/]worker\.ts/);
 		});
 	});
 
