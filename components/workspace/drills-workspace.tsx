@@ -23,6 +23,8 @@ import {
 import { useAppearance } from "@/components/settings/appearance";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { StatusDot } from "@/components/ui/badge";
 import { ProgressBar } from "@/components/ui/primitives";
@@ -91,6 +93,13 @@ function resolveExpectedAnswerDisplay(
 	return matchedOption ? matchedOption.label : expectedAnswer;
 }
 
+/** A readable course label for the filter's options; the id is the key, never
+ *  the label. Pure and local — no catalog dependency. */
+function humanizeCourseId(courseId: string): string {
+	const words = courseId.replace(/[_\-]+/g, " ").trim();
+	return words ? words.charAt(0).toUpperCase() + words.slice(1) : courseId;
+}
+
 /**
  * Full-screen, keyboard-first flow-state arena for Q6 timed recall drills.
  * Fetches compiled drills (`GET /api/drills`), grades attempts (`POST /api/drills`),
@@ -105,6 +114,28 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 	const [knownCourseIds, setKnownCourseIds] = useState<string[]>(() =>
 		initialCourseId ? [initialCourseId] : [],
 	);
+	/** courseId → title, so the filter reads "Signals & Systems", not "ee201".
+	 *  Quiet: a failed read leaves the humanized id in place. */
+	const [courseTitlesById, setCourseTitlesById] = useState<Record<string, string>>({});
+	useEffect(() => {
+		let cancelled = false;
+		void fetch("/api/curriculum", { cache: "no-store" })
+			.then((res) => (res.ok ? (res.json() as Promise<{ courses?: Array<{ courseId?: string; title?: string }> }>) : null))
+			.then((body) => {
+				if (cancelled || !body) return;
+				const titles: Record<string, string> = {};
+				for (const course of body.courses ?? []) {
+					if (course.courseId && course.title) titles[course.courseId] = course.title;
+				}
+				setCourseTitlesById(titles);
+			})
+			.catch(() => {
+				/* offline or a test environment without a backend */
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, []);
 	const [drills, setDrills] = useState<CompiledDrillItem[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [fetchError, setFetchError] = useState<string | null>(null);
@@ -411,12 +442,11 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 						data-testid="drills-course-filter"
 						value={selectedCourseId}
 						onChange={(e) => setSelectedCourseId(e.target.value)}
-						className="h-8 rounded-control border border-border-subtle bg-surface-canvas px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
 					>
 						<option value="">All Courses</option>
 						{knownCourseIds.map((courseId) => (
 							<option key={courseId} value={courseId}>
-								{courseId}
+								{courseTitlesById[courseId] ?? humanizeCourseId(courseId)}
 							</option>
 						))}
 					</Select>
@@ -494,12 +524,18 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 					)}
 
 					{loading ? (
-						<div
-							data-testid="drills-loading"
-							className="rounded-card border border-border-subtle bg-surface-elevated px-6 py-14 text-center text-sm text-muted-foreground"
-						>
-							Loading timed recall drills…
-						</div>
+						<Card tone="elevated" padding="lg" data-testid="drills-loading" className="flex flex-col gap-5">
+							<span className="sr-only">Loading timed recall drills…</span>
+							<div className="flex items-center justify-between border-b border-border-subtle pb-3.5">
+								<div className="h-4 w-32 animate-pulse rounded-control bg-surface-hover" />
+								<div className="h-4 w-16 animate-pulse rounded-control bg-surface-hover" />
+							</div>
+							<div className="flex flex-col gap-2.5 py-2">
+								<div className="h-5 w-4/5 animate-pulse rounded-control bg-surface-hover" />
+								<div className="h-5 w-3/5 animate-pulse rounded-control bg-surface-hover" />
+							</div>
+							<div className="h-10 w-full animate-pulse rounded-control bg-surface-hover" />
+						</Card>
 					) : fetchError ? (
 						<div
 							role="alert"
@@ -660,7 +696,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 						currentDrill && (
 							<section
 								data-testid="drills-prompt-card"
-								className="rounded-card border border-border-subtle bg-surface-elevated flex flex-col gap-5 p-6 shadow-xs"
+								className="rounded-card border border-border-subtle bg-surface-elevated flex flex-col gap-5 p-6 shadow-[var(--shadow-card)]"
 							>
 								<div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3.5">
 									<div className="flex flex-wrap items-center gap-2">
@@ -719,7 +755,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 									</div>
 								) : (
 									<div className="flex items-center gap-2">
-										<input
+										<Input
 											ref={inputRef}
 											autoFocus
 											type="text"
@@ -735,7 +771,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 												}
 											}}
 											placeholder="Type your answer and press Enter…"
-											className="h-10 min-w-0 flex-1 rounded-card border border-border-subtle bg-surface-canvas px-3.5 text-sm text-foreground outline-none transition-colors focus:border-[var(--lh-accent)] disabled:opacity-60"
+											className="h-10 flex-1"
 										/>
 										<Button
 											type="button"

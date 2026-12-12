@@ -308,15 +308,11 @@
 		"surface-alpha": 24
 	},
 	"components/workspace/code-workspace.tsx": {
-		"font-mono": 7,
-		"shadow-xs": 1
+		"font-mono": 7
 	},
 	"components/workspace/command-palette.tsx": {
 		"font-mono": 6,
 		"surface-alpha": 3
-	},
-	"components/workspace/drills-workspace.tsx": {
-		"shadow-xs": 1
 	},
 	"components/workspace/session-studio-panel.tsx": {
 		"font-mono": 2,

@@ -9,6 +9,7 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
 import { selectedModelUnavailable, useModelSetup } from "@/components/setup-cta";
 import { SidebarToggle } from "@/components/sidebar-context";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { NetworkIcon } from "lucide-react";
 import { SessionStarter } from "@/components/start-session";
@@ -182,12 +183,17 @@ export function GraphWorkspace({
 					{/* Floating top-left editorial control bar */}
 					<div
 						data-testid="graph-top-left-controls"
-						className="lh-no-drag absolute left-3 top-2.5 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2"
+						className="lh-no-drag absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2"
 					>
 						<SidebarToggle />
 						{renderViewModeSwitch(true)}
 						<SegmentedControl
 							label="Color lens"
+							/* An empty graph has nothing to color: the switch stays
+							   usable but recedes until there is something to read. */
+							className={cn(
+								snapshot !== null && snapshot.propositions.length === 0 && "opacity-60 transition-opacity hover:opacity-100",
+							)}
 							value={colorLens}
 							onChange={setColorLens}
 							options={[

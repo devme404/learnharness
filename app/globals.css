@@ -1012,3 +1012,10 @@ body {
 	outline: 1px solid var(--border);
 	border-radius: 0.25rem;
 }
+
+/* The graph canvas floor (polish P5): a barely-there dot lattice that gives
+   the empty/near-empty canvas a plane without competing with the nodes. */
+.lh-canvas-grid {
+	background-image: radial-gradient(color-mix(in oklab, var(--border) 70%, transparent) 1px, transparent 1px);
+	background-size: 20px 20px;
+}

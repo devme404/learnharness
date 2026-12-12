@@ -1676,14 +1676,16 @@ export function GraphView({
 	) : null;
 
 	return (
-		<div className="relative h-full w-full">
+		<div className="lh-canvas-grid relative h-full w-full">
 			{isEmpty ? (
 				// The empty graph keeps the first action clear without zero-valued statistics.
 				<div className="flex h-full w-full items-center justify-center px-4">
 					<div className="flex flex-col items-center gap-3 text-center text-muted-foreground">
-						<WaypointsIcon className="size-10 opacity-40" strokeWidth={1.25} />
-						<div className="text-lg font-medium text-foreground">Knowledge graph</div>
-						<div className="max-w-sm text-sm">
+						<span className="flex size-9 items-center justify-center rounded-full border border-border-subtle text-ink-tertiary">
+							<WaypointsIcon className="size-4" strokeWidth={1.6} />
+						</span>
+						<div className="text-base font-medium text-ink-primary">Knowledge graph</div>
+						<div className="max-w-sm text-sm leading-relaxed text-ink-secondary">
 							<p>Start a session to begin learning.</p>
 							<p className="mt-1 text-xs">Attach your material with the paperclip or drag and drop.</p>
 						</div>

@@ -25,6 +25,7 @@ import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/hint";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
 import type { LocalProjectRegistration, LocalProjectSnapshot } from "@/src/core";
@@ -375,7 +376,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 					{dailySummary?.hasRecommendation && (
 						<section
 							data-testid="code-daily-hero"
-							className="rounded-card border border-border-subtle bg-surface-elevated relative overflow-hidden p-6 shadow-xs"
+							className="rounded-card border border-border-subtle bg-surface-elevated relative overflow-hidden p-6 shadow-[var(--shadow-card)]"
 						>
 							<div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
 								<div className="flex min-w-0 flex-1 flex-col gap-3">
@@ -488,7 +489,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 								>
 									<div className="flex items-center justify-between border-b border-border-subtle pb-2.5">
 										<div className="flex items-center gap-2">
-											<PlusIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
+											<FolderGit2Icon className="size-4 text-ink-tertiary" aria-hidden />
 											<h2 className="text-sm font-medium text-ink-primary">Repository details</h2>
 										</div>
 									</div>
@@ -500,7 +501,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 										>
 											Repository Path
 										</label>
-										<input
+										<Input
 											id="code-repo-path"
 											data-testid="code-repo-path"
 											type="text"
@@ -508,7 +509,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 											value={repoPath}
 											onChange={(e) => setRepoPath(e.target.value)}
 											placeholder="/home/user/projects/my-repo"
-											className="h-9 w-full rounded-control border border-border-subtle bg-surface-canvas px-2.5 text-xs text-ink-primary outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="font-mono text-xs"
 										/>
 									</div>
 
@@ -519,14 +520,14 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 										>
 											Display Name (optional)
 										</label>
-										<input
+										<Input
 											id="code-repo-name"
 											data-testid="code-repo-name"
 											type="text"
 											value={projectName}
 											onChange={(e) => setProjectName(e.target.value)}
 											placeholder="Auto-detected from folder"
-											className="h-9 w-full rounded-control border border-border-subtle bg-surface-canvas px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="text-xs"
 										/>
 									</div>
 
@@ -537,14 +538,14 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 										>
 											Course ID (optional)
 										</label>
-										<input
+										<Input
 											id="code-repo-course"
 											data-testid="code-repo-course"
 											type="text"
 											value={courseId}
 											onChange={(e) => setCourseId(e.target.value)}
 											placeholder="e.g. cs162"
-											className="h-9 w-full rounded-control border border-border-subtle bg-surface-canvas px-2.5 text-xs text-ink-primary outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="text-xs"
 										/>
 									</div>
 
@@ -561,7 +562,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 										)}
 										<Button
 											type="submit"
-											size="xs"
+											size="sm"
 											data-testid="code-connect-submit"
 											disabled={registering || !repoPath.trim()}
 										>
@@ -668,7 +669,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 											},
 										] as const
 									).map((item) => (
-										<div key={item.key} className="rounded-card bg-surface-subtle px-3 py-2.5">
+										<div key={item.key} className="rounded-card border border-border-subtle bg-surface-subtle px-3 py-2.5">
 											<div className="mb-1 flex items-center justify-between gap-2">
 												<span className="font-medium text-ink-secondary">{item.label}</span>
 												<Button
@@ -770,7 +771,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 																</span>
 															)}
 															{snapshot.branch && (
-																<span className="rounded-control border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-ink-secondary">
+																<span className="rounded-control border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 tabular-nums text-xs text-ink-secondary">
 																	<GitBranchIcon className="size-3" aria-hidden />
 																	{snapshot.branch}
 																</span>
