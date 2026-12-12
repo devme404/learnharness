@@ -50,8 +50,9 @@ import {
 	graphToolsEnabled,
 	resolveConversationSpec,
 	resolveRoleSpec,
+	resolveTeachingPace,
 } from "../core/settings-resolution.ts";
-import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
+import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing, type TeachingPace } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
@@ -208,6 +209,31 @@ function beliefFromDerivedState(state: DerivedNodeState | undefined): number {
 		return Math.max(0.25, prior - 0.15);
 	}
 	return prior;
+}
+
+/** The pace note injected into a Teacher turn's dynamic context (owner,
+ *  2026-12-12): one switch on the system prompt's method — how much
+ *  explanation lands per turn and how often a question interrupts it. Kept
+ *  out of the static prompt so the learner can flip it mid-session. */
+export function buildTeachingPaceNote(pace: TeachingPace): string {
+	switch (pace) {
+		case "concise":
+			return (
+				"[Teaching Pace: concise]\n" +
+				"Optimize for high signal per minute. Cover one full plan node (core intuition, key formula/mechanism, and applicability regime) in a single tight, clear explanation. Skip `type: \"predict\"` questions. End each node with ONE sharp applied `type: \"check\"` question; once answered correctly, advance directly to the next node without extra filler."
+			);
+		case "deep":
+			return (
+				"[Teaching Pace: deep]\n" +
+				"Use the full fine-grained `predict → teach → check` cycle one reasoning step at a time, verifying every foundation and derivation step individually until it lands as self-evident."
+			);
+		case "standard":
+		default:
+			return (
+				"[Teaching Pace: standard]\n" +
+				"Teach in coherent concept chunks (roughly one plan node or one self-contained mechanism per turn) rather than micro-stepping every sentence. End each chunk with ONE diagnostic `type: \"check\"` question. Do NOT fire `type: \"predict\"` routinely on every step — reserve `type: \"predict\"` only for genuinely counter-intuitive twists or critical branching derivations where guessing exposes a live misconception."
+			);
+	}
 }
 
 function buildProberDagCatHint(messages: readonly LhMessage[]): string | undefined {
@@ -1003,6 +1029,11 @@ export async function handleChatInput(
 	if (isTeachSession && !teaching) {
 		const probeHint = buildProberDagCatHint(agentMessages);
 		if (probeHint) agentOpts.dynamicContextNote = probeHint;
+	} else if (isTeachSession && teaching) {
+		// The pace gate (owner, 2026-12-12): the session's own override, then
+		// the learner's global default — read fresh each turn.
+		const pace = resolveTeachingPace(record.settings, effective.agent);
+		agentOpts.dynamicContextNote = buildTeachingPaceNote(pace);
 	} else if (record.kind === "practice") {
 		const allocatorHint = buildPracticeAllocatorHint(agentMessages);
 		if (allocatorHint) agentOpts.dynamicContextNote = allocatorHint;

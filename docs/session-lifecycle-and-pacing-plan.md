@@ -8,7 +8,7 @@
 | :--- | :--- | :--- |
 | S1 会话完成态 / 数据闭环 | ✅ 完成 | `completedAt` + `setChatCompleted` + `session-lifecycle.ts` + `/complete` 路由 + `graph-context` slug 对齐 + `chapterId` 直通 + 完成态 plan 收口；`tests/session-lifecycle.test.ts` 覆盖全部门禁项 |
 | S2 前置阶段快车道 | ✅ 完成 | `probeSkippedPair` + `POST /api/chats/[id]/skip-probe` + `HANDOFF_TEXT` 即时开讲 + Prober 1–2 轮预算 + Teacher “呈现即开讲”；新用例全绿 |
-| S3 教学节奏档位 | ⬜ 未开始 | |
+| S3 教学节奏档位 | ✅ 完成 | `TeachingPace` 全局 `agent.teachingPace` + 单会话 `ChatSettings.teachingPace` + `buildTeachingPaceNote` 动态注入 + Settings→Agent 分段控件 + 提示词三档语义；model-picker 写作保留 pace |
 | S4 Dock 解锁与 check 默认展开 | ⬜ 未开始 | |
 | S5 全形态会话 UI 闭环 | ⬜ 未开始 | |
 | S6 全量回归验证 | ⬜ 未开始 | |
@@ -29,6 +29,15 @@
 - `app/api/chats/[id]/skip-probe/route.ts`：`POST` 映射 200/400/404/409。
 - 提示词：`HANDOFF_TEXT` 改为「2–4 句路线 + 同回合开讲」；Prober 新增 **Fast-lane probing budget**（默认 1–2 轮，带图/课程上下文最多 1 问，可立即 `probe_done`）；Teacher `10-planning.md` 的 Presenting 一节改为 **Present and begin immediately**（含 `graph-context` 节点命名对齐约束）；`tools/probe.ts` description 未改动。
 - 验证：上述命令 + `tests/probe-done.test.ts tests/prober-stop-after-probe-done.test.ts tests/jobs.test.ts` 122 例全绿；`data/chats` 为空。
+
+### Phase S3 实施记录
+
+- 核心：`TEACHING_PACES` / `TeachingPace` / `isTeachingPace`（`core/settings.ts`）；`AgentSettings.teachingPace`、工厂默认 `"standard"`、`sanitizeAgent` 丢弃非法值；`ChatSettings.teachingPace`；`EffectiveSettings.agent.teachingPace` + `resolveTeachingPace(chat, agent)`。
+- 解析器：`parseSettingsBody` / `parseAgentSettingsBody` 严格校验（非三档 → 400 文案 `teachingPace must be "concise", "standard", or "deep"`）；`clampChatLevel` 仅改 `thinkingLevel`，pace 透传不丢。
+- 注入：`chat-handler.ts` 导出 `buildTeachingPaceNote(pace)`；Teacher 回合把 note 写入 `dynamicContextNote`（Prober 的 DAG-CAT hint / Practice 的 allocator hint 原样保留）。
+- 提示词：`05-method.md` 尊重时间预算与 pace；`20-teaching.md` 步幅服从 pace + 新增 **Session Wrap-Up**；`28-predictions.md` 新增 **Pace — when the full cycle applies**（保留 `predict → teach → check` 字面串，jobs 锁定项仍绿）；`practice/10-doctrine.md` 收尾提示 `Finish`。
+- UI：Settings → Agent 的 Tools 分组首行 `Teaching pace`（`data-testid="agent-teaching-pace"`，`SettingsSegmentedControl`），`composeTeachingPace` 整节替换写入，不丢 `tools`/`prompts`/`graphTools` 等；`components/model-picker.tsx` 切模型时合并现有 `settings`（保留 `teachingPace`）。
+- 验证：`npm run typecheck`、`npm run lint` 0 error；`tests/teaching-pace.test.ts tests/settings-pure.test.ts tests/settings-body.test.ts tests/settings-resolution.test.ts tests/jobs.test.ts tests/prompt-overrides.test.ts` 176 例全绿；`data/chats` 为空。
 
 ---
 

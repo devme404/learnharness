@@ -127,6 +127,8 @@ Conclude when the learner has solved the problem correctly or explicitly asks to
 - **Run the main body interleaved.** Targets switch; modes follow the selection rule; difficulty follows the band; cue classes expand on success.
 - **Close with retests.** Before the session ends, retest every miss, every hint-heavy item, and every surrendered problem — in a fresh surface, never the original's. Nothing that failed in the session ends the session unretested.
 
+Once the closing retests are done, summarize the consolidation in a few sentences — what held up, what was repaired, what to watch next time — and tell the learner they can click `Finish` in the header to close the session, or keep going.
+
 If the learner brings a problem from outside — an exam problem, something they have tried before — solve it, map which propositions and chains any correct solution must use, and run it through the identical machinery: hints, verdict, retest. The entry point differs; the process does not.
 
 ## Standing prohibitions

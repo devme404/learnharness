@@ -351,11 +351,25 @@ export interface DictationSettings {
 }
 
 /** Agent settings — everything about the non-conversation machinery. */
+/** Teaching pace — how much explanation lands per turn and how often the
+ *  lesson pauses for a prediction/check (owner, 2026-12-12). `standard`
+ *  teaches in coherent concept chunks with one diagnostic check; `concise`
+ *  covers a whole node per turn with one applied check (no predictions);
+ *  `deep` keeps the fine-grained predict → teach → check cycle. */
+export const TEACHING_PACES = ["concise", "standard", "deep"] as const;
+export type TeachingPace = (typeof TEACHING_PACES)[number];
+export function isTeachingPace(value: unknown): value is TeachingPace {
+	return typeof value === "string" && (TEACHING_PACES as readonly string[]).includes(value);
+}
+
 export interface AgentSettings {
 	/** Maximum simultaneous background-worker model requests (default 8).
 	 *  Direct conversations bypass this limit. Positive safe integers only:
 	 *  no arbitrary ceiling, rounding, or clamping. */
 	workerRequestConcurrency?: number;
+	/** The learner's global teaching pace (default "standard"); a session's
+	 *  own ChatSettings.teachingPace overrides it. */
+	teachingPace?: TeachingPace;
 	/** Background-role model/thinking overrides (absent role = config pin). */
 	models?: Partial<Record<BackgroundModelRole, RoleModelOverride>>;
 	/** Tool toggles keyed by tool id (absent key = enabled). User-level
@@ -562,7 +576,7 @@ export interface UserSettings {
  *  prompts default off — hence their absence here. */
 export interface FactorySettings {
 	version: number;
-	agent: Required<Pick<AgentSettings, "workerRequestConcurrency">>;
+	agent: Required<Pick<AgentSettings, "workerRequestConcurrency" | "teachingPace">>;
 	general: Required<GeneralSettings>;
 	dictation: Required<DictationSettings>;
 	appearance: {
@@ -591,7 +605,7 @@ export interface FactorySettings {
 
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
-	agent: { workerRequestConcurrency: 8 },
+	agent: { workerRequestConcurrency: 8, teachingPace: "standard" },
 	general: { autoUpdate: true },
 	dictation: { language: "en" },
 	appearance: {
@@ -788,6 +802,8 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 	if (typeof raw.workerRequestConcurrency === "number" && Number.isSafeInteger(raw.workerRequestConcurrency) && raw.workerRequestConcurrency > 0) {
 		out.workerRequestConcurrency = raw.workerRequestConcurrency;
 	}
+	// Pace: an invalid disk value drops (absence resolves to "standard").
+	if (isTeachingPace(raw.teachingPace)) out.teachingPace = raw.teachingPace;
 	if (raw.models !== null && typeof raw.models === "object" && !Array.isArray(raw.models)) {
 		const models: Partial<Record<BackgroundModelRole, RoleModelOverride>> = {};
 		for (const [role, override] of Object.entries(raw.models as Record<string, unknown>)) {

@@ -7,6 +7,7 @@
  */
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { LhMessage } from "../native-messages.ts";
+import type { TeachingPace } from "../settings.ts";
 import type { Phase3 } from "../phases.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
@@ -73,6 +74,9 @@ export interface ChatSettings {
 	/** pi thinking level — must be in the chosen model's supported list
 	 *  (getSupportedThinkingLevels; enforced by the settings route). */
 	thinkingLevel?: ThinkingLevel;
+	/** This session's teaching pace; absent falls back to the global
+	 *  AgentSettings.teachingPace (then "standard"). */
+	teachingPace?: TeachingPace;
 }
 
 

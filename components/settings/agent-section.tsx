@@ -74,6 +74,7 @@ import {
 	type ModelSlotName,
 	type ModelsSettings,
 	type SearchEngineId,
+	type TeachingPace,
 } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
@@ -205,6 +206,13 @@ export function composeWorkerRequestConcurrency(
  *  in agent/tools.ts). Pure — exported for tests. */
 export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics: "choice" | "free"): AgentSettings {
 	return { ...agent, tools: { ...agent?.tools, explain: mechanics === "free" } };
+}
+
+/** Compose the teaching-pace choice (owner, 2026-12-12): the whole agent
+ *  section is carried verbatim; only the pace key changes. Pure — exported
+ *  for tests. */
+export function composeTeachingPace(agent: AgentSettings | undefined, pace: TeachingPace): AgentSettings {
+	return { ...agent, teachingPace: pace };
 }
 
 /** Compose the prober graph-tools toggle (wave 7): its own key in the
@@ -777,6 +785,26 @@ export function AgentSection({
 			</SettingsGroup>
 
 			<SettingsGroup label="Tools" testid="group-tools">
+				{/* Teaching pace (owner, 2026-12-12): the session-level rhythm —
+				    how much explanation lands per turn and how often the lesson
+				    pauses for a prediction/check. Session headers override it. */}
+				<SettingsRow
+					label="Teaching pace"
+					hint="Controls explanation chunk size and how often predictions & checks pause the lesson."
+					testid="agent-teaching-pace"
+				>
+					<SettingsSegmentedControl
+						label="Teaching pace"
+						testidPrefix="teaching-pace"
+						options={[
+							{ value: "concise", label: "Concise" },
+							{ value: "standard", label: "Standard" },
+							{ value: "deep", label: "Deep" },
+						]}
+						value={agent?.teachingPace ?? resolvedAgent.teachingPace}
+						onChange={(next) => onSectionChange(composeTeachingPace(agent, next as TeachingPace))}
+					/>
+				</SettingsRow>
 				{/* The prober's graph tools (wave 7, owner ruling 2026-09-23):
 				    FIRST row of the group — its subject is the map, its
 				    mechanism is agent capability, so it lives in Tools but

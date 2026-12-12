@@ -46,6 +46,7 @@ import {
 	type ModelSlot,
 	type ModelSlotName,
 	type RoleModelOverride,
+	type TeachingPace,
 	type UserSettings,
 } from "./settings.ts";
 
@@ -84,6 +85,8 @@ export interface EffectiveSettings {
 	dictation: Required<DictationSettings>;
 	agent: {
 		workerRequestConcurrency: number;
+		/** The learner's global teaching pace (factory: "standard"). */
+		teachingPace: TeachingPace;
 		models: Record<BackgroundModelRole, EffectiveModelSpec | undefined>;
 		/** Delta map as stored — consumers resolve absent key → enabled. */
 		tools: Record<string, boolean>;
@@ -211,6 +214,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 		},
 		agent: {
 			workerRequestConcurrency: agent.workerRequestConcurrency ?? FACTORY_SETTINGS.agent.workerRequestConcurrency,
+			teachingPace: agent.teachingPace ?? FACTORY_SETTINGS.agent.teachingPace,
 			models,
 			tools: agent.tools ?? {},
 			prompts: agent.prompts ?? {},
@@ -302,3 +306,12 @@ export function graphToolsEnabled(effective: {
 }
 
 
+
+/** The teaching pace in force for one session: its own override first, the
+ *  learner's global default second. Pure — the caller passes both views. */
+export function resolveTeachingPace(
+	chat: Pick<ChatSettings, "teachingPace"> | undefined,
+	agent: Pick<EffectiveSettings["agent"], "teachingPace">,
+): TeachingPace {
+	return chat?.teachingPace ?? agent.teachingPace;
+}
