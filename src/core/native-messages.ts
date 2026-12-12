@@ -47,6 +47,7 @@ import {
 	THINKING_LABEL,
 } from "./contracts/chat.ts";
 import { compactAnswerForModel, type QuestionAnswerData } from "./question-core.ts";
+import { PROBE_DONE_ACK_TEXT } from "./contracts/probe.ts";
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
 import { expandCitationsForModel } from "./citations.ts";
@@ -449,6 +450,73 @@ export function concludedByDismissalPair(
 			toolName: PRACTICE_CONCLUDE_TOOL,
 			content: [{ type: "text", text: CONCLUDE_ACK_TEXT }],
 			details: { outcome: "dismissed", problemCallId },
+			isError: false,
+			timestamp: now,
+		},
+	];
+}
+
+/** The synthetic probe→teach seam for a learner who skips the probe
+ *  (fast-lane round, 2026-12-12): the SAME pair a prober produces when it
+ *  concludes — an assistant message carrying a schema-valid `probe_done`
+ *  call plus its ack result. The teacher is constructed off this seam
+ *  (hasProbeDone) and the wake hands off immediately, so skipping costs
+ *  one persisted turn, not a prompt exception. Strands minItems: 1 is
+ *  structural: the call must pass `probeDoneInputSchema`. */
+export function probeSkippedPair(
+	topicLabel: string,
+): [LhMessage & AssistantMessage, LhMessage & ToolResultMessage] {
+	const callId = `call_skip_probe_${crypto.randomUUID().slice(0, 8)}`;
+	const now = Date.now();
+	const strand = topicLabel.trim() || "Session target";
+	const syntheticStamps = {
+		api: "faux",
+		provider: "synthetic",
+		model: "synthetic-probe-skip",
+		usage: {
+			input: 0,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 0,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+		stopReason: "toolUse",
+	} as const;
+	return [
+		{
+			id: newMessageId(),
+			role: "assistant",
+			content: [
+				{
+					type: "toolCall",
+					id: callId,
+					name: "probe_done",
+					arguments: {
+						assessment: {
+							strands: [
+								{
+									strand,
+									assessment:
+										"Probing skipped by the learner — start directly from a concise plan and calibrate during teaching.",
+								},
+							],
+							summary:
+								"Learner skipped probing to move directly into planning and teaching.",
+						},
+					},
+				},
+			],
+			timestamp: now,
+			...syntheticStamps,
+		},
+		{
+			id: newMessageId(),
+			role: "toolResult",
+			toolCallId: callId,
+			toolName: "probe_done",
+			content: [{ type: "text", text: PROBE_DONE_ACK_TEXT }],
+			details: { ok: true, skippedByLearner: true },
 			isError: false,
 			timestamp: now,
 		},

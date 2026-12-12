@@ -7,7 +7,7 @@
 | Phase | 状态 | 备注 |
 | :--- | :--- | :--- |
 | S1 会话完成态 / 数据闭环 | ✅ 完成 | `completedAt` + `setChatCompleted` + `session-lifecycle.ts` + `/complete` 路由 + `graph-context` slug 对齐 + `chapterId` 直通 + 完成态 plan 收口；`tests/session-lifecycle.test.ts` 覆盖全部门禁项 |
-| S2 前置阶段快车道 | ⬜ 未开始 | |
+| S2 前置阶段快车道 | ✅ 完成 | `probeSkippedPair` + `POST /api/chats/[id]/skip-probe` + `HANDOFF_TEXT` 即时开讲 + Prober 1–2 轮预算 + Teacher “呈现即开讲”；新用例全绿 |
 | S3 教学节奏档位 | ⬜ 未开始 | |
 | S4 Dock 解锁与 check 默认展开 | ⬜ 未开始 | |
 | S5 全形态会话 UI 闭环 | ⬜ 未开始 | |
@@ -21,6 +21,14 @@
 - `POST /api/chats` 支持 `chapterId`：由 `curriculumStore` + `graphStore` 解析章节节点并写入首条 `graph-context` 消息；`use-courses-workspace.ts` 启动章节学习时传 `chapterId`（`SessionCreation` 类型同步扩展）。
 - `src/server/session-lifecycle.ts`：`completeChatSession`（挂起题/练习题静默结算 → Recall Summary 或幂等 `session_complete` → `completedAt` → Teach 尾段抽取）与 `reopenChatSession`；`/api/chats/[id]/complete` 提供 POST/DELETE；`chat-handler.ts` 在 write-ahead 持久化后对 `freshSubmission` 自动清除 `completedAt`。
 - 验证：`npm run typecheck`、`npm run lint`（含 UI token 守卫）0 error；`tests/session-lifecycle.test.ts tests/epistemic-sync.test.ts tests/phases.test.ts` 全绿；`data/chats` 为空。
+
+### Phase S2 实施记录
+
+- `core/native-messages.ts`：新增 `probeSkippedPair(topicLabel)`——严格符合 `probeDoneInputSchema`（`strands` minItems 1）的合成 `probe_done` 调用对，附 `PROBE_DONE_ACK_TEXT` 与 `{ ok: true, skippedByLearner: true }`。
+- `session-lifecycle.ts`：`skipProbeToTeaching(chatId)`——校验 teach/非运行中/未完成探测；静默答掉挂起探测题；无用户消息时补首条 `newUserMessage(title)`；写入合成对、清 `completedAt`、`emit("record-changed")`、经 wake 管线入队 `probe-handoff`（可注入 `deliverProbeHandoff`，失败只记日志）。幂等：已有 `probe_done` 返回 `{ ok: true, alreadyTeaching: true }`。
+- `app/api/chats/[id]/skip-probe/route.ts`：`POST` 映射 200/400/404/409。
+- 提示词：`HANDOFF_TEXT` 改为「2–4 句路线 + 同回合开讲」；Prober 新增 **Fast-lane probing budget**（默认 1–2 轮，带图/课程上下文最多 1 问，可立即 `probe_done`）；Teacher `10-planning.md` 的 Presenting 一节改为 **Present and begin immediately**（含 `graph-context` 节点命名对齐约束）；`tools/probe.ts` description 未改动。
+- 验证：上述命令 + `tests/probe-done.test.ts tests/prober-stop-after-probe-done.test.ts tests/jobs.test.ts` 122 例全绿；`data/chats` 为空。
 
 ---
 

@@ -20,6 +20,7 @@ import type {
 	GraphNode,
 	TombstoneEntry,
 } from "../core/contracts.ts";
+import { buildProbeHandoffSteer } from "../core/contracts.ts";
 import { emit } from "../core/events.ts";
 import { applyIncrementalEvent } from "../core/epistemic/incremental.ts";
 import { resolveTombstoneChain } from "../core/hypergraph/tombstones.ts";
@@ -27,7 +28,10 @@ import {
 	activeProblemOf,
 	concludedByDismissalPair,
 	danglingQuestionOf,
+	hasProbeDone,
 	newAnswerResult,
+	newUserMessage,
+	probeSkippedPair,
 	type LhMessage,
 } from "../core/native-messages.ts";
 import { toolQuestionKind } from "../core/pending.ts";
@@ -41,6 +45,7 @@ import type {
 	HypergraphStore,
 } from "../core/ports.ts";
 import type { ExtractionPipeline } from "../agent/subagents/extraction.ts";
+import { deliverJobResult } from "./jobs.ts";
 import { submitSectionReadingSummary, type SubmitSectionReadingSummaryEvaluation } from "./queue-service.ts";
 import { effectiveSettings, stores, withLedgerWriteLock } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -54,6 +59,8 @@ export interface SessionLifecycleDeps {
 	derivedIndex?: DerivedIndexPort;
 	/** The extraction pipeline (lazy default: the app's one pipeline). */
 	extraction?: Pick<ExtractionPipeline, "startExtraction">;
+	/** The probe→teach wake delivery (default: the app's one pipeline). */
+	deliverProbeHandoff?: (steer: ReturnType<typeof buildProbeHandoffSteer>) => void;
 }
 
 export interface CompleteChatSessionOptions {
@@ -335,4 +342,80 @@ export function reopenChatSession(chatId: string, deps: SessionLifecycleDeps = {
 	chatStore.setChatCompleted(chatId, null);
 	emit("record-changed", { chatId });
 	return { ok: true };
+}
+
+export type SkipProbeResult =
+	| { ok: true; alreadyTeaching: boolean }
+	| {
+			ok: false;
+			status: 400 | 404 | 409;
+			code: "not_teach" | "not_found" | "turn_in_flight";
+			error: string;
+	  };
+
+/**
+ * THE PROBE FAST LANE (owner, 2026-12-12): the learner can skip the probing
+ * phase entirely. The server writes the SAME seam a prober writes — a
+ * schema-valid synthetic `probe_done` call plus its ack result — settles a
+ * dangling probe question silently, and queues the handoff wake, so the
+ * teacher plans and starts teaching in the very next turn. Nothing about
+ * the three-phase state machine changes: `probe` ends exactly where it
+ * always ended.
+ */
+export function skipProbeToTeaching(chatId: string, deps: SessionLifecycleDeps = {}): SkipProbeResult {
+	const chatStore = deps.chatStore ?? stores.chatStore;
+	const record = chatStore.getChat(chatId);
+	if (!record) return { ok: false, status: 404, code: "not_found", error: "Unknown chat" };
+	if (record.kind && record.kind !== "teach") {
+		return {
+			ok: false,
+			status: 400,
+			code: "not_teach",
+			error: "Only teaching sessions have a probing phase.",
+		};
+	}
+	if (isTurnRunning(chatId)) {
+		return {
+			ok: false,
+			status: 409,
+			code: "turn_in_flight",
+			error: "Wait for the current response to finish before skipping probing.",
+		};
+	}
+	if (hasProbeDone(record.messages)) return { ok: true, alreadyTeaching: true };
+
+	const next = [...record.messages];
+	// A dangling probe question must be answered before the seam (the tool's
+	// own open-question gate demands it); the silent dismissal is the same
+	// shape the Esc path writes.
+	const pending = danglingQuestionOf(next);
+	if (pending) {
+		const questionText = (pending.input as { question?: unknown } | null)?.question;
+		next.push(
+			newAnswerResult(
+				pending.toolCallId,
+				pending.tool,
+				dismissedAnswer(toolQuestionKind(pending.tool), typeof questionText === "string" ? questionText : ""),
+			),
+		);
+	}
+	// Provider history must start from a user turn — an empty session (or one
+	// carrying only markers) gets its opening line from the title.
+	if (!next.some((m) => m.role === "user")) next.push(newUserMessage(record.title || "Start teaching"));
+	next.push(...probeSkippedPair(record.title));
+	chatStore.saveMessages(chatId, next);
+	if (record.completedAt) chatStore.setChatCompleted(chatId, null);
+	emit("record-changed", { chatId });
+
+	try {
+		const steer = buildProbeHandoffSteer(chatId);
+		if (deps.deliverProbeHandoff) deps.deliverProbeHandoff(steer);
+		else void deliverJobResult(steer).catch((err) => console.error(`[chat ${chatId}] probe handoff delivery failed:`, err));
+	} catch (err) {
+		// Recoverable by design: the seam is already in the transcript, so the
+		// next client turn constructs the teacher anyway.
+		console.error(`[chat ${chatId}] probe handoff queueing failed:`, err);
+	}
+
+	return { ok: true, alreadyTeaching: false };
 }

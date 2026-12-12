@@ -25,7 +25,9 @@ process.env.LH_DATA_DIR = TMP_DATA;
 process.env.OPENROUTER_API_KEY ??= "test-key-presence-gate";
 
 const { stores } = await import("../src/server/stores.ts");
-const { completeChatSession, reopenChatSession } = await import("../src/server/session-lifecycle.ts");
+const { completeChatSession, reopenChatSession, skipProbeToTeaching } = await import(
+	"../src/server/session-lifecycle.ts"
+);
 const { extractEffectiveChatEpistemicRecords, syncChatEpistemicEvents } = await import(
 	"../src/server/epistemic-sync.ts"
 );
@@ -39,6 +41,11 @@ const {
 } = await import("../src/core/native-messages.ts");
 import type { LhMessage } from "../src/core/native-messages.ts";
 const { derivePlanStatusesLh } = await import("../src/core/contracts/plan.ts");
+const { phaseAt3Lh } = await import("../src/core/phases.ts");
+const { probeSkippedPair } = await import("../src/core/native-messages.ts");
+const { probeDoneInputSchema } = await import("../src/core/contracts/probe.ts");
+const { Value } = await import("typebox/value");
+const skipProbeRoute = await import("../app/api/chats/[id]/skip-probe/route.ts");
 const { POST: createChatRoute } = await import("../app/api/chats/route.ts");
 const { POST: completeRoute, DELETE: reopenRoute } = await import(
 	"../app/api/chats/[id]/complete/route.ts"
@@ -532,5 +539,141 @@ describe("completed plan statuses", () => {
 		const done = derivePlanStatuses(tree, parts, { completed: true });
 		assert.equal(done.current, null);
 		assert.deepEqual([...done.visited].sort(), ["n1", "n2"]);
+	});
+});
+
+describe("skipProbeToTeaching (the probing fast lane)", () => {
+	it("the synthetic probe_done pair is schema-valid and phase-complete", () => {
+		const [call, result] = probeSkippedPair("  Chain rule  ");
+		assert.equal(call.role, "assistant");
+		const block = (call as { content: Array<{ type: string; name: string; arguments: unknown }> }).content[0]!;
+		assert.equal(block.type, "toolCall");
+		assert.equal(block.name, "probe_done");
+		assert.equal(Value.Check(probeDoneInputSchema, block.arguments), true, "passes the SAME schema the tool enforces");
+		const assessment = (block.arguments as { assessment: { strands: Array<{ strand: string }> } }).assessment;
+		assert.equal(assessment.strands[0]!.strand, "Chain rule", "the topic label is trimmed");
+		assert.equal(result.role, "toolResult");
+		assert.equal(result.isError, false);
+		assert.equal((result as { toolCallId?: string }).toolCallId, (call as unknown as { content: Array<{ id: string }> }).content[0]!.id);
+		// The seam the whole state machine reads: a clean pair reads as plan.
+		assert.equal(phaseAt3Lh([call, result]), "plan");
+	});
+
+	it("cleans a dangling probe question, writes the seam, and queues the handoff", () => {
+		const chat = stores.chatStore.createChat("Skip the probe");
+		stores.chatStore.saveMessages(chat.id, [
+			newUserMessage("Teach me the chain rule"),
+			{
+				id: "m_probe_q",
+				role: "assistant",
+				content: [
+					{
+						type: "toolCall",
+						id: "call_probe_q",
+						name: "probe",
+						arguments: {
+							question: "What is a derivative?",
+							options: [{ label: "A rate of change" }, { label: "A sum" }],
+							correctAnswer: "A rate of change",
+							explanation: "A derivative is an instantaneous rate of change.",
+						},
+					},
+				],
+				timestamp: Date.now(),
+				stopReason: "toolUse",
+				api: "faux",
+				provider: "synthetic",
+				model: "synthetic-test",
+				usage: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				},
+			} as LhMessage,
+		]);
+
+		const delivered: Array<{ id: string; customType: string }> = [];
+		const result = skipProbeToTeaching(chat.id, {
+			deliverProbeHandoff: (steer) => {
+				delivered.push({ id: steer.id, customType: steer.customType });
+			},
+		});
+		assert.deepEqual(result, { ok: true, alreadyTeaching: false });
+		assert.deepEqual(delivered, [{ id: `steer_probe_${chat.id}`, customType: "probe-handoff" }]);
+
+		const record = stores.chatStore.getChat(chat.id)!;
+		// The dangling question got its silent dismissal before the seam.
+		const questionResult = record.messages.find(
+			(m) => m.role === "toolResult" && (m as { toolCallId?: string }).toolCallId === "call_probe_q",
+		) as { details?: { dismissed?: boolean } } | undefined;
+		assert.equal(questionResult?.details?.dismissed, true);
+		assert.equal(phaseAt3Lh(record.messages), "plan");
+		assert.equal(
+			stores.chatStore.listChats().find((c) => c.id === chat.id)?.pendingQuestion,
+			false,
+			"no pending question survives the skip",
+		);
+
+		// Idempotent: the second call is a no-op that reports the phase.
+		const again = skipProbeToTeaching(chat.id, {
+			deliverProbeHandoff: () => {
+				throw new Error("must not fire twice");
+			},
+		});
+		assert.deepEqual(again, { ok: true, alreadyTeaching: true });
+	});
+
+	it("starts an empty session from its title (provider history needs a user turn)", () => {
+		const chat = stores.chatStore.createChat("Learn eigenvectors");
+		const result = skipProbeToTeaching(chat.id, { deliverProbeHandoff: () => {} });
+		assert.deepEqual(result, { ok: true, alreadyTeaching: false });
+		const record = stores.chatStore.getChat(chat.id)!;
+		assert.equal(record.messages[0]!.role, "user");
+		assert.equal(phaseAt3Lh(record.messages), "plan");
+	});
+
+	it("refuses a running turn (409) and non-teach sessions (400)", () => {
+		const chat = stores.chatStore.createChat("Busy probe");
+		beginTurn(chat.id);
+		try {
+			const busy = skipProbeToTeaching(chat.id, { deliverProbeHandoff: () => {} });
+			assert.equal(busy.ok, false);
+			if (busy.ok) return;
+			assert.equal(busy.status, 409);
+			assert.equal(busy.code, "turn_in_flight");
+		} finally {
+			endTurn(chat.id);
+		}
+		const practice = stores.chatStore.createChat("Practice only", "practice");
+		const refused = skipProbeToTeaching(practice.id, { deliverProbeHandoff: () => {} });
+		assert.equal(refused.ok, false);
+		if (refused.ok) return;
+		assert.equal(refused.status, 400);
+		assert.equal(refused.code, "not_teach");
+		const missing = skipProbeToTeaching("chat_missing", { deliverProbeHandoff: () => {} });
+		assert.equal(missing.ok, false);
+		if (missing.ok) return;
+		assert.equal(missing.status, 404);
+	});
+
+	it("the route maps the outcomes", async () => {
+		// An already-concluded session: the route's 200 shape without firing a
+		// real wake (the wake delivery itself is pinned at the service seam).
+		const chat = stores.chatStore.createChat("Skip route");
+		stores.chatStore.saveMessages(chat.id, [...probeSkippedPair("Skip route")]);
+		const res = await skipProbeRoute.POST(new Request("http://test", { method: "POST" }), {
+			params: Promise.resolve({ id: chat.id }),
+		});
+		assert.equal(res.status, 200);
+		const body = (await res.json()) as { ok: boolean; alreadyTeaching: boolean };
+		assert.equal(body.ok, true);
+		assert.equal(body.alreadyTeaching, true);
+		const unknown = await skipProbeRoute.POST(new Request("http://test", { method: "POST" }), {
+			params: Promise.resolve({ id: "chat_missing" }),
+		});
+		assert.equal(unknown.status, 404);
 	});
 });
