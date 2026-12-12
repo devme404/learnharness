@@ -152,6 +152,8 @@ Deleting sources removes their graph contributions while preserving knowledge su
 
 `GET /api/graph` attaches per-node telemetry on read (retrievability, stability, grounding, course id, and an outer-fringe "ready to learn" flag). The readiness flag comes from `computeOuterFringe()`, the same solver the Today queue uses — never from a second local predicate — so deferred/dormant nodes, OR-arguments and course lifecycle cannot disagree between the graph and the queue (2026-12-11).
 
+`GET /api/graph/counts` is the size facet beside it: stored propositions and the birth-session clusters they form, read from the graph store under the same `MIN_CLUSTER_SIZE` hull rule, with no view derivation and no telemetry replay. Chrome that only prints the graph's size (the sidebar's Graph panel) must read this, never a second `GET /api/graph` — the full read is the heaviest in the app, and mounting it twice on one page (and again per `lh:graph-revision`) doubled that work for two integers (2026-12-12).
+
 Prober/practice graph tools require both graph and graph-tool switches; the teacher has no graph-reader registry. Explicit graph selections at session creation are a separate context path, not automatic semantic top-K injection.
 
 Extraction is the construction writer, not the only mutation: source/session/node deletion, simplification, and position commits also write graph files. Deleting a proposition removes chains using it; preserving graph on session deletion retains provenance while removing extraction bookkeeping.

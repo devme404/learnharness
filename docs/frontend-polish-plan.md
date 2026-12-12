@@ -610,3 +610,32 @@ ls data/chats | wc -l
 **P7 期间发现并修复的两个集成问题（均已包含在提交中）**
 1. `components/ui/button.tsx`：`outline` 变体的 hover 底色必须用 `hover:bg-accent`（与 `--surface-hover` 同值）；`tests/chatgpt-connection-ui.test.tsx:111` 逐字断言该类名，且该文件不在白名单内。语义与手册目标一致，仅类名别名不同。
 2. `app/globals.css`：`* { border-color: var(--color-border) }` 原为**未分层**声明。未分层作者 CSS 优先级高于任何 `@layer`，导致全站所有 `border-*` 语义色工具类全部失效（warning/danger/subtle/transparent 边界一律被画成 `--border`；实测 `border-warning-border` 与 `border-transparent` 计算值均为 `rgb(229,227,220)`）。P2 给导航项加 `border-transparent` 后该缺陷显形为「五项都有边框」。修复：把该规则移入 `@layer base`，preflight 的 `currentColor` 默认仍被覆盖、工具类恢复正常。修复后实测：warning 胶囊 `oklab(... /0.4)`、输入框 `border-default`、建议胶囊 `border-subtle 82%`、非激活导航与模型 pill `rgba(0,0,0,0)`。这是 P1–P6 全部 border 令牌生效的前提，也是本次全站边框观感变化的唯一来源。
+
+---
+
+## 5. 交付后独立审查的修复（review fixes，2026-12-12）
+
+审查结论：`86f3b655..e099893c` 的实现整体成立，但发现 2 个 Medium、2 个 Low 问题。本轮已全部修复并补上防回归措施。
+
+### F1（Medium，Confirmed defect）— 4 处被机械重命名写成不存在令牌的工具类
+- 成因：P6 的批量重命名用词边界正则（`\bbg-muted\b` / `\bbg-accent\b`）命中了更长工具类的前缀，产出 `bg-surface-hover-subtle`（原 `bg-primary/10`、`bg-primary/15`）与 `bg-surface-subtle-foreground/50`（原 `bg-muted-foreground/50`）。Tailwind 对未定义令牌**不产出任何 CSS**，因此 lint、类型检查与全部单测都不可能发现。
+- 影响位置：`components/workspace/code-defense-diff-pane.tsx:194`（热点胶囊）、`:264`（hunk 行底色）、`components/harness/reading-summary-drawer.tsx:288`（选中的把握度）、`components/harness/schedule-negotiate-drawer.tsx:388`（**Before 进度条填充整条消失**，读作 0%）。
+- 修复：三处恢复 `bg-accent-subtle`，Before 填充改 `bg-ink-tertiary`（实色，符合"页内不做透明度拼色"）。构建后实测：选中把握度底色由透明变为 `oklab(... / 0.12)` 的 accent 混合（`/tmp/dtudy-confidence-selected.png` 肉眼复核）。
+- **防回归**：`scripts/check-ui-tokens.mjs` 新增硬规则 `unknown-color-token` —— 解析 `app/globals.css` 的全部 `--color-*` 键，任何颜色工具类若指向本设计系统命名族（`surface/ink/accent/border/line/success|warning|danger|info/...`）却不在此集合中即失败。已用植入坏令牌验证该规则会报错、撤销后通过；全仓扫描显示除上述 4 处外无其他存量违规。
+
+### F2（Medium，性能）— Graph 侧栏挂载了第二份完整快照
+- 成因：`GraphContextPanel` 调 `GET /api/graph`（= `graphView()`：派生画布图 + 重放认知事件 + 逐节点遥测），只为读两个整数，且在同一页面上与画布并存，并在每次 `lh:graph-revision` 再取一次。实测修复前：进页 2 次、每次事件 2 次。
+- 修复：新增 `GET /api/graph/counts` → `graphCounts()`（`src/server/graph.ts`）：只读图谱存储、套用与画布相同的 `MIN_CLUSTER_SIZE` 规则，不做视图派生与遥测。侧栏改读该端点。
+- 实测修复后：进 `/graph` 为 `1 × /api/graph`（画布）+ `1 × /api/graph/counts`（侧栏）；每次 revision 各 1 次；不再有重复的完整读。
+- 测试：`tests/graph-counts.test.ts` 断言计数结果，并与 `graphView()` 的 `propositions.length` / `clusters.length` 做**一致性对拍**（侧栏数字不可能与画布矛盾）。
+
+### F3（Low）— 课程读取失败被当作"没有课程"
+- `DrillsContextPanel` 现在区分三态：加载中 / 读取失败（"Courses could not be loaded." + `Retry`）/ 真空（"No courses yet…"）。失败不再把用户引去重复导入资料。
+- 测试：`tests/render-sidebar-context-panels.test.tsx` 覆盖两个面板的三种状态（含 Retry 后成功）以及 split 按钮菜单的 `absolute/top-full/z-30` 出流契约。
+
+### F4（Low）— 新 UI 缺少自动化覆盖
+- 新增 `tests/render-sidebar-context-panels.test.tsx`（Graph / Drills 面板三态 + NewSessionControl 浮层）、`tests/render-new-session-starters.test.tsx`（三条起步引导只填空不发送、practice 不出现；`Model`/`Thinking` 标签为 pill 的同排兄弟，`stats-model` 文本仍精确为 `—▾`）、`tests/graph-counts.test.ts`。
+- 上一轮"盲区"中的 **会话界面** 已在独立数据目录（`LH_DATA_DIR=/tmp/…`，不触碰 `data/`）用种子会话实拍复核：头部标题 + 覆盖环 + 阶段步进 + 分隔线 + 工具胶囊（Recall 选中态）、Studio Recall 面板、Composer dock（`Model — ▾` / `Thinking — ▾` / 紧凑 Dictate）、浅色与深色两种主题均无对比度或裁切问题。
+
+### 文档
+- `docs/architecture.md`：在 `GET /api/graph` 条目后补记 `GET /api/graph/counts` 的职责与"侧栏不得二次读全量快照"的约束。
