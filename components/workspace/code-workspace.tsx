@@ -23,6 +23,7 @@ import { useNotifyHub } from "@/components/server-events";
 import { useAppearance } from "@/components/settings/appearance";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
+import { Hint } from "@/components/ui/hint";
 import { Card } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
@@ -331,17 +332,19 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 							Connect repository
 						</Button>
 					)}
-					<Button
-						type="button"
-						size="sm"
-						variant="ghost"
-						data-testid="code-refresh-btn"
-						disabled={loading}
-						onClick={() => void fetchOverview()}
-					>
-						<RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} aria-hidden />
-						Refresh
-					</Button>
+					<Hint label="Refresh" side="bottom">
+						<Button
+							type="button"
+							size="icon-sm"
+							variant="ghost"
+							aria-label="Refresh code defense"
+							data-testid="code-refresh-btn"
+							disabled={loading}
+							onClick={() => void fetchOverview()}
+						>
+							<RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} aria-hidden />
+						</Button>
+					</Hint>
 					</>
 				}
 			/>

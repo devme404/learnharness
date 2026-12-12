@@ -27,6 +27,7 @@ import { SessionRow, RenameRow } from "@/components/sidebar-session-rows";
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
 import {
 	buildSessionTree,
@@ -529,9 +530,9 @@ export function SessionsPanel() {
 								}}
 								placeholder="Search…"
 								aria-label="Search sessions"
-								className="h-6 rounded-control border-border bg-background pl-6 text-xs placeholder:text-ink-tertiary"
+								className="h-7 rounded-control border-border-subtle bg-surface-canvas pl-7 pr-2 text-xs placeholder:text-ink-tertiary"
 							/>
-							<SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-ink-tertiary" strokeWidth={1.6} />
+							<SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-tertiary" strokeWidth={1.6} />
 						</span>
 					</Hint>
 				</div>
@@ -543,25 +544,22 @@ export function SessionsPanel() {
 				    Practice / All — the real modes first, "All" as the escape
 				    hatch on the right, mirroring the create-buttons above.
 				    Persisted client-side. */}
-				<div data-testid="session-kind-filter-band" className="pb-2">
-				<div className="mx-3 flex items-center gap-0.5 rounded-control bg-surface-hover p-0.5" data-testid="session-kind-filter">
-					{(["teach", "practice", "sidecar", "all"] as const).map((f) => (
-						<button
-							key={f}
-							type="button"
-							data-testid={`kind-filter-${f}`}
-							onClick={() => setFilter(f)}
-							className={cn(
-								"h-6 flex-1 rounded-control text-xs transition-colors",
-								kindFilter === f
-									? "bg-surface-elevated font-medium text-ink-primary shadow-[0_1px_1px_rgb(0_0_0/0.06)]"
-									: "text-ink-secondary hover:text-ink-primary",
-							)}
-						>
-							{f === "teach" ? "Teach" : f === "practice" ? "Practice" : f === "sidecar" ? "Sidecar" : "All"}
-						</button>
-					))}
-				</div>
+				<div data-testid="session-kind-filter-band" className="px-3 pb-2">
+					<SegmentedControl
+						testid="session-kind-filter"
+						fullWidth
+						size="sm"
+						label="Filter sessions by kind"
+						value={kindFilter}
+						onChange={setFilter}
+						className="w-full"
+						options={[
+							{ value: "teach", label: "Teach", testid: "kind-filter-teach" },
+							{ value: "practice", label: "Practice", testid: "kind-filter-practice" },
+							{ value: "sidecar", label: "Sidecar", testid: "kind-filter-sidecar" },
+							{ value: "all", label: "All", testid: "kind-filter-all" },
+						]}
+					/>
 				</div>
 
 				{folderFailure && (

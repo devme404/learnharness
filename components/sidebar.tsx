@@ -22,9 +22,10 @@ import { FilePathDropZone } from "@/components/file-path-drop-zone";
 import { useSidebar } from "@/components/sidebar-context";
 import { SessionsPanel } from "@/components/sidebar-sessions-panel";
 import {
-	CanvasContextPanel,
 	CodeContextPanel,
 	CoursesContextPanel,
+	DrillsContextPanel,
+	GraphContextPanel,
 	NewSessionControl,
 	SidebarFooter,
 	WorkspaceNav,
@@ -38,13 +39,14 @@ export { SessionRow, RenameRow, timeAgo } from "@/components/sidebar-session-row
 export function AppSidebar() {
 	const { open, toggle } = useSidebar();
 	const pathname = usePathname() ?? "/";
-	const canvasLabel = pathname.startsWith("/graph") ? "Graph" : pathname.startsWith("/drills") ? "Drills" : null;
 	const context = !open ? null : pathname.startsWith("/courses") ? (
 		<CoursesContextPanel />
 	) : pathname.startsWith("/code") ? (
 		<CodeContextPanel />
-	) : canvasLabel !== null ? (
-		<CanvasContextPanel label={canvasLabel} />
+	) : pathname.startsWith("/graph") ? (
+		<GraphContextPanel />
+	) : pathname.startsWith("/drills") ? (
+		<DrillsContextPanel />
 	) : (
 		<SessionsPanel />
 	);

@@ -28,6 +28,7 @@ import { OverlayScrollArea } from "@/components/overlay-scroll";
 import { useSidebar } from "@/components/sidebar-context";
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 import { kbdEventForAction } from "@/src/core";
 
@@ -210,12 +211,12 @@ function ActivityTool({ collapsed }: { collapsed: boolean }) {
 			data-testid="rail-activity-trigger"
 			onClick={() => setOpen((previous) => !previous)}
 			className={cn(
-				"lh-no-drag relative flex h-8 items-center gap-2.5 rounded-control text-sm transition-colors",
+				"lh-no-drag group relative flex h-8 items-center gap-2.5 rounded-control text-sm transition-colors",
 				collapsed ? "w-10 justify-center px-0" : "w-full px-2",
 				open ? "bg-surface-hover text-ink-primary" : "text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
 			)}
 		>
-			<ActivityIcon className="size-4 shrink-0" strokeWidth={1.6} />
+			<ActivityIcon className="size-4 shrink-0 text-ink-tertiary group-hover:text-ink-primary" strokeWidth={1.6} />
 			{!collapsed && <span className="flex-1 text-left">Activity</span>}
 			{running && (
 				<span className="pointer-events-none absolute right-1.5 top-1.5 flex items-center justify-center">
@@ -252,14 +253,17 @@ export function WorkspaceNav({ collapsed }: { collapsed: boolean }) {
 						aria-current={active ? "page" : undefined}
 						data-testid={`rail-nav-${item.id}`}
 						className={cn(
-							"lh-no-drag relative flex h-8 items-center rounded-control text-sm transition-colors",
+							"lh-no-drag relative flex h-8 items-center rounded-control border text-sm transition-colors",
 							collapsed ? "w-10 justify-center px-0" : "gap-2.5 px-2",
 							active
-								? "bg-surface-elevated font-medium text-ink-primary"
-								: "text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
+								? "border-border-subtle bg-surface-elevated font-medium text-ink-primary shadow-[var(--shadow-card)]"
+								: "border-transparent text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
 						)}
 					>
-						<item.icon className="size-4 shrink-0" strokeWidth={1.6} />
+						<item.icon
+							className={cn("size-4 shrink-0", active && "text-accent-ink")}
+							strokeWidth={1.6}
+						/>
 						{!collapsed && <span className="truncate">{item.label}</span>}
 						{item.id === "code" && pendingHotspots > 0 && (
 							<span
@@ -319,7 +323,7 @@ export function NewSessionControl({ collapsed }: { collapsed: boolean }) {
 						data-testid="new-session"
 						aria-label="New session"
 						onClick={() => go("/chat/new")}
-						className="lh-no-drag flex size-8 items-center justify-center rounded-control bg-accent-solid text-ink-on-accent transition-opacity hover:opacity-90"
+						className="lh-no-drag flex size-8 items-center justify-center rounded-control bg-primary text-primary-foreground transition-opacity hover:opacity-90"
 					>
 						<PlusIcon className="size-4" strokeWidth={1.8} />
 					</button>
@@ -328,17 +332,18 @@ export function NewSessionControl({ collapsed }: { collapsed: boolean }) {
 		);
 	}
 	return (
-		<div ref={rootRef} className="shrink-0 px-2 py-2">
-			<div className="flex items-center gap-1">
+		<div ref={rootRef} className="relative shrink-0 px-2 py-2">
+			<div className="flex h-8 w-full items-stretch overflow-hidden rounded-control bg-primary text-primary-foreground">
 				<button
 					type="button"
 					data-testid="new-session"
 					onClick={() => go("/chat/new")}
-					className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-control bg-accent-solid px-2.5 text-sm font-medium text-ink-on-accent transition-opacity hover:opacity-90"
+					className="flex min-w-0 flex-1 items-center gap-2 px-2.5 text-sm font-medium transition-opacity hover:opacity-90"
 				>
 					<PlusIcon className="size-4 shrink-0" strokeWidth={1.8} />
 					<span className="truncate">New session</span>
 				</button>
+				<span aria-hidden="true" className="my-1.5 w-px shrink-0 bg-primary-foreground/20" />
 				<button
 					ref={menuButtonRef}
 					type="button"
@@ -347,13 +352,13 @@ export function NewSessionControl({ collapsed }: { collapsed: boolean }) {
 					aria-haspopup="menu"
 					aria-expanded={menuOpen}
 					onClick={() => setMenuOpen((previous) => !previous)}
-					className="flex size-8 shrink-0 items-center justify-center rounded-control border border-border-subtle bg-surface-elevated text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+					className="flex w-8 shrink-0 items-center justify-center transition-opacity hover:opacity-85"
 				>
 					<ChevronDownIcon className="size-4" strokeWidth={1.6} />
 				</button>
 			</div>
 			{menuOpen && (
-				<div className="mt-1 flex flex-col gap-0.5 rounded-control border border-border-subtle bg-surface-elevated p-1">
+				<div className="absolute left-2 right-2 top-full z-30 mt-0.5 flex flex-col gap-0.5 rounded-card border border-border-subtle bg-surface-elevated p-1 shadow-[var(--shadow-popover)]">
 					<button type="button" data-testid="new-session-teach" onClick={() => go("/chat/new")} className="flex h-7 items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary hover:bg-surface-hover hover:text-ink-primary">
 						<PlusIcon className="size-3.5" strokeWidth={1.6} /> Teach
 					</button>
@@ -399,13 +404,13 @@ export function SidebarFooter({ collapsed }: { collapsed: boolean }) {
 						data-testid={item.id === "command-palette" ? "rail-command-palette" : "settings-entry"}
 						onClick={item.onClick}
 						className={cn(
-							"lh-no-drag flex h-8 items-center gap-2.5 rounded-control text-sm text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary",
+							"lh-no-drag group flex h-8 items-center gap-2.5 rounded-control text-sm text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary",
 							collapsed ? "w-10 justify-center px-0" : "w-full px-2",
 						)}
 					>
-						<item.icon className="size-4 shrink-0" strokeWidth={1.6} />
+						<item.icon className="size-4 shrink-0 text-ink-tertiary group-hover:text-ink-primary" strokeWidth={1.6} />
 						{!collapsed && <span className="flex-1 text-left">{item.label}</span>}
-						{!collapsed && <span className="text-xs tabular-nums text-ink-tertiary">{item.hint}</span>}
+						{!collapsed && <Kbd>{item.hint}</Kbd>}
 					</button>
 				);
 				return collapsed ? (
@@ -545,7 +550,8 @@ export function CodeContextPanel() {
 	);
 }
 
-/** Graph/Drills: full-bleed canvases; the context stays intentionally empty. */
+/** Graph/Drills: kept for callers that still import it; the two routes now
+ *  mount real context panels below. */
 export function CanvasContextPanel({ label }: { label: string }) {
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
@@ -555,6 +561,137 @@ export function CanvasContextPanel({ label }: { label: string }) {
 			<p className="px-3 py-2 text-sm leading-relaxed text-ink-secondary">
 				Full-canvas workspace.
 			</p>
+		</div>
+	);
+}
+
+/** Graph context: a quiet size read plus the two ways into the graph. */
+export function GraphContextPanel() {
+	const [summary, setSummary] = useState<{ concepts: number; clusters: number } | null>(null);
+	const load = useCallback(async () => {
+		if (typeof fetch !== "function") return;
+		try {
+			const res = await fetch("/api/graph", { cache: "no-store" });
+			if (!res.ok) return;
+			const body = (await res.json()) as { propositions?: unknown; clusters?: unknown };
+			setSummary({
+				concepts: Array.isArray(body.propositions) ? body.propositions.length : 0,
+				clusters: Array.isArray(body.clusters) ? body.clusters.length : 0,
+			});
+		} catch {
+			/* offline or a test environment without a backend — stay quiet */
+		}
+	}, []);
+	useEffect(() => {
+		void load();
+	}, [load]);
+	useEffect(() => {
+		const onRevision = () => void load();
+		window.addEventListener("lh:graph-revision", onRevision);
+		return () => window.removeEventListener("lh:graph-revision", onRevision);
+	}, [load]);
+	const empty = summary !== null && summary.concepts === 0;
+	return (
+		<div className="flex min-h-0 flex-1 flex-col">
+			<div className="flex shrink-0 items-center justify-between px-3 py-1.5">
+				<span className="text-xs font-medium text-ink-tertiary">Graph</span>
+				{summary !== null && (
+					<span className="text-xs tabular-nums text-ink-tertiary">{summary.concepts} nodes</span>
+				)}
+			</div>
+			<OverlayScrollArea className="flex min-h-0 flex-1 flex-col">
+				{summary === null ? null : empty ? (
+					<div className="flex flex-col items-start gap-2 px-3 py-2">
+						<p className="text-sm leading-relaxed text-ink-secondary">
+							Import notes or start a session to grow your knowledge graph.
+						</p>
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							onClick={() => document.querySelector<HTMLButtonElement>('[data-testid="import-notes"]')?.click()}
+						>
+							Import notes
+						</Button>
+					</div>
+				) : (
+					<div className="flex flex-col gap-3 px-3 py-2">
+						<dl className="flex items-center gap-5 text-xs">
+							<div className="flex flex-col gap-0.5">
+								<dt className="text-ink-tertiary">Concepts</dt>
+								<dd className="tabular-nums text-ink-primary">{summary.concepts}</dd>
+							</div>
+							<div className="flex flex-col gap-0.5">
+								<dt className="text-ink-tertiary">Clusters</dt>
+								<dd className="tabular-nums text-ink-primary">{summary.clusters}</dd>
+							</div>
+						</dl>
+						<p className="text-xs leading-relaxed text-ink-tertiary">
+							Drag the canvas to pan. Click a node to inspect it or start learning from it.
+						</p>
+					</div>
+				)}
+			</OverlayScrollArea>
+		</div>
+	);
+}
+
+/** Drills context: the course shortcuts the drill queue can be scoped to. */
+export function DrillsContextPanel() {
+	const [courses, setCourses] = useState<SidebarCourse[] | null>(null);
+	useEffect(() => {
+		let cancelled = false;
+		void fetch("/api/curriculum", { cache: "no-store" })
+			.then((res) => (res.ok ? (res.json() as Promise<{ courses?: SidebarCourse[] }>) : null))
+			.then((body) => {
+				if (!cancelled) setCourses(body?.courses ?? []);
+			})
+			.catch(() => {
+				if (!cancelled) setCourses([]);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, []);
+	return (
+		<div className="flex min-h-0 flex-1 flex-col">
+			<div className="flex shrink-0 items-center justify-between px-3 py-1.5">
+				<span className="text-xs font-medium text-ink-tertiary">Drills</span>
+				<Link href="/drills" className="text-xs text-ink-secondary hover:text-ink-primary">All courses</Link>
+			</div>
+			<OverlayScrollArea className="flex min-h-0 flex-1 flex-col">
+				{courses === null ? (
+					<p className="px-3 py-2 text-sm text-ink-secondary">Loading…</p>
+				) : courses.length === 0 ? (
+					<p className="px-3 py-2 text-sm leading-relaxed text-ink-secondary">
+						No courses yet. Import a syllabus to drill its chapters.
+					</p>
+				) : (
+					<ul className="flex flex-col gap-0.5 px-2 pb-2">
+						{courses.map((course) => (
+							<li key={course.courseId}>
+								<Link
+									href={`/drills?course=${encodeURIComponent(course.courseId)}`}
+									className="flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+								>
+									<ZapIcon className="size-3.5 shrink-0" strokeWidth={1.6} />
+									<span className="min-w-0 flex-1 truncate">{course.title || course.courseId}</span>
+								</Link>
+							</li>
+						))}
+					</ul>
+				)}
+			</OverlayScrollArea>
+			<div className="shrink-0 px-3 pb-1 pt-2">
+				<div className="flex flex-col gap-1 rounded-control bg-surface-canvas px-2.5 py-2 text-xs text-ink-secondary">
+					<span className="flex items-center gap-1.5">
+						<Kbd>1–5</Kbd> Confidence
+					</span>
+					<span className="flex items-center gap-1.5">
+						<Kbd>↵</Kbd> Submit / Next
+					</span>
+				</div>
+			</div>
 		</div>
 	);
 }

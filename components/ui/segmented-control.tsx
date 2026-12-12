@@ -17,6 +17,7 @@ export function SegmentedControl<T extends string>({
 	label,
 	size = "md",
 	fullWidth = false,
+	testid,
 	className,
 }: {
 	options: ReadonlyArray<{ value: T; label: string; title?: string; disabled?: boolean; testid?: string }>;
@@ -26,6 +27,8 @@ export function SegmentedControl<T extends string>({
 	size?: "sm" | "md";
 	/** Fill the container: one equal segment per option (rail widths). */
 	fullWidth?: boolean;
+	/** The container's own data-testid (options carry their own). */
+	testid?: string;
 	className?: string;
 }) {
 	return (
@@ -33,6 +36,7 @@ export function SegmentedControl<T extends string>({
 			role="group"
 			aria-label={label}
 			data-slot="segmented-control"
+			data-testid={testid}
 			className={cn(
 				"items-center gap-0.5 rounded-control bg-surface-hover p-0.5",
 				fullWidth ? "flex w-full" : "inline-flex",

@@ -192,102 +192,116 @@ export function SessionHeader({
 							<div className="min-w-4 flex-1" aria-hidden="true" />
 					</>
 					)}
-					{/* The plan chip (owner, plan-placement round): session-level
-					    structure beside the phase chip — access to the full-DAG popup
-					    at every width; the marginalia is the wide-screen glance view. */}
-					{hasPlan && (
-						<Hint label={planOpen ? "Close the plan" : "Open the full plan"} side="bottom">
-							<button
-								type="button"
-								data-testid="plan-chip"
-								aria-expanded={planOpen}
-								onClick={(e) => {
-									blurAfterPointerClick(e);
-									setPlanOpen((open) => !open);
-								}}
-								className={cn(HEADER_TOOL, planOpen ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
-							>
-								<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
-								Plan
-							</button>
-						</Hint>
-					)}
 					{/* The extraction ring (owner-locked redesign, 2026-09-24): fills
 					    with uncovered vs the chunk threshold, pulses while a run is in
 					    flight, vanishes when the graph is off. Click → the exact
 					    numbers. Before the phase label — the chips cluster right. */}
 					{/* Practice (owner, 2026-10-04): the coverage ring hides —
-				    practice never extracts, so an ever-filling ring with no
-				    run behind it would lie. */}
+					    practice never extracts, so an ever-filling ring with no
+					    run behind it would lie. */}
 					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
 					{kind !== "practice" && !sidecarKind && <PhaseStepper phase={phases.at(-1) ?? "probe"} />}
-					{!sidecarKind && (!kind || kind === "teach") && (
+					<span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-border-subtle md:block" />
+					{/* The tool group (design-system polish P2): one quiet pill rail with a
+					    single elevated active segment, so the five tools read as a set
+					    instead of five competing buttons. Labels collapse to icons below
+					    xl — the header keeps its title at medium widths. */}
+					<div className="lh-no-drag flex shrink-0 items-center gap-0.5 rounded-control border border-border-subtle bg-surface-subtle p-0.5">
+						{/* The plan chip (owner, plan-placement round): session-level
+						    structure beside the phase chip — access to the full-DAG popup
+						    at every width; the marginalia is the wide-screen glance view. */}
+						{hasPlan && (
+							<Hint label={planOpen ? "Close the plan" : "Open the full plan"} side="bottom">
+								<button
+									type="button"
+									data-testid="plan-chip"
+									aria-label="Plan"
+									aria-expanded={planOpen}
+									onClick={(e) => {
+										blurAfterPointerClick(e);
+										setPlanOpen((open) => !open);
+									}}
+									className={cn(HEADER_TOOL, planOpen ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
+								>
+									<WaypointsIcon className="size-3.5" aria-hidden />
+									<span className="hidden xl:inline">Plan</span>
+								</button>
+							</Hint>
+						)}
+						{!sidecarKind && (!kind || kind === "teach") && (
+							<Hint label="Recall" side="bottom">
+								<button
+									type="button"
+									data-testid="reading-summary-toggle"
+									aria-label="Recall"
+									aria-expanded={studioOpen && effectiveStudioTab === "recall"}
+									onClick={(e) => {
+										blurAfterPointerClick(e);
+										if (studioOpen && effectiveStudioTab === "recall") {
+											setStudioOpen(false);
+										} else {
+											setStudioTab("recall");
+											setStudioOpen(true);
+										}
+									}}
+									className={cn(HEADER_TOOL, studioOpen && effectiveStudioTab === "recall" ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
+								>
+									<BookOpenIcon className="size-3.5" aria-hidden />
+									<span className="hidden xl:inline">Recall</span>
+								</button>
+							</Hint>
+						)}
 						<button
 							type="button"
-							data-testid="reading-summary-toggle"
-							aria-expanded={studioOpen && effectiveStudioTab === "recall"}
-							onClick={(e) => {
-								blurAfterPointerClick(e);
-								if (studioOpen && effectiveStudioTab === "recall") {
-									setStudioOpen(false);
-								} else {
-									setStudioTab("recall");
-									setStudioOpen(true);
-								}
-							}}
-							className={cn(HEADER_TOOL, studioOpen && effectiveStudioTab === "recall" ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
+							data-testid="exam-simulation-toggle"
+							onClick={() => handleToggleExam(!examActive)}
+							className={cn(
+								HEADER_TOOL,
+								examActive ? "bg-warning-subtle text-warning-fg" : HEADER_TOOL_IDLE,
+							)}
 						>
-							<BookOpenIcon className="size-3 text-primary" aria-hidden />
-							Recall
+							<LockIcon className="size-3" aria-hidden />
+							{examActive ? "Exam On" : "Exam Mode"}
 						</button>
-					)}
-					<button
-						type="button"
-						data-testid="exam-simulation-toggle"
-						onClick={() => handleToggleExam(!examActive)}
-						className={cn(
-							HEADER_TOOL,
-							examActive ? "bg-warning-subtle text-warning-fg" : HEADER_TOOL_IDLE,
+						{hasCodeDefense && (
+							<Hint label="Code diff" side="bottom">
+								<button
+									type="button"
+									data-testid="code-diff-toggle"
+									aria-label="Code Diff"
+									aria-expanded={diffOpen}
+									onClick={(e) => {
+										blurAfterPointerClick(e);
+										setDiffUserToggled(true);
+										setDiffOpen((open) => !open);
+									}}
+									className={cn(HEADER_TOOL, diffOpen ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
+								>
+									<Code2Icon className="size-3" aria-hidden />
+									<span className="hidden xl:inline">Code Diff</span>
+								</button>
+							</Hint>
 						)}
-					>
-						<LockIcon className="size-3" aria-hidden />
-						{examActive ? "Exam On" : "Exam Mode"}
-					</button>
-					{hasCodeDefense && (
 						<button
 							type="button"
-							data-testid="code-diff-toggle"
-							aria-expanded={diffOpen}
+							data-testid="studio-panel-toggle"
+							aria-expanded={studioOpen}
 							onClick={(e) => {
 								blurAfterPointerClick(e);
-								setDiffUserToggled(true);
-								setDiffOpen((open) => !open);
+								setStudioOpen((open) => !open);
 							}}
-							className={cn(HEADER_TOOL, diffOpen ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
+							className={cn(HEADER_TOOL, "relative", studioOpen ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
 						>
-							<Code2Icon className="size-3 text-primary" aria-hidden />
-							Code Diff
+							<PanelRightIcon className="size-3.5" aria-hidden />
+							Studio
+							{studioHasIndicator && (
+								<span
+									aria-hidden="true"
+									className="size-1.5 rounded-full bg-primary"
+								/>
+							)}
 						</button>
-					)}
-					<button
-						type="button"
-						data-testid="studio-panel-toggle"
-						aria-expanded={studioOpen}
-						onClick={(e) => {
-							blurAfterPointerClick(e);
-							setStudioOpen((open) => !open);
-						}}
-						className={cn(HEADER_TOOL, "relative", studioOpen ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
-					>
-						<PanelRightIcon className="size-3.5 text-primary" aria-hidden />
-						Studio
-						{studioHasIndicator && (
-							<span
-								aria-hidden="true"
-								className="size-1.5 rounded-full bg-primary"
-							/>
-						)}
-					</button>
+					</div>
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</PageHeader>
 	);
