@@ -13,7 +13,8 @@ import type {
 import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
 import { replayEpistemicState } from "../core/epistemic/index.ts";
-import { graphSnapshot } from "../core/graph.ts";
+import { getGraph, graphSnapshot } from "../core/graph.ts";
+import { MIN_CLUSTER_SIZE } from "../core/clusters.ts";
 import { computeOuterFringe, estimateStateRetrievability } from "../core/scheduler/outer-fringe.ts";
 import { birthSessionPartition } from "../core/session-clusters.ts";
 import {
@@ -141,6 +142,27 @@ export function graphView(): GraphSnapshot {
 		);
 		return snapshot;
 	}
+}
+
+/**
+ * The sidebar's two integers (GET /api/graph/counts — review fix).
+ *
+ * Deliberately NOT graphView(): the sidebar only prints how many propositions
+ * the graph holds and how many birth-session clusters they form, while
+ * graphView() additionally derives the whole canvas image, replays the
+ * epistemic event log and builds per-node telemetry. Mounting that a second
+ * time beside the canvas (and on every lh:graph-revision) doubled the heaviest
+ * read in the app for two numbers. This read touches the graph store only and
+ * applies the same hull rule the canvas uses (MIN_CLUSTER_SIZE), so the count
+ * can never disagree with the clusters drawn next to it.
+ */
+export function graphCounts(): { propositions: number; clusters: number } {
+	const graph = getGraph(stores.graphStore);
+	const communities = birthSessionPartition(graph.nodes);
+	return {
+		propositions: graph.nodes.length,
+		clusters: communities.filter((community) => community.members.length >= MIN_CLUSTER_SIZE).length,
+	};
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost

@@ -567,16 +567,18 @@ export function CanvasContextPanel({ label }: { label: string }) {
 
 /** Graph context: a quiet size read plus the two ways into the graph. */
 export function GraphContextPanel() {
-	const [summary, setSummary] = useState<{ concepts: number; clusters: number } | null>(null);
+	const [summary, setSummary] = useState<{ propositions: number; clusters: number } | null>(null);
 	const load = useCallback(async () => {
 		if (typeof fetch !== "function") return;
 		try {
-			const res = await fetch("/api/graph", { cache: "no-store" });
+			// The counts facet, not the snapshot: the canvas already reads the
+			// full graph, and this panel only prints its size.
+			const res = await fetch("/api/graph/counts", { cache: "no-store" });
 			if (!res.ok) return;
 			const body = (await res.json()) as { propositions?: unknown; clusters?: unknown };
 			setSummary({
-				concepts: Array.isArray(body.propositions) ? body.propositions.length : 0,
-				clusters: Array.isArray(body.clusters) ? body.clusters.length : 0,
+				propositions: typeof body.propositions === "number" ? body.propositions : 0,
+				clusters: typeof body.clusters === "number" ? body.clusters : 0,
 			});
 		} catch {
 			/* offline or a test environment without a backend — stay quiet */
@@ -590,13 +592,15 @@ export function GraphContextPanel() {
 		window.addEventListener("lh:graph-revision", onRevision);
 		return () => window.removeEventListener("lh:graph-revision", onRevision);
 	}, [load]);
-	const empty = summary !== null && summary.concepts === 0;
+	const empty = summary !== null && summary.propositions === 0;
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<div className="flex shrink-0 items-center justify-between px-3 py-1.5">
 				<span className="text-xs font-medium text-ink-tertiary">Graph</span>
 				{summary !== null && (
-					<span className="text-xs tabular-nums text-ink-tertiary">{summary.concepts} nodes</span>
+					<span className="text-xs tabular-nums text-ink-tertiary">
+						{summary.propositions} {summary.propositions === 1 ? "node" : "nodes"}
+					</span>
 				)}
 			</div>
 			<OverlayScrollArea className="flex min-h-0 flex-1 flex-col">
@@ -619,7 +623,7 @@ export function GraphContextPanel() {
 						<dl className="flex items-center gap-5 text-xs">
 							<div className="flex flex-col gap-0.5">
 								<dt className="text-ink-tertiary">Concepts</dt>
-								<dd className="tabular-nums text-ink-primary">{summary.concepts}</dd>
+								<dd className="tabular-nums text-ink-primary">{summary.propositions}</dd>
 							</div>
 							<div className="flex flex-col gap-0.5">
 								<dt className="text-ink-tertiary">Clusters</dt>
@@ -639,20 +643,31 @@ export function GraphContextPanel() {
 /** Drills context: the course shortcuts the drill queue can be scoped to. */
 export function DrillsContextPanel() {
 	const [courses, setCourses] = useState<SidebarCourse[] | null>(null);
+	/** A failed read is NOT an empty one: "no courses yet" off a broken read
+	 *  would tell the learner to re-import material they already have. */
+	const [failed, setFailed] = useState(false);
+	const [attempt, setAttempt] = useState(0);
 	useEffect(() => {
 		let cancelled = false;
+		setFailed(false);
+		setCourses(null);
 		void fetch("/api/curriculum", { cache: "no-store" })
 			.then((res) => (res.ok ? (res.json() as Promise<{ courses?: SidebarCourse[] }>) : null))
 			.then((body) => {
-				if (!cancelled) setCourses(body?.courses ?? []);
+				if (cancelled) return;
+				if (body === null) {
+					setFailed(true);
+					return;
+				}
+				setCourses(body.courses ?? []);
 			})
 			.catch(() => {
-				if (!cancelled) setCourses([]);
+				if (!cancelled) setFailed(true);
 			});
 		return () => {
 			cancelled = true;
 		};
-	}, []);
+	}, [attempt]);
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<div className="flex shrink-0 items-center justify-between px-3 py-1.5">
@@ -660,7 +675,16 @@ export function DrillsContextPanel() {
 				<Link href="/drills" className="text-xs text-ink-secondary hover:text-ink-primary">All courses</Link>
 			</div>
 			<OverlayScrollArea className="flex min-h-0 flex-1 flex-col">
-				{courses === null ? (
+				{failed ? (
+					<div className="flex flex-col items-start gap-1.5 px-3 py-2">
+						<p className="text-sm leading-relaxed text-ink-secondary">
+							Courses could not be loaded.
+						</p>
+						<Button type="button" size="xs" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+							Retry
+						</Button>
+					</div>
+				) : courses === null ? (
 					<p className="px-3 py-2 text-sm text-ink-secondary">Loading…</p>
 				) : courses.length === 0 ? (
 					<p className="px-3 py-2 text-sm leading-relaxed text-ink-secondary">
