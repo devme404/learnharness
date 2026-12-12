@@ -37,6 +37,9 @@ Object.assign(globalThis, {
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 
+const { installHostDialogShims } = await import("./helpers/dialog-dom-shims.ts");
+installHostDialogShims(dom);
+
 const { createRoot } = await import("react-dom/client");
 type Root = import("react-dom/client").Root;
 const { renderToStaticMarkup } = await import("react-dom/server");
@@ -102,8 +105,8 @@ function setFieldValue(selector: string, value: string) {
 }
 
 describe("Wave 6B — CurriculumManagerDrawer PDF syllabus upload", () => {
-	it("renders .pdf in file input accept attribute", () => {
-		const html = renderToStaticMarkup(
+	it("renders .pdf in file input accept attribute", async () => {
+		await mountNode(
 			<CurriculumManagerDrawer
 				open={true}
 				initialTab="import"
@@ -111,8 +114,9 @@ describe("Wave 6B — CurriculumManagerDrawer PDF syllabus upload", () => {
 				onClose={() => {}}
 			/>,
 		);
-		assert.ok(
-			html.includes('accept=".pdf,.md,.txt,text/markdown,text/plain,application/pdf"'),
+		assert.equal(
+			document.querySelector<HTMLInputElement>('[data-testid="import-file-input"]')?.getAttribute("accept"),
+			".pdf,.md,.txt,text/markdown,text/plain,application/pdf",
 			"expected .pdf and application/pdf in file input accept attribute",
 		);
 	});

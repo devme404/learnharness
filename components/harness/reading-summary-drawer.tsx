@@ -3,16 +3,14 @@
 import { useEffect, useState } from "react";
 import {
 	AlertTriangleIcon,
-	BookOpenIcon,
 	CheckCircle2Icon,
 	ChevronDownIcon,
 	ChevronRightIcon,
 	MessageSquareIcon,
-	XIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { Sheet } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 
 export interface ReadingSummaryDrawerProps {
@@ -508,63 +506,26 @@ export function ReadingSummaryDrawer({
 	defaultNodeIds,
 	defaultCourseId,
 }: ReadingSummaryDrawerProps) {
-	const controller = useOptionalInteractionLayers();
 
-	useEffect(() => {
-		if (!open) return;
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				controller?.claimEscape(e);
-				e.preventDefault();
-				onClose();
-			}
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [open, onClose, controller]);
 
 	if (!open) return null;
 
 	return (
-		<div className="fixed inset-0 z-50 flex justify-end">
-			<div
-				aria-hidden="true"
-				data-testid="reading-summary-backdrop"
-				onClick={onClose}
-				className="fixed inset-0 bg-[rgb(0_0_0/0.28)]"
+		<Sheet
+			open={open}
+			onClose={onClose}
+			title="Reading Summary"
+			width={512}
+			testid="reading-summary-drawer"
+			closeTestid="reading-summary-close-btn"
+			headerActions={<StatusBadge text="30–60s Recall" />}
+		>
+			<ReadingSummaryForm
+				chatId={chatId}
+				defaultNodeIds={defaultNodeIds}
+				defaultCourseId={defaultCourseId}
+				onClose={onClose}
 			/>
-			<aside
-				role="dialog"
-				aria-modal="true"
-				aria-label="Reading Summary"
-				data-testid="reading-summary-drawer"
-				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border/75 bg-card text-card-foreground shadow-[var(--shadow-popover)]"
-			>
-				<div className="flex items-center justify-between border-b border-border/75 px-4 py-3">
-					<div className="flex items-center gap-2">
-						<BookOpenIcon className="size-4 text-primary" aria-hidden />
-						<h2 className="font-ui text-sm font-semibold">Reading Summary</h2>
-						<StatusBadge text="30–60s Recall" />
-					</div>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon-sm"
-						aria-label="Close reading summary drawer"
-						data-testid="reading-summary-close-btn"
-						onClick={onClose}
-					>
-						<XIcon className="size-4" />
-					</Button>
-				</div>
-
-				<ReadingSummaryForm
-					chatId={chatId}
-					defaultNodeIds={defaultNodeIds}
-					defaultCourseId={defaultCourseId}
-					onClose={onClose}
-				/>
-			</aside>
-		</div>
+		</Sheet>
 	);
 }

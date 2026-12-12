@@ -112,7 +112,7 @@
 		"font-mono": 11,
 		"uppercase": 1,
 		"shadow-xs": 2,
-		"surface-alpha": 22
+		"surface-alpha": 20
 	},
 	"components/harness/exam-simulation-bar.tsx": {
 		"font-mono": 7,
@@ -122,7 +122,7 @@
 	"components/harness/local-projects-drawer.tsx": {
 		"font-mono": 7,
 		"uppercase": 4,
-		"surface-alpha": 7
+		"surface-alpha": 6
 	},
 	"components/harness/parsons-order-card.tsx": {
 		"font-mono": 8,
@@ -136,7 +136,7 @@
 	"components/harness/reading-summary-drawer.tsx": {
 		"font-mono": 9,
 		"uppercase": 9,
-		"surface-alpha": 15
+		"surface-alpha": 13
 	},
 	"components/harness/schedule-negotiate-drawer.tsx": {
 		"font-mono": 9,

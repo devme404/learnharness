@@ -38,6 +38,9 @@ Object.assign(globalThis, {
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 
+const { installHostDialogShims } = await import("./helpers/dialog-dom-shims.ts");
+installHostDialogShims(dom);
+
 const { createRoot } = await import("react-dom/client");
 type Root = import("react-dom/client").Root;
 const { renderToStaticMarkup } = await import("react-dom/server");
@@ -212,14 +215,15 @@ function setFieldValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
 }
 
 describe("MaintenancePanelDrawer — llama.cpp config & drill_precompile", () => {
-	it("renders llama.cpp fields, candidate model select, and Precompile Q6 Drills card", () => {
-		const html = renderToStaticMarkup(
+	it("renders llama.cpp fields, candidate model select, and Precompile Q6 Drills card", async () => {
+		await mountNode(
 			<MaintenancePanelDrawer
 				open={true}
 				onClose={() => {}}
 				initialStatus={sampleMaintenanceStatus()}
 			/>,
 		);
+		const html = document.body.innerHTML;
 
 		assert.ok(html.includes('data-testid="maintenance-llama-form"'));
 		assert.ok(html.includes('data-testid="maintenance-llama-mode"'));
@@ -320,19 +324,20 @@ describe("MaintenancePanelDrawer — llama.cpp config & drill_precompile", () =>
 });
 
 describe("LocalProjectsDrawer — SSR & interactions", () => {
-	it("returns empty markup when closed and renders projects, snapshots, Defend, register form, and CLI commands when open", () => {
+	it("returns empty markup when closed and renders projects, snapshots, Defend, register form, and CLI commands when open", async () => {
 		assert.equal(
 			renderToStaticMarkup(<LocalProjectsDrawer open={false} onClose={() => {}} />),
 			"",
 		);
 
-		const html = renderToStaticMarkup(
+		await mountNode(
 			<LocalProjectsDrawer
 				open={true}
 				onClose={() => {}}
 				initialData={sampleLocalProjectsOverview()}
 			/>,
 		);
+		const html = document.body.innerHTML;
 
 		assert.ok(html.includes('data-testid="local-projects-drawer"'));
 		assert.ok(html.includes("Dtudy Workspace"));

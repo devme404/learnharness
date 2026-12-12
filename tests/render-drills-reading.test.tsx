@@ -63,6 +63,9 @@ Object.assign(dom.window, {
 	getComputedStyle: (globalThis as Record<string, unknown>).getComputedStyle,
 });
 
+const { installHostDialogShims } = await import("./helpers/dialog-dom-shims.ts");
+installHostDialogShims(dom);
+
 const { createRoot } = await import("react-dom/client");
 type Root = import("react-dom/client").Root;
 const { renderToStaticMarkup } = await import("react-dom/server");
@@ -282,14 +285,14 @@ describe("QuickDrillModal — SSR rendering, stats helper, and interactive drill
 	});
 });
 
-describe("ReadingSummaryDrawer — SSR rendering and submission flow", () => {
-	it("renders closed and open states cleanly in renderToStaticMarkup", () => {
+describe("ReadingSummaryDrawer — rendering and submission flow", () => {
+	it("renders closed and open states cleanly", async () => {
 		assert.equal(
 			renderToStaticMarkup(<ReadingSummaryDrawer open={false} onClose={() => {}} />),
 			"",
 		);
 
-		const openHtml = renderToStaticMarkup(
+		await mountNode(
 			<ReadingSummaryDrawer
 				open={true}
 				onClose={() => {}}
@@ -298,6 +301,7 @@ describe("ReadingSummaryDrawer — SSR rendering and submission flow", () => {
 				defaultCourseId="cs162"
 			/>,
 		);
+		const openHtml = document.body.innerHTML;
 		assert.ok(openHtml.includes('data-testid="reading-summary-drawer"'));
 		assert.ok(openHtml.includes('data-testid="reading-summary-input"'));
 		assert.ok(openHtml.includes('data-testid="reading-summary-keypoints-input"'));

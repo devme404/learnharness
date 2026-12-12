@@ -25,6 +25,7 @@ export function Sheet({
 	description,
 	children,
 	footer,
+	headerActions,
 	side = "right",
 	width = 460,
 	testid,
@@ -37,6 +38,8 @@ export function Sheet({
 	description?: ReactNode;
 	children: ReactNode;
 	footer?: ReactNode;
+	/** Extra header controls before the close button (refresh, export, …). */
+	headerActions?: ReactNode;
 	side?: "right" | "center";
 	width?: number;
 	testid?: string;
@@ -76,6 +79,7 @@ export function Sheet({
 					<h2 className="text-base font-semibold text-ink-primary">{title}</h2>
 					{description && <p className="mt-0.5 text-sm text-ink-secondary">{description}</p>}
 				</div>
+				{headerActions && <div className="flex shrink-0 items-center gap-1">{headerActions}</div>}
 				<button
 					type="button"
 					aria-label="Close"

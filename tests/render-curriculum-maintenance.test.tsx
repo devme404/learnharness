@@ -37,6 +37,9 @@ Object.assign(globalThis, {
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 
+const { installHostDialogShims } = await import("./helpers/dialog-dom-shims.ts");
+installHostDialogShims(dom);
+
 const { createRoot } = await import("react-dom/client");
 type Root = import("react-dom/client").Root;
 const { renderToStaticMarkup } = await import("react-dom/server");
@@ -197,19 +200,22 @@ function setFieldValue(el: HTMLTextAreaElement | HTMLInputElement, value: string
 }
 
 describe("CurriculumManagerDrawer — SSR & interactions", () => {
-	it("returns empty markup when closed and renders Terms, Courses, Milestones, Chapters, and L0/L1/L2 badges when open", () => {
+	it("returns empty markup when closed and renders Terms, Courses, Milestones, Chapters, and L0/L1/L2 badges when open", async () => {
 		assert.equal(
 			renderToStaticMarkup(<CurriculumManagerDrawer open={false} onClose={() => {}} />),
 			"",
 		);
 
-		const html = renderToStaticMarkup(
+		// The drawer is Sheet/HostDialog-backed: open state portals into body,
+		// so the assertion runs against a real mount (C2 test migration).
+		await mountNode(
 			<CurriculumManagerDrawer
 				open={true}
 				onClose={() => {}}
 				initialCurriculum={sampleCurriculum()}
 			/>,
 		);
+		const html = document.body.innerHTML;
 		assert.ok(html.includes('data-testid="curriculum-manager-drawer"'));
 		assert.ok(html.includes("Fall 2026"));
 		assert.ok(html.includes("Signals &amp; Systems"));
@@ -222,7 +228,14 @@ describe("CurriculumManagerDrawer — SSR & interactions", () => {
 		assert.ok(html.includes('data-testid="materialize-toggle-ch_laplace"'));
 		assert.ok(!html.includes('data-testid="materialize-toggle-ch_lti"'));
 
-		const importHtml = renderToStaticMarkup(
+		await act(async () => {
+			root?.unmount();
+		});
+		root = null;
+		host?.remove();
+		host = null;
+
+		await mountNode(
 			<CurriculumManagerDrawer
 				open={true}
 				onClose={() => {}}
@@ -230,6 +243,7 @@ describe("CurriculumManagerDrawer — SSR & interactions", () => {
 				initialCurriculum={sampleCurriculum()}
 			/>,
 		);
+		const importHtml = document.body.innerHTML;
 		assert.ok(importHtml.includes('data-testid="curriculum-import-form"'));
 		assert.ok(importHtml.includes('data-testid="import-course-title"'));
 		assert.ok(importHtml.includes('data-testid="import-syllabus-text"'));
@@ -422,15 +436,16 @@ describe("CurriculumManagerDrawer — SSR & interactions", () => {
 });
 
 describe("MaintenancePanelDrawer — SSR & interactions", () => {
-	it("returns empty markup when closed and renders night window, metrics, and task cards when open", () => {
+	it("returns empty markup when closed and renders night window, metrics, and task cards when open", async () => {
 		assert.equal(
 			renderToStaticMarkup(<MaintenancePanelDrawer open={false} onClose={() => {}} />),
 			"",
 		);
 
-		const html = renderToStaticMarkup(
+		await mountNode(
 			<MaintenancePanelDrawer open={true} onClose={() => {}} initialStatus={sampleMaintenanceStatus()} />,
 		);
+		const html = document.body.innerHTML;
 		assert.ok(html.includes('data-testid="maintenance-panel-drawer"'));
 		assert.ok(html.includes('data-testid="maintenance-drill-count"'));
 		assert.ok(html.includes(">42<"));

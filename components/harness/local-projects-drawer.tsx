@@ -6,16 +6,14 @@ import {
 	CheckIcon,
 	Code2Icon,
 	CopyIcon,
-	FolderGit2Icon,
 	GitBranchIcon,
 	PlusIcon,
 	RefreshCwIcon,
 	TerminalIcon,
-	XIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { Sheet } from "@/components/ui/sheet";
 import type { LocalProjectRegistration, LocalProjectSnapshot } from "@/src/core";
 import { cn } from "@/lib/utils";
 
@@ -81,8 +79,6 @@ export function LocalProjectsDrawer({
 	onStartDefense,
 	initialData,
 }: LocalProjectsDrawerProps) {
-	const controller = useOptionalInteractionLayers();
-	const drawerRef = useRef<HTMLElement>(null);
 	const [overview, setOverview] = useState<LocalProjectsOverviewData | null>(initialData ?? null);
 	const [loading, setLoading] = useState(false);
 	const [repoPath, setRepoPath] = useState("");
@@ -124,18 +120,6 @@ export function LocalProjectsDrawer({
 		}
 	}, [open, initialData, fetchOverview]);
 
-	useEffect(() => {
-		if (!open) return;
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				controller?.claimEscape(e);
-				e.preventDefault();
-				onClose();
-			}
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [open, onClose, controller]);
 
 	const projectNameById = useMemo(() => {
 		const map = new Map<string, string>();
@@ -204,53 +188,27 @@ export function LocalProjectsDrawer({
 	};
 
 	return (
-		<div className="fixed inset-0 z-50 flex justify-end">
-			<div
-				aria-hidden="true"
-				data-testid="local-projects-backdrop"
-				onClick={onClose}
-				className="fixed inset-0 bg-[rgb(0_0_0/0.28)]"
-			/>
-			<aside
-				ref={drawerRef}
-				role="dialog"
-				aria-modal="true"
-				aria-label="Local Projects & Code Defense"
-				data-testid="local-projects-drawer"
-				className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border-subtle bg-surface-canvas text-ink-primary shadow-[var(--shadow-dialog)]"
-			>
-				<div className="flex items-center justify-between border-b border-border/70 px-5 py-3.5">
-					<div className="flex items-center gap-2.5">
-						<FolderGit2Icon className="size-4 text-[var(--lh-accent)]" aria-hidden />
-						<h2 className="text-base font-semibold text-ink-primary">
-							Local Projects &amp; Code Defense
-						</h2>
-					</div>
-					<div className="flex items-center gap-1">
-						<Button
-							type="button"
-							variant="ghost"
-							size="icon-sm"
-							aria-label="Refresh local projects"
-							data-testid="local-projects-refresh-btn"
-							disabled={loading}
-							onClick={() => void fetchOverview()}
-						>
-							<RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} />
-						</Button>
-						<Button
-							type="button"
-							variant="ghost"
-							size="icon-sm"
-							aria-label="Close local projects drawer"
-							data-testid="local-projects-close-btn"
-							onClick={onClose}
-						>
-							<XIcon className="size-4" />
-						</Button>
-					</div>
-				</div>
-
+		<Sheet
+			open={open}
+			onClose={onClose}
+			title="Local Projects & Code Defense"
+			width={512}
+			testid="local-projects-drawer"
+			closeTestid="local-projects-close-btn"
+			headerActions={
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon-sm"
+					aria-label="Refresh local projects"
+					data-testid="local-projects-refresh-btn"
+					disabled={loading}
+					onClick={() => void fetchOverview()}
+				>
+					<RefreshCwIcon className={loading ? "size-3.5 animate-spin" : "size-3.5"} />
+				</Button>
+			}
+		>
 				<div className="flex-1 overflow-y-auto p-5">
 					{error && (
 						<p
@@ -521,7 +479,6 @@ export function LocalProjectsDrawer({
 						</div>
 					</section>
 				</div>
-			</aside>
-		</div>
+		</Sheet>
 	);
 }
