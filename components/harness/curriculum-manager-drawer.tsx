@@ -13,6 +13,7 @@ import {
 	Trash2Icon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SyllabusPromptHelper } from "@/components/harness/syllabus-prompt-helper";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Sheet } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -913,6 +914,9 @@ export function CurriculumManagerDrawer({
 									onChange={(e) => handleFileChange(e.target.files?.[0])}
 								/>
 							</label>
+						</div>
+						<div className="mb-2">
+							<SyllabusPromptHelper testIdPrefix="drawer-syllabus-prompt" />
 						</div>
 						{selectedFile && (
 							<div

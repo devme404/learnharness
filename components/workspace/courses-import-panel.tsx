@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { CurriculumOverviewData } from "@/components/harness/curriculum-manager-drawer";
 import { ScheduleNegotiateDrawer } from "@/components/harness/schedule-negotiate-drawer";
+import { SyllabusPromptHelper } from "@/components/harness/syllabus-prompt-helper";
 import { useNotifyHub } from "@/components/server-events";
 import { useAppearance } from "@/components/settings/appearance";
 import {
@@ -381,6 +382,9 @@ export function CoursesImportPanel({ model }: { model: CoursesWorkspaceModel }) 
 										>
 											Syllabus File or Outline{selectedFile ? " (notes optional with PDF)" : " *"}
 										</label>
+									</div>
+									<div className="mb-2.5">
+										<SyllabusPromptHelper testIdPrefix="ws-syllabus-prompt" />
 									</div>
 
 									<div
