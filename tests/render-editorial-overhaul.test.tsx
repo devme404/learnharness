@@ -61,6 +61,7 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
 const { PathnameContext } = await import("next/dist/shared/lib/hooks-client-context.shared-runtime.js");
 const { AppSidebar } = await import("../components/sidebar.tsx");
+const { NewSessionControl } = await import("../components/sidebar-workspace-panels.tsx");
 const { CommandPalette } = await import("../components/workspace/command-palette.tsx");
 const { CoursesWorkspace } = await import("../components/workspace/courses-workspace.tsx");
 const { GraphWorkspace } = await import("../components/workspace/graph-workspace.tsx");
@@ -336,6 +337,27 @@ describe("Editorial Overhaul — AppSidebar", () => {
 		assert.ok(doc.querySelector('[data-testid="app-sidebar"]'));
 		assert.ok(doc.querySelector('[data-testid="rail-activity-trigger"]'));
 		assert.ok(doc.querySelector('[data-testid="settings-entry"]'));
+	});
+});
+
+describe("Editorial Overhaul — NewSessionControl", () => {
+	it("dismisses the mode menu on outside pointerdown and Escape", async () => {
+		await mountNode(wrapApp(<NewSessionControl collapsed={false} />));
+		await clickEl('[data-testid="new-session-menu"]');
+		assert.ok(document.querySelector('[data-testid="new-session-teach"]'), "menu opened");
+
+		await act(async () => {
+			document.body.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true }));
+		});
+		assert.ok(!document.querySelector('[data-testid="new-session-teach"]'), "outside pointer closes");
+
+		await clickEl('[data-testid="new-session-menu"]');
+		const escape = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
+		Object.defineProperty(escape, "key", { value: "Escape" });
+		await act(async () => {
+			document.body.dispatchEvent(escape);
+		});
+		assert.ok(!document.querySelector('[data-testid="new-session-teach"]'), "Escape closes");
 	});
 });
 
