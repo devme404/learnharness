@@ -330,12 +330,12 @@ npx tsx --import ./tests/setup/isolated-data.ts --test tests/render-chat-turn.te
 
 执行 Agent 在汇报完成前，必须确认以下每一项均为 `[x]` 并附对应命令输出摘要：
 
-- [ ] **C1**：Today 无重复按钮、空态自动勾选、过期里程碑与顶部状态一致；Courses 展开侧栏时不重复/不截断课程下拉框、无重复单课程里程碑；Graph 右上角 `Extract files…` 与 6 处浮层移除重阴影与模糊，`ALLOW_DEEP_SHADOW` 已清空。
-- [ ] **C2**：全部 5 个 Harness 抽屉均迁移至 `components/ui/sheet.tsx`（`grep -rn "ui/sheet" components/harness/` 命中 5 个文件），对应单测改为挂载式断言并全绿。
-- [ ] **C3**：`card`、`list-row`、`setting-row` 在业务页面真实使用；新增并接入 `tabs`、`dialog`、`select`、`menu` 4 个组件并展示在画廊中。
-- [ ] **C4**：`question-dock.tsx` 无 `text-[0.625rem]`；`check-ui-tokens.mjs` 拦截 `px/rem/em`；`courses`/`drills`/`code`/`chat` 的残留非代码 `font-mono`、大写胶囊与临时 `/NN` 拼色已清理，`ui-token-baseline.json` 严格只减不增。
-- [ ] **C5**：`sidebar.tsx`（目标 < 200 行）、`courses-workspace.tsx`（目标 < 300 行）、`chat.tsx`（目标 < 800 行或已完成 3 个纯表现子模块拆分）全部拆分完成，原有导出与测试全绿。
-- [ ] **C6**：`npm run typecheck`、`npm run lint`、`npm test`（0 失败）、`npm run build`、`/dev/preview` 生产 404、`data/chats` 为 `0`、1440×900 截图核验、千行级长对话压测均已完成并如实记录（Electron 实机状态如实说明）。
+- [x] **C1**：Today 无重复按钮、空态自动勾选、过期里程碑与顶部状态一致；Courses 展开侧栏时不重复/不截断课程下拉框、无重复单课程里程碑；Graph 右上角 `Extract files…` 与 6 处浮层移除重阴影与模糊，`ALLOW_DEEP_SHADOW` 已清空。
+- [x] **C2**：全部 5 个 Harness 抽屉均迁移至 `components/ui/sheet.tsx`（`grep -rn "ui/sheet" components/harness/` 命中 5 个文件），对应单测改为挂载式断言并全绿。
+- [x] **C3**：`card`、`list-row`、`setting-row` 在业务页面真实使用；新增并接入 `tabs`、`dialog`、`select`、`menu` 4 个组件并展示在画廊中。
+- [x] **C4**：`question-dock.tsx` 无 `text-[0.625rem]`；`check-ui-tokens.mjs` 拦截 `px/rem/em`；`courses`/`drills`/`code`/`chat` 的残留非代码 `font-mono`、大写胶囊与临时 `/NN` 拼色已清理，`ui-token-baseline.json` 严格只减不增。
+- [x] **C5**：`sidebar.tsx`（目标 < 200 行）、`courses-workspace.tsx`（目标 < 300 行）、`chat.tsx`（目标 < 800 行或已完成 3 个纯表现子模块拆分）全部拆分完成，原有导出与测试全绿。
+- [x] **C6**：`npm run typecheck`、`npm run lint`、`npm test`（0 失败）、`npm run build`、`/dev/preview` 生产 404、`data/chats` 为 `0`、1440×900 截图核验、千行级长对话压测均已完成并如实记录（Electron 实机状态如实说明）。
 
 ---
 
