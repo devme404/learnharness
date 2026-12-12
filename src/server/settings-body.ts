@@ -336,6 +336,12 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 		}
 		settings.adaptiveQuestions = raw.adaptiveQuestions;
 	}
+	if (raw.collapseTeachChecks !== undefined) {
+		if (typeof raw.collapseTeachChecks !== "boolean") {
+			return { ok: false, error: "collapseTeachChecks must be a boolean" };
+		}
+		settings.collapseTeachChecks = raw.collapseTeachChecks;
+	}
 	if (raw.telemetryMode !== undefined) {
 		if (typeof raw.telemetryMode !== "boolean") {
 			return { ok: false, error: "telemetryMode must be a boolean" };

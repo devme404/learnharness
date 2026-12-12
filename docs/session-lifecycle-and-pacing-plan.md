@@ -9,7 +9,7 @@
 | S1 会话完成态 / 数据闭环 | ✅ 完成 | `completedAt` + `setChatCompleted` + `session-lifecycle.ts` + `/complete` 路由 + `graph-context` slug 对齐 + `chapterId` 直通 + 完成态 plan 收口；`tests/session-lifecycle.test.ts` 覆盖全部门禁项 |
 | S2 前置阶段快车道 | ✅ 完成 | `probeSkippedPair` + `POST /api/chats/[id]/skip-probe` + `HANDOFF_TEXT` 即时开讲 + Prober 1–2 轮预算 + Teacher “呈现即开讲”；新用例全绿 |
 | S3 教学节奏档位 | ✅ 完成 | `TeachingPace` 全局 `agent.teachingPace` + 单会话 `ChatSettings.teachingPace` + `buildTeachingPaceNote` 动态注入 + Settings→Agent 分段控件 + 提示词三档语义；model-picker 写作保留 pace |
-| S4 Dock 解锁与 check 默认展开 | ⬜ 未开始 | |
+| S4 Dock 解锁与 check 默认展开 | ✅ 完成 | `Skip & reply` / `Skip problem` 幽灵按钮 + `AppearanceSettings.collapseTeachChecks`（默认 false，check 默认展开）+ `ReadingThinkingField` 仅 revealPending 时渲染；`questionNeedsReveal` 未动 |
 | S5 全形态会话 UI 闭环 | ⬜ 未开始 | |
 | S6 全量回归验证 | ⬜ 未开始 | |
 
@@ -38,6 +38,14 @@
 - 提示词：`05-method.md` 尊重时间预算与 pace；`20-teaching.md` 步幅服从 pace + 新增 **Session Wrap-Up**；`28-predictions.md` 新增 **Pace — when the full cycle applies**（保留 `predict → teach → check` 字面串，jobs 锁定项仍绿）；`practice/10-doctrine.md` 收尾提示 `Finish`。
 - UI：Settings → Agent 的 Tools 分组首行 `Teaching pace`（`data-testid="agent-teaching-pace"`，`SettingsSegmentedControl`），`composeTeachingPace` 整节替换写入，不丢 `tools`/`prompts`/`graphTools` 等；`components/model-picker.tsx` 切模型时合并现有 `settings`（保留 `teachingPace`）。
 - 验证：`npm run typecheck`、`npm run lint` 0 error；`tests/teaching-pace.test.ts tests/settings-pure.test.ts tests/settings-body.test.ts tests/settings-resolution.test.ts tests/jobs.test.ts tests/prompt-overrides.test.ts` 176 例全绿；`data/chats` 为空。
+
+### Phase S4 实施记录
+
+- `AppearanceSettings.collapseTeachChecks`（默认 `false`）：工厂/解析器/`resolveSettings`/`resolveAppearance` 全链贯通；Appearance 设置新增 `Toggle`（`data-testid="setting-collapse-teach-checks"`）；`questionNeedsReveal` 未改，默认展开开关在 `components/chat.tsx` 消费侧。
+- `components/session/composer-dock.tsx`：`ReadingThinkingField` 仅在 `revealPending` 时渲染（展开态不占垂直空间）。
+- `QuestionDock` 新增可选 `onSkip`，操作栏渲染幽灵按钮 `Skip & reply`（`data-testid="question-skip-btn"`，`type="button"`，先 `finishDictation()`）；`PracticeDock` 新增可选 `onSkip`，渲染 `Skip problem`（`data-testid="practice-skip-btn"`）。省略 prop 时旧行为不变。
+- `components/chat.tsx`：`skipPendingQuestion` / `skipActiveProblem`（复用 Esc 的静默 `dismissQuestion`/`dismissProblem`，运行中同时 abort，随后聚焦普通 composer）；`DockOverlay` 新增 `onSkipQuestion` / `onSkipProblem` 透传。`Esc → AbortTurnDialog` 防误触链路保留。
+- 验证：`node scripts/check-ui-tokens.mjs`、`npm run typecheck`、`npm run lint` 0 error；`tests/question-dock-skip.test.tsx tests/render-cards.test.tsx tests/question-core.test.ts tests/pending-question-form.test.tsx tests/render-settings.test.tsx tests/appearance-chrome.test.ts tests/settings-pure.test.ts tests/settings-resolution.test.ts` 225 例全绿；`data/chats` 为空。
 
 ---
 

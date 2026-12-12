@@ -459,6 +459,9 @@ export interface AppearanceSettings {
 	/** Native questions adapt the bottom region's width/layout while
 	 *  expanded (wide content; question/answers side by side). Default true. */
 	adaptiveQuestions?: boolean;
+	/** Teach-phase `check` questions arrive collapsed behind the
+	 *  "Check your understanding" reveal (default false: they arrive open). */
+	collapseTeachChecks?: boolean;
 	/** Show raw FSRS/MPC metrics alongside human-readable labels. Default false. */
 	telemetryMode?: boolean;
 	mdRendering?: MdRenderingSettings;
@@ -591,6 +594,7 @@ export interface FactorySettings {
 		/** null = Full (no transcript cap). */
 		transcriptMaxWidth: number | null;
 		adaptiveQuestions: boolean;
+		collapseTeachChecks: boolean;
 		telemetryMode: boolean;
 		mdRendering: {
 			headingWeight: number;
@@ -619,6 +623,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		compactSessionList: false,
 		transcriptMaxWidth: null, // Full
 		adaptiveQuestions: true,
+		collapseTeachChecks: false,
 		telemetryMode: false,
 		mdRendering: { headingWeight: 650, boldColor: null, italicColor: null },
 		expandByDefault: Object.fromEntries(
@@ -886,6 +891,8 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	if (isTranscriptMaxWidth(raw.transcriptMaxWidth)) out.transcriptMaxWidth = raw.transcriptMaxWidth;
 	const adaptiveQuestions = boolOrDrop(raw.adaptiveQuestions);
 	if (adaptiveQuestions !== undefined) out.adaptiveQuestions = adaptiveQuestions;
+	const collapseTeachChecks = boolOrDrop(raw.collapseTeachChecks);
+	if (collapseTeachChecks !== undefined) out.collapseTeachChecks = collapseTeachChecks;
 	const telemetryMode = boolOrDrop(raw.telemetryMode);
 	if (telemetryMode !== undefined) out.telemetryMode = telemetryMode;
 	if (raw.mdRendering !== undefined) out.mdRendering = sanitizeMdRendering(raw.mdRendering);

@@ -215,6 +215,9 @@ export function DockOverlay({
 	compactionRunning,
 	onSubmitThinking,
 	requiresReveal,
+	/** The learner's one-click escapes from the docks (silent skip). */
+	onSkipQuestion,
+	onSkipProblem,
 	readingThinking,
 	readingThinkingRevision,
 	onReadingThinking,
@@ -273,8 +276,13 @@ export function DockOverlay({
 	pluginPractice?: Omit<PluginProblemDockProps, "expanded" | "onExpand">;
 	/** (commit, text) — the practice dock's two submit lanes. */
 	onSubmitThinking: (text: string) => void;
-	/** Teach-phase pending question: arrives collapsed behind the reveal button (W5). */
+	/** Teach-phase pending question: the reveal-button behaviour when the
+	 *  learner asked for collapsed checks (Appearance setting). */
 	requiresReveal: boolean;
+	/** One-click skip for the pending question ("Skip & reply"). */
+	onSkipQuestion?: () => void;
+	/** One-click skip for the active practice problem ("Skip problem"). */
+	onSkipProblem?: () => void;
 	/** The reading-thinking draft (owner 2026-10-03) — owned by ChatView so
 	 *  the submit + dismissal seams (outside this overlay) can merge it. */
 	readingThinking: string;
@@ -755,7 +763,7 @@ export function DockOverlay({
 					    teach-phase check waits — the same cue that collapses it. It
 					    claims dictated speech until the learner reveals the check
 					    (the dock reclaims then). Rides the check answer on submit. */}
-					{(pending || pluginQuestion) && requiresReveal && (
+					{(pending || pluginQuestion) && revealPending && (
 						<ReadingThinkingField
 							inputRef={readingInputRef}
 							value={readingThinking}
@@ -820,6 +828,7 @@ export function DockOverlay({
 									compactionRunning={compactionRunning}
 									layoutRequest={layoutRequest}
 									onLayout={setQuestionLayout}
+									onSkip={onSkipQuestion}
 								/>
 							) : pluginPractice ? (
 								<PluginProblemDock {...pluginPractice} viewReader={customViewReader} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
@@ -864,6 +873,7 @@ export function DockOverlay({
 										preparing={preparing}
 										onEscape={dictationCancel}
 										compactionRunning={compactionRunning}
+										onSkip={onSkipProblem}
 									/>
 								</>
 							) : (

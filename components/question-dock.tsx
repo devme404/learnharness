@@ -220,6 +220,9 @@ export interface QuestionDockProps {
 	layoutRequest?: QuestionLayoutRequest | null;
 	/** Reports the solved layout (null when off or unmounted). */
 	onLayout?: (layout: QuestionLayout | null) => void;
+	/** A one-click escape from the dock (owner, 2026-12-12): silently skips
+	 *  the question and returns the learner to the plain composer. */
+	onSkip?: () => void;
 }
 
 export function QuestionDock({
@@ -243,6 +246,7 @@ export function QuestionDock({
 	workingRef,
 	layoutRequest,
 	onLayout,
+	onSkip,
 }: QuestionDockProps) {
 	// The probe-phase names (owner, 2026-10-09) canonicalize onto their
 	// teach twins for every dock concern — parse dispatch, labels, kinds:
@@ -302,6 +306,7 @@ export function QuestionDock({
 					compactionRunning={compactionRunning}
 					layoutRequest={layoutRequest}
 					onLayout={onLayout}
+					onSkip={onSkip}
 				/>
 			</div>
 		</>
@@ -397,6 +402,7 @@ function QuestionDockForm({
 	workingRef,
 	layoutRequest,
 	onLayout,
+	onSkip,
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
 	const kind = toolQuestionKind(toolName);
 	const controller = useOptionalInteractionLayers();
@@ -1197,6 +1203,21 @@ function QuestionDockForm({
 						<span aria-hidden className="pl-1.5 font-ui text-xs text-muted-foreground">
 								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 						</span>
+						{onSkip && (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								data-testid="question-skip-btn"
+								disabled={compactionRunning || preparing}
+								onClick={() => {
+									void finishDictation().then(() => onSkip());
+								}}
+								className="ml-auto h-9 rounded-control px-2.5 font-ui text-xs text-ink-secondary hover:text-ink-primary"
+							>
+								Skip &amp; reply
+							</Button>
+						)}
 						<Button
 							type="submit"
 							disabled={!canSubmit || compactionRunning || preparing}

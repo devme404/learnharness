@@ -237,6 +237,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			compactSessionList: appearance.compactSessionList ?? factoryAppearance.compactSessionList,
 			transcriptMaxWidth: appearance.transcriptMaxWidth ?? factoryAppearance.transcriptMaxWidth,
 			adaptiveQuestions: appearance.adaptiveQuestions ?? factoryAppearance.adaptiveQuestions,
+			collapseTeachChecks: appearance.collapseTeachChecks ?? factoryAppearance.collapseTeachChecks,
 			telemetryMode: appearance.telemetryMode ?? factoryAppearance.telemetryMode,
 			mdRendering: {
 				headingWeight: md.headingWeight ?? factoryMd.headingWeight,

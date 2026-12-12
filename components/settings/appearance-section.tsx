@@ -512,6 +512,17 @@ export function AppearanceSection({
 				/>
 			</SettingsRow>
 			<SettingsRow
+				label="Collapse teaching checks"
+				hint="Arrive behind the Check your understanding button instead of open"
+				testid="setting-collapse-teach-checks"
+			>
+				<Toggle
+					checked={resolved.collapseTeachChecks}
+					label="Collapse teaching checks"
+					onChange={(on) => onSectionChange({ ...appearance, collapseTeachChecks: on })}
+				/>
+			</SettingsRow>
+			<SettingsRow
 				label="Telemetry Mode"
 				hint="Show raw FSRS/MPC metrics alongside human-readable labels"
 				testid="row-telemetry-mode"

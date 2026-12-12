@@ -788,16 +788,14 @@ export function Chat({
 		activeExamItemRef.current = null;
 	}, []);
 
-	// Teach-phase check (W5, vision §2): a pending QUIZ that lands once a
-	// plan node is OCCUPIED (phaseAt3 "teach") starts collapsed behind a
-	// "Check your understanding" reveal button; probe- and plan-phase
-	// questions auto-open as today. Both teach quizzing tools obey the
-	// law (owner, 2026-10-09: explain checks join quiz checks behind the
-	// reveal); predictions of either mechanic and ask always arrive open.
+	// Teach-phase checks: an OPTIONAL reveal gate (owner, 2026-12-12 —
+	// default OFF, so teach checks arrive open; Appearance → "Collapse
+	// teaching checks" restores the reveal). Probe- and plan-phase
+	// questions always arrive open; predictions always do too.
 	// A pending question can never precede its phase's seam in the transcript (the teacher's turn
 	// ends at the question call), so the session's current phase IS the
 	// question's phase.
-	const requiresReveal = pendingPlugin ? pendingPlugin.variant === "teach" && pendingPlugin.input.type === "check" : pending !== null && questionNeedsReveal(pending.tool, pending.input, phaseAt3(messages));
+	const requiresReveal = useAppearance().appearance.collapseTeachChecks && (pendingPlugin ? pendingPlugin.variant === "teach" && pendingPlugin.input.type === "check" : pending !== null && questionNeedsReveal(pending.tool, pending.input, phaseAt3(messages)));
 
 	/* The READING-THINKING channel (owner 2026-10-03): a draft field for
 	 * thinking while reading the teaching prose, mounted while a check waits
@@ -1135,6 +1133,32 @@ export function Chat({
 	 * is null, and the thinking field is left alone by design. */
 	const dictationWasActiveRef = useRef(false);
 	const composerInputRef = useRef<HTMLDivElement>(null);
+
+	/* THE DOCK SKIP (owner, 2026-12-12): "Skip & reply" / "Skip problem"
+	 * are the explicit, one-click exits the docs promised. They do exactly
+	 * what the Esc path does (silent dismissal of the question / problem;
+	 * mid-turn the running turn is also stopped), minus the confirmation —
+	 * Esc keeps its AbortTurnDialog as the anti-mis-touch rail. Focus moves
+	 * to the bare composer on the next frame so the learner can type at once. */
+	const skipPendingQuestion = useCallback(() => {
+		const p = pendingRef.current;
+		if (!p) return;
+		const question = (p.input as { question?: string } | null)?.question ?? "";
+		const reading = readingThinkingRef.current.trim() || undefined;
+		clearReadingThinking();
+		void closeSideThreadRef.current(); // its note lands after the skip
+		const answer = dismissedAnswer(toolQuestionKind(p.tool), question);
+		void dismissQuestion(p.toolCallId, reading ? { ...answer, readingThinking: reading } : answer, p.key);
+		if (busyRef.current) abortInFlightTurn();
+		requestAnimationFrame(() => composerInputRef.current?.focus());
+	}, [abortInFlightTurn, clearReadingThinking, dismissQuestion]);
+	const skipActiveProblem = useCallback(() => {
+		const problem = activeProblemRef.current;
+		if (!problem) return;
+		void dismissProblem(problem.toolCallId);
+		if (busyRef.current) abortInFlightTurn();
+		requestAnimationFrame(() => composerInputRef.current?.focus());
+	}, [abortInFlightTurn, dismissProblem]);
 
 	// CITE (2026-10-31): selected tutor text → a citation chip in the
 	// composer, then its comment popover. The transcript's scroll element
@@ -2263,6 +2287,8 @@ export function Chat({
 					compactionRunning={compacting}
 					examShieldActive={examShieldActive}
 					onSubmitThinking={submitThinking}
+					onSkipQuestion={skipPendingQuestion}
+					onSkipProblem={skipActiveProblem}
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
 					plan={
