@@ -330,8 +330,15 @@ textarea:focus-visible,
 	--color-info-border: var(--info-border);
 }
 
-* {
-	border-color: var(--color-border);
+/* The default rule color. It MUST live in the base layer: unlayered author
+   CSS outranks every @layer, and an unlayered `*` here silently nullified
+   every border-colour utility in the app (a warning border, a danger border
+   and `border-transparent` all painted var(--color-border)). Inside base it
+   still replaces preflight's `currentColor` default while the utilities win. */
+@layer base {
+	* {
+		border-color: var(--color-border);
+	}
 }
 
 body {

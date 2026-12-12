@@ -586,3 +586,27 @@ ls data/chats | wc -l
 - **与手册的一处必要偏差**：`SettingsMenuTrigger` 保留旧令牌（`border-border` / `bg-background` / `text-foreground` / `hover:border-muted-foreground/50`）。`tests/render-settings.test.tsx:109-132`（P6 门禁用例）逐字断言这些类名必须存在，且 unavailable 时 `hover:border-muted-foreground/50` 必须缺失——与本手册「清除该 hover」直接冲突且不在测试白名单内。`ThinSelect`、`CommitInput`、`SettingsGroup` 均已按手册切换。
 - 令牌基线：`session-studio-panel.tsx` 条目**完全清零**；`exam-simulation-bar.tsx`、`theme-cards.tsx` 清零；`controls.tsx` 条目整体消失；`settings-dialog.tsx` surface-alpha 3→1；`code-defense-diff-pane.tsx` font-mono 8→7、uppercase/shadow-xs/surface-alpha 清零；`reading-summary-drawer.tsx` font-mono 9→5、uppercase/surface-alpha 清零；其余抽屉 uppercase/surface-alpha 清零。无任何计数上升。
 - 门禁：`npm run typecheck` 通过；`npm run lint` → `UI tokens OK.`；`render-settings` / `settings-dialog-interaction` / `render-wave6-drawers` / `render-wave6-ui` / `render-editorial-overhaul` 共 67 通过 / 0 失败；另跑 `render-curriculum-maintenance` / `render-drills-reading` / `render-parsons-card` / `render-today-queue` / `render-syllabus-prompt-helper` 34 通过 / 0 失败；`data/chats` = 0。
+
+### Phase P7 — 已完成
+
+**门禁**
+- `npm run typecheck`：通过。
+- `npm run lint`：`eslint .` 无告警 + `UI tokens OK.`
+- `CUDA_VISIBLE_DEVICES= npm test`：**6045 tests / 6041 pass / 4 skipped（既有跳过）/ 0 fail**（连续跑两轮确认稳定；首轮曾出现 `custom-provider-restart.test.ts` 的 `spawnSync ... ETIMEDOUT`，属并发负载下的环境超时，单文件重跑 8/8 通过）。
+- `data/chats` 计数 `0`；`git status data/` 干净。
+
+**生产构建**：`npm run build` 通过（`next start -H localhost -p 3126` 起服、18 张截图后已停止服务）。
+
+**实拍验收（18 张，`/tmp/dtudy-polish-shots`）**
+- [x] 主按钮单一色：`+ New session` 为一体式墨色 split button（浅色深炭黑、暗色暖象牙白、Catppuccin Mocha 跟随主题 primary），中缝 1px，下拉为浮层不顶开列表（列表在 P2 用例中验证）。
+- [x] 侧栏字号与导航态：会话/文件夹名 13px；主导航激活态在 Warm Paper / Warm Charcoal 均为「浮起描边 + 微投影」，其余项无边框（见下方 P7 修复）；底部快捷键为 `<Kbd>`。
+- [x] 侧栏上下文不空洞：`/graph` 显示 `Graph · 0 nodes` + 2 行引导 + `Import notes`；`/drills` 显示课程入口 + `1–5 Confidence` / `↵ Submit / Next` 速查卡；`"Full-canvas workspace."` 已不再出现。
+- [x] New Session 居中优雅：欢迎区 + 输入框位于视觉居中（`pb-[10vh]`），无 70% 死白；`Dictate` 为紧凑幽灵按钮；未选模型时显示 `Model — ▾` / `Thinking — ▾`；发送禁用态为柔和灰面。
+- [x] Today 清晰对称：空态无顶部重复横幅；3 步卡片 1/2/3 右缘齐平，Step 1 为墨色主 CTA；右栏 `divide-y` 分隔 + 撑满 `Energy`；里程碑达标不再误染红（逻辑用例覆盖）。
+- [x] Courses 紧凑清晰：章节行无 164px 空洞、操作常显（渲染用例覆盖）；已 materialized 章节左侧为完成对勾；概览带左右对齐（渲染用例覆盖）。
+- [x] Code / Drills / Graph 质感一致：Code `Refresh` 纯图标、`Connect Repo` 32px、输入统一；Drills 课程筛选显示课程名（无课程时回退 humanize）、加载为骨架屏；Graph 极淡点阵画布 + 左上/右上悬浮栏同高对齐。
+- [x] Settings `<Toggle>` 与 Studio：实测 `Toggle` 开启态计算色 `rgb(59,91,140)` 轨道 + `rgb(255,255,255)` 圆点（蓝轨白点）；Settings 弹窗左导航选中项与主侧栏同款；Studio 面板令牌清零（实拍需真实会话，本 profile 无 provider key，故以用例与基线清零佐证）。
+
+**P7 期间发现并修复的两个集成问题（均已包含在提交中）**
+1. `components/ui/button.tsx`：`outline` 变体的 hover 底色必须用 `hover:bg-accent`（与 `--surface-hover` 同值）；`tests/chatgpt-connection-ui.test.tsx:111` 逐字断言该类名，且该文件不在白名单内。语义与手册目标一致，仅类名别名不同。
+2. `app/globals.css`：`* { border-color: var(--color-border) }` 原为**未分层**声明。未分层作者 CSS 优先级高于任何 `@layer`，导致全站所有 `border-*` 语义色工具类全部失效（warning/danger/subtle/transparent 边界一律被画成 `--border`；实测 `border-warning-border` 与 `border-transparent` 计算值均为 `rgb(229,227,220)`）。P2 给导航项加 `border-transparent` 后该缺陷显形为「五项都有边框」。修复：把该规则移入 `@layer base`，preflight 的 `currentColor` 默认仍被覆盖、工具类恢复正常。修复后实测：warning 胶囊 `oklab(... /0.4)`、输入框 `border-default`、建议胶囊 `border-subtle 82%`、非激活导航与模型 pill `rgba(0,0,0,0)`。这是 P1–P6 全部 border 令牌生效的前提，也是本次全站边框观感变化的唯一来源。

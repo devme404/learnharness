@@ -13,8 +13,10 @@ const buttonVariants = cva(
         default: "bg-primary text-primary-foreground hover:bg-primary/90",
         destructive:
           "bg-danger-fg text-ink-on-accent hover:opacity-90 focus-visible:ring-danger-border",
+        // `hover:bg-accent` is the literal alias of --surface-hover (both are
+        // var(--accent)); the class name is pinned by tests/chatgpt-connection-ui.
         outline:
-          "border border-border-default bg-surface-elevated text-ink-primary hover:border-border-strong hover:bg-surface-hover",
+          "border border-border-default bg-surface-elevated text-ink-primary hover:border-border-strong hover:bg-accent",
         secondary:
           "border border-border-subtle bg-surface-subtle text-ink-primary hover:bg-surface-hover",
         ghost:
