@@ -334,6 +334,7 @@ npx tsx --import ./tests/setup/isolated-data.ts --test tests/render-chat-turn.te
 - [x] **C2**：全部 5 个 Harness 抽屉均迁移至 `components/ui/sheet.tsx`（`grep -rn "ui/sheet" components/harness/` 命中 5 个文件），对应单测改为挂载式断言并全绿。
 - [x] **C3**：`card`、`list-row`、`setting-row` 在业务页面真实使用；新增并接入 `tabs`、`dialog`、`select`、`menu` 4 个组件并展示在画廊中。
 - [x] **C4**：`question-dock.tsx` 无 `text-[0.625rem]`；`check-ui-tokens.mjs` 拦截 `px/rem/em`；`courses`/`drills`/`code`/`chat` 的残留非代码 `font-mono`、大写胶囊与临时 `/NN` 拼色已清理，`ui-token-baseline.json` 严格只减不增。
+  > C7 补充：`surface-alpha` 守卫仍只冻结既有核心表面词表（`text-muted-foreground`/`bg-background`/`text-foreground`/`bg-card`/`border-border`），未做全仓 532 处 alpha 的一次性迁移；C7 已清理本复审点名的 chat/工作区残留，并新增 `backdrop-blur` 与误拼令牌硬规则。
 - [x] **C5**：`sidebar.tsx`（目标 < 200 行）、`courses-workspace.tsx`（目标 < 300 行）、`chat.tsx`（目标 < 800 行或已完成 3 个纯表现子模块拆分）全部拆分完成，原有导出与测试全绿。
 - [x] **C6**：`npm run typecheck`、`npm run lint`、`npm test`（0 失败）、`npm run build`、`/dev/preview` 生产 404、`data/chats` 为 `0`、1440×900 截图核验、千行级长对话压测均已完成并如实记录（Electron 实机状态如实说明）。
 
@@ -403,3 +404,15 @@ ls data/chats | wc -l
 预期：typecheck/lint 通过（无新增 baseline）；指定测试全绿；`data/chats` = 0。最终再跑一次 `npm test`（本机按 C6 注记用 `CUDA_VISIBLE_DEVICES=` 规避 GPU 资源冲突）与 `npm run build`。
 
 **Re-plan if**：`Sheet` body 删除包装层后出现测试依赖的 DOM 层级；或清理 `backdrop-blur` 导致浮层对比度不可读——此时停止并只保留已确认安全的文件，不扩大改动。
+
+
+#### C7 执行日志
+
+- **C7**：✅ 2026-12-12。复审 3 Medium / 5 Low 全部闭环。
+  **抽屉几何**：`schedule-negotiate-drawer` 补 `width={512}`，底部操作条改走 `Sheet.footer`；四个抽屉删除 `flex-1 overflow-y-auto px-* py-*` 旧包装层，恢复单层 body 内边距。5 个抽屉测试 30/30 通过。
+  **绘图插件字体**：CMU Serif 从其 git 历史恢复到 `plugins/drawing-pad/tests/fixtures/cmunbx.ttf`（附 OFL），`browser.mjs` 改指向测试夹具；`CHROME_PATH=/usr/bin/chromium node plugins/drawing-pad/tests/browser.mjs` **77 组 PASS**。
+  **Today**：三处 `border-border-subtle-default` 改回 `border-border-default`；`dueState()` 对空/非法日期返回 `no due date` 且不标记 overdue，新增 2 组单测（7/7 通过）。
+  **交互**：`NewSessionControl` 增加 outside pointerdown/Escape 关闭并回归焦点，新增挂载测试；`PhaseStepper` 在 `<md` 复用既有 `PhaseChip`，`md+` 保留三段 stepper，phase-divider 16/16 通过。
+  **表面层级**：`--surface-subtle: var(--card)`、浅色 `--surface-elevated: #fff`、深色 `.dark` 为 card 92% + foreground；`docs/themes.md` 同步。Warm Paper / Warm Charcoal 的 Today、Courses、Graph、Drills、Code、New Session 共 12 张 1440×900 截图已核对：卡片白/深色抬升、侧栏为 surface 色调、层级不再反转。
+  **残留样式与守卫**：chat 3 处 alpha 全部换语义令牌；审核点名的 danger banner 统一为 `danger-border/subtle/fg`；全仓 `backdrop-blur*` 移除（随之更新 `docs/architecture.md`、`docs/dialog-overlay-contract.md`、`docs/plugin-authoring.md` 与 canonical `src/core/plugin-ui.ts`）；`check-ui-tokens.mjs` 新增 `backdrop-blur` 与 `border-border-*` 误拼两条硬规则；baseline 仅删除/收紧，无任何新增。测试迁移：content-view/plugin-session/md-blocks/delete-node/plugin-chrome/abort-turn/chain-table/session-context；plugin API reference 重新生成并与 fresh generation 一致。
+  实测：`npm run typecheck` ✅；`npm run lint` ✅（`UI tokens OK.`）；`CUDA_VISIBLE_DEVICES= npm test` **6042 项 / 6038 通过 / 0 失败 / 4 skipped**；`npm run build` ✅；生产 `:3125` `/` = 200、`/dev/preview` = **404**；`data/chats` = **0**；`git status` clean。环境注记同 C6：本机 GPU 由用户 `llama-server` 占用，普通 `npm test` 的夜间 embedding 会 OOM，使用 CPU 环境变量复跑。
