@@ -35,6 +35,8 @@ import { PageHeader } from "@/components/page-header";
 import { useSidebar } from "@/components/sidebar";
 import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { StatusDot } from "@/components/ui/badge";
 import { ProgressBar } from "@/components/ui/primitives";
@@ -164,13 +166,13 @@ export function CoursesImportPanel({ model }: { model: CoursesWorkspaceModel }) 
 	return (
 						<section
 							data-testid="courses-import-view"
-							className="mx-auto w-full max-w-3xl rounded-overlay border border-border-subtle bg-surface-elevated p-6"
+							className="mx-auto w-full max-w-3xl rounded-card border border-border-subtle bg-surface-elevated p-6 shadow-[var(--shadow-card)]"
 						>
 							<div className="mb-5 border-b border-border-subtle pb-4">
-								<h2 className="font-title text-2xl tracking-tight text-foreground">
+								<h2 className="text-xl font-semibold tracking-tight text-ink-primary">
 									Import Syllabus
 								</h2>
-								<p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+								<p className="mt-1 text-sm leading-relaxed text-ink-secondary">
 									Upload a syllabus PDF, Markdown, or text file — or paste an outline directly — to build a course timeline and exam milestones.
 								</p>
 							</div>
@@ -223,7 +225,7 @@ export function CoursesImportPanel({ model }: { model: CoursesWorkspaceModel }) 
 										>
 											Course Title *
 										</label>
-										<input
+										<Input
 											id="ws-import-course-title"
 											data-testid="ws-import-course-title"
 											type="text"
@@ -231,7 +233,6 @@ export function CoursesImportPanel({ model }: { model: CoursesWorkspaceModel }) 
 											value={courseTitle}
 											onChange={(e) => setCourseTitle(e.target.value)}
 											placeholder="e.g. Signals & Systems"
-											className="h-9 w-full rounded-card border border-border-subtle bg-surface-canvas px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 									<div>
@@ -241,13 +242,12 @@ export function CoursesImportPanel({ model }: { model: CoursesWorkspaceModel }) 
 										>
 											Course Code (optional)
 										</label>
-										<input
+										<Input
 											id="ws-import-course-code"
 											type="text"
 											value={courseCode}
 											onChange={(e) => setCourseCode(e.target.value)}
 											placeholder="e.g. EE201"
-											className="h-9 w-full rounded-card border border-border-subtle bg-surface-canvas px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 								</div>
@@ -260,13 +260,12 @@ export function CoursesImportPanel({ model }: { model: CoursesWorkspaceModel }) 
 										>
 											Term (optional)
 										</label>
-										<input
+										<Input
 											id="ws-import-term-title"
 											type="text"
 											value={termTitle}
 											onChange={(e) => setTermTitle(e.target.value)}
 											placeholder="e.g. Fall 2026"
-											className="h-9 w-full rounded-card border border-border-subtle bg-surface-canvas px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 									<div>
@@ -276,12 +275,11 @@ export function CoursesImportPanel({ model }: { model: CoursesWorkspaceModel }) 
 										>
 											Start Date
 										</label>
-										<input
+										<Input
 											id="ws-import-start-date"
 											type="date"
 											value={startDate}
 											onChange={(e) => setStartDate(e.target.value)}
-											className="h-9 w-full rounded-card border border-border-subtle bg-surface-canvas px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 									<div>
@@ -291,12 +289,11 @@ export function CoursesImportPanel({ model }: { model: CoursesWorkspaceModel }) 
 										>
 											End Date
 										</label>
-										<input
+										<Input
 											id="ws-import-end-date"
 											type="date"
 											value={endDate}
 											onChange={(e) => setEndDate(e.target.value)}
-											className="h-9 w-full rounded-card border border-border-subtle bg-surface-canvas px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 								</div>
@@ -333,33 +330,33 @@ export function CoursesImportPanel({ model }: { model: CoursesWorkspaceModel }) 
 										</ul>
 									)}
 									<div className="flex flex-wrap items-center gap-2">
-										<input
+										<Input
 											type="text"
 											aria-label="Milestone Title"
 											value={msTitle}
 											onChange={(e) => setMsTitle(e.target.value)}
 											placeholder="Milestone title (e.g. Midterm Exam)"
-											className="h-8 min-w-44 flex-1 rounded-card border border-border-subtle bg-background px-2.5 text-xs outline-none focus:border-[var(--lh-accent)]"
+											className="h-8 min-w-44 flex-1"
 										/>
-										<input
+										<Input
 											type="date"
 											aria-label="Milestone Due Date"
 											value={msDueDate}
 											onChange={(e) => setMsDueDate(e.target.value)}
-											className="h-8 rounded-card border border-border-subtle bg-background px-2.5 text-xs outline-none focus:border-[var(--lh-accent)]"
+											className="h-8 w-auto"
 										/>
-										<select
+										<Select
 											aria-label="Milestone Kind"
 											value={msKind}
 											onChange={(e) => setMsKind(e.target.value as DraftMilestone["kind"])}
-											className="h-8 rounded-card border border-border-subtle bg-background px-2.5 text-xs outline-none focus:border-[var(--lh-accent)]"
+											className="h-8 text-xs"
 										>
 											<option value="exam">Exam</option>
 											<option value="quiz">Quiz</option>
 											<option value="homework">Homework</option>
 											<option value="project">Project</option>
 											<option value="checkpoint">Checkpoint</option>
-										</select>
+										</Select>
 										<Button
 											type="button"
 											size="xs"
@@ -448,7 +445,7 @@ export function CoursesImportPanel({ model }: { model: CoursesWorkspaceModel }) 
 										</div>
 									)}
 
-									<textarea
+									<Textarea
 										id="ws-import-syllabus-text"
 										data-testid="ws-import-syllabus-text"
 										required={!selectedFile}
@@ -460,7 +457,7 @@ export function CoursesImportPanel({ model }: { model: CoursesWorkspaceModel }) 
 												? "PDF attached — optionally add notes or extra chapters…"
 												: "# Week 1: Linear Time-Invariant Systems\n# Week 2: Fourier Series\n# Week 3: Laplace Transform"
 										}
-										className="w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3.5 py-2.5 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
+										className="min-h-40 resize-y"
 									/>
 								</div>
 

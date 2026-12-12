@@ -211,23 +211,25 @@ export function Home({
 
 			<div ref={bodyRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
 				<main className="min-h-0 flex-1 overflow-y-auto">
-					{(!configured || zeroKeys) && (
-						<div className="mx-auto flex w-full max-w-[1120px] items-center gap-3 px-8 pt-5">
-							<p className="flex min-w-0 flex-1 items-center gap-2 text-sm text-ink-secondary">
-								{zeroKeys ? (
-									<KeyRoundIcon className="size-4 shrink-0 text-warning-fg" strokeWidth={1.6} />
-								) : (
-									<SparklesIcon className="size-4 shrink-0 text-accent-ink" strokeWidth={1.6} />
-								)}
-								<span className="truncate">
-									{zeroKeys
-										? "Connect an AI provider key to unlock tutoring, drills and code defense."
-										: "Finish assigning your strong, cheap and vision model slots."}
-								</span>
-							</p>
-							<Button type="button" size="sm" variant="outline" data-testid="setup-cta" onClick={() => setSetupOpen(true)}>
-								{zeroKeys ? "Add a provider key" : "Set up models"}
-							</Button>
+					{(!configured || zeroKeys) && (queueSnapshot?.items.length ?? 0) > 0 && (
+						<div className="mx-auto w-full max-w-[1120px] px-8 pt-5">
+							<div className="flex items-center gap-3 rounded-card border border-warning-border bg-warning-subtle px-4 py-2.5">
+								<p className="flex min-w-0 flex-1 items-center gap-2 text-sm text-ink-secondary">
+									{zeroKeys ? (
+										<KeyRoundIcon className="size-4 shrink-0 text-warning-fg" strokeWidth={1.6} />
+									) : (
+										<SparklesIcon className="size-4 shrink-0 text-accent-ink" strokeWidth={1.6} />
+									)}
+									<span className="truncate">
+										{zeroKeys
+											? "Connect an AI provider key to unlock tutoring, drills and code defense."
+											: "Finish assigning your strong, cheap and vision model slots."}
+									</span>
+								</p>
+								<Button type="button" size="sm" variant="outline" data-testid="setup-cta" onClick={() => setSetupOpen(true)}>
+									{zeroKeys ? "Add a provider key" : "Set up models"}
+								</Button>
+							</div>
 						</div>
 					)}
 
@@ -260,6 +262,7 @@ export function Home({
 						onStartCodeDefense={(summary) => void startCodeDefense(summary)}
 						onQueueUpdated={(next) => setQueueSnapshot(next)}
 						configured={configured && !zeroKeys}
+						onOpenSetup={() => setSetupOpen(true)}
 						hasCourses={Object.keys(queueSnapshot?.courseTitles ?? {}).length > 0}
 						showScheduleAction={false}
 						showQuickAskAction={false}

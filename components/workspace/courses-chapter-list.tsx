@@ -246,28 +246,36 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 				data-testid={`workspace-chapter-${ch.chapterId}`}
 				className="group scroll-mt-16"
 			>
-				<div className="flex h-11 items-center gap-3 border-b border-border-subtle">
-					<button
-						type="button"
-						dir="ltr"
-						aria-label={isExpanded ? `Collapse ${ch.title}` : `Expand ${ch.title}`}
-						aria-expanded={isExpanded}
-						onClick={() => {
-							if (isExpanded) {
-								setExpandedChapterId(null);
-							} else if (isUnmaterialized) {
-								setExpandedChapterId(ch.chapterId);
-								setMaterializeFeedback(null);
-								setSourceText((ch.keyPoints ?? []).map((point) => `- ${point}`).join("\n"));
-							}
-						}}
-						className="flex size-6 shrink-0 items-center justify-center rounded-control text-ink-tertiary transition-colors hover:bg-surface-hover hover:text-ink-primary"
-					>
-						<ChevronRightIcon
-							className={cn("size-3.5 transition-transform", isExpanded && "rotate-90")}
-							strokeWidth={1.6}
-						/>
-					</button>
+				<div className="flex h-11 items-center gap-3 border-b border-border-subtle px-1 transition-colors hover:bg-surface-subtle">
+					{isUnmaterialized ? (
+						<button
+							type="button"
+							dir="ltr"
+							aria-label={isExpanded ? `Collapse ${ch.title}` : `Expand ${ch.title}`}
+							aria-expanded={isExpanded}
+							onClick={() => {
+								if (isExpanded) {
+									setExpandedChapterId(null);
+								} else {
+									setExpandedChapterId(ch.chapterId);
+									setMaterializeFeedback(null);
+									setSourceText((ch.keyPoints ?? []).map((point) => `- ${point}`).join("\n"));
+								}
+							}}
+							className="flex size-6 shrink-0 items-center justify-center rounded-control text-ink-tertiary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+						>
+							<ChevronRightIcon
+								className={cn("size-3.5 transition-transform", isExpanded && "rotate-90")}
+								strokeWidth={1.6}
+							/>
+						</button>
+					) : (
+						/* A materialized chapter has nothing to expand, so the slot
+						   reports the state instead of offering a dead click. */
+						<span className="flex size-6 shrink-0 items-center justify-center text-success-fg" aria-hidden="true">
+							<CheckCircle2Icon className="size-3.5" strokeWidth={1.7} />
+						</span>
+					)}
 					<span className="w-5 shrink-0 text-right text-xs tabular-nums text-ink-tertiary">
 						{ch.order}
 					</span>
@@ -289,12 +297,12 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 					<span className="w-24 shrink-0 text-right text-xs tabular-nums text-ink-secondary">
 						{ch.nodeIds.length} concept{ch.nodeIds.length === 1 ? "" : "s"}
 					</span>
-					<span className="flex w-[164px] shrink-0 items-center justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+					<span className="flex shrink-0 items-center justify-end gap-1">
 						{isUnmaterialized && (
 							<Button
 								type="button"
 								size="xs"
-								variant="outline"
+								variant="ghost"
 								data-testid={`ws-materialize-toggle-${ch.chapterId}`}
 								onClick={() => {
 									if (isExpanded) {
@@ -313,6 +321,7 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 						<Button
 							type="button"
 							size="xs"
+							variant="outline"
 							data-testid={`study-chapter-${ch.chapterId}`}
 							disabled={Boolean(startingChapterId)}
 							onClick={() => void handleStudyChapter(course, ch)}
@@ -502,7 +511,7 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 										>
 											<section
 												data-testid={`course-overview-band-${selectedCourse.courseId}`}
-												className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border-subtle pb-4"
+												className="flex flex-col gap-4 border-b border-border-subtle pb-5 md:flex-row md:items-end md:justify-between"
 											>
 												<div className="min-w-0">
 													<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -530,13 +539,14 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 														)}
 													</p>
 												</div>
+												<div className="flex shrink-0 flex-col items-start gap-2 md:items-end">
 												{selectedCourseMilestones[0] && (
 													<StatusDot
 														tone={formatCountdown(selectedCourseMilestones[0].dueDate).urgent ? "danger" : "info"}
 														label={`${selectedCourseMilestones[0].title} · ${formatCountdown(selectedCourseMilestones[0].dueDate).label}`}
 													/>
 												)}
-												<div className="min-w-40">
+												<div className="w-full md:w-64">
 													<div className="mb-1 flex items-center justify-between gap-2 text-xs text-ink-secondary">
 														<span>Progress</span>
 														<span className="tabular-nums">
@@ -557,6 +567,7 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 														}
 														className="h-1"
 													/>
+												</div>
 												</div>
 											</section>
 

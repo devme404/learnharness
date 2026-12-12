@@ -204,6 +204,8 @@ export interface TodayQueueHomeProps {
 	hasCourses?: boolean;
 	/** Model slots / provider keys are ready (the checklist's first step). */
 	configured?: boolean;
+	/** Opens the setup dialog — the empty-state checklist's one primary CTA. */
+	onOpenSetup?: () => void;
 }
 
 /**
@@ -225,6 +227,7 @@ export function TodayQueueHome({
 	showQuickAskAction = true,
 	hasCourses = false,
 	configured = false,
+	onOpenSetup,
 }: TodayQueueHomeProps) {
 	const notifyHub = useNotifyHub();
 	const { appearance } = useAppearance();
@@ -524,6 +527,13 @@ export function TodayQueueHome({
 										</p>
 										<p className="text-sm text-ink-secondary">Add a key to unlock tutoring, drills and code defense.</p>
 									</div>
+									{step1Done ? (
+										<StatusDot tone="success" label="Done" />
+									) : onOpenSetup ? (
+										<Button type="button" size="sm" data-testid="setup-cta" onClick={onOpenSetup}>
+											Add provider key
+										</Button>
+									) : null}
 								</li>
 								<li className="flex items-center gap-3 border-b border-border-subtle py-3.5">
 									<span
@@ -541,12 +551,16 @@ export function TodayQueueHome({
 										</p>
 										<p className="text-sm text-ink-secondary">PDF, Markdown, or a pasted outline.</p>
 									</div>
-									<Button asChild size="sm" variant="outline">
-										<BriefLink href="/courses">
-											<BookOpenIcon className="size-3.5" />
-											Courses
-										</BriefLink>
-									</Button>
+									{step2Done ? (
+										<StatusDot tone="success" label="Done" />
+									) : (
+										<Button asChild size="sm" variant="outline">
+											<BriefLink href="/courses">
+												<BookOpenIcon className="size-3.5" />
+												Courses
+											</BriefLink>
+										</Button>
+									)}
 								</li>
 								<li className="flex items-center gap-3 py-3.5">
 									<span className="flex size-5 items-center justify-center rounded-full border border-border-default text-xs tabular-nums text-ink-tertiary">3</span>
@@ -622,9 +636,9 @@ export function TodayQueueHome({
 					)}
 				</div>
 
-				<aside className="flex min-w-0 flex-col gap-7" aria-label="Daily context">
+				<aside className="flex min-w-0 flex-col divide-y divide-border-subtle" aria-label="Daily context">
 					{activeQueue && (
-						<section>
+						<section className="py-5 first:pt-0 last:pb-0">
 							<div className="mb-1.5 flex items-baseline justify-between">
 								<h2 className="text-sm font-medium text-ink-primary">Daily budget</h2>
 								<span className="text-sm tabular-nums text-ink-secondary">
@@ -635,15 +649,20 @@ export function TodayQueueHome({
 								<ProgressBar label="Daily budget" value={budgetPct} tone={budgetTight ? "warning" : "accent"} />
 							</div>
 							<p className="mt-2 text-sm text-ink-secondary">
-								{budgetTight ? "Over budget — the queue trims the tail." : `${Math.max(0, activeQueue.budgetMinutes - activeQueue.totalMinutes)} min of slack left.`}
+								{activeQueue.items.length === 0 && activeQueue.totalMinutes === 0
+									? "No study items queued yet."
+									: budgetTight
+										? "Over budget — the queue trims the tail."
+										: `${Math.max(0, activeQueue.budgetMinutes - activeQueue.totalMinutes)} min of slack left.`}
 							</p>
 						</section>
 					)}
 
-					<section>
+					<section className="py-5 first:pt-0 last:pb-0">
 						<h2 className="mb-2 text-sm font-medium text-ink-primary">Energy</h2>
 						<div data-testid="today-queue-energy">
 							<SegmentedControl
+								fullWidth
 								label="Daily energy pacing"
 								value={energyChoice === "low" ? "low" : energyChoice === "high" ? "high" : "normal"}
 								onChange={(value) => setEnergyChoice(value as EnergyLevel)}
@@ -660,7 +679,7 @@ export function TodayQueueHome({
 						</p>
 					</section>
 
-					<section>
+					<section className="py-5 first:pt-0 last:pb-0">
 						<div className="mb-2 flex items-baseline justify-between">
 							<h2 className="text-sm font-medium text-ink-primary">Milestones</h2>
 							<BriefLink href="/courses" className="text-sm text-ink-secondary hover:text-ink-primary">
@@ -704,10 +723,13 @@ export function TodayQueueHome({
 												<ProgressBar
 													label={`${m.title} readiness`}
 													value={pct}
-													tone={due.overdue ? "danger" : m.feasible ? "success" : "warning"}
+													tone={pct >= targetPct ? "success" : due.overdue ? "danger" : m.feasible ? "success" : "warning"}
 													className="h-1"
 												/>
-												<span className="w-20 shrink-0 text-right text-xs tabular-nums text-ink-secondary">
+												<span
+													title="Projected readiness / Target"
+													className="w-20 shrink-0 text-right text-xs tabular-nums text-ink-secondary"
+												>
 													{pct}% / {targetPct}%
 												</span>
 											</div>
@@ -724,7 +746,7 @@ export function TodayQueueHome({
 					</section>
 
 					{(showQuickAskAction || showScheduleAction) && (
-						<section className="flex flex-wrap items-center gap-x-3 gap-y-1">
+						<section className="flex flex-wrap items-center gap-x-3 gap-y-1 py-5 first:pt-0 last:pb-0">
 							{showQuickAskAction && (
 								<Button type="button" variant="ghost" size="xs" data-testid="today-queue-free-ask" onClick={onFreeQuestion}>
 									<SearchIcon className="size-3.5" />
@@ -744,7 +766,7 @@ export function TodayQueueHome({
 					{triage && (
 						<section
 							data-testid="triage-proposal-banner"
-							className="rounded-card border border-warning-border bg-warning-subtle p-4"
+							className="rounded-card border border-warning-border bg-warning-subtle p-4 py-5"
 						>
 							<div className="flex items-start gap-2.5">
 								<AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning-fg" />
@@ -797,7 +819,7 @@ export function TodayQueueHome({
 					)}
 
 					{pendingChapters.length > 0 && (
-						<section data-testid="external-sync-prompt">
+						<section data-testid="external-sync-prompt" className="py-5 first:pt-0 last:pb-0">
 							<div className="mb-2 flex items-baseline justify-between gap-2">
 								<h3 className="text-base font-medium text-ink-primary">External course check-in</h3>
 								<StatusDot tone="info" label={`${pendingChapters.length} pending`} />
@@ -845,7 +867,7 @@ export function TodayQueueHome({
 					)}
 
 					{showCodeDefense && codeDefense && (
-						<section data-testid="code-defense-entry">
+						<section data-testid="code-defense-entry" className="py-5 first:pt-0 last:pb-0">
 							<div className="flex items-baseline justify-between gap-2">
 								<h3 className="text-base font-medium text-ink-primary">Daily code defense</h3>
 								<StatusDot tone="info" label={`${codeDefense.pendingHotspots} hotspot${codeDefense.pendingHotspots === 1 ? "" : "s"}`} />
