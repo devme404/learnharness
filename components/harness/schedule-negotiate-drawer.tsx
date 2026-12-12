@@ -385,7 +385,7 @@ export function ScheduleNegotiateDrawer({
 													</span>
 													<div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-subtle">
 														<div
-															className="h-full rounded-full bg-surface-subtle-foreground/50 transition-all"
+															className="h-full rounded-full bg-ink-tertiary transition-all"
 															style={{ width: `${beforeWidth}%` }}
 														/>
 													</div>

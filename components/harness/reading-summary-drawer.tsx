@@ -285,7 +285,7 @@ export function ReadingSummaryForm({
 									className={cn(
 										"size-8 cursor-pointer rounded-control border text-xs tabular-nums transition-colors disabled:opacity-60",
 										selected
-											? "border-primary bg-surface-hover-subtle font-semibold text-ink-primary"
+											? "border-primary bg-accent-subtle font-semibold text-ink-primary"
 											: "border-border-subtle bg-surface-canvas text-ink-secondary hover:border-accent-border hover:text-ink-primary",
 									)}
 								>

@@ -191,7 +191,7 @@ export function CodeDefenseDiffPane({
 						{context.selectedSymbols.map((sym) => (
 							<span
 								key={sym}
-								className="inline-flex items-center rounded border border-accent-border bg-surface-hover-subtle px-1.5 py-0.5 font-mono text-xs font-medium text-ink-primary"
+								className="inline-flex items-center rounded border border-accent-border bg-accent-subtle px-1.5 py-0.5 font-mono text-xs font-medium text-ink-primary"
 							>
 								{sym}
 							</span>
@@ -261,7 +261,7 @@ export function CodeDefenseDiffPane({
 											"flex min-w-max items-baseline px-3 py-0.5 whitespace-pre",
 											kind === "add" && "bg-success/10 text-ink-primary",
 											kind === "remove" && "bg-error/10 text-ink-primary",
-											kind === "hunk" && "border-y border-accent-border bg-surface-hover-subtle text-primary",
+											kind === "hunk" && "border-y border-accent-border bg-accent-subtle text-primary",
 											kind === "meta" && "text-ink-tertiary",
 											kind === "context" && "text-ink-primary",
 										)}

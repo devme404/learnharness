@@ -33,6 +33,37 @@ const ALLOW_SOFT = new Set([
 	"components/dev-preview/preview-shell.tsx", // prototype shell documents state
 ]);
 
+/** Every color the theme actually defines (`--color-*` in app/globals.css).
+ *  A utility naming any other token emits NO css at all: the paint silently
+ *  disappears. Added after a mechanical rename shipped
+ *  `bg-surface-hover-subtle` (an invisible progress-bar fill) past eslint,
+ *  the type checker and the whole test suite. */
+const KNOWN_COLORS = new Set(
+	[
+		...fs
+			.readFileSync(path.join(ROOT, "app", "globals.css"), "utf8")
+			.matchAll(/--color-([a-z0-9-]+):/g),
+	].map((match) => match[1]),
+);
+/** The token families this design system owns; everything else (white,
+ *  green-500, transparent) is a Tailwind builtin and out of scope. */
+const TOKEN_FAMILY =
+	/^(?:surface|ink|accent|border|line|success|warning|danger|info|primary|secondary|muted|card|popover|input|ring|background|foreground|destructive|error|sidebar)\b/;
+/** `bg-surface-elevated`, `md:hover:text-ink-primary`, `fill-success-fg`, … */
+const COLOR_UTILITY =
+	/(?:^|[\s"'`])(?:[a-z-]+:)*!?(?:bg|text|border|ring|from|via|to|fill|stroke|decoration|outline|divide|placeholder)-([a-z][a-z0-9-]*)/g;
+
+/** token → uses for every color utility the theme does not define. */
+function unknownColorTokens(source) {
+	const found = new Map();
+	for (const match of source.matchAll(COLOR_UTILITY)) {
+		const token = match[1];
+		if (!TOKEN_FAMILY.test(token) || KNOWN_COLORS.has(token)) continue;
+		found.set(token, (found.get(token) ?? 0) + 1);
+	}
+	return found;
+}
+
 const RULES = {
 	"font-mono": /\bfont-mono\b/g,
 	uppercase: /\buppercase\b/g,
@@ -129,6 +160,14 @@ for (const file of SCAN_DIRS.flatMap((dir) => [...walk(dir)])) {
 		if (n === 0) continue;
 		failures += n;
 		console.error(`${file}: ${n} × ${rule.id} — ${rule.message}`);
+	}
+
+	// A color utility whose token the theme never defines paints nothing.
+	for (const [token, n] of unknownColorTokens(source)) {
+		failures += n;
+		console.error(
+			`${file}: ${n} × unknown-color-token (${token}) — no --color-${token} in app/globals.css; this utility emits no css`,
+		);
 	}
 
 	for (const [rule, pattern] of Object.entries(RULES)) {
