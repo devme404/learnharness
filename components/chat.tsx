@@ -1416,18 +1416,18 @@ export function Chat({
 	// ── Session lifecycle handlers (owner, 2026-12-12) ─────────────────────
 	const effectiveTeachingPace: TeachingPace = chatSettings.teachingPace ?? defaultTeachingPace;
 
-	/** The pace write is REPLACE-WHOLE: carry the record's model + thinking
-	 *  level verbatim, or a pace change would silently reset the model. */
+	/** The pace write is PACE-ONLY (review fix): PATCH merges the one field
+	 *  into the saved settings, so it can never revert a model/thinking
+	 *  choice made in the composer's picker from a stale local snapshot. */
 	const handleChangePace = useCallback(
 		async (nextPace: TeachingPace) => {
 			const previous = chatSettings;
-			const next: ChatSettings = { ...chatSettings, teachingPace: nextPace };
-			setChatSettings(next);
+			setChatSettings({ ...chatSettings, teachingPace: nextPace });
 			try {
 				const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/settings`, {
-					method: "PUT",
+					method: "PATCH",
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify(next),
+					body: JSON.stringify({ teachingPace: nextPace }),
 				});
 				if (!res.ok) {
 					setChatSettings(previous);

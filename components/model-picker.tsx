@@ -208,15 +208,16 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	const apply = useCallback(
 		(provider: string, id: string, level: ThinkingLevel | undefined) => {
 			if (chatId) {
-				// REPLACE-WHOLE: carry the record's other session keys (the
-				// teaching pace) so a model swap never silently resets them.
-				void saveChat({ ...session?.settings, model: { provider, id }, thinkingLevel: level });
+				// MODEL + LEVEL ONLY (review fix): the settings route preserves
+				// the stored teaching pace on a write that omits it, so a stale
+				// local pace snapshot can never overwrite a newer header choice.
+				void saveChat({ model: { provider, id }, thinkingLevel: level });
 			} else {
 				// composeSlotModel's empty-string convention: no level = unset.
 				void save(composeSlotModel(models, "strong", provider, id, level ?? ""));
 			}
 		},
-		[chatId, models, save, saveChat, session],
+		[chatId, models, save, saveChat],
 	);
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the

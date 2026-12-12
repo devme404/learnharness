@@ -168,3 +168,69 @@ describe("PUT /api/chats/[id]/settings", () => {
 		assert.equal(chatStore.getChat(chat.id)!.settings!.teachingPace, "concise", "a rejected write changes nothing");
 	});
 });
+
+describe("per-session settings writers coexist (review fix)", () => {
+	it("a model-only PUT preserves the stored pace; the pace PATCH preserves the model", async () => {
+		const chat = chatStore.createChat("Pace/model writers");
+		chatStore.saveSettings(chat.id, {
+			model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
+			thinkingLevel: "high",
+			teachingPace: "deep",
+		});
+
+		const modelOnly = await settingsRoute.PUT(
+			new Request("http://test/api/chats/x/settings", {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, thinkingLevel: "high" }),
+			}),
+			{ params: Promise.resolve({ id: chat.id }) },
+		);
+		assert.equal(modelOnly.status, 200);
+		assert.equal(chatStore.getChat(chat.id)!.settings!.teachingPace, "deep", "a model write no longer clears the pace");
+
+		const paceOnly = await settingsRoute.PATCH(
+			new Request("http://test/api/chats/x/settings", {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ teachingPace: "concise" }),
+			}),
+			{ params: Promise.resolve({ id: chat.id }) },
+		);
+		assert.equal(paceOnly.status, 200);
+		const stored = chatStore.getChat(chat.id)!.settings!;
+		assert.equal(stored.teachingPace, "concise");
+		assert.deepEqual(stored.model, { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, "the pace write keeps the model");
+		assert.equal(stored.thinkingLevel, "high", "the pace write keeps the thinking level");
+
+		const badPace = await settingsRoute.PATCH(
+			new Request("http://test/api/chats/x/settings", {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ teachingPace: "turbo" }),
+			}),
+			{ params: Promise.resolve({ id: chat.id }) },
+		);
+		assert.equal(badPace.status, 400);
+
+		const modelThroughPatch = await settingsRoute.PATCH(
+			new Request("http://test/api/chats/x/settings", {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, teachingPace: "deep" }),
+			}),
+			{ params: Promise.resolve({ id: chat.id }) },
+		);
+		assert.equal(modelThroughPatch.status, 400, "PATCH is narrow: pace only");
+
+		const missing = await settingsRoute.PATCH(
+			new Request("http://test/api/chats/x/settings", {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ teachingPace: "deep" }),
+			}),
+			{ params: Promise.resolve({ id: "chat_missing" }) },
+		);
+		assert.equal(missing.status, 404);
+	});
+});
