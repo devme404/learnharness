@@ -229,8 +229,7 @@
 	},
 	"components/settings/controls.tsx": {
 		"uppercase": 1,
-		"shadow-sm": 1,
-		"surface-alpha": 3
+		"surface-alpha": 2
 	},
 	"components/settings/keyboard-section.tsx": {
 		"uppercase": 2,
@@ -296,19 +295,8 @@
 	"components/ui/button-group.tsx": {
 		"shadow-xs": 1
 	},
-	"components/ui/button.tsx": {
-		"shadow-xs": 1,
-		"surface-alpha": 3
-	},
-	"components/ui/input.tsx": {
-		"shadow-xs": 1,
-		"surface-alpha": 2
-	},
 	"components/ui/primitives.tsx": {
 		"font-mono": 1
-	},
-	"components/ui/textarea.tsx": {
-		"shadow-xs": 1
 	},
 	"components/ui/tooltip.tsx": {
 		"surface-alpha": 1

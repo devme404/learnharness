@@ -115,12 +115,12 @@ export function SettingsSegmentedControl<T extends string>({ label, options, val
 	testidPrefix?: string;
 	onChange: (value: T) => void;
 }) {
-	return <div role="radiogroup" aria-label={label} className="flex rounded-card border border-border/60 bg-muted/30 p-0.5">
+	return <div role="radiogroup" aria-label={label} className="inline-flex items-center gap-0.5 rounded-control bg-surface-hover p-0.5">
 		{options.map(option => <button key={option.value} type="button" role="radio" aria-checked={option.value === value}
 			data-testid={testidPrefix ? `${testidPrefix}-${option.value}` : undefined}
 			disabled={disabled} onClick={() => onChange(option.value)}
-			className={cn("h-8 rounded-control px-3 text-sm font-medium transition-colors",
-				option.value === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+			className={cn("h-7 rounded-control px-2.5 text-xs font-medium transition-colors",
+				option.value === value ? "bg-surface-elevated text-ink-primary shadow-[var(--shadow-card)]" : "text-ink-secondary hover:text-ink-primary")}>
 			{option.label}
 		</button>)}
 	</div>;
@@ -158,11 +158,12 @@ export function Toggle({
 			data-testid={`toggle-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
 			onClick={() => onChange(!checked)}
 			className={cn(
-				"relative h-4.5 w-8 shrink-0 rounded-full border border-border transition-colors",
-				// Owner (2026-09-20): on is a gray track with a WHITE disc (a full-white
-				// track was too loud); off stays the muted track. Theme wave: the on
-				// track is the theme accent (Default's accent IS that gray).
-				checked ? "bg-(--lh-accent)" : "bg-muted",
+				"relative h-4.5 w-8 shrink-0 rounded-full border transition-colors",
+				// The on track is the theme accent; the disc is the ink that reads ON a
+				// solid accent (white on the light page, canvas ink on a dark one), so the
+				// knob never dissolves into the track. Off is the plain hover surface
+				// with a structural hairline.
+				checked ? "border-transparent bg-accent-solid" : "border-border-default bg-surface-hover",
 				disabled && "cursor-not-allowed",
 			)}
 		>
@@ -172,7 +173,7 @@ export function Toggle({
 				<span
 					className={cn(
 						"absolute left-0 top-0.5 flex size-3 items-center justify-center rounded-full transition-transform",
-						checked ? "translate-x-4 text-foreground" : "translate-x-0.5 text-muted-foreground",
+						checked ? "translate-x-4 text-ink-on-accent" : "translate-x-0.5 text-ink-secondary",
 					)}
 				>
 					{discIcon}
@@ -183,7 +184,7 @@ export function Toggle({
 						"absolute left-0 top-0.5 size-3 rounded-full transition-transform",
 						// 2px inset from each inner edge, both states (owner round: the on
 						// disc used to touch the pill's right edge).
-						checked ? "translate-x-4 bg-foreground" : "translate-x-0.5 bg-muted-foreground",
+						checked ? "translate-x-4 bg-ink-on-accent" : "translate-x-0.5 bg-ink-secondary",
 					)}
 				/>
 			)}

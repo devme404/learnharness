@@ -49,7 +49,8 @@ export function CoursesWorkspace(props: CoursesWorkspaceProps) {
 							aria-label="Select course"
 							value={selectedCourse?.courseId ?? ""}
 							onChange={(e) => selectCourse(e.target.value)}
-							className={cn("h-7 max-w-80 shrink-0 rounded-control border border-border-subtle bg-surface-elevated px-2 text-sm text-ink-secondary outline-none", sidebarOpen && "md:sr-only")}
+							wrapperClassName={cn("shrink-0", sidebarOpen && "md:sr-only")}
+							className="h-7 max-w-80 text-sm text-ink-secondary"
 						>
 							{courses.map((course) => (
 								<option

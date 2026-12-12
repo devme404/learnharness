@@ -246,12 +246,12 @@ textarea:focus-visible,
 	/* Ink: three ranks plus the ink that lands ON a solid accent. */
 	--ink-primary: var(--foreground);
 	--ink-secondary: var(--muted-foreground);
-	--ink-tertiary: color-mix(in oklab, var(--muted-foreground) 62%, var(--background));
+	--ink-tertiary: color-mix(in oklab, var(--muted-foreground) 72%, var(--background));
 	--ink-on-accent: #ffffff;
 
 	/* Borders: quiet rule, structural rule, emphatic rule. */
 	--border-default: var(--border);
-	--border-subtle: color-mix(in oklab, var(--border) 62%, transparent);
+	--border-subtle: color-mix(in oklab, var(--border) 82%, transparent);
 	--border-strong: color-mix(in oklab, var(--border) 55%, var(--foreground));
 
 	/* Accent family — the one sintered color the design leans on. */
@@ -278,6 +278,7 @@ textarea:focus-visible,
 	--lh-radius-control: 6px;
 	--lh-radius-card: 10px;
 	--lh-radius-overlay: 14px;
+	--shadow-card: 0 1px 2px rgb(28 27 24 / 0.04);
 	--shadow-popover: 0 1px 2px rgb(0 0 0 / 0.06), 0 6px 20px -8px rgb(0 0 0 / 0.18);
 	--shadow-dialog: 0 2px 6px rgb(0 0 0 / 0.08), 0 24px 60px -18px rgb(0 0 0 / 0.34);
 }
@@ -290,6 +291,9 @@ textarea:focus-visible,
 	/* Dark pages have no white card: lift the card face toward the text
 	   ink just enough to read as a separate plane. */
 	--surface-elevated: color-mix(in oklab, var(--card) 92%, var(--foreground));
+	/* A black drop shadow on a dark page reads as grime, so dark cards
+	   separate by surface lift plus the hairline only. */
+	--shadow-card: none;
 }
 
 @theme inline {

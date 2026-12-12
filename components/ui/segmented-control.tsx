@@ -16,6 +16,7 @@ export function SegmentedControl<T extends string>({
 	onChange,
 	label,
 	size = "md",
+	fullWidth = false,
 	className,
 }: {
 	options: ReadonlyArray<{ value: T; label: string; title?: string; disabled?: boolean; testid?: string }>;
@@ -23,6 +24,8 @@ export function SegmentedControl<T extends string>({
 	onChange: (value: T) => void;
 	label: string;
 	size?: "sm" | "md";
+	/** Fill the container: one equal segment per option (rail widths). */
+	fullWidth?: boolean;
 	className?: string;
 }) {
 	return (
@@ -31,7 +34,8 @@ export function SegmentedControl<T extends string>({
 			aria-label={label}
 			data-slot="segmented-control"
 			className={cn(
-				"inline-flex items-center gap-0.5 rounded-control bg-surface-hover p-0.5",
+				"items-center gap-0.5 rounded-control bg-surface-hover p-0.5",
+				fullWidth ? "flex w-full" : "inline-flex",
 				className,
 			)}
 		>
@@ -47,8 +51,9 @@ export function SegmentedControl<T extends string>({
 					className={cn(
 						"rounded-control font-medium transition-colors disabled:cursor-default disabled:opacity-50",
 						size === "sm" ? "h-5 px-1.5 text-xs" : "h-6 px-2 text-xs",
+						fullWidth && "flex-1",
 						value === option.value
-							? "bg-surface-elevated text-ink-primary shadow-[0_1px_1px_rgb(0_0_0/0.06)]"
+							? "bg-surface-elevated text-ink-primary shadow-[var(--shadow-card)]"
 							: "text-ink-secondary hover:text-ink-primary",
 					)}
 				>

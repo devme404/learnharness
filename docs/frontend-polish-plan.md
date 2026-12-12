@@ -545,3 +545,13 @@ ls data/chats | wc -l
 - `scripts/check-ui-tokens.mjs` 出现无法通过清理代码消除的硬规则失败；
 - 实拍截图中出现任何主题下的文字对比度明显不足、元素重叠、按钮裁切或顶部拖拽区错位，连续修复 2 次仍未解决；
 - 发现 `data/settings.json` 或 `data/chats/` 被意外修改。
+
+---
+
+## 4. 执行记录（Agent 追写）
+
+### Phase P1 — 已完成
+
+- 改动文件：`app/globals.css`（`--ink-tertiary` 62→72%、`--border-subtle` 62→82%、新增 `--shadow-card`，暗色置 `none`）、`src/core/themes.ts`（NvChad Onedark `textMuted` → `#7f8694`）、`components/settings/controls.tsx`（`Toggle` 轨道/圆点改语义令牌；`SettingsSegmentedControl` 皮肤对齐 `SegmentedControl`）、`components/ui/button.tsx`（destructive/outline/secondary/ghost/link 清 alpha 与 `shadow-xs`）、`components/ui/input.tsx`、`components/ui/textarea.tsx`、`components/ui/select.tsx`（新增 `wrapperClassName` + 自绘 chevron）、`components/ui/card.tsx`（elevated 挂 `--shadow-card`）、`components/ui/segmented-control.tsx`（新增 `fullWidth`）、`components/workspace/courses-workspace.tsx`（`md:sr-only` 移到 wrapper）。
+- 令牌基线：`components/ui/button.tsx`、`components/ui/input.tsx`、`components/ui/textarea.tsx` 条目清零；`components/settings/controls.tsx` `shadow-sm` 1→0、`surface-alpha` 3→2。无任何计数上升。
+- 门禁：`npm run typecheck` 通过；`npm run lint` → `UI tokens OK.`；`tests/themes.test.ts tests/button-custom-colors.test.tsx tests/render-settings.test.tsx tests/render-editorial-overhaul.test.tsx` 共 72 通过 / 0 失败；`data/chats` = 0。

@@ -218,7 +218,7 @@ export const BUILTIN_THEMES: readonly Theme[] = [
 		error: "#c0533f", success: "#4f8a46", warning: "#b8862c",
 	}),
 	builtin("NvChad Onedark", "dark", {
-		background: "#1e222a", surface: "#282c34", border: "#42464e", text: "#abb2bf", textMuted: "#565c64",
+		background: "#1e222a", surface: "#282c34", border: "#42464e", text: "#abb2bf", textMuted: "#7f8694",
 		accent: "#61afef", bold: "#c882e7", italic: "#a3b8ef", code: "#e7c787",
 		error: "#e06c75", success: "#98c379", warning: "#e7c787",
 	}),
