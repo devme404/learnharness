@@ -228,15 +228,16 @@ export interface TurnUsage {
  *  the adapter flattens it to THIS. Single-sourced so the prober's seam, the
  *  tests, and reality can't drift apart.
  *
- *  REASONING-FIRST PACING (owner, 2026-09-26): the wake is the one per-turn
- *  cue on the launch turn — the old one-liner read as a dispatch order
- *  ("author now") and the teacher skipped the deliberation the planning
- *  fragment asks for. So the wake paces it: reason out the optimal way to
- *  teach THIS person THIS thing BEFORE plan_init. Honest to the machinery
- *  — plan_init is still the first tool, the plan map still the first
- *  artifact, and presenting still ends the turn (the verdict death,
- *  2026-09-26: the learner's next message is a natural reply — a change
- *  request or the go-ahead). */
+ *  PACING (owner, 2026-09-26; updated 2026-12-12): the wake is the one
+ *  per-turn cue on the launch turn — the old one-liner read as a dispatch
+ *  order ("author now") and the teacher skipped the deliberation the
+ *  planning fragment asks for. So the wake paces it: reason out the optimal
+ *  way to teach THIS person THIS thing BEFORE plan_init. Honest to the
+ *  machinery — plan_init is still the first tool and the plan map the first
+ *  artifact — but presentation no longer ends the turn: the teacher briefly
+ *  states the route and begins the first concept in the SAME turn unless the
+ *  goal itself is ambiguous. The learner's next message is a natural change
+ *  request, not an approval gate. */
 export const HANDOFF_TEXT =
 	"Next: plan a tight, minimal teaching arc from my current understanding to the goal understanding, " +
 	"call plan_init to draw the dependency map, briefly explain the route in 2–4 sentences, and immediately begin teaching the first concept in the same turn. " +

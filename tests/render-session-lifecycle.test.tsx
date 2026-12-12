@@ -250,6 +250,28 @@ describe("FinishSessionDialog", () => {
 		}
 	});
 
+	it("a session without graph targets hides the recall field and says why", async () => {
+		const handle = await mount(
+			<FinishSessionDialog
+				open
+				onClose={() => {}}
+				chatId="c_lifecycle"
+				kind="teach"
+				targetNodes={[]}
+				sidecarCandidateCount={0}
+				onCompleted={() => {}}
+			/>,
+		);
+		try {
+			assert.equal(document.querySelector('[data-testid="finish-recall-textarea"]'), null);
+			assert.ok(document.querySelector('[data-testid="finish-no-targets-note"]'));
+			assert.match(document.body.textContent ?? "", /no map targets/);
+			assert.ok(document.querySelector('[data-testid="finish-session-confirm"]'));
+		} finally {
+			await unmount(handle);
+		}
+	});
+
 	it("a sidecar with pending candidates offers the Studio jump instead of recall", async () => {
 		const handle = await mount(
 			<FinishSessionDialog

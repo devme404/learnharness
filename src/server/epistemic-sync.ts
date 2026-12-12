@@ -30,7 +30,7 @@ import {
 	problemInputForConclude,
 	type LhMessage,
 } from "../core/native-messages.ts";
-import { resolveTombstoneChain } from "../core/hypergraph/tombstones.ts";
+import { createTombstoneChainResolver, resolveTombstoneChain } from "../core/hypergraph/tombstones.ts";
 import { applyIncrementalEvent, type FireAncestorTarget } from "../core/epistemic/incremental.ts";
 import { computeFireCreditWeight } from "../core/fire/virtual-anchor.ts";
 import { verifyExactQuotes, type ClaimAuditItem } from "../core/assessment/exact-quote.ts";
@@ -281,33 +281,42 @@ function graphContextTargets(messages: readonly LhMessage[]): Array<{ id: string
 	return targets;
 }
 
+/** The live graph's resolved identity, built ONCE per extraction. */
+interface KnownGraph {
+	nodes: ReadonlyArray<Pick<GraphNode, "id" | "name">>;
+	ids: ReadonlySet<string>;
+}
+
 /**
  * Resolve a teaching question's `nodeId` to a REAL graph node.
  *
  * plan_init invents session-local slugs; those must never leak into the
  * global ledger (a fake node id would poison Today Queue and the FSRS fold).
- * With `knownGraphNodes` supplied (the live sync path), a node id that is
- * not in the graph is mapped onto the session's graph-context target(s) and
- * skipped entirely when no honest mapping exists. Without it (the pure
- * extraction unit tests), the id is returned as before.
+ * With `knownGraph` supplied (the live sync path — including an EMPTY graph),
+ * a node id that is not in the graph is mapped onto the session's
+ * graph-context target(s) and skipped entirely when no honest mapping
+ * exists. Without it (the pure extraction unit tests that pass no third
+ * argument), the id is returned as before.
+ *
+ * The empty graph is a REAL sync state (fresh profile, prompt-started
+ * session before extraction), not the legacy sentinel: the caller's
+ * `undefined` vs `KnownGraph` is what distinguishes them.
  */
 function resolveTeachNodeId(
 	rawNodeId: string,
 	tree: Pick<ChatRecord, "tree">["tree"],
-	tombstones: ReadonlyArray<TombstoneEntry>,
+	resolveId: (id: string) => string,
 	contextTargets: ReadonlyArray<{ id: string; name: string }>,
-	knownGraphNodes: ReadonlyArray<Pick<GraphNode, "id" | "name">> | undefined,
+	knownGraph: KnownGraph | undefined,
 ): string | null {
-	const resolved = resolveTombstoneChain(rawNodeId, tombstones);
-	if (!knownGraphNodes || knownGraphNodes.length === 0) return resolved;
-
-	const knownIds = new Set(knownGraphNodes.map((n) => resolveTombstoneChain(n.id, tombstones)));
-	if (knownIds.has(resolved)) return resolved;
+	const resolved = resolveId(rawNodeId);
+	if (!knownGraph) return resolved;
+	if (knownGraph.ids.has(resolved)) return resolved;
 
 	// Local plan slug: align it to the session's bound graph-context target.
 	if (contextTargets.length === 1) {
-		const only = resolveTombstoneChain(contextTargets[0]!.id, tombstones);
-		if (knownIds.has(only)) return only;
+		const only = resolveId(contextTargets[0]!.id);
+		if (knownGraph.ids.has(only)) return only;
 	}
 	if (contextTargets.length > 1) {
 		const planTitle = tree?.nodes.find((n) => n.id === rawNodeId)?.title;
@@ -317,13 +326,8 @@ function resolveTeachNodeId(
 		for (const target of contextTargets) {
 			const targetName = normalizeGraphName(target.name);
 			if (!candidates.includes(targetName)) continue;
-			const candidate = resolveTombstoneChain(target.id, tombstones);
-			if (knownIds.has(candidate)) return candidate;
-		}
-		for (const node of knownGraphNodes) {
-			if (!candidates.includes(normalizeGraphName(node.name))) continue;
-			const candidate = resolveTombstoneChain(node.id, tombstones);
-			if (knownIds.has(candidate)) return candidate;
+			const candidate = resolveId(target.id);
+			if (knownGraph.ids.has(candidate)) return candidate;
 		}
 	}
 	// No honest mapping — skip the write; the extraction pipeline owns the
@@ -347,8 +351,15 @@ export function extractEffectiveChatEpistemicRecords(
 	const seenErrorIds = new Set<string>();
 	let downgradedClaims = 0;
 
+	// ONE tombstone redirect map and ONE resolved known-graph id set per
+	// extraction. The old per-quiz rebuilds made every turn's settlement
+	// O(checks × nodes × tombstones) — seconds on a mature graph.
+	const resolveId = createTombstoneChainResolver(tombstones);
+	const knownGraph: KnownGraph | undefined = knownGraphNodes
+		? { nodes: knownGraphNodes, ids: new Set(knownGraphNodes.map((node) => resolveId(node.id))) }
+		: undefined;
 	const messages = record.messages;
-	const contextTargets = knownGraphNodes && knownGraphNodes.length > 0 ? graphContextTargets(messages) : [];
+	const contextTargets = knownGraph ? graphContextTargets(messages) : [];
 
 	for (let mi = 0; mi < messages.length; mi++) {
 		const msg = messages[mi]!;
@@ -435,7 +446,7 @@ export function extractEffectiveChatEpistemicRecords(
 							errorKind = errorKind ?? "structural";
 						}
 
-						const resolvedNodeId = resolveTombstoneChain(attr.nodeId.trim(), tombstones);
+						const resolvedNodeId = resolveId(attr.nodeId.trim());
 						const eventId = `${record.id}:${block.id}:${resolvedNodeId}`;
 						if (seenEventIds.has(eventId)) continue;
 						seenEventIds.add(eventId);
@@ -493,7 +504,7 @@ export function extractEffectiveChatEpistemicRecords(
 					const tierEvaluated = inferTierFromOutcome(problemInput.mode, outcome, fallbackStatus);
 					for (const rawTarget of problemInput.target) {
 						if (typeof rawTarget !== "string" || rawTarget.trim().length === 0) continue;
-						const resolvedNodeId = resolveTombstoneChain(rawTarget.trim(), tombstones);
+						const resolvedNodeId = resolveId(rawTarget.trim());
 						const eventId = `${record.id}:${block.id}:${resolvedNodeId}`;
 						if (seenEventIds.has(eventId)) continue;
 						seenEventIds.add(eventId);
@@ -557,9 +568,9 @@ export function extractEffectiveChatEpistemicRecords(
 				const resolvedNodeId = resolveTeachNodeId(
 					rawNodeId.trim(),
 					record.tree,
-					tombstones,
+					resolveId,
 					contextTargets,
-					knownGraphNodes,
+					knownGraph,
 				);
 				// A plan_init-local slug that maps to no real graph node is never
 				// written to the global ledger (epistemic-sync's honest seam).

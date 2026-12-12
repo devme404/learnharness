@@ -130,13 +130,16 @@ function listChats(): ChatSummary[] {
 /** Persist the full native message list (the record IS the agent state —
  *  Wave B: replay is state.messages = record.messages). SILENT by the
  *  events law — see the SILENCE LAW comment at createChat. */
-function saveMessages(id: string, messages: LhMessage[]): void {
+function saveMessages(id: string, messages: LhMessage[], options: { preserveUpdatedAt?: boolean } = {}): void {
 	const record = getChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	// Side-delivery watermarks are part of the appended native entries,
 	// so input + updates commit together without mutating thread history.
 	record.messages = messages;
-	record.updatedAt = new Date().toISOString();
+	// Lifecycle cleanup (finish's silent dismissals) is not conversation
+	// activity: it must not reorder the sidebar. Ordinary sends keep the
+	// timestamp bump.
+	if (!options.preserveUpdatedAt) record.updatedAt = new Date().toISOString();
 	writeChat(record);
 }
 

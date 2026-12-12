@@ -16,7 +16,7 @@ import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
-import { createFauxCore, fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 
 // ── the seam, BEFORE any config-loading import ──────────────────────────────
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-session-lifecycle-"));
@@ -36,8 +36,12 @@ const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
 const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
 const {
+	activeProblemOf,
+	hasUnresolvedQuestion,
 	newGraphContextMessage,
+	newThinkingMessage,
 	newUserMessage,
+	pendingPluginQuestionOf,
 } = await import("../src/core/native-messages.ts");
 import type { LhMessage } from "../src/core/native-messages.ts";
 const { derivePlanStatusesLh } = await import("../src/core/contracts/plan.ts");
@@ -51,6 +55,9 @@ const { POST: completeRoute, DELETE: reopenRoute } = await import(
 	"../app/api/chats/[id]/complete/route.ts"
 );
 const { derivePlanStatuses } = await import("../src/core/contracts/plan.ts");
+const { createTombstoneChainResolver, resolveTombstoneChain } = await import(
+	"../src/core/hypergraph/tombstones.ts"
+);
 
 after(() => {
 	fs.rmSync(TMP_DATA, { recursive: true, force: true });
@@ -131,6 +138,115 @@ function chatWithContext(propositions: Array<{ id: string; name: string; stateme
 	return chat.id;
 }
 
+/** A saved plugin question pose (annotation-owned; the native fold skips it). */
+function pluginQuestionFixture() {
+	const occurrence = { messageId: "plugin_pose", contentIndex: 0, toolCallId: "plugin_call", toolName: "plugin_code" };
+	const snapshot = {
+		protocolVersion: 1 as const,
+		pluginId: "fixture",
+		typeId: "code",
+		label: "Code",
+		variant: "probe" as const,
+		questionId: "plugin_question",
+		occurrence,
+		contractVersion: 1,
+		input: { question: "Write code", payload: {} },
+		questionSchema: { type: "object" },
+		answerSchema: { type: "string" },
+		showThinking: false,
+		requiresAnswerRefinement: false,
+	};
+	const message = {
+		...fauxAssistantMessage([fauxToolCall("plugin_code", { question: "Write code", payload: {} }, { id: occurrence.toolCallId })], { stopReason: "toolUse" }),
+		id: occurrence.messageId,
+		lhQuestions: { "0": snapshot },
+	} as unknown as LhMessage;
+	return { occurrence, snapshot, message };
+}
+
+/** A plugin practice problem pose, acknowledged by its tool result. */
+function pluginProblemMessages(): LhMessage[] {
+	const input = { statement: "Implement f", mode: "composition", modelSolution: "solution", payload: {} };
+	const snapshot = {
+		protocolVersion: 1,
+		problemId: "plugin_problem",
+		pluginId: "fixture",
+		typeId: "code",
+		label: "Coding problem",
+		contractVersion: 1,
+		input,
+		problemSchema: { type: "object" },
+		submissionSchema: { type: "string" },
+		requiresSubmissionRefinement: false,
+		requiresProcessing: true,
+	};
+	return [
+		{ id: "problem_pose", role: "assistant", content: [{ type: "toolCall", id: "problem_call", name: "coding_problem", arguments: input }], timestamp: Date.now(), stopReason: "toolUse" } as unknown as LhMessage,
+		{ id: "problem_ack", role: "toolResult", toolCallId: "problem_call", toolName: "coding_problem", content: [{ type: "text", text: "Problem posed" }], details: { pluginProblem: snapshot }, isError: false, timestamp: Date.now() } as LhMessage,
+	];
+}
+
+/** One answered inline question — real learner engagement, but no graded
+ *  teach event (ask answers never write epistemic evidence). */
+function askAnswered(): LhMessage[] {
+	const callId = "call_ask_progress";
+	return [
+		{
+			id: "m_ask_progress",
+			role: "assistant",
+			content: [{ type: "toolCall", id: callId, name: "ask_user_question", arguments: { question: "What should we focus on?" } }],
+			timestamp: Date.now(),
+			stopReason: "toolUse",
+		} as unknown as LhMessage,
+		{
+			id: "m_ask_progress_result",
+			role: "toolResult",
+			toolCallId: callId,
+			toolName: "ask_user_question",
+			content: [{ type: "text", text: "{}" }],
+			details: { kind: "ask", questionText: "What should we focus on?", dismissed: false },
+			isError: false,
+			timestamp: Date.now(),
+		} as LhMessage,
+	];
+}
+
+/** One cleanly paired, WRONG teach check on `nodeId`. */
+function failedQuiz(nodeId: string): LhMessage[] {
+	const callId = "call_failed_progress";
+	return [
+		{
+			id: "m_failed_progress",
+			role: "assistant",
+			content: [{
+				type: "toolCall",
+				id: callId,
+				name: "quiz",
+				arguments: {
+					question: "Which one?",
+					options: [{ label: "A", value: "a" }, { label: "B", value: "b" }],
+					correctAnswer: "a",
+					explanation: "A is correct.",
+					type: "check",
+					nodeId,
+				},
+			}],
+			timestamp: Date.now(),
+			stopReason: "toolUse",
+		} as unknown as LhMessage,
+		{
+			id: "m_failed_progress_result",
+			role: "toolResult",
+			toolCallId: callId,
+			toolName: "quiz",
+			content: [{ type: "text", text: "{}" }],
+			details: { kind: "quiz", correct: false, dismissed: false },
+			isError: false,
+			timestamp: Date.now(),
+		} as LhMessage,
+	];
+}
+
 function assistantText(text: string): LhMessage {
 	return {
 		id: `m_${Math.random().toString(36).slice(2, 10)}`,
@@ -189,9 +305,10 @@ describe("completeChatSession", () => {
 		stores.graphStore.appendScopedNode(scopedNode(nodeId, "Product rule", ["course_lifecycle_nosummary"]));
 		await seedCurriculum("course_lifecycle_nosummary", "ch_lifecycle_nosummary", [nodeId]);
 
-		const chatId = chatWithContext([{ id: nodeId, name: "Product rule", statement: "Statement of Product rule" }], [
-			assistantText("A worked example follows."),
-		]);
+		const chatId = chatWithContext(
+			[{ id: nodeId, name: "Product rule", statement: "Statement of Product rule" }],
+			[assistantText("A worked example follows."), ...askAnswered()],
+		);
 
 		const first = await completeChatSession(chatId, { nowIso: NOW });
 		assert.equal(first.ok, true);
@@ -220,6 +337,67 @@ describe("completeChatSession", () => {
 
 		const queue = await getTodayQueue({ nowMs: Date.parse(NOW) });
 		assert.equal(queueHasNode(queue.items, nodeId), false, "the completed node left Today Queue");
+	});
+
+	it("a plan-only session writes no completion demonstration", async () => {
+		const nodeId = "n_lifecycle_planonly";
+		stores.graphStore.appendScopedNode(scopedNode(nodeId, "Plan only", ["course_lifecycle_planonly"]));
+		await seedCurriculum("course_lifecycle_planonly", "ch_lifecycle_planonly", [nodeId]);
+		const chatId = chatWithContext(
+			[{ id: nodeId, name: "Plan only", statement: "Statement of Plan only" }],
+			[assistantText("Here is the plan; let's begin.")],
+		);
+		const result = await completeChatSession(chatId, { nowIso: NOW });
+		assert.equal(result.ok, true);
+		if (!result.ok) return;
+		assert.deepEqual(result.settledNodeIds, [], "reading a plan is not a demonstrated interaction");
+		assert.equal(
+			stores.epistemicStore.readEvents().some((ev) => ev.eventId === `session_complete:${chatId}:${nodeId}`),
+			false,
+		);
+	});
+
+	it("never overwrites a failed check with a completion demonstration", async () => {
+		const nodeId = "n_lifecycle_failed";
+		stores.graphStore.appendScopedNode(scopedNode(nodeId, "Failed check", ["course_lifecycle_failed"]));
+		await seedCurriculum("course_lifecycle_failed", "ch_lifecycle_failed", [nodeId]);
+		const chatId = chatWithContext(
+			[{ id: nodeId, name: "Failed check", statement: "Statement of Failed check" }],
+			[...failedQuiz(nodeId)],
+		);
+		// Record the failed evidence the way a real turn settlement does.
+		await syncChatEpistemicEvents(
+			{ chatStore: stores.chatStore, graphStore: stores.graphStore, epistemicStore: stores.epistemicStore },
+			chatId,
+		);
+		assert.ok(
+			stores.epistemicStore.readEvents().some((ev) => ev.eventId === `${chatId}:call_failed_progress:${nodeId}` && ev.status === "failed"),
+			"the failed check is in the ledger",
+		);
+
+		const result = await completeChatSession(chatId, { nowIso: NOW });
+		assert.equal(result.ok, true);
+		if (!result.ok) return;
+		assert.deepEqual(result.settledNodeIds, [], "negative evidence is never overridden by finishing");
+		assert.equal(
+			stores.epistemicStore.readEvents().some((ev) => ev.eventId === `session_complete:${chatId}:${nodeId}`),
+			false,
+		);
+	});
+
+	it("practice traces count as learner evidence (no ask/quiz required)", async () => {
+		const nodeId = "n_lifecycle_practice_trace";
+		stores.graphStore.appendScopedNode(scopedNode(nodeId, "Practice trace", ["course_lifecycle_practice_trace"]));
+		const chat = stores.chatStore.createChat("Practice trace finish", "practice");
+		stores.chatStore.saveMessages(chat.id, [
+			newGraphContextMessage([{ id: nodeId, name: "Practice trace", statement: "S" }], []) as LhMessage,
+			newUserMessage("Practice this"),
+			newThinkingMessage("problem_call", "I tried the substitution and got a sign error."),
+		]);
+		const result = await completeChatSession(chat.id, { nowIso: NOW });
+		assert.equal(result.ok, true);
+		if (!result.ok) return;
+		assert.deepEqual(result.settledNodeIds, [nodeId]);
 	});
 
 	it("silently settles a dangling question so the session never reads 'Waiting for input'", async () => {
@@ -288,6 +466,90 @@ describe("completeChatSession", () => {
 		if (missing.ok) return;
 		assert.equal(missing.status, 404);
 		assert.equal(missing.code, "not_found");
+	});
+
+	it("settles a pending PLUGIN question with the record-level cancellation", async () => {
+		const fixture = pluginQuestionFixture();
+		const chat = stores.chatStore.createChat("Plugin question finish");
+		stores.chatStore.saveMessages(chat.id, [newUserMessage("Teach me"), fixture.message]);
+		assert.ok(pendingPluginQuestionOf(stores.chatStore.getChat(chat.id)!.messages));
+		assert.equal(hasUnresolvedQuestion(stores.chatStore.getChat(chat.id)!.messages), true);
+
+		const result = await completeChatSession(chat.id, { nowIso: NOW });
+		assert.equal(result.ok, true);
+		const record = stores.chatStore.getChat(chat.id)!;
+		const cancellation = record.messages.at(-1) as { details?: { kind?: string } };
+		assert.equal(cancellation.details?.kind, "plugin-question-cancelled");
+		assert.equal(pendingPluginQuestionOf(record.messages), undefined);
+		assert.equal(hasUnresolvedQuestion(record.messages), false);
+		assert.equal(record.completedAt, NOW);
+	});
+
+	it("settles a pending PLUGIN problem with the conclude-dismissal pair", async () => {
+		const chat = stores.chatStore.createChat("Plugin problem finish", "practice");
+		stores.chatStore.saveMessages(chat.id, pluginProblemMessages());
+		assert.ok(activeProblemOf(stores.chatStore.getChat(chat.id)!.messages)?.pluginProblem);
+		assert.equal((await completeChatSession(chat.id, { nowIso: NOW })).ok, true);
+		const record = stores.chatStore.getChat(chat.id)!;
+		assert.equal(activeProblemOf(record.messages), null, "the plugin problem is concluded");
+		const conclusion = record.messages.at(-1) as { toolName?: string; details?: { outcome?: string } };
+		assert.equal(conclusion.toolName, "conclude");
+		assert.equal(conclusion.details?.outcome, "dismissed");
+	});
+
+	it("refuses when a turn starts during the summary evaluation", async () => {
+		const nodeId = "n_lifecycle_mid_summary";
+		stores.graphStore.appendScopedNode(scopedNode(nodeId, "Mid summary", ["course_lifecycle_mid"]));
+		const chatId = chatWithContext(
+			[{ id: nodeId, name: "Mid summary", statement: "S" }],
+			[assistantText("Let us begin.")],
+		);
+		let startedTurn = false;
+		const result = await completeChatSession(
+			chatId,
+			{ summaryText: "The key idea is composition.", nowIso: NOW },
+			{
+				submitSummary: (async () => {
+					beginTurn(chatId);
+					startedTurn = true;
+					return {
+						ok: true,
+						recordedEvents: 0,
+						nodeIds: [nodeId],
+						summaryLength: 30,
+						recordedAt: NOW,
+						evaluation: { mode: "deterministic", coveredPoints: [], missedPoints: [], followUpPrompt: null },
+					};
+				}) as never,
+			},
+		);
+		endTurn(chatId);
+		assert.equal(startedTurn, true);
+		assert.equal(result.ok, false);
+		if (result.ok) return;
+		assert.equal(result.status, 409);
+		assert.equal(result.code, "turn_in_flight");
+		assert.equal(stores.chatStore.getChat(chatId)!.completedAt, undefined, "a running session is never marked completed");
+	});
+
+	it("does not bump updatedAt while settling a dangling question", async () => {
+		const chat = stores.chatStore.createChat("Quiet finish");
+		stores.chatStore.saveMessages(chat.id, [{
+			id: "a_q",
+			role: "assistant",
+			content: [{
+				type: "toolCall",
+				id: "call_q",
+				name: "quiz",
+				arguments: { question: "Q?", options: [{ label: "A", value: "a" }, { label: "B", value: "b" }], correctAnswer: "a", explanation: "e", type: "check", nodeId: "local" },
+			}],
+			timestamp: Date.now(),
+			stopReason: "toolUse",
+		} as unknown as LhMessage]);
+		const before = stores.chatStore.getChat(chat.id)!.updatedAt;
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		assert.equal((await completeChatSession(chat.id, { nowIso: NOW })).ok, true);
+		assert.equal(stores.chatStore.getChat(chat.id)!.updatedAt, before);
 	});
 });
 
@@ -450,6 +712,36 @@ describe("epistemic settlement of plan-local slugs", () => {
 				false,
 			);
 		});
+	});
+
+	it("treats an explicitly empty live graph as empty, not as the legacy mode", () => {
+		// Review fix: a fresh profile's graph is legitimately []. The old
+		// length check conflated that with "the pure extractor was called
+		// without graph knowledge" and wrote fake plan slugs to the ledger.
+		const record = quizRecord("local-fresh", []);
+		assert.equal(extractEffectiveChatEpistemicRecords(record, [], []).events.length, 0);
+		// No third argument keeps the pure/legacy contract.
+		assert.equal(extractEffectiveChatEpistemicRecords(record, []).events[0]!.nodeId, "local-fresh");
+	});
+
+	it("does not name-match outside the session's graph-context targets", () => {
+		// Two picks + a plan node whose title equals an unrelated graph node:
+		// only the picks are legitimate alignment targets.
+		const record = quizRecord("local-intuition", [
+			{ id: "n_a", name: "Derivative", statement: "S" },
+			{ id: "n_b", name: "Limit", statement: "S" },
+		]);
+		(record as { tree: { nodes: Array<{ id: string; title: string }> } }).tree.nodes[0]!.title = "Intuition";
+		const events = extractEffectiveChatEpistemicRecords(
+			record,
+			[],
+			[
+				{ id: "n_a", name: "Derivative" },
+				{ id: "n_b", name: "Limit" },
+				{ id: "n_unrelated", name: "Intuition" },
+			],
+		).events;
+		assert.equal(events.length, 0, "a graph-wide name collision is not evidence alignment");
 	});
 });
 
@@ -659,6 +951,20 @@ describe("skipProbeToTeaching (the probing fast lane)", () => {
 		assert.equal(missing.status, 404);
 	});
 
+	it("settles a pending PLUGIN question before queuing the handoff", () => {
+		const fixture = pluginQuestionFixture();
+		const chat = stores.chatStore.createChat("Skip with plugin question");
+		stores.chatStore.saveMessages(chat.id, [newUserMessage("Teach me"), fixture.message]);
+		const delivered: string[] = [];
+		const result = skipProbeToTeaching(chat.id, { deliverProbeHandoff: (steer) => delivered.push(steer.id) });
+		assert.deepEqual(result, { ok: true, alreadyTeaching: false });
+		assert.equal(delivered.length, 1);
+		const record = stores.chatStore.getChat(chat.id)!;
+		assert.equal(pendingPluginQuestionOf(record.messages), undefined);
+		assert.equal(hasUnresolvedQuestion(record.messages), false);
+		assert.equal(phaseAt3Lh(record.messages), "plan");
+	});
+
 	it("the route maps the outcomes", async () => {
 		// An already-concluded session: the route's 200 shape without firing a
 		// real wake (the wake delivery itself is pinned at the service seam).
@@ -675,5 +981,22 @@ describe("skipProbeToTeaching (the probing fast lane)", () => {
 			params: Promise.resolve({ id: "chat_missing" }),
 		});
 		assert.equal(unknown.status, 404);
+	});
+});
+
+describe("tombstone resolution factory (review perf fix)", () => {
+	it("matches resolveTombstoneChain across merge, split and cycle entries", () => {
+		const tombstones = [
+			{ id: "t1", kind: "merge_into" as const, fromIds: ["old-a", "old-b"], toId: "mid", reason: "merge", createdAt: "2026-01-01T00:00:00.000Z" },
+			{ id: "t2", kind: "merge_into" as const, fromIds: ["mid"], toId: "final", reason: "merge", createdAt: "2026-01-01T00:00:00.000Z" },
+			{ id: "t3", kind: "split_into" as const, fromId: "split", coreId: "final", deltaId: "delta", reason: "split", createdAt: "2026-01-01T00:00:00.000Z" },
+		];
+		const resolve = createTombstoneChainResolver(tombstones);
+		for (const id of ["old-a", "old-b", "mid", "final", "split", "delta", "unknown"]) {
+			assert.equal(resolve(id), resolveTombstoneChain(id, tombstones), id);
+		}
+		// Empty snapshots are the identity.
+		const identity = createTombstoneChainResolver([]);
+		assert.equal(identity("anything"), "anything");
 	});
 });

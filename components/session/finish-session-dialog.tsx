@@ -63,7 +63,11 @@ export function FinishSessionDialog({
 		setSubmitting(false);
 	}, [open]);
 
-	const showRecall = kind === "teach" || kind === "practice";
+	const recallKind = kind === "teach" || kind === "practice";
+	// The summary is evaluated against the session's graph-bound targets. A
+	// session without them (a free-prompt start) would silently lose the
+	// text, so the field is unavailable and the reason is stated (review fix).
+	const showRecall = recallKind && targetNodes.length > 0;
 	const showSidecar = (kind === "code_defense" || kind === "free_explore") && sidecarCandidateCount > 0;
 
 	async function finish() {
@@ -173,6 +177,12 @@ export function FinishSessionDialog({
 							You can also finish this session as a plain record and decide later.
 						</p>
 					</section>
+				)}
+
+				{recallKind && targetNodes.length === 0 && (
+					<p data-testid="finish-no-targets-note" className="text-xs text-ink-tertiary">
+						This session has no map targets, so no recall summary is recorded. Finish still wraps the session up.
+					</p>
 				)}
 
 				{showRecall && (

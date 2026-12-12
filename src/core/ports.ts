@@ -81,8 +81,10 @@ export interface ChatStore {
 	/** All sessions, newest activity first (the sidebar's list view). */
 	listChats(): ChatSummary[];
 	/** Persist the full native message list (the record IS the agent
-	 * state — Wave B, owner-approved 2026-09-26). */
-	saveMessages(id: string, messages: LhMessage[]): void;
+	 * state — Wave B, owner-approved 2026-09-26). `preserveUpdatedAt` is for
+	 * lifecycle bookkeeping (silent dismissals written while finishing):
+	 * the message list moves without reordering the sidebar. */
+	saveMessages(id: string, messages: LhMessage[], options?: { preserveUpdatedAt?: boolean }): void;
 	/** Save a processed picture once, without changing conversation activity/order. */
 	saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot): void;
 	/** Persist the session plan tree (plan tools call this in execute). */

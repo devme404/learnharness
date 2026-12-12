@@ -60,6 +60,20 @@ export function resolveTombstoneChain(
 }
 
 /**
+ * A resolver over ONE immutable tombstone snapshot. The redirect maps are
+ * built once here instead of per id — the extraction/settlement path
+ * resolves a whole graph's node ids per turn, where rebuilding the maps for
+ * every id is quadratic in practice.
+ */
+export function createTombstoneChainResolver(
+	tombstones: ReadonlyArray<TombstoneEntry>,
+): (id: string) => string {
+	if (tombstones.length === 0) return (id: string) => id;
+	const maps = buildRedirectMaps(tombstones);
+	return (id: string) => resolveTargetsWithMaps(id, maps).primaryId;
+}
+
+/**
  * Transitively resolves `id` across tombstones and returns traversal metadata
  * including cycle detection and any spawned `split_into` delta node IDs.
  */
@@ -75,8 +89,13 @@ export function resolveTombstoneTargets(
 			splitDeltaIds: [],
 		};
 	}
+	return resolveTargetsWithMaps(id, buildRedirectMaps(tombstones));
+}
 
-	const { primaryRedirects, splitDeltas } = buildRedirectMaps(tombstones);
+function resolveTargetsWithMaps(
+	id: string,
+	{ primaryRedirects, splitDeltas }: ReturnType<typeof buildRedirectMaps>,
+): TombstoneResolution {
 	let current = id;
 	const visited = new Set<string>([current]);
 	const traversedIds: string[] = [current];

@@ -186,6 +186,20 @@ function unreadablePending(messages: readonly LhMessage[]): { occurrence: Plugin
 	};
 }
 
+/**
+ * The lifecycle seam (finish / skip-probe, review fix 2026-12-12): the
+ * record-level cancellation marker for whichever plugin question is pending
+ * — answerable, or an unreadable saved protocol — WITHOUT a turn. Derived
+ * from the current saved messages right before the caller appends, so it
+ * needs no client-supplied occurrence. Empty when nothing is pending.
+ */
+export function pendingPluginQuestionDismissal(record: { messages: LhMessage[] }): LhMessage[] {
+	const pending = pendingPluginQuestionOf(record.messages);
+	if (pending) return [cancellation(pending.occurrence, pending.questionId, "dismissed")];
+	const unreadable = unreadablePending(record.messages);
+	return unreadable ? [cancellation(unreadable.occurrence, unreadable.questionId, "dismissed")] : [];
+}
+
 export function preparePluginQuestionDismissal(record: { messages: LhMessage[] }, input: PluginQuestionDismissInput): LhMessage[] {
 	const pending = pendingPluginQuestionOf(record.messages);
 	if (pending) {

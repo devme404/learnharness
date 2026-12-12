@@ -12,6 +12,7 @@
 | S4 Dock 解锁与 check 默认展开 | ✅ 完成 | `Skip & reply` / `Skip problem` 幽灵按钮 + `AppearanceSettings.collapseTeachChecks`（默认 false，check 默认展开）+ `ReadingThinkingField` 仅 revealPending 时渲染；`questionNeedsReveal` 未动 |
 | S5 全形态会话 UI 闭环 | ✅ 完成 | `FinishSessionDialog` + 顶栏 `Skip to teaching` / pace `Select` / `Finish` / `Reopen` + 完成态横幅 + `PhaseStepper completed` + 侧栏 `Completed · …` 与右键 Finish/Reopen + Plan 视图完成态收口 |
 | S6 全量回归验证 | ✅ 完成 | `check-ui-tokens` / `typecheck` / `lint` 0 error；全量单测 6099 例（6095 pass / 4 环境跳过 / 0 fail）；`data/chats` 为空 |
+| S6.5 独立审查修复 | ✅ 完成 | 10 项审查发现全部修复：设置双写入方、空图谱 slug、无目标总结、失败证据、插件输入、更新序、完成竞态、后台唤醒、名称回退、热路径性能；全量 6112 例（6108 pass / 4 跳过 / 0 fail） |
 
 ### Phase S1 实施记录
 
@@ -653,6 +654,50 @@
 3. 运行全仓 Lint（含六边形架构边界校验）：`npm run lint` —— 必须 0 error。
 4. 运行全量单测：`CUDA_VISIBLE_DEVICES= npm test` —— 全部通过（除环境固有的离线 Electron/Windows 跳过项外不得出现任何新增失败）。
 5. 确认数据目录洁净：`ls data/chats | wc -l` 必须为 `0`，`git status` 中不得出现任何 `data/` 下未预期改动。
+
+---
+
+## S6.5：独立审查修复（2026-12-12）
+
+状态：✅ 完成（2026-12-12）。本小节记录对 S1–S6 全部改动的独立审查结论及修复执行。审查发现 1 项 High、5 项 Medium、4 项 Low；全部按审查建议修复，不改变已完成功能的设计边界。
+
+### R1：会话设置双写入方互不覆盖
+
+- 新增 `PATCH /api/chats/[id]/settings`：仅接受 `teachingPace`，服务端读取现有记录后合并，保留 `model` / `thinkingLevel`。
+- `PUT /api/chats/[id]/settings` 在请求未携带 `teachingPace` 时保留记录中已有的 pace（replace-whole 的模型写入不再清空节奏）。
+- 顶栏 `handleChangePace` 改用 PATCH，只发送 pace，不再用本地可能陈旧的模型快照覆盖记录。
+- 验收：PATCH 保留模型/思考等级；仅模型 PUT 保留 pace；非法 pace 400；404 未知会话。
+
+### R2：完成/跳过探测的生命周期完整性
+
+- **空图谱哨兵**：`resolveTeachNodeId` 以 `knownGraphNodes !== undefined` 区分“真实同步”与纯函数旧模式；真实同步下图谱为空或读取失败时，未对齐的 teach 事件跳过而非写本地 slug。
+- **无目标 Recall Summary**：Finish 弹窗在没有图谱目标时隐藏 Recall 输入并给出说明，避免用户输入被静默丢弃。
+- **失败证据不被覆盖**：无总结结算要求至少一次真实学习者交互（答题、thinking 提交或非 dismissed 的 conclude），且跳过在本会话/当日已有 failed/bypassed/slipped 证据的目标节点。
+- **插件输入**：完成与跳过探测通过 `pendingPluginQuestionDismissal` 追加插件问题取消标记；插件练习题也追加 conclude dismissal 对（移除 plugin 例外）。
+- **更新时间**：生命周期静默清理使用 `saveMessages(..., { preserveUpdatedAt: true })`，完成/清理不重排侧栏。
+- **完成竞态**：写 `completedAt` 前再次检查 `isTurnRunning`；等待总结评估期间启动的回合返回 409，而不是把运行中的会话标为完成。
+- **后台唤醒**：wake pump 对 `completedAt` 已存在的会话不再自动起回合；结果保留在队列中，学习者下一条新消息自动 Reopen 后由 `settleSteers` 重新投递。
+
+### R3：对齐正确性、提示词与文档
+
+- `contextTargets.length > 1` 时只在本会话的 graph-context 目标内做名称匹配，不再回退到任意图谱节点。
+- Teacher `20-teaching.md` 改为“check 默认展开；只有学习者开启折叠设置时才经过 reveal 按钮”，并同步修正 `ask_user_question` 的到达描述。
+- `HANDOFF_TEXT` 上方契约注释更新为“同一回合开讲”，与常量一致。
+
+### R4：热路径性能
+
+- 新增 `createTombstoneChainResolver(tombstones)`（redirect map 只构建一次）。
+- `extractEffectiveChatEpistemicRecords` 每次提取只解析一次已知节点 id 集合，并向 `resolveTeachNodeId` 传入预解析结果；提取内的 tombstone 解析统一走一次性 resolver。
+- 验收：既有 tombstone 语义不变；审查基准（2k/10/100、5k/20/200、20k/40/500）实测由 **89 / 658 / 11400 ms** 降到 **1.3 / 3.6 / 13.9 ms**。
+
+### 实施记录与验证
+
+- 设置：`app/api/chats/[id]/settings/route.ts` 新增 PATCH（仅 pace，读改写无 await 间隔）与 PUT 的 pace 保留；`handleChangePace` 改 PATCH；model-picker 只发 model/thinking，不再携带可能陈旧的 pace。
+- 生命周期：`session-lifecycle.ts` 的清理改为 `preserveUpdatedAt`；插件问题/练习题统一结算；无总结结算改为要求真实学习者证据并跳过负证据目标；写 `completedAt` 前增加最终 liveness 门；`jobs.ts` 的 wake pump 对已完成会话停驻。
+- 对齐/性能：新增 `createTombstoneChainResolver`；`epistemic-sync` 每次提取只构建一次 redirect map 与已解析 id 集合；空图谱/读取失败按真实空图谱处理（跳过假 slug）；多目标名称匹配仅限 `graph-context` 目标。
+- UI/提示词：无目标 Finish 隐藏 Recall 并给出说明；`20-teaching.md` 与 `HANDOFF_TEXT` 契约注释同步默认展开/同回合开讲语义。
+- 测试新增：设置 PATCH/PUT 共存、插件问题/练习题完成与跳过、失败证据不被覆盖、plan-only 不结算、practice thinking 结算、完成时 liveness 409、`updatedAt` 不变、空图谱、目标外名称不回退、tombstone resolver 等价、无目标弹窗。
+- 门禁：`node scripts/check-ui-tokens.mjs`、`npm run typecheck`、`npm run lint` 0 error；定向集 **413** 例全绿；`CUDA_VISIBLE_DEVICES= npm test` **6112 例（6108 pass / 4 环境跳过 / 0 fail）**；`ls data/chats | wc -l` = 0；工作区仅本次修复文件。
 
 ---
 

@@ -585,6 +585,16 @@ async function pump(chatId: string): Promise<void> {
 				continue; // the gone-chat branch rejects next iteration
 			}
 
+			// A FINISHED session takes no automatic turns (lifecycle review
+			// fix): job results and handoffs stay in the registry until the
+			// learner's next fresh message reopens the session — that turn's
+			// settleSteers re-pumps them. Completion is a resting state, not a
+			// background teaching trigger.
+			if (fresh.completedAt) {
+				parked = true;
+				return;
+			}
+
 			// The runner is required — chat-handler sets it at init. If some
 			// module instance missed the wiring, fail loudly rather than hang.
 			if (!s.turnRunner) {
