@@ -73,14 +73,12 @@ export function MaintenancePanelDrawer({
 				</Button>
 			}
 		>
-				<div className="flex-1 overflow-y-auto p-4">
-					<LocalEngineSection
-						initialStatus={initialStatus}
-						showHeaderRefresh={false}
-						refreshTriggerRef={refreshTriggerRef}
-						onLoadingChange={setLoading}
-					/>
-				</div>
+			<LocalEngineSection
+				initialStatus={initialStatus}
+				showHeaderRefresh={false}
+				refreshTriggerRef={refreshTriggerRef}
+				onLoadingChange={setLoading}
+			/>
 		</Sheet>
 	);
 }

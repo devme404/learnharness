@@ -209,276 +209,274 @@ export function LocalProjectsDrawer({
 				</Button>
 			}
 		>
-				<div className="flex-1 overflow-y-auto p-5">
-					{error && (
-						<p
-							role="alert"
-							data-testid="local-projects-error"
-							className="mb-3.5 rounded-card border border-destructive/50 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+			{error && (
+				<p
+					role="alert"
+					data-testid="local-projects-error"
+					className="mb-3.5 rounded-card border border-destructive/50 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+				>
+					{error}
+				</p>
+			)}
+
+			{notice && (
+				<div
+					data-testid="local-projects-notice"
+					className="mb-3.5 flex items-center gap-2 rounded-card border border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 px-3.5 py-2.5 text-xs text-foreground"
+				>
+					<CheckCircle2Icon className="size-4 shrink-0 text-[var(--lh-success)]" aria-hidden />
+					<span>{notice}</span>
+				</div>
+			)}
+
+			{/* Register Local Repo Form */}
+			<form
+				data-testid="local-projects-register-form"
+				onSubmit={(e) => void handleRegisterProject(e)}
+				className="rounded-card bg-surface-subtle mb-5 p-4 text-xs"
+			>
+				<div className="mb-3 flex items-center gap-2">
+					<PlusIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
+					<h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+						Register Local Repo
+					</h3>
+				</div>
+
+				<div className="grid gap-2.5">
+					<div>
+						<label
+							htmlFor="local-project-repo-path"
+							className="mb-1 block text-xs text-muted-foreground"
 						>
-							{error}
-						</p>
-					)}
+							Repository Path
+						</label>
+						<input
+							id="local-project-repo-path"
+							data-testid="local-project-repo-path"
+							type="text"
+							required
+							value={repoPath}
+							onChange={(e) => setRepoPath(e.target.value)}
+							placeholder="/home/user/projects/my-repo"
+							className="h-8 w-full rounded-control border border-border/80 bg-background/80 px-2.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
+						/>
+					</div>
 
-					{notice && (
-						<div
-							data-testid="local-projects-notice"
-							className="mb-3.5 flex items-center gap-2 rounded-card border border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 px-3.5 py-2.5 text-xs text-foreground"
+					<div>
+						<label
+							htmlFor="local-project-name"
+							className="mb-1 block text-xs text-muted-foreground"
 						>
-							<CheckCircle2Icon className="size-4 shrink-0 text-[var(--lh-success)]" aria-hidden />
-							<span>{notice}</span>
-						</div>
-					)}
+							Display Name (optional)
+						</label>
+						<input
+							id="local-project-name"
+							data-testid="local-project-name"
+							type="text"
+							value={projectName}
+							onChange={(e) => setProjectName(e.target.value)}
+							placeholder="Auto-detected from directory name"
+							className="h-8 w-full rounded-control border border-border/80 bg-background/80 px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
+						/>
+					</div>
 
-					{/* Register Local Repo Form */}
-					<form
-						data-testid="local-projects-register-form"
-						onSubmit={(e) => void handleRegisterProject(e)}
-						className="rounded-card bg-surface-subtle mb-5 p-4 text-xs"
-					>
-						<div className="mb-3 flex items-center gap-2">
-							<PlusIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
-							<h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-								Register Local Repo
-							</h3>
-						</div>
+					<div className="mt-1 flex justify-end">
+						<Button
+							type="button"
+							size="xs"
+							variant="outline"
+							data-testid="local-project-register-submit"
+							disabled={registering || !repoPath.trim()}
+							onClick={() => void handleRegisterProject()}
+						>
+							<PlusIcon className="size-3" />
+							{registering ? "Registering…" : "Register Local Repo"}
+						</Button>
+					</div>
+				</div>
+			</form>
 
-						<div className="grid gap-2.5">
-							<div>
-								<label
-									htmlFor="local-project-repo-path"
-									className="mb-1 block text-xs text-muted-foreground"
+			{/* Registered Projects */}
+			<section data-testid="local-projects-list" className="mb-5">
+				<div className="mb-2.5 flex items-center justify-between">
+					<h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+						Registered Projects ({projects.length})
+					</h3>
+				</div>
+				{projects.length === 0 ? (
+					<p className="rounded-card bg-surface-subtle p-3.5 text-xs text-muted-foreground">
+						No local repositories registered yet. Add a repository path above to track
+						commits and test runs.
+					</p>
+				) : (
+					<ul className="flex flex-col gap-2">
+						{projects.map((project) => (
+							<li
+								key={project.projectId}
+								data-testid={`local-project-${project.projectId}`}
+								className="rounded-card bg-surface-subtle p-3.5 text-xs"
+							>
+								<div className="flex flex-wrap items-center justify-between gap-2">
+									<span className="font-semibold text-foreground">{project.name}</span>
+									{project.courseId && (
+										<StatusBadge text={project.courseId} color="var(--lh-accent)" />
+									)}
+								</div>
+								<p className="mt-1 truncate font-mono text-xs text-muted-foreground">
+									{project.repoPath}
+								</p>
+								{project.lastSnapshotAt && (
+									<p className="mt-1 font-mono text-xs text-muted-foreground">
+										Last snapshot: {formatTimestamp(project.lastSnapshotAt)}
+									</p>
+								)}
+							</li>
+						))}
+					</ul>
+				)}
+			</section>
+
+			{/* Recent Snapshots */}
+			<section data-testid="local-snapshots-list" className="mb-5">
+				<div className="mb-2.5 flex items-center justify-between">
+					<h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+						Recent Snapshots ({snapshots.length})
+					</h3>
+				</div>
+				{snapshots.length === 0 ? (
+					<p className="rounded-card bg-surface-subtle p-3.5 text-xs text-muted-foreground">
+						No snapshots captured yet. Use the CLI commands below to capture a build or
+						git hook snapshot.
+					</p>
+				) : (
+					<ul className="flex flex-col gap-2">
+						{snapshots.map((snapshot) => {
+							const resolvedName =
+								projectNameById.get(snapshot.projectId) ?? snapshot.projectId;
+							const sha = shortSha(snapshot.commitSha);
+							const hotspotCount = snapshot.diffSlices.length;
+
+							return (
+								<li
+									key={snapshot.snapshotId}
+									data-testid={`local-snapshot-${snapshot.snapshotId}`}
+									className="rounded-card bg-surface-subtle p-3.5 text-xs"
 								>
-									Repository Path
-								</label>
-								<input
-									id="local-project-repo-path"
-									data-testid="local-project-repo-path"
-									type="text"
-									required
-									value={repoPath}
-									onChange={(e) => setRepoPath(e.target.value)}
-									placeholder="/home/user/projects/my-repo"
-									className="h-8 w-full rounded-control border border-border/80 bg-background/80 px-2.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
-								/>
-							</div>
-
-							<div>
-								<label
-									htmlFor="local-project-name"
-									className="mb-1 block text-xs text-muted-foreground"
-								>
-									Display Name (optional)
-								</label>
-								<input
-									id="local-project-name"
-									data-testid="local-project-name"
-									type="text"
-									value={projectName}
-									onChange={(e) => setProjectName(e.target.value)}
-									placeholder="Auto-detected from directory name"
-									className="h-8 w-full rounded-control border border-border/80 bg-background/80 px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
-								/>
-							</div>
-
-							<div className="mt-1 flex justify-end">
-								<Button
-									type="button"
-									size="xs"
-									variant="outline"
-									data-testid="local-project-register-submit"
-									disabled={registering || !repoPath.trim()}
-									onClick={() => void handleRegisterProject()}
-								>
-									<PlusIcon className="size-3" />
-									{registering ? "Registering…" : "Register Local Repo"}
-								</Button>
-							</div>
-						</div>
-					</form>
-
-					{/* Registered Projects */}
-					<section data-testid="local-projects-list" className="mb-5">
-						<div className="mb-2.5 flex items-center justify-between">
-							<h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-								Registered Projects ({projects.length})
-							</h3>
-						</div>
-						{projects.length === 0 ? (
-							<p className="rounded-card bg-surface-subtle p-3.5 text-xs text-muted-foreground">
-								No local repositories registered yet. Add a repository path above to track
-								commits and test runs.
-							</p>
-						) : (
-							<ul className="flex flex-col gap-2">
-								{projects.map((project) => (
-									<li
-										key={project.projectId}
-										data-testid={`local-project-${project.projectId}`}
-										className="rounded-card bg-surface-subtle p-3.5 text-xs"
-									>
-										<div className="flex flex-wrap items-center justify-between gap-2">
-											<span className="font-semibold text-foreground">{project.name}</span>
-											{project.courseId && (
-												<StatusBadge text={project.courseId} color="var(--lh-accent)" />
-											)}
-										</div>
-										<p className="mt-1 truncate font-mono text-xs text-muted-foreground">
-											{project.repoPath}
-										</p>
-										{project.lastSnapshotAt && (
-											<p className="mt-1 font-mono text-xs text-muted-foreground">
-												Last snapshot: {formatTimestamp(project.lastSnapshotAt)}
-											</p>
-										)}
-									</li>
-								))}
-							</ul>
-						)}
-					</section>
-
-					{/* Recent Snapshots */}
-					<section data-testid="local-snapshots-list" className="mb-5">
-						<div className="mb-2.5 flex items-center justify-between">
-							<h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-								Recent Snapshots ({snapshots.length})
-							</h3>
-						</div>
-						{snapshots.length === 0 ? (
-							<p className="rounded-card bg-surface-subtle p-3.5 text-xs text-muted-foreground">
-								No snapshots captured yet. Use the CLI commands below to capture a build or
-								git hook snapshot.
-							</p>
-						) : (
-							<ul className="flex flex-col gap-2">
-								{snapshots.map((snapshot) => {
-									const resolvedName =
-										projectNameById.get(snapshot.projectId) ?? snapshot.projectId;
-									const sha = shortSha(snapshot.commitSha);
-									const hotspotCount = snapshot.diffSlices.length;
-
-									return (
-										<li
-											key={snapshot.snapshotId}
-											data-testid={`local-snapshot-${snapshot.snapshotId}`}
-											className="rounded-card bg-surface-subtle p-3.5 text-xs"
-										>
-											<div className="flex items-start justify-between gap-2">
-												<div className="min-w-0 flex-1">
-													<div className="flex flex-wrap items-center gap-1.5">
-														<span className="font-semibold text-foreground">
-															{resolvedName}
-														</span>
-														{snapshot.branch && (
-															<span className="rounded-control border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-muted-foreground">
-																<GitBranchIcon className="size-3" />
-																{snapshot.branch}
-															</span>
-														)}
-														{sha && (
-															<span className="rounded-control border border-border-subtle px-2 py-0.5 font-mono text-xs text-foreground">
-																{sha}
-															</span>
-														)}
-														<StatusBadge
-															text={`${hotspotCount} hotspot${hotspotCount === 1 ? "" : "s"}`}
-															color={
-																hotspotCount > 0
-																	? "var(--lh-accent)"
-																	: undefined
-															}
-														/>
-													</div>
-													<p className="mt-1 font-mono text-xs text-muted-foreground">
-														{formatTimestamp(snapshot.capturedAt)}
-													</p>
-												</div>
-
-												<Button
-													type="button"
-													size="xs"
-													variant="outline"
-													data-testid={`local-snapshot-defend-${snapshot.snapshotId}`}
-													onClick={() =>
-														onStartDefense?.(snapshot.snapshotId, snapshot.projectId)
+									<div className="flex items-start justify-between gap-2">
+										<div className="min-w-0 flex-1">
+											<div className="flex flex-wrap items-center gap-1.5">
+												<span className="font-semibold text-foreground">
+													{resolvedName}
+												</span>
+												{snapshot.branch && (
+													<span className="rounded-control border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-muted-foreground">
+														<GitBranchIcon className="size-3" />
+														{snapshot.branch}
+													</span>
+												)}
+												{sha && (
+													<span className="rounded-control border border-border-subtle px-2 py-0.5 font-mono text-xs text-foreground">
+														{sha}
+													</span>
+												)}
+												<StatusBadge
+													text={`${hotspotCount} hotspot${hotspotCount === 1 ? "" : "s"}`}
+													color={
+														hotspotCount > 0
+															? "var(--lh-accent)"
+															: undefined
 													}
-												>
-													<Code2Icon className="size-3" />
-													Defend
-												</Button>
+												/>
 											</div>
-										</li>
-									);
-								})}
-							</ul>
-						)}
-					</section>
+											<p className="mt-1 font-mono text-xs text-muted-foreground">
+												{formatTimestamp(snapshot.capturedAt)}
+											</p>
+										</div>
 
-					{/* CLI Quick Setup */}
-					<section
-						data-testid="local-projects-cli-setup"
-						className="rounded-card bg-surface-subtle p-4 text-xs"
-					>
-						<div className="mb-2 flex items-center gap-2">
-							<TerminalIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
-							<h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-								CLI Quick Setup
-							</h3>
-						</div>
-						<p className="mb-3 leading-relaxed text-muted-foreground">
-							Capture zero-write-disk snapshots via git post-commit hooks or wrapped test/build runs:
-						</p>
-						<div className="flex flex-col gap-2">
-							{(
-								[
-									{
-										key: "hookInstall",
-										label: "Install post-commit hook",
-										cmd: cliCommands.hookInstall,
-									},
-									{
-										key: "capture",
-										label: "Capture command run",
-										cmd: cliCommands.capture,
-									},
-								] as const
-							).map((item) => (
-								<div
-									key={item.key}
-									className="rounded-card border border-border/70 bg-background/60 px-3 py-2"
-								>
-									<div className="mb-1 flex items-center justify-between gap-2">
-										<span className="font-medium text-muted-foreground">
-											{item.label}
-										</span>
 										<Button
 											type="button"
 											size="xs"
-											variant="ghost"
-											data-testid={`local-cli-copy-${item.key}`}
-											onClick={() => void handleCopyCommand(item.key, item.cmd)}
+											variant="outline"
+											data-testid={`local-snapshot-defend-${snapshot.snapshotId}`}
+											onClick={() =>
+												onStartDefense?.(snapshot.snapshotId, snapshot.projectId)
+											}
 										>
-											{copiedKey === item.key ? (
-												<>
-													<CheckIcon className="size-3 text-[var(--lh-success)]" />
-													Copied
-												</>
-											) : (
-												<>
-													<CopyIcon className="size-3" />
-													Copy
-												</>
-											)}
+											<Code2Icon className="size-3" />
+											Defend
 										</Button>
 									</div>
-									<code className="block overflow-x-auto font-mono text-xs text-foreground">
-										{item.cmd}
-									</code>
-								</div>
-							))}
-						</div>
-					</section>
+								</li>
+							);
+						})}
+					</ul>
+				)}
+			</section>
+
+			{/* CLI Quick Setup */}
+			<section
+				data-testid="local-projects-cli-setup"
+				className="rounded-card bg-surface-subtle p-4 text-xs"
+			>
+				<div className="mb-2 flex items-center gap-2">
+					<TerminalIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
+					<h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+						CLI Quick Setup
+					</h3>
 				</div>
+				<p className="mb-3 leading-relaxed text-muted-foreground">
+					Capture zero-write-disk snapshots via git post-commit hooks or wrapped test/build runs:
+				</p>
+				<div className="flex flex-col gap-2">
+					{(
+						[
+							{
+								key: "hookInstall",
+								label: "Install post-commit hook",
+								cmd: cliCommands.hookInstall,
+							},
+							{
+								key: "capture",
+								label: "Capture command run",
+								cmd: cliCommands.capture,
+							},
+						] as const
+					).map((item) => (
+						<div
+							key={item.key}
+							className="rounded-card border border-border/70 bg-background/60 px-3 py-2"
+						>
+							<div className="mb-1 flex items-center justify-between gap-2">
+								<span className="font-medium text-muted-foreground">
+									{item.label}
+								</span>
+								<Button
+									type="button"
+									size="xs"
+									variant="ghost"
+									data-testid={`local-cli-copy-${item.key}`}
+									onClick={() => void handleCopyCommand(item.key, item.cmd)}
+								>
+									{copiedKey === item.key ? (
+										<>
+											<CheckIcon className="size-3 text-[var(--lh-success)]" />
+											Copied
+										</>
+									) : (
+										<>
+											<CopyIcon className="size-3" />
+											Copy
+										</>
+									)}
+								</Button>
+							</div>
+							<code className="block overflow-x-auto font-mono text-xs text-foreground">
+								{item.cmd}
+							</code>
+						</div>
+					))}
+				</div>
+			</section>
 		</Sheet>
 	);
 }
