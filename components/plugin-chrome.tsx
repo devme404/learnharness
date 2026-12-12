@@ -5,7 +5,7 @@ import { EllipsisIcon, PuzzleIcon } from "lucide-react";
 import type { PluginAction, PluginActionContext } from "@/src/core";
 import type { FrontendPlugin } from "@/components/plugin-manager";
 import { usePlugins } from "@/components/plugins";
-import { useSidebar } from "@/components/sidebar";
+import { useSidebar } from "@/components/sidebar-context";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { MenuShell } from "@/components/menu-shell";
 import { Hint } from "@/components/ui/hint";

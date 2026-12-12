@@ -289,10 +289,6 @@
 	"components/sidebar-folders.tsx": {
 		"surface-alpha": 3
 	},
-	"components/sidebar.tsx": {
-		"uppercase": 5,
-		"surface-alpha": 7
-	},
 	"components/source-folder-tree.tsx": {
 		"shadow-md": 1,
 		"surface-alpha": 2
@@ -341,12 +337,6 @@
 	"components/workspace/command-palette.tsx": {
 		"font-mono": 6,
 		"surface-alpha": 3
-	},
-	"components/workspace/courses-workspace.tsx": {
-		"font-mono": 3,
-		"uppercase": 1,
-		"shadow-xs": 1,
-		"surface-alpha": 2
 	},
 	"components/workspace/drills-workspace.tsx": {
 		"shadow-xs": 1

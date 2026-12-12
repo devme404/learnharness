@@ -27,7 +27,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { StatusDot } from "@/components/ui/badge";
 import { ProgressBar } from "@/components/ui/primitives";
 import { EmptyState } from "@/components/ui/empty-state";
-import { useSidebarAutoCollapse } from "@/components/sidebar";
+import { useSidebarAutoCollapse } from "@/components/sidebar-context";
 import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import type { CompiledDrillItem } from "@/src/core";

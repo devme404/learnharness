@@ -121,7 +121,10 @@ import { createPluginSessionActionContext, type PluginSessionViewInput } from "@
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
-import { PhaseChip, PhaseDivider, PhaseStepper } from "@/components/phase-divider";
+import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
+import { SessionHeader } from "@/components/session/session-header";
+import { PendingTurnIndicator, SystemLine, TranscriptElementReporter, TranscriptStream } from "@/components/session/transcript-stream";
+import { DockOverlay, probeArrivalExpanded, revealArrival, shouldStampGeometryMute } from "@/components/session/composer-dock";
 import {
 	CompactionCutDivider,
 	CompactionMomentDivider,
@@ -251,33 +254,6 @@ export function retryFailedResponse(
 
 /** useLayoutEffect that is silent during SSR (client components still render on the server in Next). */
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
-
-/** A wake-pipeline steer message: user-role delivery whose metadata marks it
- * as a sub-agent result — rendered as an artifact card, never a bubble. */
-/** The quiet system line (custom-message scheme rendering): centered, muted,
- *  small — the transcript's voice for events that are not speech (wake
- *  scaffolding). */
-function SystemLine({ children, testId }: { children: React.ReactNode; testId?: string }) {
-	return (
-		<div
-			data-testid={testId}
-			className="flex items-center justify-center gap-1.5 py-1 text-xs text-muted-foreground"
-		>
-			{children}
-		</div>
-	);
-}
-
-/** One immediate optimistic placeholder; only its wording changes during
- * host-managed submission evaluation. The spinner keeps its identity. */
-export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
-	return (
-		<span className="flex items-center gap-2 font-ui text-xs font-medium text-ink-secondary">
-			<BrailleSpinner label={evaluating ? "Evaluating" : "Thinking"} />
-			<Shimmer duration={1}>{evaluating ? "Evaluating…" : "Thinking…"}</Shimmer>
-		</span>
-	);
-}
 
 /**
  * The teaching session. All chat state lives in useChat; the server persists
@@ -1851,197 +1827,38 @@ export function Chat({
 				    60px is an ALIGNMENT, not just a size: it equals the sidebar's
 				    LH wordmark band, so the header's border-b continues that
 				    band's bottom edge as one line across the app (owner, round 6). */}
-				<PageHeader
-					// While renaming the bar is NOT a drag surface: app-region:drag
-					// would eat the mousedown, so click-to-escape (below) could
-					// never fire. Rename mode is interactive mode (owner ask) —
-					// TopBar's one escape hatch.
-					drag={!renaming}
-					onMouseDown={(e) => {
-						// Escape hitbox: any mousedown outside the input itself blurs
-						// it, running the existing onBlur commit path. The input is
-						// shrink-to-fit (field-sizing), so the rest of the bar is
-						// this spacer + inert chips — all click-to-exit (owner ask).
-						if (renaming && e.target !== titleInputRef.current) titleInputRef.current?.blur();
-					}}
-				>
-					{renaming ? (
-						<>
-							<input
-								ref={titleInputRef}
-								value={titleDraft}
-								onChange={(e) => setTitleDraft(e.target.value)}
-								onKeyDown={(e) => {
-									if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-									if (e.key === "Enter") void commitRename(titleDraft);
-									// stopPropagation claims the Esc (keyboard wave A):
-									// closing rename must not also abort a turn.
-									else if (e.key === "Escape") {
-										controller?.claimEscape(e);
-										e.stopPropagation();
-										setRenaming(false);
-									}
-								}}
-								onBlur={() => void commitRename(titleDraft)}
-								spellCheck={false}
-								data-plugin-chrome-title
-								aria-label="Session title"
-								title="Rename this session"
-								className="lh-no-drag min-w-[8ch] max-w-[70%] shrink-0 bg-transparent font-title text-xl tracking-tight caret-current outline-none [field-sizing:content]"
-							/>
-							{/* flex-1 spacer during rename too, so the chips stay at
-							    the right edge; clicks here commit via the header
-							    mousedown handler. */}
-							<div className="min-w-4 flex-1" aria-hidden="true" />
-						</>
-					) : (
-					<>
-						<Hint
-							// F2 renames (registry) — surfaced on the hover.
-							label="Rename session"
-							action="rename-session"
-							side="bottom"
-						>
-<button
-							type="button"
-														onClick={() => {
-								setTitleDraft(titleText);
-								setRenaming(true);
-							}}
-							data-plugin-chrome-title
-							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-control px-1.5 text-left font-title text-xl tracking-tight transition-colors hover:bg-surface-hover"
-						>
-							{titleText}
-							</button>
-						</Hint>
-							{kind === "practice" ? (
-								<span
-									data-testid="phase-chip"
-									data-phase="practice"
-									aria-hidden="true"
-									className="pointer-events-none flex shrink-0 select-none items-center gap-1 rounded-control border border-border-subtle bg-surface-subtle px-2 py-0.5 font-ui text-xs font-medium text-ink-secondary"
-								>
-									<DumbbellIcon className="size-3" />
-									Practice
-								</span>
-							) : sidecarKind ? (
-								<span
-									data-testid="phase-chip"
-									data-phase={sidecarKind}
-									aria-hidden="true"
-									className="pointer-events-none flex shrink-0 select-none items-center gap-1 rounded-control border border-border-subtle bg-surface-subtle px-2 py-0.5 font-ui text-xs font-medium text-ink-secondary"
-								>
-									{sidecarKind === "code_defense" ? (
-										<Code2Icon className="size-3 text-primary" />
-									) : (
-										<SparklesIcon className="size-3 text-primary" />
-									)}
-									{sidecarKind === "code_defense" ? "Code Defense" : "Free Explore"}
-								</span>
-							) : null}
-							{/* flex-1 spacer: keeps the chips at the right edge AND stays a
-							    drag surface (no carve-out) — the freed bar is grippable. */}
-							<div className="min-w-4 flex-1" aria-hidden="true" />
-					</>
-					)}
-					{/* The plan chip (owner, plan-placement round): session-level
-					    structure beside the phase chip — access to the full-DAG popup
-					    at every width; the marginalia is the wide-screen glance view. */}
-					{planTree && (
-						<Hint label={planOpen ? "Close the plan" : "Open the full plan"} side="bottom">
-							<button
-								type="button"
-								data-testid="plan-chip"
-								aria-expanded={planOpen}
-								onClick={(e) => {
-									blurAfterPointerClick(e);
-									setPlanOpen((open) => !open);
-								}}
-								className={cn(HEADER_TOOL, planOpen ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
-							>
-								<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
-								Plan
-							</button>
-						</Hint>
-					)}
-					{/* The extraction ring (owner-locked redesign, 2026-09-24): fills
-					    with uncovered vs the chunk threshold, pulses while a run is in
-					    flight, vanishes when the graph is off. Click → the exact
-					    numbers. Before the phase label — the chips cluster right. */}
-					{/* Practice (owner, 2026-10-04): the coverage ring hides —
-				    practice never extracts, so an ever-filling ring with no
-				    run behind it would lie. */}
-					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
-					{kind !== "practice" && !sidecarKind && <PhaseStepper phase={phases.at(-1) ?? "probe"} />}
-					{!sidecarKind && (!kind || kind === "teach") && (
-						<button
-							type="button"
-							data-testid="reading-summary-toggle"
-							aria-expanded={studioOpen && effectiveStudioTab === "recall"}
-							onClick={(e) => {
-								blurAfterPointerClick(e);
-								if (studioOpen && effectiveStudioTab === "recall") {
-									setStudioOpen(false);
-								} else {
-									setStudioTab("recall");
-									setStudioOpen(true);
-								}
-							}}
-							className={cn(HEADER_TOOL, studioOpen && effectiveStudioTab === "recall" ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
-						>
-							<BookOpenIcon className="size-3 text-primary" aria-hidden />
-							Recall
-						</button>
-					)}
-					<button
-						type="button"
-						data-testid="exam-simulation-toggle"
-						onClick={() => handleToggleExam(!examActive)}
-						className={cn(
-							HEADER_TOOL,
-							examActive ? "bg-warning-subtle text-warning-fg" : HEADER_TOOL_IDLE,
-						)}
-					>
-						<LockIcon className="size-3" aria-hidden />
-						{examActive ? "Exam On" : "Exam Mode"}
-					</button>
-					{codeDefenseContext && (
-						<button
-							type="button"
-							data-testid="code-diff-toggle"
-							aria-expanded={diffOpen}
-							onClick={(e) => {
-								blurAfterPointerClick(e);
-								setDiffUserToggled(true);
-								setDiffOpen((open) => !open);
-							}}
-							className={cn(HEADER_TOOL, diffOpen ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
-						>
-							<Code2Icon className="size-3 text-primary" aria-hidden />
-							Code Diff
-						</button>
-					)}
-					<button
-						type="button"
-						data-testid="studio-panel-toggle"
-						aria-expanded={studioOpen}
-						onClick={(e) => {
-							blurAfterPointerClick(e);
-							setStudioOpen((open) => !open);
-						}}
-						className={cn(HEADER_TOOL, "relative", studioOpen ? HEADER_TOOL_ACTIVE : HEADER_TOOL_IDLE)}
-					>
-						<PanelRightIcon className="size-3.5 text-primary" aria-hidden />
-						Studio
-						{studioHasIndicator && (
-							<span
-								aria-hidden="true"
-								className="size-1.5 rounded-full bg-primary"
-							/>
-						)}
-					</button>
-					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
-				</PageHeader>
+				<SessionHeader
+					chatId={chatId}
+					renaming={renaming}
+					titleDraft={titleDraft}
+					setTitleDraft={setTitleDraft}
+					titleInputRef={titleInputRef}
+					titleText={titleText}
+					setRenaming={setRenaming}
+					commitRename={(next) => void commitRename(next)}
+					controller={controller}
+					kind={kind}
+					sidecarKind={sidecarKind}
+					planTree={planTree}
+					planOpen={planOpen}
+					setPlanOpen={setPlanOpen}
+					coverageTick={coverageTick}
+					phases={phases}
+					studioOpen={studioOpen}
+					setStudioOpen={setStudioOpen}
+					effectiveStudioTab={effectiveStudioTab}
+					setStudioTab={setStudioTab}
+					examActive={examActive}
+					handleToggleExam={handleToggleExam}
+					codeDefenseContext={codeDefenseContext}
+					diffOpen={diffOpen}
+					setDiffOpen={setDiffOpen}
+					setDiffUserToggled={setDiffUserToggled}
+					studioHasIndicator={studioHasIndicator}
+					actionContext={actionContext}
+					captureActionContext={captureActionContext}
+					refreshPluginActions={refreshPluginActions}
+				/>
 
 				<ExamSimulationBar
 					active={examActive}
@@ -2070,355 +1887,339 @@ export function Chat({
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
-					<ConversationContent className="min-h-full gap-0 p-0">
-						<div
-							data-session-find-root=""
-							data-exam-shield={examShieldActive ? "active" : undefined}
-							className={cn(
-								`${COLUMN} flex flex-1 flex-col gap-4 pt-4`,
-								examShieldActive && "[&_[data-testid='metadata-toggle']]:hidden",
-							)}
-						>
-							{messages.length === 0 && !busy && (
-								<ConversationEmptyState
-									title="New session"
-									description="The teacher will open by probing what you already know."
-								/>
-							)}
-
-							{messages.map((m, mi) =>
-								m.role === "user" && isSubagentSteer(m) ? (
-									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
-									// artifact card sits in the transcript column directly, full width
-									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
-									// PROTOCOL" §4). Key fallback: legacy transcripts (pre id-hygiene)
-									// can still hold empty ids — the index keeps keys unique for them.
-									<SubagentSteerCard key={m.id || `m-${mi}`} message={m} />
-								) : m.role === "user" && m.parts.some((p) => p.type === "data-probe-handoff") ? (
-								// The probe→teach handoff wake (custom-message scheme): the
-								// PLANNING DIVIDER IS the seam (owner ruling 2026-09-26 — it
-								// replaced the "Preparing your plan…" system line; the marker
-								// renders in the right spot by record construction, so the old
-								// fold-based divider — which floated to the transcript top once
-								// Wave D grouping merged the whole probe into one giant
-								// assistant group — is gone). Never a user bubble: the wake is
-								// scaffolding; the model-facing instruction lives in the adapter.
-								<PhaseDivider key={m.id || `m-${mi}`} phase="plan" />
-							) : m.role === "user" && m.parts.length > 0 && m.parts.every((p) => p.type.startsWith("data-")) ? (
-								// Marker cards (custom messages, 2026-10-04): user-side
-								// scaffolding — the graph-context pick, the practice
-								// thinking trace — render as cards in the transcript
-								// column directly, NO chat bubble (the subagent-steer
-								// precedent). The user branch below renders text only;
-								// without this hoist a data-only message read as an
-								// EMPTY bubble (owner report, 2026-10-04).
-								<Fragment key={m.id || `m-${mi}`}>
-									{m.parts.map((part, pi) => {
-										switch (part.type) {
-											case "data-graph-context":
-												return <GraphContextCard key={pi} data={part.data as GraphContextData} />;
-											case "data-compaction":
-												return <CompactionMomentDivider key={pi} data={part.data as CompactionDividerData} />;
-											case "data-compaction-cut":
-												return <CompactionCutDivider key={pi} data={part.data as CompactionDividerData} />;
-											case "data-plugin-problem-submission": {
-												const submitted = readPluginProblemSubmission(part.data);
-												return <PluginProblemSubmitted key={pi} data={part.data} snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null} chatId={chatId} />;
-											}
-											case "data-practice-thinking":
-												return <ThinkingCard key={pi} data={part.data as PracticeThinkingData} />;
-											case "data-practice-next":
-												// The learner's move-on signal (owner round 16): a compact
-												// centered mono-caps line — chrome, the dismissal register.
-												return (
-													<div
-														key={pi}
-														data-testid="practice-next-line"
-														className="my-4 flex items-center justify-center gap-1.5 font-ui text-xs font-medium text-ink-tertiary"
-													>
-														<ArrowRightIcon className="size-3" />
-														Next problem
-													</div>
-												);
-											default:
-												return null;
+								<TranscriptStream
+						className={COLUMN}
+						examShieldActive={examShieldActive}
+						empty={messages.length === 0 && !busy}
+						tail={(
+							<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
+						)}
+					>
+						{messages.map((m, mi) =>
+							m.role === "user" && isSubagentSteer(m) ? (
+								// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
+								// artifact card sits in the transcript column directly, full width
+								// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
+								// PROTOCOL" §4). Key fallback: legacy transcripts (pre id-hygiene)
+								// can still hold empty ids — the index keeps keys unique for them.
+								<SubagentSteerCard key={m.id || `m-${mi}`} message={m} />
+							) : m.role === "user" && m.parts.some((p) => p.type === "data-probe-handoff") ? (
+							// The probe→teach handoff wake (custom-message scheme): the
+							// PLANNING DIVIDER IS the seam (owner ruling 2026-09-26 — it
+							// replaced the "Preparing your plan…" system line; the marker
+							// renders in the right spot by record construction, so the old
+							// fold-based divider — which floated to the transcript top once
+							// Wave D grouping merged the whole probe into one giant
+							// assistant group — is gone). Never a user bubble: the wake is
+							// scaffolding; the model-facing instruction lives in the adapter.
+							<PhaseDivider key={m.id || `m-${mi}`} phase="plan" />
+						) : m.role === "user" && m.parts.length > 0 && m.parts.every((p) => p.type.startsWith("data-")) ? (
+							// Marker cards (custom messages, 2026-10-04): user-side
+							// scaffolding — the graph-context pick, the practice
+							// thinking trace — render as cards in the transcript
+							// column directly, NO chat bubble (the subagent-steer
+							// precedent). The user branch below renders text only;
+							// without this hoist a data-only message read as an
+							// EMPTY bubble (owner report, 2026-10-04).
+							<Fragment key={m.id || `m-${mi}`}>
+								{m.parts.map((part, pi) => {
+									switch (part.type) {
+										case "data-graph-context":
+											return <GraphContextCard key={pi} data={part.data as GraphContextData} />;
+										case "data-compaction":
+											return <CompactionMomentDivider key={pi} data={part.data as CompactionDividerData} />;
+										case "data-compaction-cut":
+											return <CompactionCutDivider key={pi} data={part.data as CompactionDividerData} />;
+										case "data-plugin-problem-submission": {
+											const submitted = readPluginProblemSubmission(part.data);
+											return <PluginProblemSubmitted key={pi} data={part.data} snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null} chatId={chatId} />;
 										}
-									})}
-								</Fragment>
-							) : (
-									<Fragment key={m.id || `m-${mi}`}>
-									{/* THE INFERRED TEACH SEAM (owner ruling 2026-09-26, the verdict
-									death): teaching begins where the FIRST nodeId-tagged quiz is
-									posed — the fold (phaseTimeline, the same derivation the phase chip
-									reads) flips to teach exactly AT this assistant group. STEP-LEVEL
-									since owner round 8 (2026-10-05 — the stacked-dividers bug): the
-									plan presentation often lives in the SAME message, an earlier
-									provider step than the quiz call, and the old message-level seam
-									drew this divider before the plan too (Planning and Teaching
-									stacked back-to-back, nothing between). teachStepIndex finds the
-									step boundary governing the flip call: -1 = the message's first
-									step → prepend before the whole block (this branch); a later
-									index → the divider renders AT that part boundary in the loop
-									below (replacing the plain step hairline — a labeled phase rule
-									supersedes it). The boundary check (this index flips, the
-									previous didn't) still guarantees exactly ONE divider per session.
-									PREPENDED, never a replacement branch: the teach group is a real
-									message with content — a replacement ternary swallowed the entire
-									first lesson block (the Lacan session, 2026-09-27). */}
-									{m.role === "assistant" &&
-									mi > 0 &&
-									phases[mi] === "teach" &&
-									phases[mi - 1] !== "teach" &&
-									teachStepIndex(m.parts) === -1 ? (
-										<PhaseDivider key={`teach-${m.id || `m-${mi}`}`} phase="teach" />
-									) : null}
-									{m.role === "user" ? (
-										/* THE LEARNER BUBBLE (design system v2): soft,
-										    right-aligned, 75% max — the learner's voice is
-										    answered content, not a quoted document. No rail,
-										    no uppercase label; the wrap is the authorship mark.
-										    Learner text stays plain (no LaTeX pipeline). */
-										<div
-											data-testid="user-message"
-											data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
-										>
-											<UserTurn
-												text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")}
-												images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))}
-											/>
-										</div>
-									) : (
-									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
-									<MessageContent className="w-full">
-											{m.parts.map((part, pi) => {
-												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
-												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
-												const streamingMarkdown = part.id !== undefined && part.id === activeMarkdownPartId;
-												// The step boundary where teaching begins (round 8): when
-												// the teach flip happens in a LATER step, its PhaseDivider
-												// replaces this boundary's plain hairline.
-												const teachBoundary =
-													m.role === "assistant" &&
-													mi > 0 &&
-													phases[mi] === "teach" &&
-													phases[mi - 1] !== "teach" &&
-													teachStepIndex(m.parts) === pi;
-												// A tool call that errored BACK TO THE AGENT (validation
-												// failure, malformed args) is invisible work — the agent
-												// reads the error and retries. Owner ruling 2026-09-26:
-												// surface the retry loop as one quiet line, any tool,
-												// instead of silence (question tools used to render null,
-												// so a flailing quiz loop read as a stall). Aborts are
-												// terminal — nothing retries — so they stay silent.
-												if (
-													part.state === "output-error" &&
-													part.type.startsWith("tool-") &&
-													part.errorText !== "Operation aborted"
-												) {
+										case "data-practice-thinking":
+											return <ThinkingCard key={pi} data={part.data as PracticeThinkingData} />;
+										case "data-practice-next":
+											// The learner's move-on signal (owner round 16): a compact
+											// centered mono-caps line — chrome, the dismissal register.
+											return (
+												<div
+													key={pi}
+													data-testid="practice-next-line"
+													className="my-4 flex items-center justify-center gap-1.5 font-ui text-xs font-medium text-ink-tertiary"
+												>
+													<ArrowRightIcon className="size-3" />
+													Next problem
+												</div>
+											);
+										default:
+											return null;
+									}
+								})}
+							</Fragment>
+						) : (
+								<Fragment key={m.id || `m-${mi}`}>
+								{/* THE INFERRED TEACH SEAM (owner ruling 2026-09-26, the verdict
+								death): teaching begins where the FIRST nodeId-tagged quiz is
+								posed — the fold (phaseTimeline, the same derivation the phase chip
+								reads) flips to teach exactly AT this assistant group. STEP-LEVEL
+								since owner round 8 (2026-10-05 — the stacked-dividers bug): the
+								plan presentation often lives in the SAME message, an earlier
+								provider step than the quiz call, and the old message-level seam
+								drew this divider before the plan too (Planning and Teaching
+								stacked back-to-back, nothing between). teachStepIndex finds the
+								step boundary governing the flip call: -1 = the message's first
+								step → prepend before the whole block (this branch); a later
+								index → the divider renders AT that part boundary in the loop
+								below (replacing the plain step hairline — a labeled phase rule
+								supersedes it). The boundary check (this index flips, the
+								previous didn't) still guarantees exactly ONE divider per session.
+								PREPENDED, never a replacement branch: the teach group is a real
+								message with content — a replacement ternary swallowed the entire
+								first lesson block (the Lacan session, 2026-09-27). */}
+								{m.role === "assistant" &&
+								mi > 0 &&
+								phases[mi] === "teach" &&
+								phases[mi - 1] !== "teach" &&
+								teachStepIndex(m.parts) === -1 ? (
+									<PhaseDivider key={`teach-${m.id || `m-${mi}`}`} phase="teach" />
+								) : null}
+								{m.role === "user" ? (
+									/* THE LEARNER BUBBLE (design system v2): soft,
+									    right-aligned, 75% max — the learner's voice is
+									    answered content, not a quoted document. No rail,
+									    no uppercase label; the wrap is the authorship mark.
+									    Learner text stays plain (no LaTeX pipeline). */
+									<div
+										data-testid="user-message"
+										data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
+									>
+										<UserTurn
+											text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")}
+											images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))}
+										/>
+									</div>
+								) : (
+								<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
+								<MessageContent className="w-full">
+										{m.parts.map((part, pi) => {
+											if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
+											if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
+											const streamingMarkdown = part.id !== undefined && part.id === activeMarkdownPartId;
+											// The step boundary where teaching begins (round 8): when
+											// the teach flip happens in a LATER step, its PhaseDivider
+											// replaces this boundary's plain hairline.
+											const teachBoundary =
+												m.role === "assistant" &&
+												mi > 0 &&
+												phases[mi] === "teach" &&
+												phases[mi - 1] !== "teach" &&
+												teachStepIndex(m.parts) === pi;
+											// A tool call that errored BACK TO THE AGENT (validation
+											// failure, malformed args) is invisible work — the agent
+											// reads the error and retries. Owner ruling 2026-09-26:
+											// surface the retry loop as one quiet line, any tool,
+											// instead of silence (question tools used to render null,
+											// so a flailing quiz loop read as a stall). Aborts are
+											// terminal — nothing retries — so they stay silent.
+											if (
+												part.state === "output-error" &&
+												part.type.startsWith("tool-") &&
+												part.errorText !== "Operation aborted"
+											) {
+												return (
+													<SystemLine key={`retry-${pi}`} testId="tool-retry">
+														Retrying…
+													</SystemLine>
+												);
+											}
+											switch (part.type) {
+												case "text": {
+													const sourceId = textPartMessageId(part.id);
+													const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
 													return (
-														<SystemLine key={`retry-${pi}`} testId="tool-retry">
-															Retrying…
-														</SystemLine>
+														<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
+															<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
+														</div>
 													);
 												}
-												switch (part.type) {
-													case "text": {
-														const sourceId = textPartMessageId(part.id);
-														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
-														return (
-															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
-															</div>
-														);
-													}
-													case "reasoning":
-														return (
-															<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
-																<ReasoningTrigger />
-																<ReasoningContent>{part.text ?? ""}</ReasoningContent>
-															</Reasoning>
-														);
-													case "step-start":
-														return <Fragment key={`step-${pi}`}>
-															{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
-															{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
-														</Fragment>;
-													case "data-plan-block":
-														// The plan in the chat (wave 4): a frozen snapshot
-														// block — rendered as carried, never re-derived.
-														return (
-															<PlanBlock
-																key={pi}
-																data={part.data as PlanBlockData}
-																onOpen={() => setPlanOpen(true)}
-															/>
-														);
-													case "tool-quiz":
-													case "tool-probe":
-													case "tool-ask_user_question":
-													case "tool-explain":
-													case "tool-recall": {
-														const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
-														if (malformed) return <MalformedQuestion key={pi} disabled={!!pending || compacting}
-															reason={pending ? "Answer or discard the remaining question first." : undefined}
-															onRetry={() => {
-																draftRef.current = null;
-																void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
-															}} />;
-														// Pending/streaming questions live in the dock, not the
-														// transcript; answered ones render as graded records
-														// unless closed-book exam mode is active.
-														if (part.state === "output-available") {
-															if (examShieldActive) {
-																const ans = part.output as QuestionAnswerData | undefined;
-																return (
-																	<div
-																		key={pi}
-																		data-testid="exam-recorded-answer"
-																		className="rounded-card border border-border-subtle bg-surface-elevated p-4 text-sm text-ink-secondary"
-																	>
-																		<div className="mb-1 text-xs font-medium text-ink-secondary">
-																			Closed-book response recorded
-																		</div>
-																		<div className="font-medium text-foreground">
-																			{ans?.questionText ?? "Response recorded"}
-																		</div>
-																		<p className="mt-1 text-xs">
-																			Correctness, R0–R5 hints, and explanations are hidden until exam submission.
-																		</p>
-																	</div>
-																);
-															}
-															return (
-																<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
-															);
-														}
-														return null;
-													}
-													default: {
-														if (part.type === "tool-promote_session_candidates") {
-															const rawCandidates = (part.input as { candidates?: unknown } | undefined)?.candidates;
-															const count = Array.isArray(rawCandidates) ? rawCandidates.length : 0;
-															return (
-																<SystemLine key={pi} testId="sidecar-candidates-proposed">
-																	Proposed {count || "candidate"} concept(s) below for confirmation.
-																</SystemLine>
-															);
-														}
-														if (part.type === "tool-conclude" && examShieldActive) {
+												case "reasoning":
+													return (
+														<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
+															<ReasoningTrigger />
+															<ReasoningContent>{part.text ?? ""}</ReasoningContent>
+														</Reasoning>
+													);
+												case "step-start":
+													return <Fragment key={`step-${pi}`}>
+														{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
+														{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
+													</Fragment>;
+												case "data-plan-block":
+													// The plan in the chat (wave 4): a frozen snapshot
+													// block — rendered as carried, never re-derived.
+													return (
+														<PlanBlock
+															key={pi}
+															data={part.data as PlanBlockData}
+															onOpen={() => setPlanOpen(true)}
+														/>
+													);
+												case "tool-quiz":
+												case "tool-probe":
+												case "tool-ask_user_question":
+												case "tool-explain":
+												case "tool-recall": {
+													const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
+													if (malformed) return <MalformedQuestion key={pi} disabled={!!pending || compacting}
+														reason={pending ? "Answer or discard the remaining question first." : undefined}
+														onRetry={() => {
+															draftRef.current = null;
+															void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
+														}} />;
+													// Pending/streaming questions live in the dock, not the
+													// transcript; answered ones render as graded records
+													// unless closed-book exam mode is active.
+													if (part.state === "output-available") {
+														if (examShieldActive) {
+															const ans = part.output as QuestionAnswerData | undefined;
 															return (
 																<div
 																	key={pi}
-																	data-testid="exam-recorded-conclude"
-																	className="my-1 rounded-card border bg-card p-4 text-sm text-muted-foreground"
+																	data-testid="exam-recorded-answer"
+																	className="rounded-card border border-border-subtle bg-surface-elevated p-4 text-sm text-ink-secondary"
 																>
-																	Solution recorded — verdict, R0–R5 rung metadata, and model solution will be revealed after exam submission.
+																	<div className="mb-1 text-xs font-medium text-ink-secondary">
+																		Closed-book response recorded
+																	</div>
+																	<div className="font-medium text-foreground">
+																		{ans?.questionText ?? "Response recorded"}
+																	</div>
+																	<p className="mt-1 text-xs">
+																		Correctness, R0–R5 hints, and explanations are hidden until exam submission.
+																	</p>
 																</div>
 															);
 														}
-														// Built-in presentation stays authoritative; plugin renderers
-														// extend only the generic native-tool fallback slot.
-														if (part.type.startsWith("tool-")) return <ToolPartRenderer key={pi} part={part} />;
-														return null;
+														return (
+															<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
+														);
 													}
+													return null;
 												}
-											})}
-										</MessageContent>
-										{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
-									</Message>
-									)}
-								</Fragment>
-							))}
+												default: {
+													if (part.type === "tool-promote_session_candidates") {
+														const rawCandidates = (part.input as { candidates?: unknown } | undefined)?.candidates;
+														const count = Array.isArray(rawCandidates) ? rawCandidates.length : 0;
+														return (
+															<SystemLine key={pi} testId="sidecar-candidates-proposed">
+																Proposed {count || "candidate"} concept(s) below for confirmation.
+															</SystemLine>
+														);
+													}
+													if (part.type === "tool-conclude" && examShieldActive) {
+														return (
+															<div
+																key={pi}
+																data-testid="exam-recorded-conclude"
+																className="my-1 rounded-card border bg-card p-4 text-sm text-muted-foreground"
+															>
+																Solution recorded — verdict, R0–R5 rung metadata, and model solution will be revealed after exam submission.
+															</div>
+														);
+													}
+													// Built-in presentation stays authoritative; plugin renderers
+													// extend only the generic native-tool fallback slot.
+													if (part.type.startsWith("tool-")) return <ToolPartRenderer key={pi} part={part} />;
+													return null;
+												}
+											}
+										})}
+									</MessageContent>
+									{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
+								</Message>
+								)}
+							</Fragment>
+						))}
 
-							{/* THE placeholder, ACTION-gated (owner, optimistic round
-							    3, 2026-10-02): spinner + shimmered Thinking… from the
-							    instant of any action that produces tokens — send,
-							    answer, session start, reattach (status flips to
-							    submitted SYNCHRONOUSLY with the action) — until the
-							    turn's first APPLIED event, where the stream takes over
-							    with the same look: an arrived-but-empty message renders
-							    the thinking ROW (view.ts projects one empty reasoning
-							    part), so submitted ⟺ placeholder and streaming ⟺ a
-							    rendered row, mutually exclusive by construction.
-							    Protocol events (agent_start) apply nothing and release
-							    nothing — the placeholder covers the whole
-							    provider-connect gap. Optional plugin grading/processing
-							    uses EVALUATING… until its POST acknowledges; this changes
-							    only the wording, never the action or stream gates.
-							    turnInFlight: the same state
-							    entered by external discovery (wake) / the poll
-							    fallback. Never collapsible itself. */}
-							{/* Compaction (owner round 15): the same register as the
-						    thinking placeholder — a visible session-wide state while
-						    the summarizer holds the model gate. Mutually exclusive with
-						    the THINKING placeholder by construction (the gate sits
-						    BEFORE beginTurn; the settle kick runs after endTurn). */}
-							{compacting && (
-								<span className="flex items-center gap-2 font-ui text-xs font-medium text-ink-secondary">
-									<BrailleSpinner label="Compacting context" />
-									<Shimmer duration={1}>Compacting context…</Shimmer>
-								</span>
-							)}
-							{(status === "submitted" || turnInFlight) && (
-								<PendingTurnIndicator evaluating={evaluating} />
-							)}
-							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
-							{error && (
-								<div className="flex items-center justify-between gap-3 rounded-card border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
-									<span>Something went wrong: {error.message}</span>
-									{retryable && (
-										<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
-											Retry
-										</Button>
-									)}
+						{/* THE placeholder, ACTION-gated (owner, optimistic round
+						    3, 2026-10-02): spinner + shimmered Thinking… from the
+						    instant of any action that produces tokens — send,
+						    answer, session start, reattach (status flips to
+						    submitted SYNCHRONOUSLY with the action) — until the
+						    turn's first APPLIED event, where the stream takes over
+						    with the same look: an arrived-but-empty message renders
+						    the thinking ROW (view.ts projects one empty reasoning
+						    part), so submitted ⟺ placeholder and streaming ⟺ a
+						    rendered row, mutually exclusive by construction.
+						    Protocol events (agent_start) apply nothing and release
+						    nothing — the placeholder covers the whole
+						    provider-connect gap. Optional plugin grading/processing
+						    uses EVALUATING… until its POST acknowledges; this changes
+						    only the wording, never the action or stream gates.
+						    turnInFlight: the same state
+						    entered by external discovery (wake) / the poll
+						    fallback. Never collapsible itself. */}
+						{/* Compaction (owner round 15): the same register as the
+					    thinking placeholder — a visible session-wide state while
+					    the summarizer holds the model gate. Mutually exclusive with
+					    the THINKING placeholder by construction (the gate sits
+					    BEFORE beginTurn; the settle kick runs after endTurn). */}
+						{compacting && (
+							<span className="flex items-center gap-2 font-ui text-xs font-medium text-ink-secondary">
+								<BrailleSpinner label="Compacting context" />
+								<Shimmer duration={1}>Compacting context…</Shimmer>
+							</span>
+						)}
+						{(status === "submitted" || turnInFlight) && (
+							<PendingTurnIndicator evaluating={evaluating} />
+						)}
+						{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+						{error && (
+							<div className="flex items-center justify-between gap-3 rounded-card border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
+								<span>Something went wrong: {error.message}</span>
+								{retryable && (
+									<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
+										Retry
+									</Button>
+								)}
+							</div>
+						)}
+						{sidecarKind &&
+							sidecarCandidates.length > 0 &&
+							!busy &&
+							!(studioOpen && effectiveStudioTab === "promote") && (
+							<SidecarPromoteCard
+								chatId={chatId}
+								sessionKind={sidecarKind}
+								candidates={sidecarCandidates}
+								onPromote={handleSidecarPromote}
+								onKeepAsRecord={handleSidecarKeepAsRecord}
+							/>
+						)}
+						{(kind === "free_explore" || kind === "code_defense") &&
+							sidecarCandidates.length === 0 &&
+							messages.length > 0 &&
+							!busy && (
+								<div className="flex items-center justify-between gap-3 rounded-card border border-dashed border-border bg-card/60 px-4 py-2.5 text-xs text-muted-foreground">
+									<span>
+										Sidecar {kind === "code_defense" ? "code defense" : "exploration"} active —
+										wrap up when ready to review concepts for graph promotion.
+									</span>
+									<Button
+										type="button"
+										variant="outline"
+										size="xs"
+										data-testid="sidecar-wrap-btn"
+										onClick={() =>
+											void send({
+												type: "text",
+												text: "Wrap up this session and call promote_session_candidates with 1-3 key concepts for my review.",
+											})
+										}
+									>
+										Finish &amp; Review Candidates
+									</Button>
 								</div>
 							)}
-							{sidecarKind &&
-								sidecarCandidates.length > 0 &&
-								!busy &&
-								!(studioOpen && effectiveStudioTab === "promote") && (
-								<SidecarPromoteCard
-									chatId={chatId}
-									sessionKind={sidecarKind}
-									candidates={sidecarCandidates}
-									onPromote={handleSidecarPromote}
-									onKeepAsRecord={handleSidecarKeepAsRecord}
-								/>
-							)}
-							{(kind === "free_explore" || kind === "code_defense") &&
-								sidecarCandidates.length === 0 &&
-								messages.length > 0 &&
-								!busy && (
-									<div className="flex items-center justify-between gap-3 rounded-card border border-dashed border-border bg-card/60 px-4 py-2.5 text-xs text-muted-foreground">
-										<span>
-											Sidecar {kind === "code_defense" ? "code defense" : "exploration"} active —
-											wrap up when ready to review concepts for graph promotion.
-										</span>
-										<Button
-											type="button"
-											variant="outline"
-											size="xs"
-											data-testid="sidecar-wrap-btn"
-											onClick={() =>
-												void send({
-													type: "text",
-													text: "Wrap up this session and call promote_session_candidates with 1-3 key concepts for my review.",
-												})
-											}
-										>
-											Finish &amp; Review Candidates
-										</Button>
-									</div>
-								)}
-						</div>
-
-						{/* The dock's reserved tail (DockOverlay reports its height):
-						    keeps at-rest transcript content scrolling fully clear of
-						    the overlay — the flow-space replacement for the old
-						    sticky dock. Zero only pre-measurement (the first layout
-						    effect reports before paint). */}
-						<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
-				</ConversationContent>
+					</TranscriptStream>
 				{/* The dock: an overlay sibling of the scroller (the
 				    use-stick-to-bottom pattern). The scroll-down button lives
 				    INSIDE the overlay now (owner refinement round, 2026-09-24):
@@ -2741,770 +2542,8 @@ export function escAbortTarget(s: {
 	return null;
 }
 
-export function revealArrival(wasQuestion: boolean): { expanded: boolean; revealed: boolean } {
-	return wasQuestion ? { expanded: true, revealed: true } : { expanded: false, revealed: false };
-}
 
-/**
- * A PROBE question's arrival state (flicker round, 2026-09-26): open iff
- * the learner is at the bottom following along; scrolled up in history →
- * arrive as the collapsed bar (owner ruling: "it should just remain
- * closed"). Decided DURING RENDER like the teach seam above — the old
- * after-paint effect painted one stale-open frame first (the box "opened
- * and immediately closed" when scrolled up). Pure for tests.
- */
-export function probeArrivalExpanded(isAtBottom: boolean): boolean {
-	return isAtBottom;
-}
-
-/**
- * The geometry-mute's growth rule (flicker round, 2026-09-26): a reserve
- * GROWTH while a question is pending is the dock stretching (the dictation
- * flush landing many lines at once) — the spacer lands in that commit, the
- * smooth catch-up lags by exactly the growth, and that lag is our own
- * motion, not the learner leaving, so the fold machine ignores scroll
- * events for the mute window after (reproduced d≈152 > COLLAPSE_DIST).
- * Shrinks never stamp — that path self-muted the at-bottom re-expand and
- * left the box stuck collapsed (resize round, verified live). Pure for
- * tests.
- */
-export function shouldStampGeometryMute(nextH: number, prevH: number, pending: boolean): boolean {
-	return pending && nextH > prevH + 1;
-}
-
-/** Reports the transcript's scroll element once StickToBottom attaches it
- *  (its ref lands after first render, like SessionMessageNavigation's). */
-function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLElement | null) => void }) {
-	const { scrollRef } = useStickToBottomContext();
-	useEffect(() => {
-		if (scrollRef.current) { onElement(scrollRef.current); return () => onElement(null); }
-		const id = window.setInterval(() => {
-			if (!scrollRef.current) return;
-			window.clearInterval(id);
-			onElement(scrollRef.current);
-		}, 50);
-		return () => { window.clearInterval(id); onElement(null); };
-	}, [scrollRef, onElement]);
-	return null;
-}
 
 /** Host-only composition/test seam; never part of the plugin SDK. */
-export function DockOverlay({
-	viewReader, viewTargets, unavailableOccurrence,
-	pending,
-	onPrepareBuiltin, onBuiltinPendingInput, onPrepareThinking, pendingThinkingInput, onPreparePluginQuestion, preparing, preparationStatus,
-	pluginQuestion, pluginDraft, pluginAvailable, pluginReady, onPluginMicAvailable, onPluginSend, onPluginDismiss, unreadablePlugin, reconciliation, onRetrySync,
-	initialQuestionDraft,
-	onSaveQuestionDraft,
-	workingRef,
-	practice, pluginPractice,
-	compactionRunning,
-	onSubmitThinking,
-	requiresReveal,
-	readingThinking,
-	readingThinkingRevision,
-	onReadingThinking,
-	phase,
-	turns,
-	contextTokens,
-	cliContextWindow,
-	pricing,
-	composer,
-	onSubmitAnswer,
-	chatId,
-	onModelChange,
-	onReserve,
-	plan,
-	onOpenPlan,
-	dictationSlot,
-	dictationCancel,
-	setupCta,
-	queuedSteers,
-	examShieldActive = false,
-}: {
-	viewReader?: SessionInputViewReader;
-	viewTargets?: SessionViewTargets;
-	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
-	pending: ReturnType<typeof pendingQuestionOf>;
-	onPrepareBuiltin: PrepareBuiltinSubmission;
-	onBuiltinPendingInput: (question: QuestionData) => boolean;
-	onPrepareThinking: PrepareThinkingSubmission;
-	pendingThinkingInput: boolean;
-	onPreparePluginQuestion: PreparePluginQuestionSubmission;
-	preparing: boolean;
-	preparationStatus: React.ReactNode;
-	pluginQuestion?: PluginQuestionSnapshot;
-	pluginDraft?: PluginQuestionDraft;
-	pluginAvailable: boolean;
-	pluginReady: boolean;
-	onPluginMicAvailable(available: boolean): void;
-	onPluginSend(input: ChatInput): Promise<boolean>;
-	onPluginDismiss(): Promise<void>;
-	unreadablePlugin: boolean;
-	reconciliation: "ready" | "syncing" | "failed";
-	onRetrySync(): void;
-	initialQuestionDraft?: QuestionFormDraft;
-	onSaveQuestionDraft: (draft: QuestionFormDraft) => void;
-	/** The dock's current unsubmitted working, for the side thread. */
-	workingRef?: { current: string };
-	/** Compaction running for this chat (round 14) — the docks' submit
-	 *  affordance gate (the server's registry is the real one). */
-	compactionRunning: boolean;
-	/** Closed-book exam simulation shield (Cognitive Harness 2.0). */
-	examShieldActive?: boolean;
-	/** The ACTIVE practice problem (practice sessions, 2026-10-04):
-	 *  {toolCallId, input} — dock ownership exactly like a pending
-	 *  question (the composer is replaced); null in teaching sessions. */
-	practice: { toolCallId: string; input: unknown } | null;
-	pluginPractice?: Omit<PluginProblemDockProps, "expanded" | "onExpand">;
-	/** (commit, text) — the practice dock's two submit lanes. */
-	onSubmitThinking: (text: string) => void;
-	/** Teach-phase pending question: arrives collapsed behind the reveal button (W5). */
-	requiresReveal: boolean;
-	/** The reading-thinking draft (owner 2026-10-03) — owned by ChatView so
-	 *  the submit + dismissal seams (outside this overlay) can merge it. */
-	readingThinking: string;
-	readingThinkingRevision: number;
-	onReadingThinking: (v: string) => void;
-	/** Session phase at the pending question — scales the thinking field. */
-	phase: Phase3;
-	/** The session's usage log — the stats bar beneath the composer folds it. */
-	turns: TurnUsage[];
-	contextTokens: number | null;
-	cliContextWindow: ReturnType<typeof cliContextWindowOf>;
-	pricing?: SessionPricing;
-	composer: React.ReactNode;
-	onSubmitAnswer: (output: QuestionAnswerData) => void;
-	/** The model control's pass-through (the stats bar hosts it). */
-	chatId: string;
-	onModelChange: (model: string | undefined) => void;
-	/** Reports the dock's settled height (block + gradient) — ChatView's
-	 *  dockReserve state feeds the transcript's spacer from it. */
-	onReserve: (h: number) => void;
-	/** The plan marginalia's content (the bare diagram) — rendered only
-	 *  while a question owns the band. Null until a plan exists. */
-	plan?: React.ReactNode;
-	/** Opens the full-DAG popup (the marginalia + chip share it). */
-	onOpenPlan: () => void;
-	/** The dictation strip (STT wave): rendered in the stats bar's middle
-	 *  slot — the mic button + live meter (components/dictation.tsx). */
-	dictationSlot?: React.ReactNode;
-	/** Esc in a pending question's field stops dictation (the strip is the
-	 *  stats bar's; the stop belongs to the page-owned hook, threaded down). */
-	dictationCancel?: () => void;
-	/** The queued-steer indicator's lines (composer steering, 2026-10-03):
-	 *  already filtered by visibleQueuedSteers — only undrained steers. */
-	queuedSteers: QueuedSteerLine[];
-	/** The persistent setup CTA (BYOK, owner 2026-09-22): the same pill
-	 *  home and /chat/new carry, above the composer while slots are unset. */
-	setupCta?: React.ReactNode;
-}) {
-	const controller = useOptionalInteractionLayers();
-	const { isAtBottom, scrollToBottom, scrollRef } = useStickToBottomContext();
-	// Render-fresh bottom state (flicker round): the arrival block below reads
-	// it DURING RENDER — the same value the after-paint effect used to read a
-	// frame too late. Assigned per render like the other refs below.
-	const atBottomRef = useRef(isAtBottom);
-	atBottomRef.current = isAtBottom;
-	// Teach-phase mount (session reload with a pending check): the dock starts
-	// as the collapsed invitation too — the check must not pop open on reload.
-	const [expanded, setExpanded] = useState(!requiresReveal);
-	// Reveal state (W5): false until the learner clicks the invitation. While
-	// false, the scroll machine must NOT auto-expand at the bottom — the
-	// learner reads the teaching first and opens the check when ready. Once
-	// revealed, the normal collapse machine rules apply untouched.
-	const [revealed, setRevealed] = useState(false);
-	const revealPending = requiresReveal && !revealed;
-
-	const pendingId = pluginQuestion ? pluginQuestionOccurrenceKey(pluginQuestion.occurrence) : unreadablePlugin ? "unreadable-plugin-question" : pending?.key ?? null;
-	const readingInputRef = useRef<HTMLDivElement>(null);
-	const ownsDock = !!pending || !!pluginQuestion || unreadablePlugin || !!practice;
-	const initialPendingRef = useRef(pendingId);
-	// Stable reader objects with `changed` from the start (React's development
-	// server renderer seals useRef objects, so assigning `changed` onto refs
-	// threw under next dev). `changed` forwards to the latest parent reader.
-	const parentViewReader = useRef(viewReader);
-	parentViewReader.current = viewReader;
-	const [nativeViewReader] = useState<ViewReaderRef<NativeQuestionViewState>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));
-	const [practiceViewReader] = useState<ViewReaderRef<string>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));
-	const [customViewReader] = useState<ViewReaderRef<{ available: boolean }>>(() => ({ current: null, changed: () => parentViewReader.current?.changed?.() }));
-
-	// Teach-question ARRIVAL state, applied during render — BEFORE the
-	// first paint (owner, scroll-honesty round 2026-09-25). Until now the
-	// stale expanded=true left by the previous question painted one frame
-	// of the OPEN question: the dock measured itself tall, permanently
-	// reserved that height, and the collapse after the paint could never
-	// give it back (fold immunity) — so a collapsed teach question scrolled
-	// the transcript as if it had opened. Resetting here means the paint
-	// measures the bar, the reserve keeps the composer's height, and the
-	// only motion is the teaching text itself.
-	const prevPendingIdRef = useRef(pendingId);
-	if (pendingId !== prevPendingIdRef.current) {
-		const wasQuestion = prevPendingIdRef.current !== null;
-		prevPendingIdRef.current = pendingId;
-		if (pendingId && requiresReveal) {
-			const arrival = revealArrival(wasQuestion);
-			setExpanded(arrival.expanded);
-			setRevealed(arrival.revealed);
-		} else if (pendingId) {
-			// Probe arrival (flicker round): open iff following at the bottom.
-			// Painted in THIS render — no stale-open frame, no after-paint flip.
-			setExpanded(probeArrivalExpanded(atBottomRef.current));
-		}
-	}
-
-	// New question MID-SESSION (flicker round): the open/closed state itself
-	// is decided DURING RENDER above; this effect only owns the reveal
-	// scroll for the at-bottom arrival — and now under the SAME fold
-	// suppression the teach reveal uses (the arrival's growth used to
-	// out-run the scroll catch-up, the position machine read the lag as the
-	// learner leaving, and the dock flashed open → bar → open; reproduced
-	// frame-by-frame 2026-09-26, d peaked ~405px). On session mount the dock
-	// starts in its initial state — no scroll, no morph.
-	useEffect(() => {
-		if (!pendingId || pendingId === initialPendingRef.current) return;
-		if (!requiresReveal && atBottomRef.current) void suppressFoldDuringReveal();
-		// fire only when a NEW question lands
-	}, [pendingId]);
-
-	// ── Fold machine (position, not velocity — owner, scroll round 1) ──
-	// The dock is an overlay: folding is visual-only and scroll geometry never
-	// moves, so the thresholds can hug the bottom. Leave it → fold; reach it
-	// again → re-open. The dead band keeps trackpad drift from chattering.
-	const expandedRef = useRef(expanded);
-	expandedRef.current = expanded;
-	// Dock ownership (the fold machine, the reserve immunity, the arrival
-	// states): a pending question OR an active practice problem — either
-	// replaces the composer and owns the band.
-	const pendingRef = useRef(ownsDock);
-	pendingRef.current = ownsDock;
-	const requiresRevealRef = useRef(requiresReveal);
-	requiresRevealRef.current = requiresReveal;
-	const revealedRef = useRef(revealed);
-	revealedRef.current = revealed;
-
-	const blockRef = useRef<HTMLDivElement>(null);
-	const viewportRef = useRef<HTMLDivElement>(null);
-	const bodyRef = useRef<HTMLDivElement>(null);
-	const shellRef = useRef<HTMLDivElement>(null);
-	const contentRef = useRef<HTMLDivElement>(null);
-	const mode = pluginQuestion ? `plugin-question:${pendingId}` : unreadablePlugin ? "unreadable-plugin-question" : pending
-		? `question:${pending.key}`
-		: practice
-			? `practice:${pluginPractice?.snapshot.problemId ?? practice.toolCallId}`
-			: "chat";
-
-	useLayoutEffect(() => {
-		if (!viewReader || !viewTargets) return;
-		const read = (): PluginSessionViewInput => {
-			if (pluginQuestion && pluginDraft && viewTargets.pluginQuestion) return { ...viewTargets.pluginQuestion, input: pluginQuestion.input, expanded, revealed: !revealPending,
-				available: customViewReader.current?.().available ?? false, draft: pluginDraft };
-			if (unreadablePlugin) return { type: "unavailable", ...(unavailableOccurrence ? { occurrence: unavailableOccurrence } : {}), expanded, revealed: !revealPending };
-			if (pending) {
-				const state = nativeViewReader.current?.();
-				const target = state && state.question.id === pending.toolCallId ? viewTargets.answer(state.question) : undefined;
-				return target && state ? { ...target, expanded, revealed: !revealPending, available: true, draft: { ...state.draft, readingThinking } }
-					: { type: "unavailable", occurrence: { messageId: pending.messageId, contentIndex: pending.contentIndex, toolCallId: pending.toolCallId, toolName: pending.tool }, expanded, revealed: !revealPending };
-			}
-			if (pluginPractice && viewTargets.pluginProblem) return { ...viewTargets.pluginProblem, input: pluginPractice.snapshot.input, expanded,
-				available: customViewReader.current?.().available ?? false, draft: pluginPractice.draft };
-			if (practice && viewTargets.thinking) return { ...viewTargets.thinking, expanded, draft: { thinking: practiceViewReader.current?.() ?? "" } };
-			return viewTargets.text;
-		};
-		viewReader.current = read;
-		return () => { if (viewReader.current === read) viewReader.current = null; };
-	});
-	const unavailableViewKey = unavailableOccurrence ? pluginQuestionOccurrenceKey(unavailableOccurrence) : "";
-	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, mode, expanded, revealPending, readingThinking, unavailableViewKey]);
-
-	// The plan marginalia's flank width (owner, plan-placement round): from
-	// the DOCK container's right edge to the block's right edge — the bare
-	// diagram's canvas. Tracked LIVE by a ResizeObserver on the block
-	// (owner, resize round): every geometry change — window resize, sidebar
-	// toggle, scrollbar appearance, the box's own rewrap — reports the real
-	// width instantly, so the fade floor never lags behind reality (the old
-	// render-time measurement went stale during drag-resizes and the mount
-	// decision popped late).
-	const [blockW, setBlockW] = useState(0);
-	// The root font size: the dock's rem geometry in px.
-	const [rem, setRem] = useState(16);
-	const blockWRef = useRef(0);
-	// Part A of the same round (the resize mute): any block size change
-	// stamps this — the fold machine ignores scroll events for a beat after,
-	// because a resize/rewrap re-clamps scrollTop and emits PHANTOM scroll
-	// events mid-transient (the box flickered to the bar and back).
-	// Width changes stamp HERE (column resizes); height growth stamps at
-	// the OFFER (see offer below) — the spacer growing is the phantom-scroll
-	// source, not the field stretching. SHRINKS never stamp anywhere: the
-	// fold's own morph shrinks the block and gives back the reserve, and
-	// stamping that self-mutes the at-bottom re-expand — the box got stuck
-	// collapsed (resize round).
-	const geometryAtRef = useRef(0);
-	useIsoLayoutEffect(() => {
-		const block = blockRef.current;
-		if (!block) return;
-		const measure = () => {
-			setRem(rootRem(block.ownerDocument));
-			const next = Math.round(block.offsetWidth);
-			if (Math.abs(next - blockWRef.current) > 1) {
-				blockWRef.current = next;
-				setBlockW(next);
-				geometryAtRef.current = Date.now();
-			}
-		};
-		measure();
-		const ro = new ResizeObserver(measure);
-		ro.observe(block);
-		return () => ro.disconnect();
-	}, []);
-
-	// ADAPT QUESTION LAYOUT (Appearance; owner-approved plan): while a NATIVE
-	// question is expanded, the whole bottom region takes the width the
-	// question card solved for (components/question-layout.ts), capped at the
-	// transcript width. Folded bars, reveal invitations, plugin questions,
-	// practice and the composer keep the default 46rem. The request carries
-	// only geometry/font inputs — never typing state (#674).
-	const { appearance } = useAppearance();
-	const adaptive = appearance.adaptiveQuestions && !!pending && !pluginQuestion && !unreadablePlugin;
-	// Full: the card's shell may line up with the transcript's text column
-	// (dockContainerMax: block - 1rem); a set width caps it there.
-	const containerMax = dockContainerMax(blockW, rem, appearance.transcriptMaxWidth);
-	const fontKey = layoutFontKey(appearance);
-	const geometry = questionCardGeometry(rem);
-	const DOCK_W = geometry.container;
-	const layoutRequest = useMemo(
-		() => (adaptive && blockW > 0
-			? { available: Math.max(containerMax - geometry.chrome, 0), base: geometry.base, floor: geometry.floor, key: fontKey }
-			: null),
-		[adaptive, blockW, containerMax, fontKey, geometry.chrome, geometry.base, geometry.floor],
-	);
-	const [questionLayout, setQuestionLayout] = useState<QuestionLayout | null>(null);
-	const adaptedW = adaptive && expanded && !revealPending && questionLayout && questionLayout.width + geometry.chrome > DOCK_W
-		? questionLayout.width + geometry.chrome
-		: null;
-	const dockW = Math.min(adaptedW ?? DOCK_W, blockW || Infinity);
-	const flankW = Math.round(blockW / 2 - dockW / 2 - 2 * MARGIN_GAP);
-	const dockRef = useRef<HTMLDivElement>(null);
-	const widthMorphRef = useRef<ReturnType<typeof createDockWidthMorph> | null>(null);
-	if (!widthMorphRef.current) widthMorphRef.current = createDockWidthMorph();
-	useIsoLayoutEffect(() => () => widthMorphRef.current?.dispose(), []);
-
-	// The reserve grows immediately, but never shrinks while a question or
-	// practice problem owns the dock: shrinking flow space could pin a nearby
-	// learner back to the bottom. Composer mode may give space back.
-	const reserveRef = useRef(0);
-	const offer = useCallback((blockH: number) => {
-		const next = blockH + GRADIENT_H;
-		if (next <= reserveRef.current + 0.5 && pendingRef.current) return;
-		// Stamp growth at the source, including child-only field resizes, so
-		// stick-to-bottom's catch-up is not mistaken for the learner leaving.
-		if (shouldStampGeometryMute(next, reserveRef.current, pendingRef.current)) geometryAtRef.current = Date.now();
-		reserveRef.current = next;
-		onReserve(next);
-	}, [onReserve]);
-
-	// The overlay must not paint over the scroller's scrollbar (owner, scroll
-	// round 2): the scroller reserves symmetric gutters (scrollbar-gutter:
-	// stable both-edges), so inset the overlay's right edge by the gutter —
-	// zero on macOS overlay scrollbars, the real width on classic platforms.
-	// Budget the whole solid dock, leaving only its question area flexible.
-	// The hook measures natural, visible content before the morph/reserve
-	// effect below. Short windows scroll the reading/question/answer body;
-	// the stats/model toolbar remains outside that overflow viewport.
-	const [sbInset, setSbInset] = useState(0);
-	const stateKey = dockStateKey(mode, ownsDock, expanded);
-	const heightMorphRef = useRef<ReturnType<typeof createDockMorph> | null>(null);
-	if (!heightMorphRef.current) heightMorphRef.current = createDockMorph();
-	const retargetOpening = useCallback(() => heightMorphRef.current?.retarget(stateKey), [stateKey]);
-	useIsoLayoutEffect(() => () => heightMorphRef.current?.dispose(), []);
-	// Mid-width-morph block heights are not settled; the morph's finish
-	// offers the natural height instead (measureBlock below).
-	const offerSettled = useCallback((blockH: number) => {
-		if (!widthMorphRef.current?.animating()) offer(blockH);
-	}, [offer]);
-	useDockHeight({
-		scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
-		// The two-column row replaces the question scroll area as the
-		// height-variable region: reconnect the observers when it swaps.
-		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: setSbInset, onHeight: offerSettled,
-		onLayout: retargetOpening,
-	});
-
-	// GROWTH MUTE (owner round, 2026-10-05 — the generation churn): during a
-	// live turn the transcript content grows and stick-to-bottom chases it;
-	// the transient distance-from-bottom used to read as the learner
-	// leaving, folding the dock open↔bar ("disappear and appear again").
-	// A ResizeObserver on the scroller's content stamps the SAME mute the
-	// dock's own resizes use — growth frames can never fold. Shrinks stamp
-	// nothing (the fold's own morph shrinks the reserve; muting that would
-	// self-mute the at-bottom re-expand).
-	const growthAtRef = useRef(0);
-	useEffect(() => {
-		const el = scrollRef.current;
-		const content = el?.firstElementChild as HTMLElement | null | undefined;
-		if (!el || !content) return;
-		let prevH = content.getBoundingClientRect().height;
-		const ro = new ResizeObserver(() => {
-			const h = content.getBoundingClientRect().height;
-			if (h > prevH + 0.5) growthAtRef.current = Date.now();
-			prevH = Math.max(prevH, h);
-		});
-		ro.observe(content);
-		return () => ro.disconnect();
-	}, [scrollRef]);
-
-	// Wheel over the dock must still scroll the transcript (owner, scroll
-	// round 2): the overlay is a SIBLING of the scroller, so the browser's
-	// native scroll chaining stops at the overlay (the old in-flow dock
-	// chained for free). Internal scrollers — the question area, textarea
-	// overflow, the model menus — keep native scrolling, including their
-	// own edge chaining; only when nothing under the cursor can take the
-	// delta do we forward it to the transcript.
-	useEffect(() => {
-		const root = blockRef.current;
-		const el = scrollRef.current;
-		if (!root || !el) return;
-		const onWheel = (e: WheelEvent) => forwardDockWheel(e, root, el);
-		root.addEventListener("wheel", onWheel, { passive: false });
-		return () => root.removeEventListener("wheel", onWheel);
-	}, [scrollRef]);
-
-	// Explicit expand (bar click): the smooth scroll to the bottom takes
-	// hundreds of ms, during which the position is still legitimately inside
-	// the collapse zone — the machine would instantly re-collapse the dock
-	// (open → snap shut → reopen at the bottom, the flicker). Suppress the
-	// collapse branch until the reveal scroll settles or is interrupted.
-	// (Flicker round, 2026-09-26: extracted — the probe arrival at the
-	// bottom is the SAME motion class and needs the same cover; the owner's
-	// phrasing: the arrival's open and its scroll-to-bottom "should be the
-	// same kind of motion".)
-	const expandIntentRef = useRef(false);
-	const intentTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-	const suppressFoldDuringReveal = () => {
-		expandIntentRef.current = true;
-		clearTimeout(intentTimerRef.current);
-		intentTimerRef.current = setTimeout(() => {
-			expandIntentRef.current = false;
-		}, 2000);
-		return Promise.resolve(scrollToBottom()).finally(() => {
-			clearTimeout(intentTimerRef.current);
-			expandIntentRef.current = false;
-		});
-	};
-	const expandAndReveal = () => {
-		setRevealed(true); // the teach-check invitation was accepted (W5)
-		setExpanded(true);
-		void suppressFoldDuringReveal();
-	};
-	const expandAndRevealRef = useRef(expandAndReveal);
-	expandAndRevealRef.current = expandAndReveal;
-	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
-	// while a question waits with the dock CLOSED — behind its reveal
-	// invitation or collapsed by scroll — Enter is never dead. Any live
-	// dictation FINISHES FIRST (the flush lands in the reading-thinking
-	// field, its live claim — the nothing-gets-lost law), then the check
-	// opens. A typing surface or a focused button owns its own Enter (the
-	// reading-thinking field opens from INSIDE when the check is closed;
-	// a focused button activates natively) — this listener claims only
-	// the dead case: plain focus with Enter doing nothing.
-	useEffect(() => {
-		if ((!pending && !pluginQuestion && !unreadablePlugin) || expanded) return;
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key !== "Enter" || e.altKey || e.defaultPrevented || pluginQuestionKeySuppressed(e) || composingQuestionKey(e) || !isInteractionScopeEligible(blockRef.current, controller)) return;
-			if (e.shiftKey && !e.metaKey && !e.ctrlKey) return;
-			const t = e.target as HTMLElement | null;
-			if (
-				t &&
-				((t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range") ||
-				t.tagName === "TEXTAREA" ||
-				t.isContentEditable ||
-				t.closest("button"))
-			)
-				return;
-			e.preventDefault();
-			void finishDictation().then(() => {
-				expandAndRevealRef.current();
-			});
-		};
-		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [pending, pluginQuestion, unreadablePlugin, expanded, controller]);
-
-	useEffect(() => {
-		const el = scrollRef.current;
-		if (!el) return;
-		const onScroll = () => {
-			if (!pendingRef.current) return;
-			// Resize mute (owner, resize round): a geometry change re-clamps
-			// scrollTop and the browser emits the clamp as a scroll event —
-			// reading the transient position folded the box to the bar for a
-			// flicker. Real scrolling resumes after the brief mute window.
-			if (Date.now() - geometryAtRef.current < 400) return;
-			// Growth mute (owner round, 2026-10-05): the transcript growing
-			// under a live turn is not the learner leaving.
-			if (Date.now() - growthAtRef.current < 400) return;
-			const d = el.scrollHeight - el.clientHeight - el.scrollTop;
-			if (expandedRef.current) {
-				// INTENT-GATED FOLD (owner ruling, 2026-10-05): distance alone
-				// folded on stick-to-bottom's catch-up transients; a real fold
-				// needs the distance AND stick-to-bottom agreeing the learner
-				// left the bottom.
-				if (d > COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
-			} else if (d < EXPAND_DIST) {
-				// Teach checks stay collapsed until the learner opens them (W5): the
-				// at-bottom auto-expand would pop the form over the teaching.
-				if (requiresRevealRef.current && !revealedRef.current) return;
-				setExpanded(true);
-				void scrollToBottom();
-			}
-		};
-		el.addEventListener("scroll", onScroll, { passive: true });
-		return () => el.removeEventListener("scroll", onScroll);
-	}, [scrollRef, scrollToBottom]);
-
-	// The settled block height (gradient excluded), offered to the spacer.
-	// Only ever called with NATURAL heights — never the animated mid-morph
-	// value (the iso effect's getAnimations guard wraps every call).
-	const measureBlock = () => {
-		const b = blockRef.current;
-		if (b) offer(b.getBoundingClientRect().height);
-	};
-
-	// The opening variant of a session appears instantly — the fade/rise is
-	// reserved for mid-session transitions.
-	const initialModeRef = useRef(mode);
-
-	// Height morph: animate the shell from its previous height to its new one
-	// whenever the variant (chat ↔ question ↔ collapsed bar) changes. Typing
-	// growth keeps the same stateKey and is NOT animated.
-	// The fold's CONTENT fade (owner round, 2026-10-05): the shell height
-	// morphs, but the bar↔form content used to hard-swap. A WAAPI fade/rise
-	// on the toggle — no remount, so the question form's state survives.
-	const prevExpandedForFadeRef = useRef(expanded);
-	useIsoLayoutEffect(() => {
-		if (prevExpandedForFadeRef.current === expanded) return;
-		prevExpandedForFadeRef.current = expanded;
-		contentRef.current?.animate(
-			[{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
-			{ duration: 160, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
-		);
-	}, [expanded]);
-	// The height-morph key (components/dock-state-key.ts): the expanded
-	// term (the fold) belongs to EVERY docked variant — question AND
-	// practice (owner fix, 2026-10-06). Typing growth keeps the key and
-	// never animates; the fold/unfold morphs like teaching always has.
-	useIsoLayoutEffect(() => {
-		const el = shellRef.current;
-		if (!el) return;
-		// The private controller owns only this shell's height animation. Late
-		// child layout can retarget an opening over its remaining original time;
-		// closing and ordinary typing retain their existing behavior.
-		heightMorphRef.current?.layout(el, stateKey, ownsDock && expanded, measureBlock);
-	});
-	// The width morph (adaptive question layout): AFTER the height morph has
-	// measured its natural target at the final width; same duration/easing.
-	useIsoLayoutEffect(() => {
-		const el = dockRef.current;
-		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock);
-	});
-
-	// One stats row, placed INSIDE the composer shell (the unified composer
-	// container) when the composer owns the band, and beneath the shell when
-	// a question/practice dock owns it.
-	const statsBar = (
-		<StatsBar
-			turns={turns}
-			contextTokens={contextTokens}
-			cliContextWindow={cliContextWindow}
-			pricing={pricing}
-			dictationSlot={dictationSlot}
-			chatId={chatId}
-			onModelChange={onModelChange}
-		/>
-	);
-
-	return (
-		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
-			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
-			<div ref={blockRef} className="relative bg-background pb-5">
-				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
-					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
-					<div ref={bodyRef}>
-					{setupCta}
-					{reconciliation === "failed" && <div role="alert" className="mb-2 rounded-overlay border bg-card px-4 py-3 text-sm">Could not sync the saved session. <Button type="button" variant="ghost" onClick={onRetrySync}>Retry syncing</Button></div>}
-					{/* The queued-steer indicator (owner spec 2026-10-03): quiet
-					    one-liners above the shell - right-aligned to where its corner
-					    rounding starts, truncated, no background, no container. A
-					    line dies when its card lands (visibleQueuedSteers). */}
-					<QueuedSteersBody steers={queuedSteers} />
-					{/* The reading-thinking field (owner 2026-10-03): mounted while a
-					    teach-phase check waits — the same cue that collapses it. It
-					    claims dictated speech until the learner reveals the check
-					    (the dock reclaims then). Rides the check answer on submit. */}
-					{(pending || pluginQuestion) && requiresReveal && (
-						<ReadingThinkingField
-							inputRef={readingInputRef}
-							value={readingThinking}
-							revision={readingThinkingRevision}
-							onChange={onReadingThinking}
-							onEscape={dictationCancel}
-							onOpen={
-								!expanded
-									? () => {
-											void finishDictation().then(() => {
-												expandAndRevealRef.current();
-											});
-										}
-									: undefined
-							}
-							claim={revealPending}
-						/>
-					)}
-					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-card border border-border-subtle bg-surface-elevated">
-						{examShieldActive && (
-							<div
-								data-testid="exam-dock-shield"
-								className="border-b border-warning/30 bg-warning/10 px-4 py-1.5 text-xs text-muted-foreground"
-							>
-								Closed-book mode: R0–R5 hints and instant explanations are disabled until submission.
-							</div>
-						)}
-						{preparationStatus}
-						{/* Include descendant margins (notably practice thinking's
-						    bottom margin) in the natural content measurement. */}
-						<div
-							ref={contentRef}
-							key={mode}
-							className={mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}
-						>
-							{pluginQuestion && pluginDraft ? (
-								<PluginQuestionDock viewReader={customViewReader} snapshot={pluginQuestion} chatId={chatId} draft={pluginDraft} expanded={expanded} reveal={revealPending} onExpand={expandAndReveal} ready={pluginReady} available={pluginAvailable} reconciliation={reconciliation} readingRef={readingInputRef} onMicAvailable={onPluginMicAvailable} send={onPluginSend} dismiss={onPluginDismiss} prepareSubmission={onPreparePluginQuestion} />
-							) : unreadablePlugin ? (
-								<div className="px-4 py-3">
-									{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
-									{reconciliation === "ready" && <><p role="status" className="text-sm text-muted-foreground">Question unavailable</p><Button type="button" variant="ghost" disabled={!pluginReady} onClick={() => { void finishDictation().then(onPluginDismiss); }}>Dismiss question</Button></>}
-								</div>
-							) : pending ? (
-								<QuestionDock
-									viewReader={nativeViewReader}
-									toolName={pending.tool as "quiz" | "probe" | "ask_user_question" | "explain" | "recall"}
-									toolCallId={pending.toolCallId}
-									input={pending.input as never}
-									expanded={expanded}
-									reveal={revealPending}
-									phase={phase}
-									onExpand={expandAndReveal}
-									onSubmit={onSubmitAnswer}
-									onPrepareSubmission={onPrepareBuiltin}
-									hasPendingInput={onBuiltinPendingInput}
-									preparing={preparing}
-									initialDraft={initialQuestionDraft}
-									onSaveDraft={onSaveQuestionDraft}
-									workingRef={workingRef}
-									onEscape={dictationCancel}
-									dictationClaim={!revealPending}
-									compactionRunning={compactionRunning}
-									layoutRequest={layoutRequest}
-									onLayout={setQuestionLayout}
-								/>
-							) : pluginPractice ? (
-								<PluginProblemDock {...pluginPractice} viewReader={customViewReader} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
-							) : practice ? (
-								<>
-									{Array.isArray((practice.input as { parsonsItems?: unknown } | null | undefined)?.parsonsItems) &&
-										((practice.input as { parsonsItems: ParsonsItem[] }).parsonsItems.length > 0) && (
-											<ParsonsOrderCard
-												items={(practice.input as { parsonsItems: ParsonsItem[] }).parsonsItems}
-												examMode={examShieldActive}
-												disabled={compactionRunning || preparing}
-												onSubmit={({ submittedOrder, excludedIds, evaluation }) => {
-													const items = (practice.input as { parsonsItems: ParsonsItem[] }).parsonsItems;
-													const lines = [
-														"Parsons order submission:",
-														...submittedOrder.map((id, idx) => {
-															const text = items.find((p) => p.id === id)?.text ?? id;
-															return `${idx + 1}. [${id}] ${text}`;
-														}),
-														excludedIds.length > 0
-															? `Excluded distractors: ${excludedIds.join(", ")}`
-															: "Excluded distractors: none",
-														`Exact order match: ${evaluation.passed ? "yes" : "no"}`,
-													];
-													onSubmitThinking(lines.join("\n"));
-												}}
-												className="m-1.5"
-											/>
-										)}
-									<PracticeDock
-										viewReader={practiceViewReader}
-										problemCallId={practice.toolCallId}
-										input={practice.input as { statement: string }}
-										expanded={expanded}
-										onExpand={() => {
-											setExpanded(true);
-											void suppressFoldDuringReveal();
-										}}
-										onSubmit={onSubmitThinking}
-										onPrepareSubmission={onPrepareThinking}
-										hasPendingInput={pendingThinkingInput}
-										preparing={preparing}
-										onEscape={dictationCancel}
-										compactionRunning={compactionRunning}
-									/>
-								</>
-							) : (
-								composer
-							)}
-						</div>
-						{!ownsDock && <div className="border-t border-border-subtle">{statsBar}</div>}
-					</div>
-					</div>
-					</div>
-					{/* The stats row: beneath the composer/question shell, not
-					    flush to the screen bottom — static height, outside the
-					    morphing shell so it never joins a height animation. */}
-{ownsDock && statsBar}
-					{/* The scroll-down disc (moved here from the Conversation,
-					    owner refinement round 2026-09-24): anchored to the BLOCK's
-					    top edge — above the composer shell AND the stats row, in
-					    the gradient's transparent band — so it never overlaps
-					    any dock element. Because the anchor is the block itself
-					    (not the scroller's bottom), it rides every height change
-					    LIVE: typing growth, a pending question expanding the
-					    band, the 180ms fold morph. pointer-events-auto: the
-					    overlay is none by default. The isAtBottom/scrollToBottom
-					    context still reaches it — DockOverlay is a Conversation
-					    child. */}
-					<ConversationScrollButton className="pointer-events-auto bottom-full mb-2" />
-				</div>
-				{/* The plan marginalia (owner, plan-placement round): the bare
-				    diagram in the band's right flank — boundaless, meet-fitted, part
-				    of the lesson's page rather than a floating widget. Mounted only
-				    while a question owns the band (its reserved height is the canvas);
-				    folding the dock fades + blurs it out of existence, so reading
-				    the transcript in full wipes the margin clean. Click → popup.
-				    Width (owner, resize round): the box shrinks continuously with
-				    the flank; below MARGIN_MIN_W it FADES (never pops away — no
-				    mid-question unmount), and widening past the floor fades it
-				    back in. */}
-				{(pending || pluginQuestion) && plan && (
-					<Hint label="Open the full plan" side="bottom">
-<button
-						type="button"
-						data-testid="plan-marginalia"
-						onClick={onOpenPlan}
-						style={{ left: `calc(50% + ${dockW / 2 + MARGIN_GAP}px)` }}
-						className={`absolute bottom-5 right-4 top-0 cursor-pointer transition-[filter,opacity] duration-300 ease-out ${
-							expanded && flankW >= MARGIN_MIN_W
-								? "pointer-events-auto opacity-100 blur-0"
-								: "pointer-events-none opacity-0 blur-md"
-						}`}
-					>
-						{plan}
-					</button>
-</Hint>
-				)}
-			</div>
-		</div>
-	);
-}
+export { DockOverlay, probeArrivalExpanded, revealArrival, shouldStampGeometryMute } from "@/components/session/composer-dock";
+export { PendingTurnIndicator, SystemLine } from "@/components/session/transcript-stream";

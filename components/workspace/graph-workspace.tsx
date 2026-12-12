@@ -7,7 +7,7 @@ import { GraphView, type GraphColorLens } from "@/components/graph-view";
 import { SurfaceRegion, usePageSurfaceBoundary } from "@/components/plugin-surfaces";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import { selectedModelUnavailable, useModelSetup } from "@/components/setup-cta";
-import { SidebarToggle } from "@/components/sidebar";
+import { SidebarToggle } from "@/components/sidebar-context";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Button } from "@/components/ui/button";
 import { NetworkIcon } from "lucide-react";

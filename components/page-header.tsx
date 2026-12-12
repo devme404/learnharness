@@ -22,7 +22,7 @@
  */
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { SidebarToggle } from "@/components/sidebar";
+import { SidebarToggle } from "@/components/sidebar-context";
 
 export function PageHeader({
 	title,
