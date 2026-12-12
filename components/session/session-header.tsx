@@ -17,9 +17,11 @@ import { CoverageRing } from "@/components/extraction-coverage";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { Hint } from "@/components/ui/hint";
+import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import type { InteractionLayersController } from "@/components/interaction-layers";
-import type { Phase3 } from "@/src/core";
+import type { Phase3, TeachingPace } from "@/src/core";
 import type { StudioTab } from "@/components/workspace/session-studio-panel";
 
 // Header session tools (design system v2): one quiet ghost control.
@@ -64,6 +66,16 @@ export function SessionHeader({
 	actionContext,
 	captureActionContext,
 	refreshPluginActions,
+	completedAt = null,
+	canSkipProbe = false,
+	skippingProbe = false,
+	onSkipProbe,
+	teachingPace,
+	onChangePace,
+	canFinish = false,
+	busy = false,
+	onOpenFinish,
+	onReopen,
 }: {
 	renaming: boolean;
 	titleDraft: string;
@@ -95,6 +107,20 @@ export function SessionHeader({
 	actionContext: PluginTopBarProps["readContext"];
 	captureActionContext: PluginTopBarProps["captureContext"];
 	refreshPluginActions: PluginTopBarProps["refreshRef"];
+	/** Session lifecycle (2026-12-12): the completion stamp, if finished. */
+	completedAt?: string | null;
+	/** Teach session still probing — offer the one-click fast lane. */
+	canSkipProbe?: boolean;
+	skippingProbe?: boolean;
+	onSkipProbe?: () => void;
+	/** The pace in force (session override → global default). */
+	teachingPace?: TeachingPace;
+	onChangePace?: (pace: TeachingPace) => void;
+	/** A non-empty, unfinished session can be finished. */
+	canFinish?: boolean;
+	busy?: boolean;
+	onOpenFinish?: () => void;
+	onReopen?: () => void;
 }) {
 	const hasPlan = Boolean(planTree);
 	const hasCodeDefense = Boolean(codeDefenseContext);
@@ -200,7 +226,22 @@ export function SessionHeader({
 					    practice never extracts, so an ever-filling ring with no
 					    run behind it would lie. */}
 					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
-					{kind !== "practice" && !sidecarKind && <PhaseStepper phase={phases.at(-1) ?? "probe"} />}
+					{kind !== "practice" && !sidecarKind && (
+						<PhaseStepper phase={phases.at(-1) ?? "probe"} completed={Boolean(completedAt)} />
+					)}
+					{!sidecarKind && canSkipProbe && onSkipProbe && (
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							data-testid="skip-probe-btn"
+							disabled={busy || skippingProbe}
+							onClick={() => onSkipProbe()}
+							className="whitespace-nowrap"
+						>
+							{skippingProbe ? "Skipping…" : "Skip to teaching"}
+						</Button>
+					)}
 					<span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-border-subtle md:block" />
 					{/* The tool group (design-system polish P2): one quiet pill rail with a
 					    single elevated active segment, so the five tools read as a set
@@ -210,6 +251,19 @@ export function SessionHeader({
 						{/* The plan chip (owner, plan-placement round): session-level
 						    structure beside the phase chip — access to the full-DAG popup
 						    at every width; the marginalia is the wide-screen glance view. */}
+						{!sidecarKind && (!kind || kind === "teach") && !completedAt && teachingPace && onChangePace && (
+							<Select
+								aria-label="Teaching pace"
+								data-testid="session-pace-select"
+								value={teachingPace}
+								onChange={(event) => onChangePace(event.target.value as TeachingPace)}
+								className="h-7 w-auto pl-2 pr-7 text-xs"
+							>
+								<option value="concise">Concise</option>
+								<option value="standard">Standard</option>
+								<option value="deep">Deep</option>
+							</Select>
+						)}
 						{hasPlan && (
 							<Hint label={planOpen ? "Close the plan" : "Open the full plan"} side="bottom">
 								<button
@@ -301,6 +355,30 @@ export function SessionHeader({
 								/>
 							)}
 						</button>
+						{completedAt && onReopen ? (
+							<Button
+								type="button"
+								variant="outline"
+								size="xs"
+								data-testid="reopen-session-btn"
+								onClick={() => onReopen()}
+								className="ml-0.5"
+							>
+								Reopen
+							</Button>
+						) : canFinish && onOpenFinish ? (
+							<Button
+								type="button"
+								variant="outline"
+								size="xs"
+								data-testid="finish-session-btn"
+								disabled={busy}
+								onClick={() => onOpenFinish()}
+								className="ml-0.5"
+							>
+								Finish
+							</Button>
+						) : null}
 					</div>
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</PageHeader>

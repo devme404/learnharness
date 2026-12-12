@@ -10,7 +10,7 @@
 | S2 前置阶段快车道 | ✅ 完成 | `probeSkippedPair` + `POST /api/chats/[id]/skip-probe` + `HANDOFF_TEXT` 即时开讲 + Prober 1–2 轮预算 + Teacher “呈现即开讲”；新用例全绿 |
 | S3 教学节奏档位 | ✅ 完成 | `TeachingPace` 全局 `agent.teachingPace` + 单会话 `ChatSettings.teachingPace` + `buildTeachingPaceNote` 动态注入 + Settings→Agent 分段控件 + 提示词三档语义；model-picker 写作保留 pace |
 | S4 Dock 解锁与 check 默认展开 | ✅ 完成 | `Skip & reply` / `Skip problem` 幽灵按钮 + `AppearanceSettings.collapseTeachChecks`（默认 false，check 默认展开）+ `ReadingThinkingField` 仅 revealPending 时渲染；`questionNeedsReveal` 未动 |
-| S5 全形态会话 UI 闭环 | ⬜ 未开始 | |
+| S5 全形态会话 UI 闭环 | ✅ 完成 | `FinishSessionDialog` + 顶栏 `Skip to teaching` / pace `Select` / `Finish` / `Reopen` + 完成态横幅 + `PhaseStepper completed` + 侧栏 `Completed · …` 与右键 Finish/Reopen + Plan 视图完成态收口 |
 | S6 全量回归验证 | ⬜ 未开始 | |
 
 ### Phase S1 实施记录
@@ -46,6 +46,15 @@
 - `QuestionDock` 新增可选 `onSkip`，操作栏渲染幽灵按钮 `Skip & reply`（`data-testid="question-skip-btn"`，`type="button"`，先 `finishDictation()`）；`PracticeDock` 新增可选 `onSkip`，渲染 `Skip problem`（`data-testid="practice-skip-btn"`）。省略 prop 时旧行为不变。
 - `components/chat.tsx`：`skipPendingQuestion` / `skipActiveProblem`（复用 Esc 的静默 `dismissQuestion`/`dismissProblem`，运行中同时 abort，随后聚焦普通 composer）；`DockOverlay` 新增 `onSkipQuestion` / `onSkipProblem` 透传。`Esc → AbortTurnDialog` 防误触链路保留。
 - 验证：`node scripts/check-ui-tokens.mjs`、`npm run typecheck`、`npm run lint` 0 error；`tests/question-dock-skip.test.tsx tests/render-cards.test.tsx tests/question-core.test.ts tests/pending-question-form.test.tsx tests/render-settings.test.tsx tests/appearance-chrome.test.ts tests/settings-pure.test.ts tests/settings-resolution.test.ts` 225 例全绿；`data/chats` 为空。
+
+### Phase S5 实施记录
+
+- 新建 `components/session/finish-session-dialog.tsx`：目标概念标签、Sidecar 待晋升提示（`Review candidates in Studio`）、可选 Recall 文本域（`finish-recall-textarea`）与 1–5 把握度（`finish-confidence-1..5`，再点取消）、错误 `role="alert"`（danger 令牌）、`Cancel` + 主按钮 `Finish session`（`finish-session-confirm`，提交中 `Finishing…`）；提交 `POST /api/chats/:id/complete`。
+- `PhaseStepper` 新增可选 `completed`：`data-completed="true"`、`aria-label="Session phase: Completed"`、`CheckCircle2Icon` + `Completed`；缺省渲染不变。
+- `SessionHeader` 新增全部可选 props：`completedAt` / `canSkipProbe` / `skippingProbe` / `onSkipProbe` / `teachingPace` / `onChangePace` / `canFinish` / `busy` / `onOpenFinish` / `onReopen`；渲染 `skip-probe-btn`、`session-pace-select`（仅 teach、未完成、非 sidecar）、`finish-session-btn` / `reopen-session-btn`。
+- `app/chat/[id]/page.tsx` 传 `initialCompletedAt` 与 `initialSettings`；`chat.tsx` 新增完成态/会话设置/全局 pace/finish 弹窗/跳过探测等状态与 `syncFromServer` 同步、`lh:settings-saved` 刷新、发送时乐观清完成态；`handleChangePace` 整对象保留 `model`/`thinkingLevel`；`handleSkipProbe` 后 `syncFromServer` + `attachToRunningTurn`；完成态横幅（`session-completed-banner`）含结算摘要、`Back to Today`、`Reopen`；`completed` 透传 `SessionStudioPanel` / `PlanPopup` / `PlanMarginalia`（调用 `derivePlanStatuses(..., { completed })`）。
+- 侧栏：`sessionMeta` 在 busy/compacting 后、pendingQuestion 前返回 `Completed · …`，非紧凑与紧凑行均显示 `CheckCircle2Icon`（`aria-label="Completed session"`）；`SessionContextMenu` 新增可选 `onToggleComplete` 与 `ctx-toggle-complete`（`Reopen session` / `Mark completed`）；`sidebar-sessions-panel.tsx` 实现 `toggleComplete`（POST/DELETE + 乐观 patch + `refresh()`）。
+- 验证：`node scripts/check-ui-tokens.mjs`、`npm run typecheck`、`npm run lint` 0 error；`tests/render-session-lifecycle.test.tsx tests/render-phase-divider.test.tsx tests/render-sidebar.test.tsx tests/render-editorial-overhaul.test.tsx tests/chat-dev-render.test.tsx tests/render-layout.test.tsx` 62 例全绿；`data/chats` 为空。
 
 ---
 

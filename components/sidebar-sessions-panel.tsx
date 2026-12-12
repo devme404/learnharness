@@ -133,6 +133,32 @@ export function SessionsPanel() {
 		}
 	}, []);
 
+	/* Session lifecycle (owner, 2026-12-12): finish or reopen from the
+	   sidebar. The write is one field — the optimistic patch keeps the row
+	   honest while the event stream's refresh catches up. */
+	const toggleComplete = useCallback(async (chat: ChatListItem) => {
+		const completed = Boolean(chat.completedAt);
+		try {
+			const res = await fetch(`/api/chats/${encodeURIComponent(chat.id)}/complete`, {
+				method: completed ? "DELETE" : "POST",
+				...(completed ? {} : { headers: { "Content-Type": "application/json" }, body: "{}" }),
+			});
+			if (!res.ok) return;
+			setChats((prev) =>
+				prev
+					? prev.map((c) =>
+							c.id === chat.id
+								? { ...c, completedAt: completed ? undefined : new Date().toISOString() }
+								: c,
+						)
+					: prev,
+			);
+			void refresh();
+		} catch {
+			/* transient — the next event refresh lands truth */
+		}
+	}, [refresh]);
+
 	/* Instant rename propagation (2026-09-17): the chat header's rename
 	   commits dispatch lh:chat-renamed; patch the snapshot in place instead
 	   of waiting for the 2.5s poll. */
@@ -610,6 +636,7 @@ export function SessionsPanel() {
 							setDeleting(chat);
 							setCtxChatId(null);
 						}}
+						onToggleComplete={(chat) => void toggleComplete(chat)}
 					/>
 				)}
 

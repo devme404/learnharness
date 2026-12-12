@@ -18,6 +18,7 @@ export function SessionContextMenu({
 	onClose,
 	onRename,
 	onDelete,
+	onToggleComplete,
 }: {
 	chatId: string;
 	anchorRef: RefObject<HTMLElement | null>;
@@ -25,6 +26,8 @@ export function SessionContextMenu({
 	onClose: () => void;
 	onRename: () => void;
 	onDelete: (chat: ChatListItem) => void;
+	/** Session lifecycle (2026-12-12): finish or reopen from the menu. */
+	onToggleComplete?: (chat: ChatListItem) => void;
 }) {
 	return (
 		<MenuShell
@@ -56,6 +59,21 @@ export function SessionContextMenu({
 			    anchor download; the route's Content-Disposition names the
 			    file. Sits with the management actions, above Delete (the
 			    destructive action stays last — the danger-fence law). */}
+			{onToggleComplete && (
+				<button
+					type="button"
+					data-testid="ctx-toggle-complete"
+					onClick={() => {
+						const target = chats?.find((c) => c.id === chatId);
+						if (!target) return;
+						onToggleComplete(target);
+						onClose();
+					}}
+					className="flex items-center rounded-control px-2.5 py-1.5 text-left text-ink-primary transition-colors hover:bg-surface-hover"
+				>
+					{chats?.find((c) => c.id === chatId)?.completedAt ? "Reopen session" : "Mark completed"}
+				</button>
+			)}
 			<button
 				type="button"
 				data-testid="ctx-export-md"

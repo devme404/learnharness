@@ -77,6 +77,10 @@ export default async function ChatPage({
 			initialError={turnFailure(chat.id)}
 			initialConfigured={slotsConfigured(record?.models)}
 			initialPrompt={prompt}
+			// Session lifecycle (2026-12-12): the completion stamp + the session's
+			// own settings ride the first paint (pace select, completed chrome).
+			initialCompletedAt={chat.completedAt ?? null}
+			initialSettings={chat.settings}
 			// A teacher turn that outlived its client: the remounted view must
 			// attach (busy shimmer + poll), never resurrect the stale record.
 			initiallyInFlight={isTurnRunning(chat.id)}

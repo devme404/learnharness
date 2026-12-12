@@ -30,6 +30,7 @@ import {
 	projectView,
 	sendToUserText,
 	type ChatInput,
+	type ChatSettings,
 	type LhMarkerMessage,
 	type LhMessage,
 	type LhViewMessage,
@@ -56,6 +57,10 @@ export interface SessionRecordSnapshot {
 	turnInFlight?: boolean;
 	turns?: TurnUsage[];
 	pricing?: SessionPricing;
+	/** Session lifecycle (2026-12-12): the completion stamp, absent = active. */
+	completedAt?: string;
+	/** The session's own model/thinking/teaching-pace overrides. */
+	settings?: ChatSettings;
 }
 export type SessionStatsSnapshot = Pick<SessionRecordSnapshot, "turns" | "pricing">;
 

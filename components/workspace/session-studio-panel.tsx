@@ -44,6 +44,8 @@ export interface SessionStudioPanelProps {
 	sidecarCandidates: ReadonlyArray<SidecarPromoteCandidate>;
 	onPromote?: (selected: SidecarPromoteCandidate[]) => Promise<void> | void;
 	onKeepAsRecord?: () => Promise<void> | void;
+	/** A finished session closes its last plan stay (derivePlanStatuses). */
+	completed?: boolean;
 	className?: string;
 }
 
@@ -66,6 +68,7 @@ export function SessionStudioPanel({
 	sidecarCandidates,
 	onPromote,
 	onKeepAsRecord,
+	completed = false,
 	className,
 }: SessionStudioPanelProps) {
 	const hasPlan = Boolean(planTree && planTree.nodes.length > 0);
@@ -87,9 +90,9 @@ export function SessionStudioPanel({
 	const statuses = useMemo(
 		() =>
 			planTree && planTree.nodes.length > 0
-				? derivePlanStatuses(planTree, messages as Parameters<typeof derivePlanStatuses>[1])
+				? derivePlanStatuses(planTree, messages as Parameters<typeof derivePlanStatuses>[1], { completed })
 				: null,
-		[planTree, messages],
+		[planTree, messages, completed],
 	);
 
 	const livePlanData = useMemo<PlanBlockData | null>(() => {

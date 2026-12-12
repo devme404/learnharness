@@ -1,4 +1,5 @@
 import type { Phase3 } from "@/src/core";
+import { CheckCircle2Icon } from "lucide-react";
 
 /**
  * The in-session phase presentation (owner, minimal-color round —
@@ -96,9 +97,25 @@ export function planNodeCount(
  * ink. It replaces the single uppercase chip in the session header; the
  * transcript's PhaseDivider still marks the seams.
  */
-export function PhaseStepper({ phase }: { phase: Phase3 }) {
+export function PhaseStepper({ phase, completed = false }: { phase: Phase3; completed?: boolean }) {
 	const order: Phase3[] = ["probe", "plan", "teach"];
 	const current = Math.max(0, order.indexOf(phase));
+	if (completed) {
+		// Finished (session lifecycle, 2026-12-12): the steps are history —
+		// one quiet completed state replaces the track.
+		return (
+			<span
+				data-testid="phase-stepper"
+				data-phase="completed"
+				data-completed="true"
+				aria-label="Session phase: Completed"
+				className="flex shrink-0 items-center gap-1.5 select-none text-ink-primary"
+			>
+				<CheckCircle2Icon aria-hidden="true" className="size-3.5" />
+				<span className="text-xs font-medium text-ink-primary">Completed</span>
+			</span>
+		);
+	}
 	return (
 		<span
 			data-testid="phase-stepper"

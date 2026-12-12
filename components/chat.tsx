@@ -69,10 +69,13 @@ import {
 	type ModelSlotName,
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
+import { timeAgo } from "@/components/sidebar-session-rows";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, BookOpenIcon, Code2Icon, DumbbellIcon, LockIcon, MessageCircleQuestionIcon, PanelRightIcon, SparklesIcon, WaypointsIcon } from "lucide-react";
+import { FinishSessionDialog } from "@/components/session/finish-session-dialog";
+import { onSettingsSaved } from "@/components/settings-signal";
+import { ArrowRightIcon, BookOpenIcon, CheckCircle2Icon, Code2Icon, DumbbellIcon, LockIcon, MessageCircleQuestionIcon, PanelRightIcon, SparklesIcon, WaypointsIcon } from "lucide-react";
 import type { ParsonsItem, PlanBlockData } from "@/src/core";
 import { ExamSimulationBar, type ExamItemTiming } from "@/components/harness/exam-simulation-bar";
 import { ParsonsOrderCard } from "@/components/harness/parsons-order-card";
@@ -94,7 +97,7 @@ import { PluginQuestionDock } from "./plugin-question-dock";
 import { PluginQuestionPart } from "./plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
 import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type PluginQuestionDismissalTarget } from "./plugin-question-dismissal";
-import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
+import { pendingPluginQuestionOf, pluginQuestionCallsOf, resolveSettings, type TeachingPace, type UserSettings } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
@@ -275,6 +278,8 @@ export function Chat({
 	initialConfigured = false,
 	kind = "teach",
 	codeDefenseContext,
+	initialCompletedAt = null,
+	initialSettings,
 }: {
 	chatId: string;
 	title: string;
@@ -301,6 +306,12 @@ export function Chat({
 	initialConfigured?: boolean;
 	/** Optional hydrated code defense snapshot context for split-pane diff viewing. */
 	codeDefenseContext?: CodeDefenseContext;
+	/** Session lifecycle (2026-12-12): the completion stamp — finished
+	 *  sessions render the completed header + banner, and reopen at will. */
+	initialCompletedAt?: string | null;
+	/** The session's own model/thinking/teaching-pace overrides (the
+	 *  server page's record), so the pace select paints instantly. */
+	initialSettings?: ChatSettings;
 }) {
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
@@ -371,6 +382,48 @@ export function Chat({
 	// the composer, shows the pre-first-chunk shimmer, and drives the 1500ms
 	// record poll that adopts at settle if the stream can't attach.
 	const [turnInFlight, setTurnInFlight] = useState(initiallyInFlight ?? false);
+
+	// SESSION LIFECYCLE (owner, 2026-12-12): the completion stamp, the
+	// session's own settings (pace override), the learner's global pace,
+	// and the finish dialog's state. `syncFromServer` keeps the first two
+	// honest with the record; the agent section's save signal refreshes
+	// the global pace.
+	const [completedAt, setCompletedAt] = useState<string | null>(initialCompletedAt ?? null);
+	const [chatSettings, setChatSettings] = useState<ChatSettings>(initialSettings ?? {});
+	const [defaultTeachingPace, setDefaultTeachingPace] = useState<TeachingPace>("standard");
+	const [finishOpen, setFinishOpen] = useState(false);
+	const [skippingProbe, setSkippingProbe] = useState(false);
+	const [completionNotice, setCompletionNotice] = useState<{ settledNodeIds: string[]; extractionStarted: boolean } | null>(null);
+	useEffect(() => {
+		let cancelled = false;
+		const readPace = async () => {
+			try {
+				const res = await fetch("/api/settings", { cache: "no-store" });
+				const body = (await res.json()) as { settings?: UserSettings | null };
+				if (cancelled) return;
+				setDefaultTeachingPace(resolveSettings(body.settings ?? null).agent.teachingPace);
+			} catch {
+				/* keep the factory default */
+			}
+		};
+		void readPace();
+		const unsubscribe = onSettingsSaved((section) => {
+			if (section === "agent") void readPace();
+		});
+		return () => {
+			cancelled = true;
+			unsubscribe();
+		};
+	}, []);
+	// The optimistic half of auto-reopen: a turn starting on a finished
+	// session clears the banner at once (the server clears the stamp in the
+	// same write-ahead that persists the message).
+	useEffect(() => {
+		if (status === "submitted" || status === "streaming") {
+			setCompletedAt((current) => (current === null ? current : null));
+			setCompletionNotice(null);
+		}
+	}, [status]);
 
 	// Cognitive Harness 2.0: Closed-book exam simulation & per-item timing.
 	const [examActive, setExamActive] = useState(false);
@@ -1346,6 +1399,10 @@ export function Chat({
 		if (!record) return;
 		if (Array.isArray(record.turns)) setTurns(record.turns);
 		setPricing(record.pricing);
+		// Lifecycle truth rides the same read: the completion stamp and the
+		// session's own settings (a reopen, a pace write, a finish).
+		setCompletedAt(record.completedAt ?? null);
+		setChatSettings(record.settings ?? {});
 		// The continuation seam (contracts.ts protocol §4): a job result
 		// landing in the record leaves the agent owing a continuation — the
 		// record ENDS on un-consumed results, the dock owns no question, and
@@ -1355,6 +1412,93 @@ export function Chat({
 		// sync must never automatically replace a reply that failed to save.
 		continueIfOwed(record.messages);
 	}, [readRecord, continueIfOwed]);
+
+	// ── Session lifecycle handlers (owner, 2026-12-12) ─────────────────────
+	const effectiveTeachingPace: TeachingPace = chatSettings.teachingPace ?? defaultTeachingPace;
+
+	/** The pace write is REPLACE-WHOLE: carry the record's model + thinking
+	 *  level verbatim, or a pace change would silently reset the model. */
+	const handleChangePace = useCallback(
+		async (nextPace: TeachingPace) => {
+			const previous = chatSettings;
+			const next: ChatSettings = { ...chatSettings, teachingPace: nextPace };
+			setChatSettings(next);
+			try {
+				const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/settings`, {
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(next),
+				});
+				if (!res.ok) {
+					setChatSettings(previous);
+					return;
+				}
+				const body = (await res.json().catch(() => null)) as { settings?: ChatSettings } | null;
+				if (body?.settings) setChatSettings(body.settings);
+			} catch {
+				setChatSettings(previous);
+			}
+		},
+		[chatId, chatSettings],
+	);
+
+	const handleSkipProbe = useCallback(async () => {
+		if (skippingProbe) return;
+		setSkippingProbe(true);
+		try {
+			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/skip-probe`, { method: "POST" });
+			if (!res.ok) return;
+			await syncFromServer();
+			// The server queued the handoff wake: attach to the teacher's turn.
+			attachToRunningTurn();
+		} catch {
+			/* the seam stays pending; a plain message still reaches the teacher */
+		} finally {
+			setSkippingProbe(false);
+		}
+	}, [attachToRunningTurn, chatId, skippingProbe, syncFromServer]);
+
+	const handleReopen = useCallback(async () => {
+		try {
+			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/complete`, { method: "DELETE" });
+			if (!res.ok) return;
+			setCompletedAt(null);
+			setCompletionNotice(null);
+			await syncFromServer();
+		} catch {
+			/* transient */
+		}
+	}, [chatId, syncFromServer]);
+
+	const handleFinishCompleted = useCallback(
+		(result: { completedAt: string; settledNodeIds: string[]; extractionStarted: boolean }) => {
+			setCompletedAt(result.completedAt);
+			setCompletionNotice({ settledNodeIds: result.settledNodeIds, extractionStarted: result.extractionStarted });
+			void syncFromServer();
+		},
+		[syncFromServer],
+	);
+
+	/** The session's REAL graph targets, by readable name (the finish card). */
+	const targetGraphNodes = useMemo(() => {
+		const nodes = new Map<string, { id: string; name: string }>();
+		for (const message of messages) {
+			for (const part of message.parts) {
+				if (part.type !== "data-graph-context" || !part.data || typeof part.data !== "object") continue;
+				const propositions = (part.data as { propositions?: Array<{ id?: unknown; name?: unknown; statement?: unknown }> }).propositions;
+				if (!Array.isArray(propositions)) continue;
+				for (const proposition of propositions) {
+					if (typeof proposition?.id !== "string") continue;
+					if (nodes.has(proposition.id)) continue;
+					nodes.set(proposition.id, {
+						id: proposition.id,
+						name: typeof proposition.name === "string" && proposition.name.trim() ? proposition.name : proposition.id,
+					});
+				}
+			}
+		}
+		return [...nodes.values()];
+	}, [messages]);
 
 	// The settled terminal's other half (stream-reattach wave): the
 	// transport resolved turn-settled — no turn running, the record is
@@ -1882,6 +2026,16 @@ export function Chat({
 					actionContext={actionContext}
 					captureActionContext={captureActionContext}
 					refreshPluginActions={refreshPluginActions}
+					completedAt={completedAt}
+					canSkipProbe={(!kind || kind === "teach") && !sidecarKind && phases.at(-1) === "probe" && !completedAt}
+					skippingProbe={skippingProbe}
+					onSkipProbe={() => void handleSkipProbe()}
+					teachingPace={effectiveTeachingPace}
+					onChangePace={(pace) => void handleChangePace(pace)}
+					canFinish={messages.length > 0 && !completedAt}
+					busy={busy}
+					onOpenFinish={() => setFinishOpen(true)}
+					onReopen={() => void handleReopen()}
 				/>
 
 				<ExamSimulationBar
@@ -2243,6 +2397,40 @@ export function Chat({
 									</Button>
 								</div>
 							)}
+						{completedAt && (
+							<div
+								data-testid="session-completed-banner"
+								className="mt-2 flex flex-col gap-2 rounded-card border border-border-subtle bg-surface-subtle px-4 py-3"
+							>
+								<div className="flex flex-wrap items-center justify-between gap-3">
+									<div className="flex min-w-0 items-center gap-2 text-sm">
+										<CheckCircle2Icon className="size-4 shrink-0 text-ink-secondary" aria-hidden />
+										<span className="font-medium text-ink-primary">Session completed</span>
+										<span className="text-ink-tertiary">· {timeAgo(completedAt)}</span>
+									</div>
+									<div className="flex items-center gap-2">
+										<Button type="button" variant="outline" size="xs" onClick={() => router.push("/")}>
+											Back to Today
+										</Button>
+										<Button type="button" variant="outline" size="xs" data-testid="banner-reopen-btn" onClick={() => void handleReopen()}>
+											Reopen
+										</Button>
+									</div>
+								</div>
+								{completionNotice && (completionNotice.settledNodeIds.length > 0 || completionNotice.extractionStarted) && (
+									<p className="text-xs text-ink-tertiary">
+										{completionNotice.settledNodeIds.length > 0
+											? `${completionNotice.settledNodeIds.length} concept${completionNotice.settledNodeIds.length === 1 ? "" : "s"} settled into your learning progress.`
+											: ""}
+										{completionNotice.settledNodeIds.length > 0 && completionNotice.extractionStarted ? " " : ""}
+										{completionNotice.extractionStarted ? "The session's last stretch is being extracted into your map." : ""}
+									</p>
+								)}
+								<p className="text-xs text-ink-tertiary">
+									Send a new message to keep going — the session reopens automatically.
+								</p>
+							</div>
+						)}
 					</TranscriptStream>
 				{/* The dock: an overlay sibling of the scroller (the
 				    use-stick-to-bottom pattern). The scroll-down button lives
@@ -2293,7 +2481,7 @@ export function Chat({
 					onModelChange={recordSelectedModel}
 					plan={
 						hasPlan && !(studioOpen && effectiveStudioTab === "plan") ? (
-							<PlanMarginalia messages={messages} />
+							<PlanMarginalia messages={messages} completed={Boolean(completedAt)} />
 						) : undefined
 					}
 					onOpenPlan={() => setPlanOpen(true)}
@@ -2427,6 +2615,7 @@ export function Chat({
 					sidecarCandidates={sidecarCandidates}
 					onPromote={handleSidecarPromote}
 					onKeepAsRecord={handleSidecarKeepAsRecord}
+					completed={Boolean(completedAt)}
 				/>
 
 				{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
@@ -2443,7 +2632,7 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
+				{planOpen && <PlanPopup messages={messages} completed={Boolean(completedAt)} onClose={() => setPlanOpen(false)} />}
 				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
 				{citationEdit && (
 					<CitationCommentPopover
@@ -2461,6 +2650,19 @@ export function Chat({
 				)}
 				</SurfaceRegion>
 				<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
+				<FinishSessionDialog
+					open={finishOpen}
+					onClose={() => setFinishOpen(false)}
+					chatId={chatId}
+					kind={kind}
+					targetNodes={targetGraphNodes}
+					sidecarCandidateCount={sidecarCandidates.length}
+					onOpenPromote={() => {
+						setStudioTab("promote");
+						setStudioOpen(true);
+					}}
+					onCompleted={handleFinishCompleted}
+				/>
 				</div>
 			</div>
 		</div>

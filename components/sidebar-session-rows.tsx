@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Code2Icon, CompassIcon, DumbbellIcon } from "lucide-react";
+import { CheckCircle2Icon, Code2Icon, CompassIcon, DumbbellIcon } from "lucide-react";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { SIDEBAR_COMPACT_ROW, sidebarNameFont, sidebarRowBox } from "@/components/sidebar-folders";
@@ -53,11 +53,13 @@ export function timeAgo(iso: string, now = new Date()): string {
  *  ever wanted. */
 function sessionMeta(chat: ChatListItem): string {
 	if (chat.compacting) return `Compacting context · ${timeAgo(chat.updatedAt)}`;
+	if (chat.busy) return "Working…";
+	// Finished sessions say so — a completion is a real resting state.
+	if (chat.completedAt) return `Completed · ${timeAgo(chat.completedAt)}`;
 	if (chat.pendingQuestion) return `Waiting for input · ${timeAgo(chat.updatedAt)}`;
 	if ((chat.kind ?? "teach") === "practice" && chat.pendingProblem) {
 		return `Problem waiting · ${timeAgo(chat.updatedAt)}`;
 	}
-	if (chat.busy) return "Working…";
 	return timeAgo(chat.updatedAt);
 }
 
@@ -110,6 +112,9 @@ export function SessionRow({
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
 			    was left of the name; right-aligned keeps the titles flush with
 			    the teaching rows and reads cleaner. */}
+			{chat.completedAt && (
+				<CheckCircle2Icon className="size-3.5 shrink-0 text-ink-tertiary" aria-label="Completed session" />
+			)}
 			{(chat.kind ?? "teach") === "practice" && (
 				<DumbbellIcon className="size-3.5 shrink-0 text-ink-tertiary" aria-label="Practice session" />
 			)}
