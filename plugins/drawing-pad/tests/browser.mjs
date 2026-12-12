@@ -50,7 +50,9 @@ try {
     if (url.pathname === "/styles/nested/deeper.css") { response.setHeader("content-type", "text/css"); response.end('@supports (font-family:serif){@media screen{@font-face{font-family:"Drawing Fixture, Nested";font-display:swap;src:url("../../fonts/cmunbx.ttf") format("truetype")}}}'); return; }
     if (url.pathname === "/fixture.js") { file = path.join(evidence, "fixture.js"); type = "text/javascript"; }
     else if (url.pathname === "/plugin.css") { file = path.join(root, "src/styles.css"); type = "text/css"; }
-    else if (url.pathname === "/fonts/cmunbx.ttf") { file = path.join(repo, "public/fonts/cmunbx.ttf"); type = "font/ttf"; }
+    // A test-only fixture: the app no longer ships the CMU face, but the
+    // browser suite still exercises UTF-8 TTF embedding and font reuse.
+    else if (url.pathname === "/fonts/cmunbx.ttf") { file = path.join(root, "tests/fixtures/cmunbx.ttf"); type = "font/ttf"; }
     else if (url.pathname.startsWith("/katex/")) {
       const suffix = decodeURIComponent(url.pathname.slice(7));
       file = path.resolve(repo, "node_modules/katex/dist", suffix);
