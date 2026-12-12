@@ -20,7 +20,7 @@ import { exportThemeFile, type AppearanceSettings, type Theme } from "@/src/core
 
 /** The selected card's frame: a 2px gap in the dialog surface, then a 1px
  *  ring in the theme accent (the check by the name does the rest). */
-const SELECTED_FRAME = "shadow-[0_0_0_2px_var(--card),0_0_0_3px_var(--lh-accent)]";
+const SELECTED_FRAME = "shadow-[0_0_0_2px_var(--background),0_0_0_3px_var(--lh-accent)]";
 
 function Dot({ color, edge }: { color: string; edge?: string }) {
 	return (
@@ -128,7 +128,7 @@ export function ThemeCards({
 			<div className="flex items-end justify-between gap-4">
 				<span className="min-w-0">
 					<span className="block text-base font-medium text-ink-primary">Theme</span>
-					<span data-testid="theme-hint" className="block text-xs text-muted-foreground/70">
+					<span data-testid="theme-hint" className="block text-xs text-ink-tertiary">
 						{active.name} · {active.mode} · sets every color below
 					</span>
 				</span>
@@ -163,7 +163,7 @@ export function ThemeCards({
 										{selected && <CheckIcon className="size-3.5 shrink-0" strokeWidth={2.5} />}
 										<span className="truncate">{theme.name}</span>
 									</span>
-									<span className="shrink-0 rounded-control border border-border px-1.5 font-ui text-xs uppercase tracking-wider text-muted-foreground">
+									<span className="shrink-0 rounded-control border border-border-subtle bg-surface-subtle px-1.5 py-0.5 font-ui text-xs text-ink-secondary">
 										{theme.builtin ? theme.mode : "custom"}
 									</span>
 								</span>
@@ -194,7 +194,7 @@ export function ThemeCards({
 					{importError ? (
 						<span data-testid="theme-import-error" className="text-error">{importError}</span>
 					) : (
-						<span className="text-muted-foreground/70">name · mode · colors</span>
+						<span className="text-ink-tertiary">name · mode · colors</span>
 					)}
 				</button>
 				<input

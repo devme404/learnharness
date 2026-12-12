@@ -180,7 +180,7 @@ export function ReadingSummaryForm({
 			<div>
 				<label
 					htmlFor="reading-summary-nodeids"
-					className="mb-1 block font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
+					className="mb-1 block font-ui text-xs font-medium text-ink-secondary"
 				>
 					Target Node IDs
 				</label>
@@ -195,13 +195,13 @@ export function ReadingSummaryForm({
 						setNodeIdsRaw(e.target.value);
 					}}
 					placeholder="n_abc123, n_def456"
-					className="w-full rounded-card border border-border/75 bg-background px-3 py-1.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-primary disabled:opacity-60"
+					className="w-full rounded-card border border-border-subtle bg-surface-canvas px-3 py-1.5 font-mono text-xs text-ink-primary outline-none transition-colors focus:border-primary disabled:opacity-60"
 				/>
 			</div>
 			<div>
 				<label
 					htmlFor="reading-summary-chapter"
-					className="mb-1 block font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
+					className="mb-1 block font-ui text-xs font-medium text-ink-secondary"
 				>
 					Chapter ID (optional)
 				</label>
@@ -213,7 +213,7 @@ export function ReadingSummaryForm({
 					disabled={submitting}
 					onChange={(e) => setChapterId(e.target.value)}
 					placeholder="ch_..."
-					className="w-full rounded-card border border-border/75 bg-background px-3 py-1.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-primary disabled:opacity-60"
+					className="w-full rounded-card border border-border-subtle bg-surface-canvas px-3 py-1.5 font-mono text-xs text-ink-primary outline-none transition-colors focus:border-primary disabled:opacity-60"
 				/>
 			</div>
 		</div>
@@ -226,11 +226,11 @@ export function ReadingSummaryForm({
 					<div className="mb-1.5 flex items-center justify-between gap-2">
 						<label
 							htmlFor="reading-summary-prose"
-							className="font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
+							className="font-ui text-xs font-medium text-ink-secondary"
 						>
 							Concise Recall Summary
 						</label>
-						<span className="font-mono text-xs tabular-nums text-muted-foreground">
+						<span className=" text-xs tabular-nums text-ink-secondary">
 							{wordCount} word{wordCount === 1 ? "" : "s"}
 						</span>
 					</div>
@@ -242,14 +242,14 @@ export function ReadingSummaryForm({
 						disabled={submitting}
 						onChange={(e) => setSummaryText(e.target.value)}
 						placeholder="Without peeking at notes, recall the core mechanism, invariant, or conclusion in 2–4 concise sentences (30–60s)…"
-						className="w-full resize-y rounded-card border border-border/75 bg-background px-3 py-2 text-sm text-foreground outline-none transition-colors focus:border-primary disabled:opacity-60"
+						className="w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3 py-2 text-sm text-ink-primary outline-none transition-colors focus:border-primary disabled:opacity-60"
 					/>
 				</div>
 
 				<div>
 					<label
 						htmlFor="reading-summary-keypoints"
-						className="mb-1.5 block font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
+						className="mb-1.5 block font-ui text-xs font-medium text-ink-secondary"
 					>
 						Key Points (optional, comma-separated)
 					</label>
@@ -261,12 +261,12 @@ export function ReadingSummaryForm({
 						disabled={submitting}
 						onChange={(e) => setKeyPointsRaw(e.target.value)}
 						placeholder="e.g. invariant, boundary case, time complexity"
-						className="w-full rounded-card border border-border/75 bg-background px-3 py-2 text-sm text-foreground outline-none transition-colors focus:border-primary disabled:opacity-60"
+						className="w-full rounded-card border border-border-subtle bg-surface-canvas px-3 py-2 text-sm text-ink-primary outline-none transition-colors focus:border-primary disabled:opacity-60"
 					/>
 				</div>
 
 				<div>
-					<span className="mb-1.5 block font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+					<span className="mb-1.5 block font-ui text-xs font-medium text-ink-secondary">
 						Recall Confidence (optional, 1–5)
 					</span>
 					<div className="flex items-center gap-1.5" role="group" aria-label="Confidence 1 to 5">
@@ -283,10 +283,10 @@ export function ReadingSummaryForm({
 										setConfidenceLevel((prev) => (prev === level ? null : level))
 									}
 									className={cn(
-										"size-8 cursor-pointer rounded-control border font-mono text-xs tabular-nums transition-colors disabled:opacity-60",
+										"size-8 cursor-pointer rounded-control border text-xs tabular-nums transition-colors disabled:opacity-60",
 										selected
-											? "border-primary bg-primary/15 font-semibold text-foreground"
-											: "border-border/75 bg-background text-muted-foreground hover:border-primary/50 hover:text-foreground",
+											? "border-primary bg-surface-hover-subtle font-semibold text-ink-primary"
+											: "border-border-subtle bg-surface-canvas text-ink-secondary hover:border-accent-border hover:text-ink-primary",
 									)}
 								>
 									{level}
@@ -297,13 +297,13 @@ export function ReadingSummaryForm({
 				</div>
 
 				{collapsibleAdvanced ? (
-					<div className="rounded-card border border-border/70 bg-background/40">
+					<div className="rounded-card border border-border-subtle bg-surface-canvas">
 						<button
 							type="button"
 							aria-expanded={advancedOpen}
 							data-testid="reading-summary-advanced-toggle"
 							onClick={() => setAdvancedOpen((prev) => !prev)}
-							className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left font-ui text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+							className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left font-ui text-xs font-medium text-ink-secondary transition-colors hover:text-ink-primary"
 						>
 							<span className="flex items-center gap-1.5">
 								{advancedOpen ? (
@@ -313,13 +313,13 @@ export function ReadingSummaryForm({
 								)}
 								<span>Advanced / Telemetry</span>
 							</span>
-							<span className="font-mono text-xs tabular-nums text-muted-foreground/80">
+							<span className=" text-xs tabular-nums text-ink-tertiary">
 								{parsedNodeIds.length > 0
 									? `${parsedNodeIds.length} node${parsedNodeIds.length === 1 ? "" : "s"} linked`
 									: "Auto-linked"}
 							</span>
 						</button>
-						<div className={cn("border-t border-border/60 p-3", !advancedOpen && "hidden")}>
+						<div className={cn("border-t border-border-subtle p-3", !advancedOpen && "hidden")}>
 							{telemetryFields}
 						</div>
 					</div>
@@ -340,7 +340,7 @@ export function ReadingSummaryForm({
 				{result && (
 					<div
 						data-testid="reading-summary-feedback"
-						className="rounded-card border border-success/40 bg-success/10 p-3 text-xs text-foreground"
+						className="rounded-card border border-success/40 bg-success/10 p-3 text-xs text-ink-primary"
 					>
 						<div className="mb-1.5 flex items-center justify-between gap-2">
 							<div className="flex items-center gap-1.5 font-ui font-medium">
@@ -352,42 +352,42 @@ export function ReadingSummaryForm({
 								color="var(--lh-success)"
 							/>
 						</div>
-						<dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-muted-foreground">
+						<dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-ink-secondary">
 							<div>
 								<dt className="inline">Nodes: </dt>
-								<dd className="inline font-mono text-foreground">
+								<dd className="inline font-mono text-ink-primary">
 									{result.nodeIds.length > 0 ? result.nodeIds.join(", ") : "—"}
 								</dd>
 							</div>
 							<div>
 								<dt className="inline">Length: </dt>
-								<dd className="inline font-mono tabular-nums text-foreground">
+								<dd className="inline tabular-nums text-ink-primary">
 									{result.summaryLength} chars
 								</dd>
 							</div>
 							{result.chapterId && (
 								<div>
 									<dt className="inline">Chapter: </dt>
-									<dd className="inline font-mono text-foreground">{result.chapterId}</dd>
+									<dd className="inline font-mono text-ink-primary">{result.chapterId}</dd>
 								</div>
 							)}
 							{result.courseId && (
 								<div>
 									<dt className="inline">Course: </dt>
-									<dd className="inline font-mono text-foreground">{result.courseId}</dd>
+									<dd className="inline font-mono text-ink-primary">{result.courseId}</dd>
 								</div>
 							)}
 						</dl>
 						{result.evaluation && (
 							<div
 								data-testid="reading-summary-evaluation"
-								className="mt-3 flex flex-col gap-2.5 border-t border-border/70 pt-3"
+								className="mt-3 flex flex-col gap-2.5 border-t border-border-subtle pt-3"
 							>
 								<div
 									data-testid="reading-summary-evaluation-mode"
 									className="flex items-center justify-between gap-2"
 								>
-									<span className="font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+									<span className="font-ui text-xs font-medium text-ink-secondary">
 										Recall Evaluation
 									</span>
 									<StatusBadge
@@ -405,14 +405,14 @@ export function ReadingSummaryForm({
 								{result.evaluation.coveredPoints.length > 0 && (
 									<div
 										data-testid="reading-summary-covered-points"
-										className="rounded-card border border-success/30 bg-card/75 p-2.5"
+										className="rounded-card border border-success/30 bg-surface-subtle p-2.5"
 									>
-										<div className="mb-1 font-ui text-xs font-semibold uppercase tracking-wide text-success">
+										<div className="mb-1 font-ui text-xs font-semibold text-success">
 											Covered Points
 										</div>
 										<ul className="flex flex-col gap-1">
 											{result.evaluation.coveredPoints.map((point, idx) => (
-												<li key={idx} className="flex items-start gap-1.5 text-foreground">
+												<li key={idx} className="flex items-start gap-1.5 text-ink-primary">
 													<CheckCircle2Icon
 														className="mt-0.5 size-3.5 shrink-0 text-success"
 														aria-hidden
@@ -429,12 +429,12 @@ export function ReadingSummaryForm({
 										data-testid="reading-summary-missed-points"
 										className="rounded-card border border-warning/40 bg-warning/10 p-2.5"
 									>
-										<div className="mb-1 font-ui text-xs font-semibold uppercase tracking-wide text-warning">
+										<div className="mb-1 font-ui text-xs font-semibold text-warning">
 											Missed Points
 										</div>
 										<ul className="flex flex-col gap-1">
 											{result.evaluation.missedPoints.map((point, idx) => (
-												<li key={idx} className="flex items-start gap-1.5 text-foreground">
+												<li key={idx} className="flex items-start gap-1.5 text-ink-primary">
 													<AlertTriangleIcon
 														className="mt-0.5 size-3.5 shrink-0 text-warning"
 														aria-hidden
@@ -449,13 +449,13 @@ export function ReadingSummaryForm({
 								{result.evaluation.followUpPrompt !== null && (
 									<div
 										data-testid="reading-summary-followup-prompt"
-										className="rounded-card border border-border/75 bg-card p-2.5"
+										className="rounded-card border border-border-subtle bg-surface-elevated p-2.5"
 									>
-										<div className="mb-1 flex items-center gap-1.5 font-ui text-xs font-semibold uppercase tracking-wide text-primary">
+										<div className="mb-1 flex items-center gap-1.5 font-ui text-xs font-semibold text-primary">
 											<MessageSquareIcon className="size-3.5 shrink-0" aria-hidden />
 											<span>Follow-Up Check</span>
 										</div>
-										<p className="text-foreground">{result.evaluation.followUpPrompt}</p>
+										<p className="text-ink-primary">{result.evaluation.followUpPrompt}</p>
 									</div>
 								)}
 							</div>
@@ -474,7 +474,7 @@ export function ReadingSummaryForm({
 				)}
 			</div>
 
-			<div className="mt-4 flex items-center justify-end gap-2 border-t border-border/70 pt-3">
+			<div className="mt-4 flex items-center justify-end gap-2 border-t border-border-subtle pt-3">
 				{onClose && (
 					<Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={submitting}>
 						Close

@@ -48,8 +48,8 @@ export function SettingsGroup({
 	testid?: string;
 }) {
 	return (
-		<div data-testid={testid} className="mt-5 border-t border-border/60 pt-4 first:mt-0 first:border-t-0 first:pt-0">
-			<p className="mb-2 text-xs uppercase tracking-widest text-muted-foreground">{label}</p>
+		<div data-testid={testid} className="mt-5 border-t border-border-subtle pt-4 first:mt-0 first:border-t-0 first:pt-0">
+			<p className="mb-2 text-xs font-medium text-ink-tertiary">{label}</p>
 			<div className="flex flex-col gap-2">{children}</div>
 		</div>
 	);
@@ -97,13 +97,17 @@ export function SettingsMenuTrigger({
 		{...props}
 		disabled={disabled}
 		className={cn(
+			// The settings trigger keeps its legacy tokens on purpose:
+			// tests/render-settings.test.tsx pins border-border/bg-background and
+			// the hover color by name (not in this pass's whitelist), and the
+			// surface is already token-clean.
 			"flex h-7 items-center gap-1 rounded-control border border-border bg-background px-1.5 font-ui text-xs text-foreground transition-colors",
 			disabled || unavailable ? "cursor-not-allowed" : "hover:border-muted-foreground/50",
 			className,
 		)}
 	>
 		<span className="min-w-0 flex-1 truncate">{value}</span>
-		<span aria-hidden className="text-muted-foreground">▾</span>
+		<span aria-hidden className="text-ink-tertiary">▾</span>
 	</button>;
 }
 
@@ -216,7 +220,7 @@ export function ThinSelect({
 			disabled={disabled}
 			onChange={(e) => onChange(e.target.value)}
 			className={cn(
-				"h-7 rounded-control border border-border bg-background px-1.5 font-ui text-xs text-foreground outline-none",
+				"h-7 rounded-control border border-border-default bg-surface-elevated px-1.5 font-ui text-xs text-ink-primary outline-none focus:border-[var(--lh-accent)]",
 				disabled && "cursor-not-allowed",
 			)}
 		>
@@ -345,7 +349,7 @@ export function CommitInput({
 					e.currentTarget.blur();
 				}
 			}}
-			className="h-7 w-40 rounded-control border border-border bg-background px-2 font-ui text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
+			className="h-7 w-40 rounded-control border border-border-default bg-surface-elevated px-2 font-ui text-xs text-ink-primary outline-none placeholder:text-ink-tertiary focus:border-[var(--lh-accent)]"
 		/>
 	);
 }

@@ -16,6 +16,8 @@ import {
 	type SidecarPromoteCandidate,
 } from "@/components/harness/sidecar-promote-card";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { CounterBadge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import {
 	derivedNodeStatus,
@@ -117,12 +119,12 @@ export function SessionStudioPanel({
 			aria-label="Session Studio"
 			data-testid="session-studio-panel"
 			className={cn(
-				"flex min-h-0 w-88 shrink-0 flex-col border-l border-border/70 bg-card/35 xl:w-96",
+				"flex min-h-0 w-88 shrink-0 flex-col border-l border-border-subtle bg-surface-subtle xl:w-96",
 				className,
 			)}
 		>
 			{/* Studio tab bar */}
-			<div className="flex items-center justify-between gap-2 border-b border-border/70 bg-card/60 px-3 py-2">
+			<div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-surface-subtle px-3 py-2">
 				<div role="tablist" aria-label="Studio tools" className="flex min-w-0 items-center gap-1">
 					{hasPlan && (
 						<button
@@ -134,11 +136,11 @@ export function SessionStudioPanel({
 							className={cn(
 								"flex cursor-pointer items-center gap-1.5 rounded-control border px-2.5 py-1 font-ui text-xs transition-colors",
 								resolvedTab === "plan"
-									? "border-border bg-background font-medium text-foreground shadow-xs"
-									: "border-transparent text-muted-foreground hover:bg-background/50 hover:text-foreground",
+									? "border-border-subtle bg-surface-elevated font-medium text-ink-primary shadow-[var(--shadow-card)]"
+									: "border-transparent text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
 							)}
 						>
-							<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
+							<WaypointsIcon className="size-3.5" aria-hidden />
 							<span>Plan</span>
 						</button>
 					)}
@@ -152,11 +154,11 @@ export function SessionStudioPanel({
 							className={cn(
 								"flex cursor-pointer items-center gap-1.5 rounded-control border px-2.5 py-1 font-ui text-xs transition-colors",
 								resolvedTab === "recall"
-									? "border-border bg-background font-medium text-foreground shadow-xs"
-									: "border-transparent text-muted-foreground hover:bg-background/50 hover:text-foreground",
+									? "border-border-subtle bg-surface-elevated font-medium text-ink-primary shadow-[var(--shadow-card)]"
+									: "border-transparent text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
 							)}
 						>
-							<BookOpenIcon className="size-3.5 text-primary" aria-hidden />
+							<BookOpenIcon className="size-3.5" aria-hidden />
 							<span>Recall Summary</span>
 						</button>
 					)}
@@ -170,16 +172,14 @@ export function SessionStudioPanel({
 							className={cn(
 								"flex cursor-pointer items-center gap-1.5 rounded-control border px-2.5 py-1 font-ui text-xs transition-colors",
 								resolvedTab === "promote"
-									? "border-border bg-background font-medium text-foreground shadow-xs"
-									: "border-transparent text-muted-foreground hover:bg-background/50 hover:text-foreground",
+									? "border-border-subtle bg-surface-elevated font-medium text-ink-primary shadow-[var(--shadow-card)]"
+									: "border-transparent text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
 							)}
 						>
-							<GitBranchPlusIcon className="size-3.5 text-primary" aria-hidden />
+							<GitBranchPlusIcon className="size-3.5" aria-hidden />
 							<span>Promote</span>
 							{sidecarCandidates.length > 0 && (
-								<span className="rounded-full bg-primary/15 px-1.5 py-0.2 font-mono text-xs font-medium text-primary">
-									{sidecarCandidates.length}
-								</span>
+								<CounterBadge>{sidecarCandidates.length}</CounterBadge>
 							)}
 						</button>
 					)}
@@ -203,10 +203,10 @@ export function SessionStudioPanel({
 					<div data-testid="studio-plan-view" className="flex flex-col gap-3 p-4">
 						<div className="flex items-center justify-between gap-2">
 							<div className="flex items-center gap-2">
-								<span className="font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+								<span className="font-ui text-xs font-medium text-ink-secondary">
 									Lesson Plan
 								</span>
-								<span className="font-mono text-xs tabular-nums text-muted-foreground">
+								<span className="text-xs tabular-nums text-ink-tertiary">
 									{visitedCount}/{livePlanData.nodes.length} visited
 								</span>
 							</div>
@@ -222,16 +222,16 @@ export function SessionStudioPanel({
 							</Button>
 						</div>
 
-						<div className="rounded-card border border-border/75 bg-background/50 p-3">
+						<Card tone="elevated" padding="sm">
 							<PlanBlock data={livePlanData} onOpen={onOpenPlan} />
-						</div>
+						</Card>
 					</div>
 				)}
 
 				{resolvedTab === "recall" && (
 					<div data-testid="studio-recall-view" className="flex min-h-0 flex-1 flex-col">
-						<div className="border-b border-border/60 bg-background/30 px-4 py-2.5">
-							<p className="font-ui text-xs text-muted-foreground">
+						<div className="border-b border-border-subtle bg-surface-canvas px-4 py-2.5">
+							<p className="font-ui text-xs text-ink-secondary">
 								Pause for 30–60s to summarize what you just learned without looking back.
 							</p>
 						</div>
@@ -257,13 +257,13 @@ export function SessionStudioPanel({
 						) : (
 							<div
 								data-testid="studio-promote-empty"
-								className="rounded-card border border-dashed border-border/75 bg-background/40 p-5 text-center"
+								className="rounded-card border border-dashed border-border-default bg-surface-canvas p-5 text-center"
 							>
-								<SparklesIcon className="mx-auto mb-2 size-4 text-muted-foreground/75" aria-hidden />
-								<p className="font-ui text-xs font-medium text-foreground">
+								<SparklesIcon className="mx-auto mb-2 size-4 text-ink-tertiary" aria-hidden />
+								<p className="font-ui text-xs font-medium text-ink-primary">
 									No concepts proposed yet
 								</p>
-								<p className="mt-1 font-ui text-xs leading-relaxed text-muted-foreground">
+								<p className="mt-1 font-ui text-xs leading-relaxed text-ink-secondary">
 									When you finish exploring, ask to review candidate concepts to promote them into your knowledge graph.
 								</p>
 							</div>
@@ -272,7 +272,7 @@ export function SessionStudioPanel({
 				)}
 
 				{resolvedTab === null && (
-					<div className="flex flex-1 items-center justify-center p-6 text-center font-ui text-xs text-muted-foreground">
+					<div className="flex flex-1 items-center justify-center p-6 text-center font-ui text-xs text-ink-secondary">
 						Session tools appear here when a lesson plan or promotion candidates are active.
 					</div>
 				)}

@@ -174,7 +174,7 @@ export function SidecarPromoteCard({
 		<section
 			data-testid="sidecar-promote-card"
 			className={cn(
-				"my-3 rounded-card border border-border/75 bg-card p-4 text-card-foreground shadow-sm",
+				"my-3 rounded-card border border-border-subtle bg-surface-elevated p-4 text-ink-primary",
 				className,
 			)}
 		>
@@ -186,7 +186,7 @@ export function SidecarPromoteCard({
 					</h3>
 					<StatusBadge text={kindLabel} color="var(--lh-accent)" />
 				</div>
-				<span className="font-mono text-xs tabular-nums text-muted-foreground">
+				<span className=" text-xs tabular-nums text-ink-secondary">
 					{visibleCandidates.length} candidate{visibleCandidates.length === 1 ? "" : "s"}
 				</span>
 			</div>
@@ -205,14 +205,14 @@ export function SidecarPromoteCard({
 			) : resolution === "kept_local" ? (
 				<div
 					data-testid="sidecar-promote-resolved"
-					className="flex items-center gap-2 rounded-card border border-border/75 bg-background/60 px-3 py-2.5 text-sm text-muted-foreground"
+					className="flex items-center gap-2 rounded-card border border-border-subtle bg-surface-canvas px-3 py-2.5 text-sm text-ink-secondary"
 				>
 					<ArchiveIcon className="size-4 shrink-0" />
 					<span>Kept as session record only — knowledge graph unchanged.</span>
 				</div>
 			) : (
 				<>
-					<p className="mb-3 font-ui text-xs leading-relaxed text-muted-foreground">
+					<p className="mb-3 font-ui text-xs leading-relaxed text-ink-secondary">
 						Choose which concepts from this {kindLabel.toLowerCase()} session should be formally
 						promoted into your persistent graph and future review schedule, or keep everything as
 						a session record only.
@@ -227,8 +227,8 @@ export function SidecarPromoteCard({
 										className={cn(
 											"flex cursor-pointer items-start gap-2.5 rounded-card border p-2.5 transition-colors",
 											checked
-												? "border-primary/50 bg-primary/8"
-												: "border-border/75 bg-background/55 hover:bg-accent/25",
+												? "border-accent-border bg-primary/8"
+												: "border-border-subtle bg-surface-canvas hover:bg-surface-hover",
 										)}
 									>
 										<input
@@ -242,14 +242,14 @@ export function SidecarPromoteCard({
 										<div className="min-w-0 flex-1">
 											<div className="flex flex-wrap items-center gap-1.5">
 												<span className="font-ui text-sm font-medium">{cand.name}</span>
-												<code className="rounded border border-border/60 bg-muted/60 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+												<code className="rounded border border-border-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-xs text-ink-secondary">
 													{cand.canonicalKey}
 												</code>
 												{cand.kliType && <StatusBadge text={cand.kliType} />}
 											</div>
-											<p className="mt-1 text-xs leading-relaxed text-muted-foreground">{cand.statement}</p>
+											<p className="mt-1 text-xs leading-relaxed text-ink-secondary">{cand.statement}</p>
 											{cand.reason && (
-												<p className="mt-1 text-xs text-muted-foreground/80">
+												<p className="mt-1 text-xs text-ink-tertiary">
 													Why: {cand.reason}
 												</p>
 											)}

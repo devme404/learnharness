@@ -101,19 +101,10 @@
 		"uppercase": 1
 	},
 	"components/harness/curriculum-manager-drawer.tsx": {
-		"font-mono": 11,
-		"uppercase": 1,
-		"surface-alpha": 18
-	},
-	"components/harness/exam-simulation-bar.tsx": {
-		"font-mono": 7,
-		"uppercase": 4,
-		"surface-alpha": 13
+		"font-mono": 11
 	},
 	"components/harness/local-projects-drawer.tsx": {
-		"font-mono": 7,
-		"uppercase": 4,
-		"surface-alpha": 6
+		"font-mono": 7
 	},
 	"components/harness/parsons-order-card.tsx": {
 		"font-mono": 8,
@@ -125,19 +116,13 @@
 		"surface-alpha": 4
 	},
 	"components/harness/reading-summary-drawer.tsx": {
-		"font-mono": 9,
-		"uppercase": 9,
-		"surface-alpha": 13
+		"font-mono": 5
 	},
 	"components/harness/schedule-negotiate-drawer.tsx": {
-		"font-mono": 9,
-		"uppercase": 7,
-		"surface-alpha": 18
+		"font-mono": 9
 	},
 	"components/harness/sidecar-promote-card.tsx": {
-		"font-mono": 2,
-		"shadow-sm": 1,
-		"surface-alpha": 7
+		"font-mono": 1
 	},
 	"components/harness/today-queue-home.tsx": {
 		"uppercase": 1
@@ -227,10 +212,6 @@
 	"components/settings/connection-controls.tsx": {
 		"surface-alpha": 1
 	},
-	"components/settings/controls.tsx": {
-		"uppercase": 1,
-		"surface-alpha": 2
-	},
 	"components/settings/keyboard-section.tsx": {
 		"uppercase": 2,
 		"surface-alpha": 5
@@ -261,14 +242,10 @@
 		"font-mono": 1
 	},
 	"components/settings/settings-dialog.tsx": {
-		"surface-alpha": 3
+		"surface-alpha": 1
 	},
 	"components/settings/subscription-connections.tsx": {
 		"font-mono": 1
-	},
-	"components/settings/theme-cards.tsx": {
-		"uppercase": 1,
-		"surface-alpha": 2
 	},
 	"components/setup-dialog.tsx": {
 		"font-mono": 1,
@@ -302,10 +279,7 @@
 		"surface-alpha": 1
 	},
 	"components/workspace/code-defense-diff-pane.tsx": {
-		"font-mono": 8,
-		"uppercase": 1,
-		"shadow-xs": 1,
-		"surface-alpha": 24
+		"font-mono": 7
 	},
 	"components/workspace/code-workspace.tsx": {
 		"font-mono": 7
@@ -313,11 +287,5 @@
 	"components/workspace/command-palette.tsx": {
 		"font-mono": 6,
 		"surface-alpha": 3
-	},
-	"components/workspace/session-studio-panel.tsx": {
-		"font-mono": 2,
-		"uppercase": 1,
-		"shadow-xs": 3,
-		"surface-alpha": 14
 	}
 }

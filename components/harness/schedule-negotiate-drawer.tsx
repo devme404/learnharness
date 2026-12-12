@@ -193,7 +193,7 @@ export function ScheduleNegotiateDrawer({
 		>
 			<label
 				htmlFor="schedule-negotiate-input"
-				className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted-foreground"
+				className="mb-1.5 block text-xs font-medium text-ink-secondary"
 			>
 				Describe your schedule change
 			</label>
@@ -204,7 +204,7 @@ export function ScheduleNegotiateDrawer({
 				value={requestText}
 				onChange={(e) => setRequestText(e.target.value)}
 				placeholder="e.g. I only have 35 min/day until Friday — pause Physics and prioritize OS midterm."
-				className="w-full resize-y rounded-card border border-border/80 bg-background/70 px-3 py-2.5 text-sm outline-none transition-colors focus:border-[var(--lh-accent)]"
+				className="w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3 py-2.5 text-sm outline-none transition-colors focus:border-[var(--lh-accent)]"
 			/>
 
 			{/* Quick-prompt suggestion chips */}
@@ -222,8 +222,8 @@ export function ScheduleNegotiateDrawer({
 						className={cn(
 							"rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
 							requestText.trim() === prompt
-								? "border-[var(--lh-accent)]/60 bg-[var(--lh-accent)]/10 text-foreground"
-								: "border-border/75 bg-background/50 text-muted-foreground hover:border-border hover:bg-accent/50 hover:text-foreground",
+								? "border-[var(--lh-accent)]/60 bg-[var(--lh-accent)]/10 text-ink-primary"
+								: "border-border-subtle bg-surface-canvas text-ink-secondary hover:border-border-default hover:bg-surface-hover hover:text-ink-primary",
 						)}
 					>
 						{prompt}
@@ -232,7 +232,7 @@ export function ScheduleNegotiateDrawer({
 			</div>
 
 			<div className="mt-3 flex items-center justify-between gap-2">
-				<span className="text-xs text-muted-foreground">
+				<span className="text-xs text-ink-secondary">
 					Simulates milestone readiness before writing changes.
 				</span>
 				<Button
@@ -259,7 +259,7 @@ export function ScheduleNegotiateDrawer({
 			{appliedSuccess && (
 				<div
 					data-testid="negotiate-applied-banner"
-					className="mt-3 flex items-center gap-2 rounded-card border border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 px-3 py-2.5 text-xs text-foreground"
+					className="mt-3 flex items-center gap-2 rounded-card border border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 px-3 py-2.5 text-xs text-ink-primary"
 				>
 					<CheckCircle2Icon className="size-4 shrink-0 text-[var(--lh-success)]" />
 					<span>Schedule update applied and Today Queue refreshed.</span>
@@ -268,9 +268,9 @@ export function ScheduleNegotiateDrawer({
 
 			{previewResult && preview && (
 				<div data-testid="negotiate-preview-panel" className="mt-4 flex flex-col gap-3.5">
-					<div className="rounded-card border border-border/80 bg-background/55 p-3.5">
+					<div className="rounded-card border border-border-subtle bg-surface-canvas p-3.5">
 						<div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-							<span className="font-mono text-xs font-medium uppercase tracking-wider text-muted-foreground">
+							<span className="font-mono text-xs font-medium text-ink-secondary">
 								{telemetryMode
 									? `Proposed Patch (${preview.horizonDays}d MPC Horizon)`
 									: `Simulation Window · ${preview.horizonDays} days`}
@@ -280,21 +280,21 @@ export function ScheduleNegotiateDrawer({
 								color={preview.afterFeasible ? "var(--lh-success)" : "var(--lh-warning)"}
 							/>
 						</div>
-						<p className="text-sm font-medium text-foreground">{previewResult.patch.summary}</p>
+						<p className="text-sm font-medium text-ink-primary">{previewResult.patch.summary}</p>
 						{previewResult.patch.reason && (
-							<p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+							<p className="mt-1 text-xs leading-relaxed text-ink-secondary">
 								{previewResult.patch.reason}
 							</p>
 						)}
 						{previewResult.patch.operations.length > 0 && (
-							<ul className="mt-2.5 flex flex-col gap-1.5 border-t border-border/60 pt-2.5">
+							<ul className="mt-2.5 flex flex-col gap-1.5 border-t border-border-subtle pt-2.5">
 								{previewResult.patch.operations.map((op, idx) => (
 									<li
 										key={idx}
-										className="flex items-start gap-2 rounded-card border border-border/50 bg-card/70 px-2.5 py-1.5 font-mono text-xs text-muted-foreground"
+										className="flex items-start gap-2 rounded-card border border-border-subtle bg-surface-subtle px-2.5 py-1.5 font-mono text-xs text-ink-secondary"
 									>
 										<span className="text-[var(--lh-accent)]">→</span>
-										<span className="text-foreground/90">{describePatchOp(op)}</span>
+										<span className="text-ink-primary">{describePatchOp(op)}</span>
 									</li>
 								))}
 							</ul>
@@ -302,31 +302,31 @@ export function ScheduleNegotiateDrawer({
 					</div>
 
 					<div className="grid grid-cols-2 gap-2.5 text-xs">
-						<div className="rounded-card border border-border/75 bg-background/50 p-3">
-							<div className="text-xs uppercase tracking-wider text-muted-foreground">
+						<div className="rounded-card border border-border-subtle bg-surface-canvas p-3">
+							<div className="text-xs text-ink-secondary">
 								Study Budget
 							</div>
-							<div className="mt-1 font-mono text-sm font-medium text-foreground">
+							<div className="mt-1 font-mono text-sm font-medium text-ink-primary">
 								{preview.beforeAvailableMinutes}m → {preview.afterAvailableMinutes}m
 							</div>
 						</div>
-						<div className="rounded-card border border-border/75 bg-background/50 p-3">
-							<div className="text-xs uppercase tracking-wider text-muted-foreground">
+						<div className="rounded-card border border-border-subtle bg-surface-canvas p-3">
+							<div className="text-xs text-ink-secondary">
 								{telemetryMode ? "Forgetting Risk Nodes" : "At-Risk Concepts"}
 							</div>
-							<div className="mt-1 font-mono text-sm font-medium text-foreground">
+							<div className="mt-1 font-mono text-sm font-medium text-ink-primary">
 								{preview.forgettingRiskBefore} → {preview.forgettingRiskAfter}
 							</div>
 						</div>
 					</div>
 
 					<div>
-						<h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+						<h3 className="mb-2 text-xs font-medium text-ink-secondary">
 							Milestone Readiness Diff{" "}
 							<span className="font-mono">({preview.milestoneDiffs.length})</span>
 						</h3>
 						{preview.milestoneDiffs.length === 0 ? (
-							<p className="rounded-card border border-border/60 bg-background/40 p-3 text-xs text-muted-foreground">
+							<p className="rounded-card border border-border-subtle bg-surface-canvas p-3 text-xs text-ink-secondary">
 								No active milestones in the simulation horizon.
 							</p>
 						) : (
@@ -340,10 +340,10 @@ export function ScheduleNegotiateDrawer({
 										<li
 											key={diff.milestoneId}
 											data-testid={`milestone-diff-${diff.milestoneId}`}
-											className="rounded-card border border-border/80 bg-background/60 p-3 text-xs"
+											className="rounded-card border border-border-subtle bg-surface-canvas p-3 text-xs"
 										>
 											<div className="flex flex-wrap items-center justify-between gap-2">
-												<span className="font-medium text-foreground">
+												<span className="font-medium text-ink-primary">
 													{diff.title}
 												</span>
 												<StatusBadge
@@ -355,14 +355,14 @@ export function ScheduleNegotiateDrawer({
 													}
 												/>
 											</div>
-											<div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+											<div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-ink-secondary">
 												<span className="font-mono text-xs">
 													{diff.courseId} · Due {diff.dueDate.slice(0, 10)}
 												</span>
 												<span className="inline-flex items-center gap-1.5 font-mono">
 													<span>{formatPct(diff.beforeReadiness)}</span>
 													<ArrowRightIcon className="size-3" />
-													<span className="font-semibold text-foreground">
+													<span className="font-semibold text-ink-primary">
 														{formatPct(diff.afterReadiness)}
 													</span>
 													<span
@@ -380,21 +380,21 @@ export function ScheduleNegotiateDrawer({
 											{/* Before / After readiness progress bars */}
 											<div className="mt-2.5 grid gap-1.5">
 												<div className="flex items-center gap-2">
-													<span className="w-10 shrink-0 font-mono text-xs uppercase tracking-wider text-muted-foreground">
+													<span className="w-10 shrink-0 font-mono text-xs text-ink-secondary">
 														Before
 													</span>
-													<div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+													<div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-subtle">
 														<div
-															className="h-full rounded-full bg-muted-foreground/50 transition-all"
+															className="h-full rounded-full bg-surface-subtle-foreground/50 transition-all"
 															style={{ width: `${beforeWidth}%` }}
 														/>
 													</div>
 												</div>
 												<div className="flex items-center gap-2">
-													<span className="w-10 shrink-0 font-mono text-xs uppercase tracking-wider text-muted-foreground">
+													<span className="w-10 shrink-0 font-mono text-xs text-ink-secondary">
 														After
 													</span>
-													<div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+													<div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-subtle">
 														<div
 															className="h-full rounded-full transition-all"
 															style={{
