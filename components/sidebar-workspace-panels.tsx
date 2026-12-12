@@ -286,10 +286,30 @@ export function WorkspaceNav({ collapsed }: { collapsed: boolean }) {
 export function NewSessionControl({ collapsed }: { collapsed: boolean }) {
 	const router = useRouter();
 	const [menuOpen, setMenuOpen] = useState(false);
+	const rootRef = useRef<HTMLDivElement>(null);
+	const menuButtonRef = useRef<HTMLButtonElement>(null);
 	const go = (href: string) => {
 		setMenuOpen(false);
 		router.push(href);
 	};
+	useEffect(() => {
+		if (!menuOpen) return;
+		const onPointerDown = (event: PointerEvent) => {
+			if (rootRef.current?.contains(event.target as Node)) return;
+			setMenuOpen(false);
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			setMenuOpen(false);
+			menuButtonRef.current?.focus();
+		};
+		document.addEventListener("pointerdown", onPointerDown);
+		document.addEventListener("keydown", onKeyDown);
+		return () => {
+			document.removeEventListener("pointerdown", onPointerDown);
+			document.removeEventListener("keydown", onKeyDown);
+		};
+	}, [menuOpen]);
 	if (collapsed) {
 		return (
 			<div className="flex shrink-0 justify-center px-2 py-2">
@@ -308,7 +328,7 @@ export function NewSessionControl({ collapsed }: { collapsed: boolean }) {
 		);
 	}
 	return (
-		<div className="shrink-0 px-2 py-2">
+		<div ref={rootRef} className="shrink-0 px-2 py-2">
 			<div className="flex items-center gap-1">
 				<button
 					type="button"
@@ -320,9 +340,11 @@ export function NewSessionControl({ collapsed }: { collapsed: boolean }) {
 					<span className="truncate">New session</span>
 				</button>
 				<button
+					ref={menuButtonRef}
 					type="button"
 					data-testid="new-session-menu"
 					aria-label="New session mode"
+					aria-haspopup="menu"
 					aria-expanded={menuOpen}
 					onClick={() => setMenuOpen((previous) => !previous)}
 					className="flex size-8 shrink-0 items-center justify-center rounded-control border border-border-subtle bg-surface-elevated text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"

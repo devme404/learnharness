@@ -104,22 +104,29 @@ export function PhaseStepper({ phase }: { phase: Phase3 }) {
 			data-testid="phase-stepper"
 			data-phase={phase}
 			aria-label={`Session phase: ${CHIP_LABEL[phase]}`}
-			className="hidden shrink-0 items-center gap-1.5 select-none md:flex"
+			className="flex shrink-0 items-center gap-1.5 select-none"
 		>
-			{order.map((step, index) => (
-				<span key={step} className="flex items-center gap-1.5">
-					{index > 0 && <span aria-hidden="true" className="h-px w-3 bg-border-subtle" />}
-					<span
-						className={
-							index === current
-								? "text-xs font-medium text-ink-primary"
-								: "text-xs text-ink-tertiary"
-						}
-					>
-						{CHIP_LABEL[step]}
+			{/* Narrow headers get the same flat chip the old top bar used; the
+			    three-step track returns once there is room for it. */}
+			<span className="md:hidden">
+				<PhaseChip phase={phase} />
+			</span>
+			<span className="hidden items-center gap-1.5 md:flex">
+				{order.map((step, index) => (
+					<span key={step} className="flex items-center gap-1.5">
+						{index > 0 && <span aria-hidden="true" className="h-px w-3 bg-border-subtle" />}
+						<span
+							className={
+								index === current
+									? "text-xs font-medium text-ink-primary"
+									: "text-xs text-ink-tertiary"
+							}
+						>
+							{CHIP_LABEL[step]}
+						</span>
 					</span>
-				</span>
-			))}
+				))}
+			</span>
 		</span>
 	);
 }

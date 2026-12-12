@@ -12,7 +12,7 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PhaseChip, PhaseDivider, planNodeCount } from "../components/phase-divider.tsx";
+import { PhaseChip, PhaseDivider, PhaseStepper, planNodeCount } from "../components/phase-divider.tsx";
 import { teachStepIndex } from "../src/core/phases.ts";
 
 describe("PhaseChip (header)", () => {
@@ -44,6 +44,17 @@ describe("PhaseChip (header)", () => {
 		const html = renderToStaticMarkup(<PhaseChip phase="teach" />);
 		assert.ok(!html.includes("braille-spinner"), "the chip is label-only by design");
 		assert.ok(!html.includes("braille-frame"), "no spinner frames leak in");
+	});
+});
+
+describe("PhaseStepper (header)", () => {
+	it("keeps a flat chip fallback below md and the three-step track from md up", () => {
+		const html = renderToStaticMarkup(<PhaseStepper phase="teach" />);
+		assert.ok(html.includes('data-testid="phase-stepper"'));
+		assert.ok(html.includes('data-testid="phase-chip"'), "narrow-screen fallback reuses the existing chip");
+		assert.match(html, /class="[^"]*md:hidden[^"]*"[^>]*><span[^>]*data-testid="phase-chip"/);
+		assert.match(html, /hidden items-center gap-1\.5 md:flex/);
+		for (const label of ["Probing", "Planning", "Teaching"]) assert.ok(html.includes(label), label);
 	});
 });
 
