@@ -20,6 +20,7 @@ import type {
 	EpistemicTier,
 	ErrorKind,
 	GraphChain,
+	GraphNode,
 	RecurringErrorEntry,
 	TombstoneEntry,
 } from "../core/contracts.ts";
@@ -243,14 +244,89 @@ function inferTierFromOutcome(
 	return 1;
 }
 
+/** The learner-facing name folded to a comparison key: case, spacing and
+ * punctuation are not identity, so "Chain rule" matches "chain-rule". */
+function normalizeGraphName(value: string): string {
+	return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/** The graph-context targets a session was started with (the learner's
+ * map picks). Empty when the session carries no graph-context marker. */
+function graphContextTargets(messages: readonly LhMessage[]): Array<{ id: string; name: string }> {
+	const targets: Array<{ id: string; name: string }> = [];
+	for (const msg of messages) {
+		if (msg.role !== "custom" || msg.customType !== "graph-context") continue;
+		const props = (msg.details as { propositions?: unknown } | null)?.propositions;
+		if (!Array.isArray(props)) continue;
+		for (const p of props) {
+			if (!p || typeof p !== "object") continue;
+			const { id, name } = p as { id?: unknown; name?: unknown };
+			if (typeof id !== "string" || typeof name !== "string") continue;
+			if (!targets.some((t) => t.id === id)) targets.push({ id, name });
+		}
+	}
+	return targets;
+}
+
+/**
+ * Resolve a teaching question's `nodeId` to a REAL graph node.
+ *
+ * plan_init invents session-local slugs; those must never leak into the
+ * global ledger (a fake node id would poison Today Queue and the FSRS fold).
+ * With `knownGraphNodes` supplied (the live sync path), a node id that is
+ * not in the graph is mapped onto the session's graph-context target(s) and
+ * skipped entirely when no honest mapping exists. Without it (the pure
+ * extraction unit tests), the id is returned as before.
+ */
+function resolveTeachNodeId(
+	rawNodeId: string,
+	tree: Pick<ChatRecord, "tree">["tree"],
+	tombstones: ReadonlyArray<TombstoneEntry>,
+	contextTargets: ReadonlyArray<{ id: string; name: string }>,
+	knownGraphNodes: ReadonlyArray<Pick<GraphNode, "id" | "name">> | undefined,
+): string | null {
+	const resolved = resolveTombstoneChain(rawNodeId, tombstones);
+	if (!knownGraphNodes || knownGraphNodes.length === 0) return resolved;
+
+	const knownIds = new Set(knownGraphNodes.map((n) => resolveTombstoneChain(n.id, tombstones)));
+	if (knownIds.has(resolved)) return resolved;
+
+	// Local plan slug: align it to the session's bound graph-context target.
+	if (contextTargets.length === 1) {
+		const only = resolveTombstoneChain(contextTargets[0]!.id, tombstones);
+		if (knownIds.has(only)) return only;
+	}
+	if (contextTargets.length > 1) {
+		const planTitle = tree?.nodes.find((n) => n.id === rawNodeId)?.title;
+		const candidates = [planTitle, rawNodeId]
+			.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+			.map(normalizeGraphName);
+		for (const target of contextTargets) {
+			const targetName = normalizeGraphName(target.name);
+			if (!candidates.includes(targetName)) continue;
+			const candidate = resolveTombstoneChain(target.id, tombstones);
+			if (knownIds.has(candidate)) return candidate;
+		}
+		for (const node of knownGraphNodes) {
+			if (!candidates.includes(normalizeGraphName(node.name))) continue;
+			const candidate = resolveTombstoneChain(node.id, tombstones);
+			if (knownIds.has(candidate)) return candidate;
+		}
+	}
+	// No honest mapping — skip the write; the extraction pipeline owns the
+	// real node (this is exactly the session it folds into the graph).
+	return null;
+}
+
 /**
  * Purely extracts idempotent `EpistemicEvent[]` and `RecurringErrorEntry[]`
  * from persisted, cleanly paired `(assistant toolCall, non-error toolResult)`
  * messages inside a `ChatRecord`.
  */
 export function extractEffectiveChatEpistemicRecords(
-	record: Pick<ChatRecord, "id" | "messages" | "kind">,
+	record: Pick<ChatRecord, "id" | "messages" | "kind"> & Pick<Partial<ChatRecord>, "tree">,
 	tombstones: ReadonlyArray<TombstoneEntry> = [],
+	knownGraphNodes?: ReadonlyArray<Pick<GraphNode, "id" | "name">>,
 ): ExtractedEpistemicArtifacts {
 	const events: EpistemicEvent[] = [];
 	const recurringErrors: RecurringErrorEntry[] = [];
@@ -259,6 +335,7 @@ export function extractEffectiveChatEpistemicRecords(
 	let downgradedClaims = 0;
 
 	const messages = record.messages;
+	const contextTargets = knownGraphNodes && knownGraphNodes.length > 0 ? graphContextTargets(messages) : [];
 
 	for (let mi = 0; mi < messages.length; mi++) {
 		const msg = messages[mi]!;
@@ -464,7 +541,16 @@ export function extractEffectiveChatEpistemicRecords(
 				if (!dontKnow && typeof correct !== "boolean") continue;
 
 				const status: AttributionStatus = dontKnow || !correct ? "failed" : "demonstrated";
-				const resolvedNodeId = resolveTombstoneChain(rawNodeId.trim(), tombstones);
+				const resolvedNodeId = resolveTeachNodeId(
+					rawNodeId.trim(),
+					record.tree,
+					tombstones,
+					contextTargets,
+					knownGraphNodes,
+				);
+				// A plan_init-local slug that maps to no real graph node is never
+				// written to the global ledger (epistemic-sync's honest seam).
+				if (resolvedNodeId === null) continue;
 				const eventId = `${record.id}:${block.id}:${resolvedNodeId}`;
 				if (seenEventIds.has(eventId)) continue;
 				seenEventIds.add(eventId);
@@ -589,7 +675,7 @@ export async function syncChatEpistemicEvents(
 	const crossEdges = readCrossEdgesSafe(deps.graphStore);
 	const chains = readChainsSafe(deps.graphStore);
 
-	const extracted = extractEffectiveChatEpistemicRecords(record, tombstones);
+	const extracted = extractEffectiveChatEpistemicRecords(record, tombstones, deps.graphStore?.readNodes());
 	if (extracted.events.length === 0 && extracted.recurringErrors.length === 0) {
 		return {
 			appendedEvents: 0,

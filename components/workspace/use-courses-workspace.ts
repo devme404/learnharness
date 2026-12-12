@@ -418,7 +418,7 @@ export function useCoursesWorkspace({
 		const promptTitle = `Study ${courseLabel}: ${chapter.title}`;
 		try {
 			const target = await starterRef.current.start(
-				{ title: promptTitle },
+				{ title: promptTitle, chapterId: chapter.chapterId },
 				fetch,
 				JSON.stringify(catalog?.slots.strong),
 			);

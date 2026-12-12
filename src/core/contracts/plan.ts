@@ -79,7 +79,11 @@ export function derivedNodeStatus(statuses: DerivedPlanStatuses, nodeId: string)
 	return "upcoming";
 }
 
-export function derivePlanStatuses(tree: PlanTree, messages: readonly PartsCarrier[]): DerivedPlanStatuses {
+export function derivePlanStatuses(
+	tree: PlanTree,
+	messages: readonly PartsCarrier[],
+	options?: { completed?: boolean },
+): DerivedPlanStatuses {
 	const ids = new Set(tree.nodes.map((n) => n.id));
 	const runs: string[] = []; // distinct tagged nodes in call order, CONSECUTIVE
 	// duplicates collapsed (several checks on one node = one stay on it)
@@ -99,6 +103,12 @@ export function derivePlanStatuses(tree: PlanTree, messages: readonly PartsCarri
 	// run. A revisit (a→b→a) puts a in visited AND current — current wins at
 	// render (derivedNodeStatus), visited records it has been left before.
 	const visited = new Set(runs.slice(0, -1));
+	// A COMPLETED session closes the last stay: the final node counts as
+	// visited too, so the plan panel reads N/N instead of (N-1)/N forever.
+	if (options?.completed === true && current !== null) {
+		visited.add(current);
+		return { current: null, visited };
+	}
 	return { current, visited };
 }
 
@@ -132,7 +142,11 @@ import { readPluginQuestionMessageAnnotation } from "../plugin-questions.ts";
 
 /** The same derivation over the NATIVE record: quiz CALLS only (any state —
  *  a dangling call still moves position; results feed nothing). */
-export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessage[]): DerivedPlanStatuses {
+export function derivePlanStatusesLh(
+	tree: PlanTree,
+	messages: readonly LhMessage[],
+	options?: { completed?: boolean },
+): DerivedPlanStatuses {
 	const ids = new Set(tree.nodes.map((n) => n.id));
 	const runs: string[] = [];
 	for (const m of messages) {
@@ -151,5 +165,10 @@ export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessag
 	}
 	const current = runs.at(-1) ?? null;
 	const visited = new Set(runs.slice(0, -1));
+	// Completed sessions close the final stay (see derivePlanStatuses).
+	if (options?.completed === true && current !== null) {
+		visited.add(current);
+		return { current: null, visited };
+	}
 	return { current, visited };
 }

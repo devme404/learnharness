@@ -67,6 +67,7 @@ export { claudeCodeInstallationResponse } from "./claude-code.ts";
 export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
 export * from "./queue-service.ts";
+export * from "./session-lifecycle.ts";
 export * from "./local-project-service.ts";
 export * from "./maintenance-scheduler.ts";
 export * from "./syllabus-pdf.ts";

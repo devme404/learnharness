@@ -45,6 +45,10 @@ export interface ChatRecord {
 	extractions?: ExtractionRunUsage[];
 	/** Per-chat model/thinking overrides for the conversation agents. */
 	settings?: ChatSettings;
+	/** ISO timestamp when the learner explicitly finished this session;
+	 * absent/undefined while active. Absence reads as in-progress — old
+	 * records need no migration. */
+	completedAt?: string;
 	/** Durable clarification threads. Each explanation and associated check
 	 * shares one thread. Every main request appends new raw exchanges across
 	 * all threads; already-recorded teacher history is never rewritten. */
@@ -312,6 +316,8 @@ export interface ChatSummary {
 	pendingProblem: boolean;
 	/** Saved per-session model/thinking choices included in the list payload. */
 	settings?: ChatSettings;
+	/** ISO timestamp when the learner finished this session; absent while active. */
+	completedAt?: string;
 }
 
 /** Session-list row combining a saved summary with live server state.

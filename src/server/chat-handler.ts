@@ -817,6 +817,9 @@ export async function handleChatInput(
 			console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
 			return new Response("Your input could not be saved. Please try again.", { status: 500 });
 		}
+		// AUTO-REOPEN (session lifecycle): a learner who types into a finished
+		// session is continuing it — the stamp clears with the new message.
+		if (freshSubmission && record.completedAt) stores.chatStore.setChatCompleted(chatId, null);
 		emit("record-changed", { chatId });
 		return settledTurnResponse(); // the cheap terminal — no beginTurn, no turn
 	}
@@ -867,13 +870,15 @@ export async function handleChatInput(
 	const agentMessages = input.type === "retry" ? merged.filter((m) => !retryOmissions.has(m.id)) : merged;
 	const stagedAutomatic = isSubscriptionProvider(conversation.provider) && input.type === "steers";
 	let persistBaseCount = stagedAutomatic ? record.messages.length : agentMessages.length;
-	try {
-		if (!stagedAutomatic) {
-			stores.chatStore.saveMessages(chatId, merged);
-			inputSaved = true;
-			syncActiveProblemLock(chatId, merged);
-		}
-	} catch (err) {
+		try {
+			if (!stagedAutomatic) {
+				stores.chatStore.saveMessages(chatId, merged);
+				inputSaved = true;
+				syncActiveProblemLock(chatId, merged);
+				// AUTO-REOPEN: sending into a completed session resumes it.
+				if (freshSubmission && record.completedAt) stores.chatStore.setChatCompleted(chatId, null);
+			}
+		} catch (err) {
 		console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
 		return new Response("Your input could not be saved. Please try again.", { status: 500 });
 	}

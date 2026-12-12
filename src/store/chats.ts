@@ -190,6 +190,19 @@ function saveSettings(id: string, settings: ChatSettings): void {
 	writeChat(record);
 }
 
+/** Mark a session completed (ISO timestamp) or reopen it (null). Like
+ *  saveSettings this is NOT conversation activity: updatedAt stays put so
+ *  sidebar order never churns on finish/reopen. */
+function setChatCompleted(id: string, completedAt: string | null): ChatRecord {
+	const record = getChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	if (typeof completedAt === "string" && completedAt.length > 0) record.completedAt = completedAt;
+	else delete record.completedAt;
+	writeChat(record);
+	emit("chats-changed", {});
+	return record;
+}
+
 /** Rename a session (the header's click-to-edit title, 2026-09-17). Like
  * saveSettings, a rename is NOT conversation activity: updatedAt stays put
  * so sidebar order never churns. Same fallback as createChat — the empty
@@ -252,6 +265,7 @@ export const chatStore: ChatStore = {
 	saveImageSnapshot,
 	saveTree,
 	saveSettings,
+	setChatCompleted,
 	renameChat,
 	deleteChat,
 	appendTurnUsage,

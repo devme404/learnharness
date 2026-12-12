@@ -24,7 +24,8 @@ export type EpistemicSourceKind =
 	| "code_defense"
 	| "micro_repair"
 	| "external_sync"
-	| "section_summary";
+	| "section_summary"
+	| "session_complete";
 
 export type EpistemicGrounding =
 	| "unseen"

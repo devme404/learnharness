@@ -4,6 +4,9 @@ interface SessionCreation {
 	title: string;
 	kind?: "practice";
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
+	/** Courses → Study: the chapter whose graph nodes seed the session's
+	 *  graph-context marker (the server resolves them). */
+	chapterId?: string;
 }
 
 /** Per source-composer instance. Retain a successful creation if storage

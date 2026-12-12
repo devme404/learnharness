@@ -97,6 +97,10 @@ export interface ChatStore {
 	/** Persist the per-chat model/thinking settings (the model control).
 	 *  Replace-whole: the picker sends the complete settings object. */
 	saveSettings(id: string, settings: ChatSettings): void;
+	/** Mark a session completed (ISO timestamp) or reopen it (null). Like
+	 * saveSettings, this is NOT conversation activity: updatedAt stays put,
+	 * so finishing/reopening never churns sidebar order. */
+	setChatCompleted(id: string, completedAt: string | null): ChatRecord;
 	/** Rename a session (the header's click-to-edit title, 2026-09-17).
 	 * Like saveSettings: a rename is NOT conversation activity — updatedAt
 	 * stays put, so sidebar order never churns on a rename. */

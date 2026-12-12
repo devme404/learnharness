@@ -28,6 +28,7 @@ const VALID_SOURCE_KINDS = new Set([
 	"micro_repair",
 	"external_sync",
 	"section_summary",
+	"session_complete",
 ]);
 
 const VALID_STATUSES = new Set(["demonstrated", "bypassed", "slipped", "failed"]);

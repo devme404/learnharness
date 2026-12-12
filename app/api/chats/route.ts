@@ -1,4 +1,4 @@
-import { chainsForSelection, formatChainLine } from "@/src/core";
+import { chainsForSelection, formatChainLine, resolveTombstoneChain } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
 import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
 import type { ChatKind, ChatListItem } from "@/src/core";
@@ -20,7 +20,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown };
+	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown; chapterId?: unknown };
 	const title = typeof body.title === "string" ? body.title : "";
 	// Non-teach sessions (practice, code_defense, free_explore) mark the
 	// record — routed to their dedicated agents from turn 1, no extraction.
@@ -67,6 +67,29 @@ export async function POST(req: Request) {
 					)
 					.slice(0, 64)
 			: [];
+	// COURSES → STUDY (data-loop repair): a chapter-started session names its
+	// chapter instead of pre-picked propositions. The server resolves the
+	// chapter's graph-bound nodes into the SAME graph-context marker, so the
+	// prober, teacher, recall summary and Finish settlement all see the real
+	// target nodes. Unknown/empty chapters simply create a plain session.
+	if (picks.length === 0 && typeof body.chapterId === "string" && body.chapterId.trim().length > 0) {
+		const chapterId = body.chapterId.trim();
+		const chapter = stores.curriculumStore.readCourses().chapters.find((c) => c.chapterId === chapterId);
+		if (chapter) {
+			const tombstones = stores.graphStore.readTombstones();
+			const nodeById = new Map(stores.graphStore.readNodes().map((n) => [n.id, n]));
+			const seen = new Set<string>();
+			for (const rawId of chapter.nodeIds) {
+				const nodeId = resolveTombstoneChain(rawId, tombstones);
+				if (seen.has(nodeId)) continue;
+				seen.add(nodeId);
+				const node = nodeById.get(nodeId);
+				if (!node) continue;
+				picks.push({ id: node.id, name: node.name, statement: node.statement });
+				if (picks.length >= 64) break;
+			}
+		}
+	}
 	if (picks.length > 0) {
 		const byId = new Map(stores.graphStore.readNodes().map((n) => [n.id, n]));
 		const pickedNodes = picks.map((p) => byId.get(p.id)).filter((n) => n !== undefined);
