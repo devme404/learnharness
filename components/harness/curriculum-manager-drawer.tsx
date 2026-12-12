@@ -415,7 +415,7 @@ export function CurriculumManagerDrawer({
 				<p
 					role="alert"
 					data-testid="curriculum-error"
-					className="mb-3 rounded-card border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+					className="mb-3 rounded-card border border-danger-border bg-danger-subtle px-3 py-2 text-xs text-danger-fg"
 				>
 					{error}
 				</p>

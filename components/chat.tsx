@@ -1205,7 +1205,7 @@ export function Chat({
 			<Button type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
 				data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
 				title={hasHistory ? "Open side conversation" : "Ask a side question"}
-				className={hasHistory ? "border border-border/60 text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
+				className={hasHistory ? "border border-border-subtle text-ink-secondary" : "text-ink-tertiary hover:text-ink-secondary"}
 				onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: event.currentTarget } })}>
 				<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
 			</Button>
@@ -2173,7 +2173,7 @@ export function Chat({
 						)}
 						{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 						{error && (
-							<div className="flex items-center justify-between gap-3 rounded-card border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
+							<div className="flex items-center justify-between gap-3 rounded-card border border-danger-border bg-danger-subtle px-3 py-2 text-sm">
 								<span>Something went wrong: {error.message}</span>
 								{retryable && (
 									<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
@@ -2198,7 +2198,7 @@ export function Chat({
 							sidecarCandidates.length === 0 &&
 							messages.length > 0 &&
 							!busy && (
-								<div className="flex items-center justify-between gap-3 rounded-card border border-dashed border-border bg-card/60 px-4 py-2.5 text-xs text-muted-foreground">
+								<div className="flex items-center justify-between gap-3 rounded-card border border-dashed border-border-subtle bg-surface-subtle px-4 py-2.5 text-xs text-ink-secondary">
 									<span>
 										Sidecar {kind === "code_defense" ? "code defense" : "exploration"} active —
 										wrap up when ready to review concepts for graph promotion.

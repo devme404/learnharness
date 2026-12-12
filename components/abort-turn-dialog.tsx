@@ -89,8 +89,8 @@ export function AbortTurnBody({
 						type="button"
 						data-testid="abort-turn-confirm"
 						onClick={onConfirm}
-						// Destructive red — the app's established destructive pair.
-						className="rounded-control border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20"
+						// Danger tokens — the app's established destructive pair.
+						className="rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-xs text-danger-fg transition-colors hover:bg-danger-subtle"
 					>
 						{copy.action}
 					</button>
@@ -99,7 +99,7 @@ export function AbortTurnBody({
 	);
 	if (renderFrame) return renderFrame(frame);
 	return <div role="dialog" aria-modal="true" aria-label={copy.title} data-testid="abort-turn-dialog"
-		className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm"
+		className="fixed inset-0 z-50 flex items-center justify-center bg-background/80"
 		{...backdropDismiss}>{frame}</div>;
 }
 
@@ -119,7 +119,7 @@ export function AbortTurnDialog({
 	return <AbortTurnBody mode={mode} onClose={onClose} onConfirm={() => onConfirm(mode)} busy={busy}
 		renderFrame={(frame) => <HostDialog open frame={frame} aria-label={COPY[mode].title}
 			onClose={() => { onClose(); return "closed"; }}
-			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm", "data-testid": "abort-turn-dialog" }}>
+			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80", "data-testid": "abort-turn-dialog" }}>
 			{frame.props.children}
 		</HostDialog>} />;
 }

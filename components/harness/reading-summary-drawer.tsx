@@ -331,7 +331,7 @@ export function ReadingSummaryForm({
 					<p
 						role="alert"
 						data-testid="reading-summary-error"
-						className="rounded-card border border-error/40 bg-error/10 px-3 py-2 text-xs text-error"
+						className="rounded-card border border-danger-border bg-danger-subtle px-3 py-2 text-xs text-danger-fg"
 					>
 						{error}
 					</p>

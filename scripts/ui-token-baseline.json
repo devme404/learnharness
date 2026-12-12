@@ -55,9 +55,6 @@
 		"uppercase": 1,
 		"surface-alpha": 10
 	},
-	"components/chat.tsx": {
-		"surface-alpha": 3
-	},
 	"components/compaction-divider.tsx": {
 		"uppercase": 1,
 		"surface-alpha": 4
@@ -89,9 +86,6 @@
 	"components/dev-preview/preview-today.tsx": {
 		"uppercase": 1
 	},
-	"components/dictation.tsx": {
-		"surface-alpha": 3
-	},
 	"components/extraction-coverage.tsx": {
 		"uppercase": 1
 	},
@@ -104,8 +98,7 @@
 		"surface-alpha": 3
 	},
 	"components/graph-folder-filter.tsx": {
-		"uppercase": 1,
-		"surface-alpha": 2
+		"uppercase": 1
 	},
 	"components/harness/curriculum-manager-drawer.tsx": {
 		"font-mono": 11,
@@ -139,7 +132,7 @@
 	"components/harness/schedule-negotiate-drawer.tsx": {
 		"font-mono": 9,
 		"uppercase": 7,
-		"surface-alpha": 20
+		"surface-alpha": 18
 	},
 	"components/harness/sidecar-promote-card.tsx": {
 		"font-mono": 2,
@@ -164,17 +157,16 @@
 		"font-mono": 3
 	},
 	"components/minimal-home.tsx": {
-		"surface-alpha": 2
+		"surface-alpha": 1
 	},
 	"components/phase-divider.tsx": {
 		"surface-alpha": 2
 	},
 	"components/plan-block.tsx": {
-		"surface-alpha": 8
+		"surface-alpha": 2
 	},
 	"components/plugin-chrome.tsx": {
-		"uppercase": 1,
-		"surface-alpha": 1
+		"uppercase": 1
 	},
 	"components/plugin-problem-submitted.tsx": {
 		"uppercase": 1
@@ -219,7 +211,7 @@
 		"shadow-md": 1
 	},
 	"components/session-overlay.tsx": {
-		"surface-alpha": 8
+		"surface-alpha": 2
 	},
 	"components/settings/agent-section.tsx": {
 		"uppercase": 1,
@@ -283,9 +275,6 @@
 		"font-mono": 1,
 		"surface-alpha": 4
 	},
-	"components/side-thread.tsx": {
-		"surface-alpha": 1
-	},
 	"components/sidebar-folders.tsx": {
 		"surface-alpha": 3
 	},
@@ -302,7 +291,7 @@
 	},
 	"components/tree-presentation.tsx": {
 		"uppercase": 1,
-		"surface-alpha": 6
+		"surface-alpha": 3
 	},
 	"components/ui/button-group.tsx": {
 		"shadow-xs": 1

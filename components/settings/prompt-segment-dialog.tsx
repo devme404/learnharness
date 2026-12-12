@@ -123,7 +123,7 @@ export function PromptSegmentDialog({ name, source, override, mode, returnFocusF
 					<Button type="button" variant="destructive" size="sm" onClick={onClose}>Discard changes</Button>
 				</div>
 			</div> : <div className="flex flex-wrap items-center justify-between gap-2">
-				{editing && savedText !== null && <button type="button" className="rounded-control border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40" disabled={busy !== null || dirty} onClick={() => void remove()}>{busy === "delete" ? "Deleting…" : "Delete override"}</button>}
+				{editing && savedText !== null && <button type="button" className="rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-xs text-danger-fg transition-colors hover:bg-danger-subtle disabled:opacity-40" disabled={busy !== null || dirty} onClick={() => void remove()}>{busy === "delete" ? "Deleting…" : "Delete override"}</button>}
 				<div className="ml-auto flex gap-2">
 					<Button ref={closeButton} type="button" variant="ghost" size="sm" disabled={busy !== null} onClick={requestClose}>Close</Button>
 					{editing && <Button type="button" size="sm" disabled={busy !== null || (!dirty && !activationFailed)} onClick={() => void save()}>

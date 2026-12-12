@@ -459,7 +459,7 @@ visible headings/actions. A quiet X floats above scrolling content. Surfaces cov
 the page body, not top bars/sidebar, and stack while keeping covered content mounted.
 Use targetless `openSurface(props, {signal})` to capture the current boundary once, or
 pass the exact native `surfaceTarget`. Leaving the page expires it; never reconstruct or
-persist targets. `background` is `dimmed` (default tint/blur) or `opaque`.
+persist targets. `background` is `dimmed` (default translucent scrim, no blur) or `opaque`.
 
 A surface can mark a synchronously mounted, visible focusable region with
 `data-plugin-initial-focus`. Existing eligible focus takes precedence, then the marker,

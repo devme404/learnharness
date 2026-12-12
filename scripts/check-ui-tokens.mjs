@@ -69,6 +69,16 @@ const HARD = [
 		pattern: /#[0-9a-fA-F]{6}\b/g,
 		message: "use a semantic token (surface/ink/border/accent/status), not a hex literal",
 	},
+	{
+		id: "backdrop-blur",
+		pattern: /\bbackdrop-blur(?:-\[[^\]]+\]|-[\w-]+)?\b/g,
+		message: "use an opaque surface or the existing overlay scrim; backdrop blur is retired",
+	},
+	{
+		id: "misnested-border-token",
+		pattern: /\bborder-border-(?:subtle|default)-(?:subtle|default)\b/g,
+		message: "border-border-* takes one suffix (border-border-subtle / border-border-default)",
+	},
 ];
 
 function* walk(dir) {

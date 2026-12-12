@@ -246,7 +246,7 @@ export function DeleteSessionBody({
 					data-testid="delete-confirm"
 					onClick={onRun}
 					disabled={busy}
-					className="rounded-control border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40"
+					className="rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-xs text-danger-fg transition-colors hover:bg-danger-subtle disabled:opacity-40"
 				>
 					{busy ? "Deleting…" : "Delete"}
 				</button>

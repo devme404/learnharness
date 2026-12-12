@@ -374,7 +374,7 @@ export function QuickDrillModal({
 						<div
 							role="alert"
 							data-testid="quick-drill-fetch-error"
-							className="flex items-center justify-between gap-3 rounded-card border border-destructive/50 bg-destructive/10 px-4 py-3 text-xs text-destructive"
+							className="flex items-center justify-between gap-3 rounded-card border border-danger-border bg-danger-subtle px-4 py-3 text-xs text-danger-fg"
 						>
 							<span>{fetchError}</span>
 							<Button type="button" variant="outline" size="xs" onClick={() => void loadDrills()}>
@@ -397,7 +397,7 @@ export function QuickDrillModal({
 								<p
 									role="alert"
 									data-testid="quick-drill-generate-error"
-									className="mx-auto mt-3 max-w-md rounded-card border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+									className="mx-auto mt-3 max-w-md rounded-card border border-danger-border bg-danger-subtle px-3 py-2 text-xs text-danger-fg"
 								>
 									{generateError}
 								</p>
@@ -542,7 +542,7 @@ export function QuickDrillModal({
 								<p
 									role="alert"
 									data-testid="quick-drill-submit-error"
-									className="rounded-card border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+									className="rounded-card border border-danger-border bg-danger-subtle px-3 py-2 text-xs text-danger-fg"
 								>
 									{submitError}
 								</p>

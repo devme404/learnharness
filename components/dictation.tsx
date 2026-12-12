@@ -826,7 +826,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 					disabled={disabled || blocked}
 					aria-label={error ? `Dictation failed: ${error}` : "Start dictation"}
 					data-testid="dictation-toggle"
-					className="flex h-7 w-full items-center justify-center gap-1.5 rounded-control border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-[var(--shadow-popover)] backdrop-blur transition-colors hover:border-border hover:text-muted-foreground"
+					className="flex h-7 w-full items-center justify-center gap-1.5 rounded-control border border-border-subtle bg-surface-elevated text-xs text-ink-secondary shadow-[var(--shadow-popover)] transition-colors hover:border-border-default hover:text-ink-secondary"
 				>
 					<MicIcon className="size-3.5" />
 					<span className="max-w-full truncate">{error ?? "Dictate"}</span>

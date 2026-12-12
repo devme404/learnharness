@@ -720,7 +720,7 @@ export function ChainTableBody({
 								data-testid="chain-delete"
 								onClick={onDelete}
 								aria-label="Delete selected sources and folders"
-								className="flex items-center gap-1.5 rounded-full border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
+								className="flex items-center gap-1.5 rounded-full border border-danger-border bg-danger-subtle px-3 py-1.5 text-xs font-medium text-danger-fg transition-colors hover:bg-danger-subtle"
 							>
 								<Trash2Icon aria-hidden="true" className="size-3.5" />
 								Delete
@@ -1049,7 +1049,7 @@ export function ChainTableOverlay({
 			<div
 				ref={rootRef}
 				data-testid="chain-table-overlay"
-				className="absolute inset-0 z-40 flex flex-col bg-background/80 backdrop-blur-sm"
+				className="absolute inset-0 z-40 flex flex-col bg-background/80"
 				style={registerInteraction ? { zIndex: 100 + layer.order } : undefined}
 			>
 				<KnowledgeTableContent

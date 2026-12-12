@@ -244,7 +244,7 @@ export function Home({
 							{startError && (
 								<p
 									role="alert"
-									className="rounded-card border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-sm text-destructive"
+									className="rounded-card border border-danger-border bg-danger-subtle px-4 py-2.5 text-sm text-danger-fg"
 								>
 									{OPENING_PROMPT_FAILURE}
 								</p>

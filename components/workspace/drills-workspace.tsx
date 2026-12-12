@@ -478,7 +478,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 						<p
 							role="alert"
 							data-testid="drills-precompile-error"
-							className="rounded-card border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-xs text-destructive"
+							className="rounded-card border border-danger-border bg-danger-subtle px-4 py-2.5 text-xs text-danger-fg"
 						>
 							{precompileError}
 						</p>
@@ -504,7 +504,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 						<div
 							role="alert"
 							data-testid="drills-fetch-error"
-							className="flex items-center justify-between gap-3 rounded-card border border-destructive/50 bg-destructive/10 px-4 py-3 text-xs text-destructive"
+							className="flex items-center justify-between gap-3 rounded-card border border-danger-border bg-danger-subtle px-4 py-3 text-xs text-danger-fg"
 						>
 							<span>{fetchError}</span>
 							<Button
@@ -787,7 +787,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 									<p
 										role="alert"
 										data-testid="drills-submit-error"
-										className="rounded-card border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+										className="rounded-card border border-danger-border bg-danger-subtle px-3 py-2 text-xs text-danger-fg"
 									>
 										{submitError}
 									</p>

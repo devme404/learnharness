@@ -321,16 +321,19 @@ it("surface background defaults to dimmed and controlled presets preserve conten
 		container.append(document.createElement("input"));
 	});
 	const root = surface("Background"), painted = frame(root), focus = document.activeElement;
-	assert.match(painted.className, /bg-background\/80 backdrop-blur-sm/);
+	assert.match(painted.className, /bg-background\/80/);
+	assert.doesNotMatch(painted.className, /backdrop-blur/);
 	await act(async () => handle.update({ background: "opaque" }));
 	assert.equal(frame(surface("Background")), painted);
 	assert.match(painted.className, /\bbg-background\b/);
 	assert.doesNotMatch(painted.className, /bg-background\/80|backdrop-blur/);
 	assert.equal(document.activeElement, focus); assert.equal(mounts, 1); assert.equal(signal.aborted, false);
 	await act(async () => handle.update({ background: "dimmed" }));
-	assert.match(painted.className, /bg-background\/80 backdrop-blur-sm/);
+	assert.match(painted.className, /bg-background\/80/);
+	assert.doesNotMatch(painted.className, /backdrop-blur/);
 	await act(async () => handle.update({ background: undefined }));
-	assert.match(painted.className, /bg-background\/80 backdrop-blur-sm/);
+	assert.match(painted.className, /bg-background\/80/);
+	assert.doesNotMatch(painted.className, /backdrop-blur/);
 	assert.equal(mounts, 1); assert.equal(signal.aborted, false);
 }));
 

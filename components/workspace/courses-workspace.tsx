@@ -116,7 +116,7 @@ export function CoursesWorkspace(props: CoursesWorkspaceProps) {
 						<p
 							role="alert"
 							data-testid="courses-error"
-							className="rounded-card border border-destructive/50 bg-destructive/10 px-4 py-2.5 text-xs text-destructive"
+							className="rounded-card border border-danger-border bg-danger-subtle px-4 py-2.5 text-xs text-danger-fg"
 						>
 							{error}
 						</p>

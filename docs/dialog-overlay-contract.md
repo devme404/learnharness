@@ -10,7 +10,7 @@ Public plugin dialogs and page-body surfaces have no visible host title/header r
 Their required title supplies the accessible name. A muted corner X floats above
 edge-aligned scrolling content; plugins own visible headings and bottom actions.
 Surfaces fill their page-body bounds. `background?: "dimmed" | "opaque"` controls the
-surface background; the default `"dimmed"` uses the Chains-like translucent/blurred paint.
+surface background; the default `"dimmed"` uses the Chains-like translucent scrim (no backdrop blur).
 
 ## Interaction ownership
 

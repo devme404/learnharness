@@ -180,7 +180,7 @@ export function CommandPalette() {
 				backdropProps={{
 					"data-testid": "command-palette-backdrop",
 					className:
-						"fixed inset-0 z-50 flex items-start justify-center bg-background/60 px-4 pt-[14vh] backdrop-blur-[2px]",
+						"fixed inset-0 z-50 flex items-start justify-center bg-background/60 px-4 pt-[14vh]",
 				}}
 				frame={
 					<div

@@ -420,7 +420,7 @@ export function LocalEngineSection({
 				<p
 					role="alert"
 					data-testid="maintenance-error"
-					className="rounded-card border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+					className="rounded-card border border-danger-border bg-danger-subtle px-3 py-2 text-xs text-danger-fg"
 				>
 					{error}
 				</p>
@@ -728,7 +728,7 @@ export function LocalEngineSection({
 						<p
 							role="alert"
 							data-testid="maintenance-llama-probe-error"
-							className="mt-2.5 rounded-card border border-destructive/50 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
+							className="mt-2.5 rounded-card border border-danger-border bg-danger-subtle px-2.5 py-1.5 text-xs text-danger-fg"
 						>
 							{probeError}
 						</p>

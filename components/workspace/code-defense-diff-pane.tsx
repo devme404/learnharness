@@ -322,7 +322,7 @@ export function CodeDefenseDiffPane({
 								</div>
 							)}
 							{context.stderrExcerpt && (
-								<pre className="overflow-x-auto whitespace-pre-wrap rounded border border-error/30 bg-error/5 p-2.5 font-mono text-xs leading-4 text-foreground/90">
+								<pre className="overflow-x-auto whitespace-pre-wrap rounded border border-danger-border bg-danger-subtle p-2.5 font-mono text-xs leading-4 text-foreground/90">
 									{context.stderrExcerpt}
 								</pre>
 							)}

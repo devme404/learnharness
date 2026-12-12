@@ -945,7 +945,7 @@ title: string;
 
 ### PluginSurfaceProps background
 
-Defaults to the translucent, blurred Chains-like background.
+Defaults to the translucent, unblurred Chains-like background.
 
 ```ts
 background?: "dimmed" | "opaque";

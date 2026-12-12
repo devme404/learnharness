@@ -128,7 +128,7 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 					className={cn(
 						"flex h-9 items-center gap-1.5 rounded-card transition-colors hover:bg-accent",
 						activeCount > 0
-							? "border border-primary/60 bg-card/85 px-2.5 text-foreground shadow-[var(--shadow-popover)] backdrop-blur"
+							? "border border-primary/60 bg-surface-elevated px-2.5 text-foreground shadow-[var(--shadow-popover)]"
 							: cn("w-[38px] justify-center", open ? "text-foreground" : "text-muted-foreground hover:text-foreground"),
 					)}
 				>
@@ -140,7 +140,7 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 			</Hint>
 			{open && (
 				<div ref={panelRef} role="group" aria-label="Show folders" tabIndex={-1} data-testid="graph-folder-filter-panel" style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
-					className="absolute left-0 top-full mt-2 flex max-h-[60vh] w-64 flex-col rounded-card border bg-card/85 p-2 shadow-[var(--shadow-popover)] backdrop-blur">
+					className="absolute left-0 top-full mt-2 flex max-h-[60vh] w-64 flex-col rounded-card border border-border-subtle bg-surface-elevated p-2 shadow-[var(--shadow-popover)]">
 					<div className="mb-1 flex items-center justify-between gap-2 px-2">
 						<span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Show folders</span>
 						{activeCount > 0 && (
