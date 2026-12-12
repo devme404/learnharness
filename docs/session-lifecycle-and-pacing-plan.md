@@ -11,7 +11,7 @@
 | S3 教学节奏档位 | ✅ 完成 | `TeachingPace` 全局 `agent.teachingPace` + 单会话 `ChatSettings.teachingPace` + `buildTeachingPaceNote` 动态注入 + Settings→Agent 分段控件 + 提示词三档语义；model-picker 写作保留 pace |
 | S4 Dock 解锁与 check 默认展开 | ✅ 完成 | `Skip & reply` / `Skip problem` 幽灵按钮 + `AppearanceSettings.collapseTeachChecks`（默认 false，check 默认展开）+ `ReadingThinkingField` 仅 revealPending 时渲染；`questionNeedsReveal` 未动 |
 | S5 全形态会话 UI 闭环 | ✅ 完成 | `FinishSessionDialog` + 顶栏 `Skip to teaching` / pace `Select` / `Finish` / `Reopen` + 完成态横幅 + `PhaseStepper completed` + 侧栏 `Completed · …` 与右键 Finish/Reopen + Plan 视图完成态收口 |
-| S6 全量回归验证 | ⬜ 未开始 | |
+| S6 全量回归验证 | ✅ 完成 | `check-ui-tokens` / `typecheck` / `lint` 0 error；全量单测 6099 例（6095 pass / 4 环境跳过 / 0 fail）；`data/chats` 为空 |
 
 ### Phase S1 实施记录
 
@@ -55,6 +55,17 @@
 - `app/chat/[id]/page.tsx` 传 `initialCompletedAt` 与 `initialSettings`；`chat.tsx` 新增完成态/会话设置/全局 pace/finish 弹窗/跳过探测等状态与 `syncFromServer` 同步、`lh:settings-saved` 刷新、发送时乐观清完成态；`handleChangePace` 整对象保留 `model`/`thinkingLevel`；`handleSkipProbe` 后 `syncFromServer` + `attachToRunningTurn`；完成态横幅（`session-completed-banner`）含结算摘要、`Back to Today`、`Reopen`；`completed` 透传 `SessionStudioPanel` / `PlanPopup` / `PlanMarginalia`（调用 `derivePlanStatuses(..., { completed })`）。
 - 侧栏：`sessionMeta` 在 busy/compacting 后、pendingQuestion 前返回 `Completed · …`，非紧凑与紧凑行均显示 `CheckCircle2Icon`（`aria-label="Completed session"`）；`SessionContextMenu` 新增可选 `onToggleComplete` 与 `ctx-toggle-complete`（`Reopen session` / `Mark completed`）；`sidebar-sessions-panel.tsx` 实现 `toggleComplete`（POST/DELETE + 乐观 patch + `refresh()`）。
 - 验证：`node scripts/check-ui-tokens.mjs`、`npm run typecheck`、`npm run lint` 0 error；`tests/render-session-lifecycle.test.tsx tests/render-phase-divider.test.tsx tests/render-sidebar.test.tsx tests/render-editorial-overhaul.test.tsx tests/chat-dev-render.test.tsx tests/render-layout.test.tsx` 62 例全绿；`data/chats` 为空。
+
+### Phase S6 实施记录
+
+- `node scripts/check-ui-tokens.mjs` 0 error，未调大 `scripts/ui-token-baseline.json`。
+- `npm run typecheck`、`npm run lint`（含六边形边界与 token 守卫）0 error。
+- `CUDA_VISIBLE_DEVICES= npm test`：6099 例，6095 pass / 4 环境固有跳过（Windows 路径、POSIX 权限、Claude CLI shebang）/ 0 fail。首轮暴露并修复的三处集成问题：
+  - `plugin-api-reference`：契约新增字段后提交的 `docs/plugin-api` 需重新生成（`build-plugin-types.mjs` + `build-plugin-api-reference.mjs`），已重新生成 `README.md` / `contracts-chat.md` / `settings.md`。
+  - `practice-agents` 对 `05-method.md` 的短语锁定：改写时保留 `nothing to rush` 原串（新句在 pace 说明前），提示词语义与新节奏不冲突。
+  - `wave5-agent-dispatch` 的故障隔离：`epistemic-sync` 新增 `readNodesSafe`——图账本读失败降级为“无已知节点”（旧行为），不再让整次 reconciliation 失败。
+- `tests/settings.test.ts` 的 `FACTORY_SETTINGS.agent` 精确 deepEqual 断言补齐新工厂默认 `teachingPace: "standard"`（机械性同步，无放宽）。
+- 清洁检查：`ls data/chats | wc -l` = 0；`git status` 无 `data/` 改动。
 
 ---
 
@@ -652,7 +663,7 @@
 | 文件 | 允许改动范围与原因 |
 | :--- | :--- |
 | 显式标注 `: ChatStore` 的测试 stub 文件 | 仅补齐新增接口方法 `setChatCompleted`（若 `npm run typecheck` 报缺方法） |
-| `tests/settings-pure.test.ts` / `tests/settings-resolution.test.ts` | 若有精确 `deepEqual` 断言 `FACTORY_SETTINGS`，仅补齐新增工厂默认值 `agent.teachingPace: "standard"` 与 `appearance.collapseTeachChecks: false` |
+| `tests/settings-pure.test.ts` / `tests/settings-resolution.test.ts` / `tests/settings.test.ts` | 若有精确 `deepEqual` 断言 `FACTORY_SETTINGS`，仅补齐新增工厂默认值 `agent.teachingPace: "standard"` 与 `appearance.collapseTeachChecks: false` |
 | `tests/probe-done.test.ts` / `tests/prober-stop-after-probe-done.test.ts` | 若有断言读取 `HANDOFF_TEXT`，确认其引用常量本身即可，无需修改断言；仅在发现硬编码旧 `HANDOFF_TEXT` 子串时对齐新常量 |
 
 ---

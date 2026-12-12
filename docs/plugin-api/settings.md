@@ -9,6 +9,8 @@
 - [MODEL_SLOTS](#model_slots) — supporting declaration
 - [ModelSlot](#modelslot) — supporting declaration
 - [ModelSlotName](#modelslotname) — supporting declaration
+- [TEACHING_PACES](#teaching_paces) — supporting declaration
+- [TeachingPace](#teachingpace) — supporting declaration
 
 ## BACKGROUND_MODEL_ROLES
 
@@ -122,3 +124,25 @@ export type ModelSlotName = (typeof MODEL_SLOTS)[number];
 ```
 
 **Related types:** [MODEL_SLOTS](settings.md#model_slots).
+
+## TEACHING_PACES
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+declare const TEACHING_PACES: readonly [
+    "concise",
+    "standard",
+    "deep"
+];
+```
+
+## TeachingPace
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+export type TeachingPace = (typeof TEACHING_PACES)[number];
+```
+
+**Related types:** [TEACHING_PACES](settings.md#teaching_paces).

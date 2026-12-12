@@ -164,6 +164,7 @@ export interface ChatRecord {
     turns?: TurnUsage[];
     extractions?: ExtractionRunUsage[];
     settings?: ChatSettings;
+    completedAt?: string;
     sideChats?: SideChatThread[];
     version?: number;
 }
@@ -184,6 +185,7 @@ export interface ChatRecord {
 - [turns](#chatrecord-turns)
 - [extractions](#chatrecord-extractions)
 - [settings](#chatrecord-settings)
+- [completedAt](#chatrecord-completedat)
 - [sideChats](#chatrecord-sidechats)
 - [version](#chatrecord-version)
 
@@ -269,6 +271,16 @@ Per-chat model/thinking overrides for the conversation agents.
 settings?: ChatSettings;
 ```
 
+### ChatRecord completedAt
+
+ISO timestamp when the learner explicitly finished this session;
+absent/undefined while active. Absence reads as in-progress — old
+records need no migration.
+
+```ts
+completedAt?: string;
+```
+
 ### ChatRecord sideChats
 
 Durable clarification threads. Each explanation and associated check
@@ -306,8 +318,11 @@ export interface ChatSettings {
         id: string;
     };
     thinkingLevel?: ThinkingLevel;
+    teachingPace?: TeachingPace;
 }
 ```
+
+**Related types:** [TeachingPace](settings.md#teachingpace).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -315,6 +330,7 @@ export interface ChatSettings {
 - [model.provider](#chatsettings-modelprovider)
 - [model.id](#chatsettings-modelid)
 - [thinkingLevel](#chatsettings-thinkinglevel)
+- [teachingPace](#chatsettings-teachingpace)
 
 ### ChatSettings model
 
@@ -348,6 +364,15 @@ pi thinking level — must be in the chosen model's supported list
 thinkingLevel?: ThinkingLevel;
 ```
 
+### ChatSettings teachingPace
+
+This session's teaching pace; absent falls back to the global
+AgentSettings.teachingPace (then "standard").
+
+```ts
+teachingPace?: TeachingPace;
+```
+
 ## ChatSummary
 
 Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
@@ -369,6 +394,7 @@ export interface ChatSummary {
     pendingQuestion: boolean;
     pendingProblem: boolean;
     settings?: ChatSettings;
+    completedAt?: string;
 }
 ```
 
@@ -386,6 +412,7 @@ export interface ChatSummary {
 - [pendingQuestion](#chatsummary-pendingquestion)
 - [pendingProblem](#chatsummary-pendingproblem)
 - [settings](#chatsummary-settings)
+- [completedAt](#chatsummary-completedat)
 
 ### ChatSummary id
 
@@ -456,6 +483,14 @@ Saved per-session model/thinking choices included in the list payload.
 
 ```ts
 settings?: ChatSettings;
+```
+
+### ChatSummary completedAt
+
+ISO timestamp when the learner finished this session; absent while active.
+
+```ts
+completedAt?: string;
 ```
 
 ## ExtractionRunUsage

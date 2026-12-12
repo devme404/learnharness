@@ -65,6 +65,19 @@ export interface EpistemicSyncResult {
 	updatedNodeIds: string[];
 }
 
+/** Graph nodes for the local-slug alignment — a broken ledger read degrades
+ *  to "no known nodes" (the extraction unit's legacy behavior), never to an
+ *  exception that would fail the whole settlement/reconciliation. */
+function readNodesSafe(
+	graphStore?: HypergraphStore | GraphStore,
+): ReadonlyArray<Pick<GraphNode, "id" | "name">> {
+	try {
+		return graphStore?.readNodes() ?? [];
+	} catch {
+		return [];
+	}
+}
+
 function readTombstonesSafe(graphStore?: HypergraphStore | GraphStore): TombstoneEntry[] {
 	if (graphStore && "readTombstones" in graphStore && typeof graphStore.readTombstones === "function") {
 		return graphStore.readTombstones();
@@ -675,7 +688,7 @@ export async function syncChatEpistemicEvents(
 	const crossEdges = readCrossEdgesSafe(deps.graphStore);
 	const chains = readChainsSafe(deps.graphStore);
 
-	const extracted = extractEffectiveChatEpistemicRecords(record, tombstones, deps.graphStore?.readNodes());
+	const extracted = extractEffectiveChatEpistemicRecords(record, tombstones, readNodesSafe(deps.graphStore));
 	if (extracted.events.length === 0 && extracted.recurringErrors.length === 0) {
 		return {
 			appendedEvents: 0,
