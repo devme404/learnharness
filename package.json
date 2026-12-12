@@ -32,8 +32,8 @@
 		"snapshots:ui": "tsx scripts/ui-snapshots.mjs"
 	},
 	"dependencies": {
-		"@earendil-works/pi-agent-core": "1.7.0",
-		"@earendil-works/pi-ai": "1.7.0",
+		"@earendil-works/pi-agent-core": "1.10.0",
+		"@earendil-works/pi-ai": "1.10.0",
 		"@modelcontextprotocol/sdk": "1.32.1",
 		"@mozilla/readability": "^0.6.0",
 		"@radix-ui/react-focus-scope": "1.1.16",
