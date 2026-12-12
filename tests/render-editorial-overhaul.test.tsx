@@ -397,13 +397,16 @@ describe("Editorial Overhaul — CommandPalette", () => {
 });
 
 describe("Editorial Overhaul — CoursesWorkspace", () => {
-	it("renders Milestone Horizon bar, Course cards, human vs telemetry chapter badges, and Syllabus Importer view", () => {
+	it("renders course cards, human vs telemetry chapter badges, and the Syllabus Importer view", () => {
 		const curriculum = sampleCurriculum();
 
 		const defaultHtml = renderToStaticMarkup(
 			wrapApp(<CoursesWorkspace initialCurriculum={curriculum} />, { telemetryMode: false }),
 		);
-		assert.ok(defaultHtml.includes('data-testid="milestone-horizon-bar"'));
+		// A single course with a single milestone keeps the fact in the course
+		// band below; the cross-course horizon strip is only for multiples.
+		assert.ok(!defaultHtml.includes('data-testid="milestone-horizon-bar"'));
+		assert.ok(defaultHtml.includes("Signals Midterm"), "the milestone still shows in the course band");
 		assert.ok(defaultHtml.includes('data-testid="workspace-course-ee201"'));
 		assert.ok(defaultHtml.includes('data-testid="workspace-chapter-ch_laplace"'));
 		assert.ok(defaultHtml.includes("Ready"));

@@ -168,9 +168,6 @@
 	"components/minimal-home.tsx": {
 		"surface-alpha": 2
 	},
-	"components/notes-import.tsx": {
-		"surface-alpha": 1
-	},
 	"components/phase-divider.tsx": {
 		"surface-alpha": 2
 	},

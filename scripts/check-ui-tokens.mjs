@@ -25,7 +25,7 @@ const ALLOW_HEX = new Set([
 	"components/graph-view.tsx", // canvas fillStyle needs resolvable literals
 ]);
 /** Files where a deep shadow is a canvas/overlay paint, not an in-page card. */
-const ALLOW_DEEP_SHADOW = new Set(["components/graph-view.tsx"]);
+const ALLOW_DEEP_SHADOW = new Set();
 const ALLOW_ARBITRARY_TEXT = new Set();
 const ALLOW_SOFT = new Set([
 	"components/graph-view.tsx",

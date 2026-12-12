@@ -1,516 +1,352 @@
-# Dtudy 前端外观与交互架构重写计划（2026-12-11）
+# Dtudy 前端改造收尾与闭环执行计划（面向执行 Agent）
 
-状态：设计决策已定稿，待确认启动 P0
-
-## 结论先行
-
-**当前前端问题的根源不是单纯的配色不好看，而是缺乏统一的设计语言，且信息架构在 fork 扩展后出现严重割裂。**
-
-上游 LearnHarness 原本拥有一套鲜明且克制的视觉语言：等宽字体做界面 chrome、CMU Serif 做标题、单色、深色优先。fork 在 2026-12-08 提交 `f1b9e7fd`（"Editorial Instrument / Nordic Obsidian"）中又叠加了一层 shadcn 后台风格：Inter 字体、小号全大写标签、彩色徽章、卡片套卡片、大阴影；同时新增的 Today、Courses、Drills、Code 四个工作区与侧边栏各自独立拼装，导致**两种截然不同的审美在同一屏内相互冲突**，且任何一种都没有彻底贯彻。
-
-**最终确定的改进策略（全量重写表现层）：**
-
-1. **表现层整体重写，逻辑层保留**：重建三层设计令牌、字体排版体系、基础组件库、单一上下文侧栏外壳，以及全部工作区和会话页面（含 `chat.tsx`、`sidebar.tsx`、`question-dock.tsx` 等上游核心界面）；API、状态机、Agent 运行时与插件逻辑契约全部保留。
-2. **先定原型与卫生，再铺代码**：P0 阶段在仓库内新建仅开发环境可访问的 `/dev/preview` 路由，用真实 Tailwind v4 + 新设计令牌渲染 Today、Courses、会话页（支持浅色/深色一键切换），同时隔离污染 `data/` 的测试并清理测试夹具数据。
-3. **用工程机制防止风格再次腐化**：引入静态 token 检查脚本、组件展示画廊以及基于 Puppeteer + Chromium 的逐页 × 逐主题截图回归基线。
+状态：P0–P6 主干外观改造已合入（commits `e167d5d3..f3986b6e`），本文件是剩余缺口的机械式闭环执行手册（Phase C1–C6）。
 
 ---
 
-## 一、已锁定的 10 项核心设计决策（Decision Log）
+## 0. 文档定位与当前基线（Baseline）
 
-| 编号 | 决策维度 | 最终决定 |
+本文件是写给执行 Agent 的**纯执行手册**：所有视觉审美与架构决策已经锁定，不需要再调查或发明设计。你的任务是按 Phase C1 → C6 的顺序逐项落地、跑通验证、提交或交付。
+
+**已经完成、严禁重复推倒重做的基线：**
+- **设计系统 v2 令牌与主题**：`src/core/themes.ts`、`app/globals.css`、`electron/appearance-chrome.cjs` 已切换为浅色优先 `warm-paper`（默认）+ 对等深色 `warm-charcoal`，并保留全部 11 套旧预设与 JSON 契约；`lh-cmu`（CMU Serif Bold）与 `.editorial-*` 全局类已清除；CJK 字体栈已补齐。
+- **单一上下文侧栏与顶栏**：`components/workspace/app-rail.tsx` 已删除并合并进 `components/sidebar.tsx`（`AppSidebar`）；`components/page-header.tsx`（`PageHeader`）已替代旧 `TopBar`。
+- **各页面主干视觉重写**：Today、Courses、Drills、Code、Graph、Chat、QuestionDock 的主干视觉均已更新；测试数据隔离（`tests/setup/isolated-data.ts`）与 `data/chats` 夹具清理已完成。
+- **工程守卫工具**：`scripts/check-ui-tokens.mjs`（接入 `npm run lint`）、`scripts/ui-snapshots.mjs` 与 `/dev/preview`（生产 404 守卫）已就绪。
+
+---
+
+## 1. 执行 Agent 铁律（硬约束，违反即停）
+
+1. **禁止即兴做设计决策**：所有视觉、布局、命名规则已在本文件中写死。若遇到本文件未预料的冲突、或者同一个步骤验证连续失败 **2 次**，立刻停止并向用户汇报，不得自己猜、不得绕过测试或修改契约。
+2. **严禁放宽静态守卫**：不允许在 `scripts/check-ui-tokens.mjs` 中新增任何白名单文件或放宽硬规则；不允许调大 `scripts/ui-token-baseline.json` 中的任何计数。你**只能**减少噪音后运行 `node scripts/check-ui-tokens.mjs --update-baseline` 收紧基线。
+3. **保留所有对外导出与 `data-testid`**：除非本计划某步骤明确写出测试迁移方式，否则不得删除既有组件导出符号或 `data-testid`。
+4. **不要修改仓库 `data/` 目录**：尤其是绝对不要修改 `data/settings.json`（其中目前保留着用户的 `"theme": "ivory"`，仅在最终汇报时提醒用户即可）。跑单测必须走 `npm test` 或带 `--import ./tests/setup/isolated-data.ts`。
+5. **遵守 `AGENTS.md`**：若改动任何 Next.js App Router、Layout 或 Font 用法，动手前先查阅 `node_modules/next/dist/docs/` 中的对应文档。
+6. **每阶段一门禁**：每个 Phase（C1–C6）完成后，必须跑通该阶段指定命令且确认 `ls data/chats | wc -l` 为 `0`，再进入下一阶段。
+
+---
+
+## 2. 已锁定的设计契约速查表（执行时照抄，禁止偏离）
+
+| 规则项 | 唯一允许的写法 | 严禁出现的写法 |
 |---|---|---|
-| 1 | **视觉方向** | **A. 安静的学术工作台（Quiet Academic Workbench）**：参考 Linear / Readwise Reader / Things 3，克制、低干扰、高可读 |
-| 2 | **默认主题与色温** | **浅色优先**：新默认浅色主题为「温润纸感中性色」（`#FAFAF8` 极浅暖白底 + 细暖灰线 + 深炭黑墨水 + 沉静石板靛蓝点缀），配套「温润炭黑深色」作为对等第二套；保留全部 11 个预设主题与 JSON 导入/导出契约 |
-| 3 | **导航外壳** | **单一上下文侧栏**：约 `240px` 宽，可折叠为 `56px` 图标栏；顶部为 5 个工作区入口，中部随当前路由切换上下文内容，替代原有的 344px 双栏结构 |
-| 4 | **标题与字体** | **彻底移除 CMU Serif Bold**：所有页面与会话标题改用界面无衬线字体 `600` 字重；`JetBrains Mono` 严格仅限代码块、路径、命令与快捷键 |
-| 5 | **界面语言与中文支持** | **保持英文界面，补齐系统 CJK 字体栈**：在 UI 与阅读字体栈中补充 `PingFang SC` / `Hiragino Sans GB` / `Noto Sans SC` / `Microsoft YaHei`，保证中英混排基线与字重统一 |
-| 6 | **重写范围** | **全量重写全部表现层**：允许对 `chat.tsx`、`sidebar.tsx`、`question-dock.tsx` 等上游核心文件做结构性重写，不为了未来合并上游束手束脚；逻辑层与后端契约保留 |
-| 7 | **会话消息排版** | **轻柔右对齐气泡**：用户回答/提问靠右、浅暖灰底、最大宽度约 `75%`（去掉左竖线和全大写 `YOU` 标签）；导师教学内容全宽左对齐无边框如讲义正文 |
-| 8 | **数据卫生** | **纳入本次计划**：排查并隔离直接写入仓库 `data/` 的测试（已定位 `tests/subscription-background.test.ts` 等），清理本地 `data/chats` 中混入的约 270 条测试夹具会话 |
-| 9 | **P0 验收形式** | **仓库内 `/dev/preview` 路由**：仅在开发环境启用，用真实 Tailwind v4 + 新令牌渲染 Today、Courses、会话页高保真原型并支持 Warm Paper Light / Warm Charcoal Dark 一键切换 |
-| 10 | **视觉防腐机制** | 静态 token 检查脚本（接入 lint）+ 组件画廊 + Puppeteer/Chromium 逐页 × 逐主题截图回归基线 |
+| **圆角（3 级）** | `rounded-control`（6px）/ `rounded-card`（10px）/ `rounded-overlay`（14px）/ `rounded-full`（仅圆点或纯圆形图标按钮） | `rounded-sm` / `rounded-md` / `rounded-lg` / `rounded-xl` / `rounded-2xl` / `rounded-[Npx]` |
+| **阴影（3 级）** | 页内卡片**零阴影**；浮层 `shadow-[var(--shadow-popover)]`；弹窗/抽屉 `shadow-[var(--shadow-dialog)]` | `shadow-lg` / `shadow-xl` / `shadow-2xl` / `backdrop-blur` |
+| **表面/墨水/边框** | `bg-surface-canvas` / `bg-surface-subtle` / `bg-surface-elevated` / `bg-surface-hover`；`text-ink-primary` / `text-ink-secondary` / `text-ink-tertiary`；`border-border-subtle` / `border-border-default` | `bg-card/85`、`bg-background/70`、`border-border/80`、`text-muted-foreground/70` 等 `/NN` 透明度拼色（遮罩 backdrop 除外） |
+| **字号与字重** | 仅使用阶梯：`text-xs` / `text-sm` / `text-base` / `text-lg` / `text-xl` / `text-2xl` / `text-3xl`；字重只用 `font-normal` / `font-medium` / `font-semibold` | 任意 `text-[Npx]` / `text-[Nrem]` / `text-[Nem]`；`.font-title` / `font-bold`（UI chrome 中禁止 700+） |
+| **等宽与全大写** | 数字/日期/百分比用 UI 无衬线 + `tabular-nums`；`font-mono` 仅限代码、CLI 命令、路径、扩展名、commit hash、diff；`uppercase` 仅限侧栏/设置分组小标题 | 日期/进度/计数用 `font-mono`；正文、按钮、胶囊上用 `uppercase` |
 
 ---
 
-## 二、现状诊断（基于代码统计与 1440×900 实拍观察）
+## 3. 分阶段机械执行步骤（Phase C1 – C6）
 
-以下结论基于对代码库的静态审计，以及本地 `next dev` + 无头 Chromium 在 `1440×900` 分辨率下对 Ivory 浅色与 Default 深色两套主题全部核心页面（Today、Courses、Drills、Code、Graph、Settings、Command Palette、Chat）的实拍检查。
+### Phase C1：消除实拍发现的 4 处视觉瑕疵与重复入口
 
-### 2.1 字体混用与中文策略缺失
+**目标**：消除实拍截图中暴露的 Today 重复按钮与状态矛盾、Today 空态步数未自动勾选、Courses 课程下拉框截断与里程碑重复、Graph 右上角阴影不一致问题。
 
-| 角色 | 当前字体 | 实测问题 |
-|---|---|---|
-| 页面/会话标题 | CMU Serif **Bold**（仅打包 `700` 单字重） | LaTeX 教科书字体，粗而窄，放在现代桌面 UI 标题上显得笨重且年代感强；无其他字重，且无中文字形 |
-| 界面文字 | Inter（fork 新增） | 与上游等宽界面风格直接冲突 |
-| 元数据 | JetBrains Mono（`.tsx` 中出现 **210 次** `font-mono`） | 日期、计数、slug 全用等宽字体，造成满屏"终端噪音"；Today 页里程碑日期甚至被挤成 `2026-` / `12-09` 两行 |
-| 阅读正文 | Source Sans 3（标题字重 **900**） | `900` 字重的 Black 体过于沉重，视觉压迫感强 |
+**先读文件**：
+- `components/home.tsx`（第 180–230 行）
+- `components/harness/today-queue-home.tsx`（第 355–385、460–515、620–675 行）
+- `components/workspace/courses-workspace.tsx`（第 835–870、1245–1390 行）
+- `components/notes-import.tsx`（第 95–128 行）
+- `components/graph-view.tsx`（第 375–385、455–485、1715–1725、1815–1848 行）
+- `tests/render-today-queue.test.tsx`、`tests/render-curriculum-maintenance.test.tsx`、`tests/render-editorial-overhaul.test.tsx`
 
-此外，全局未指定中文 fallback 字体栈。课程标题（如"第 1 讲 · 放大器的基本概念…"）会落到系统随机默认字体上，与 CMU Serif、Inter 混排时基线与字重均不对齐。
+**精确改动清单**：
 
-### 2.2 字号阶梯失效与全大写噪音
+1. **Today 去重（`components/home.tsx` + `components/harness/today-queue-home.tsx`）**
+   - 在 `TodayQueueHome` props 中新增四个可选属性：
+     - `showScheduleAction?: boolean`（默认 `true`）
+     - `showQuickAskAction?: boolean`（默认 `true`）
+     - `hasCourses?: boolean`（默认 `false`）
+     - `configured?: boolean`（默认 `false`）
+   - 在 `components/harness/today-queue-home.tsx` 第 658–669 行：仅当 `showQuickAskAction || showScheduleAction` 时渲染该 `<section>`；内部两个按钮分别受 `showQuickAskAction` 与 `showScheduleAction` 控制。
+   - 在 `components/home.tsx` 中：
+     - 给 `PageHeader` 内的 `Negotiate schedule` 按钮加上 `data-testid="today-queue-adjust-schedule"`。
+     - 渲染 `<TodayQueueHome />` 时传入 `showScheduleAction={false}` 和 `showQuickAskAction={false}`，同时传入 `configured={configured && !zeroKeys}` 与 `hasCourses`（可通过 `queueSnapshot` 或轻量 `fetch("/api/curriculum")` 获知是否有课程，失败时回退 `false`）。
+   - **避坑**：不要删掉 `TodayQueueHome` 里这两个按钮的默认渲染（默认值保持 `true`），否则独立渲染 `<TodayQueueHome />` 的 `tests/render-today-queue.test.tsx` 与 `tests/render-curriculum-maintenance.test.tsx` 会因找不到 `today-queue-free-ask` / `today-queue-adjust-schedule` 而失败。
 
-- `app/globals.css` 声明了一套模块化字号阶梯，但组件中大量硬编码绕过：`text-[11px]` **117 处**、`text-[10px]` **24 处**、`text-[10.5px]` **6 处**。
-- 全大写标签泛滥：`uppercase` **133 处**，`tracking-wide/wider/widest` **136 处**。`SESSIONS`、`COGNITIVE INBOX`、`MILESTONE HORIZON (1)`、`ACTIVE TERMS`、`PROBE ASSESSMENT` 等小号全大写标签充斥屏幕，呈现出强烈的 SaaS 管理后台噪音，层级只能靠弱色和拉大字距硬撑。
+2. **Today 空态 3 步清单自动识别已完成步骤（`components/harness/today-queue-home.tsx` 第 460–515 行）**
+   - Step 1 完成判定：`step1Done = Boolean(configured)`。
+   - Step 2 完成判定：`step2Done = Boolean(hasCourses || Object.keys(activeQueue?.courseTitles ?? {}).length > 0 || (activeQueue?.milestones?.length ?? 0) > 0)`。
+   - 已完成的步骤：左圆圈改为 `border-success-border bg-success-subtle text-success-fg` 并渲染 `CheckIcon`（`className="size-3"`）；标题文字变为 `text-ink-secondary line-through`（若需避免删除线影响阅读，也可用 `text-ink-secondary` + 右侧 `StatusDot tone="success" label="Done"`）。
 
-### 2.3 颜色、层次与装饰过载
+3. **Today 顶部状态点与过期里程碑不再视觉矛盾（`components/harness/today-queue-home.tsx` 第 360–375 行）**
+   - 计算 `const hasOverdueMilestone = (activeQueue?.milestones ?? []).some((m) => describeDue(m.dueDate).overdue);`。
+   - 顶部 `StatusDot` 逻辑改为：
+     - `hasOverdueMilestone` 为 `true` → `tone="danger"`，`label="Milestone overdue"`
+     - 否则保持原有 `activeQueue.horizonFeasible ? { tone: "success", label: "On track" } : { tone: "warning", label: "Schedule tight" }`。
 
-- **卡片套卡片**：Today 右栏出现 `COGNITIVE INBOX` → `Upcoming Milestones` 外卡 → `Final term` 内卡的三层嵌套，叠加多层边框与阴影。
-- **圆角与阴影失控**：5 级圆角（`rounded-sm/md/lg/xl/2xl` 共 **595 处**）混用；阴影 **100 处**，页内静态卡片甚至使用 `shadow-xl` / `shadow-lg`。
-- **透明度替代色阶**：`text-muted-foreground/70`（51 处）、`/60`（20 处）、`/80`、`/40`、`/75`、`/50`、`/55`；`bg-background/80`（30 处）、`/60`、`/70`、`/50`、`/40` 等大量临时透明度调色，说明缺乏系统性的表面/墨水色阶。
-- **徽章泛滥与语义矛盾**：几乎每行内容都挂着 `ACTIVE`、`OUTLINE`、`EXAM`、`ON TRACK` 等实心/描边胶囊，Courses 一屏内多达十几个徽章，视觉焦点严重分散；且出现矛盾状态展示（同一里程碑卡片上同时显示 `2d overdue` 与绿色 `ON TRACK`）。
-- **原始 ID 裸露**：Today 页直接向用户展示内部 slug（如 `fundamentals_of_analog_circuits`）。
+4. **Courses 顶栏课程下拉框不截断且侧栏展开时不视觉重复（`components/workspace/courses-workspace.tsx` 第 838–865 行）**
+   - **不要删除** `<select data-testid="courses-course-switcher">`（`tests/render-editorial-overhaul.test.tsx` 第 458 行依赖它在 DOM 中存在并能触发 `change` 事件）。
+   - 把 `max-w-56` 放宽为 `max-w-80`。
+   - 从 `components/sidebar.tsx` 读取侧栏展开状态（注意：若某些单测渲染 `CoursesWorkspace` 时未包 `SidebarProvider`，必须封装或使用可安全返回 `undefined` 的 optional hook，不能在缺 Provider 时抛异常）。当侧栏已展开（`sidebarOpen === true`）时，给该 `<select>` 加上响应式/显隐类 `md:sr-only`（小屏或折叠时可见，桌面展开时视觉隐藏但保留 DOM 与无障碍可访问性）。
 
-### 2.4 布局与信息架构缺陷
+5. **Courses 消除 `Final term · 3d overdue` 上下重复展示（`components/workspace/courses-workspace.tsx` 第 1249–1380 行）**
+   - 第 1249 行的顶部 `Milestones` 跨课程总览区，条件改为 `{ (courses.length > 1 || sortedMilestones.length > 1) && ( ... ) }`。
+   - 当只有 1 门课程且只有 1 个里程碑时，由下方课程概览带展示该里程碑即可，不再在 40px 间距内重复出现两遍。
 
-- **双层导航常驻浪费空间**：`56px` 图标栏（`AppRail`）+ `288px` 会话侧栏（`Sidebar`）合计 **344px**，占 `1440px` 视口宽度的 **24%**；在 Courses、Drills、Code 页面中，会话列表与当前任务毫无关系却始终占据空间。
-- **侧栏内部重复**：顶部 `TEACH / PRACTICE / EXPLORE` 三个新建按钮正下方紧跟着 `TEACH / PRACTICE / SIDECAR / ALL` 四个过滤 Tab。
-- **Today 页 CTA 重复**：`Add a provider key` ×2、`Negotiate Schedule` ×2、`Quick Ask` ×2 在首屏顶部约 `200px` 高度内同时出现两次。
-- **列宽与对齐无规律**：Today 为 `max-w-6xl`，Drills 为居中约 `620px`，Code 为双栏；会话页的 transcript 铺满可用宽度，而底部输入框（composer）却居中限制在约 `700px`，导致正文与输入区左右错位。
-- **跨页结构不一致**：Graph 页没有 TopBar 标题而其余工作区均有；全应用空状态存在至少 4 种彼此不同的版式（衬线标题/无衬线标题/圆形图标/无图标）。
+6. **Graph 右上角 `Extract files…` 与画布浮层去重阴影与模糊（`components/notes-import.tsx`、`components/graph-view.tsx`、`scripts/check-ui-tokens.mjs`）**
+   - `components/notes-import.tsx` 第 108 行：将外层 wrapper class 从 `relative shrink-0 rounded-card border bg-card/85 px-1 py-[3px] shadow-[var(--shadow-popover)] backdrop-blur` 改为 `relative shrink-0 rounded-card border border-border-subtle bg-surface-elevated px-1 py-[3px]`（零阴影、零 `backdrop-blur`，与左侧 `Chains` 按钮齐平）。
+   - `components/graph-view.tsx` 第 `379, 461, 480, 1720, 1820, 1843` 行：将全部 6 处 `shadow-lg` / `shadow-xl` + `backdrop-blur` + `bg-card/85` / `bg-card/95` 替换为 `border-border-subtle bg-surface-elevated shadow-[var(--shadow-popover)]`。
+   - `scripts/check-ui-tokens.mjs` 第 28 行：将 `ALLOW_DEEP_SHADOW` 清空为 `new Set()`（移除 `"components/graph-view.tsx"`）。
 
-### 2.5 组件体系薄弱与巨型文件耦合
+**验证命令与预期输出**：
+```bash
+npm run typecheck && npm run lint
+npx tsx --import ./tests/setup/isolated-data.ts --test tests/render-today-queue.test.tsx tests/render-curriculum-maintenance.test.tsx tests/render-editorial-overhaul.test.tsx tests/render-graph-workspace.test.tsx
+ls data/chats | wc -l
+```
+预期：`typecheck` 与 `lint`（`UI tokens OK.`）通过；4 个测试文件全部通过；`data/chats` 计数为 `0`。
 
-- `components/ui/` 目前仅有 10 个基础原语（`button`、`button-group`、`collapsible`、`glyph-mark`、`hint`、`input`、`separator`、`status-badge`、`textarea`、`tooltip`），**缺少** `Card`、`Badge`、`Tabs`、`SegmentedControl`、`Sheet`、`Dialog`、`Select`、`EmptyState`、`PageHeader`、`ListRow`、`SettingRow` 等高频组件，导致各页面各自手写。
-- 5 个 harness 抽屉（`curriculum-manager-drawer.tsx` 1032 行、`reading-summary-drawer.tsx` 570 行、`local-projects-drawer.tsx` 527 行、`schedule-negotiate-drawer.tsx` 469 行、`maintenance-panel-drawer.tsx`）各自实现外壳与弹层逻辑。
-- `.editorial-card`（12 处）/ `.editorial-panel`（16 处）/ `.editorial-pill`（5 处）/ `.editorial-hero`（2 处）全局 CSS 类与 Tailwind utility 并行，形成两套写法。
-- 巨型文件将数据获取、状态机与视图渲染混在一起：`chat.tsx`（3533 行）、`graph-view.tsx`（1961 行）、`courses-workspace.tsx`（1514 行）、`question-dock.tsx`（1212 行）、`sidebar.tsx`（1202 行）、`today-queue-home.tsx`（963 行）。修改任何外观都需要穿过大量业务逻辑，是风格长期难以统一的结构性原因。
-
-### 2.6 细节缺陷与数据卫生问题
-
-- **Settings 焦点框泄漏**：打开 Settings 对话框时，由于默认焦点管理落在了标题元素上，`"Settings"` 标题周围会出现明显焦点外框。
-- **Settings 行高与字号混乱**：同一面板内 `ChatGPT` 为 16px 无衬线、`Deepgram` 为 12px、`not set` 为等宽字体，缺乏行组件规范。
-- **用户消息辨识度弱**：会话页的用户消息采用"左竖线 + 浅灰底"引用块样式，与导师回复的视觉区分不够自然。
-- **测试夹具污染仓库 `data/`**：`data/chats` 中混入了约 **270 个**测试夹具会话（如 `Fixture mixed queue`、`Probe handoff with background off`、`steer: idle`），直接导致本地启动应用时侧栏观感极差。已定位到未完全隔离 `LH_DATA_DIR` 的测试入口之一为 `tests/subscription-background.test.ts`。
+**Re-plan if**：
+- `useSidebar()` 在单测中因缺少 `SidebarProvider` 抛错且你无法安全获取可选上下文；
+- 任何既存测试因 `TodayQueueHome` 的新 props 或状态点文案变更出现非预期失败且连续修复 2 次仍未通过。
 
 ---
 
-## 三、设计方向对比与选型
+### Phase C2：将剩余 4 个 Harness 抽屉全部迁移到 `components/ui/sheet.tsx`
 
-| 维度 | **A. 安静的学术工作台（已选定）** | B. 回归"仪器/终端" | C. 温暖笔记本 |
-|---|---|---|---|
-| **参考气质** | Linear、Readwise Reader、Things 3 | 上游 LearnHarness 原版、Warp | Notion、Craft、Obsidian 默认主题 |
-| **字体策略** | 单一无衬线 + 系统 CJK 配对；衬线仅保留为阅读正文的设置可选项 | 等宽做界面，衬线做标题 | 圆润无衬线，较大字号 |
-| **色彩层级** | 低饱和中性色 + 1 个沉静强调色，靠细线与微弱底色差分层，不用阴影 | 单色，几乎零彩色 | 暖色纸张底，柔和彩色标签 |
-| **信息密度** | 中等（既适合日程/课程表格，又不压抑阅读） | 高 | 低 |
-| **选型结论** | **采用**：长时间学习不累眼；中英混排最稳；最适合承担多课程、日程、复习、代码答辩与长文阅读的综合工作台 | 放弃：等宽美学无法承载中文课程名与高频仪表列表 | 放弃：列表效率低，整体易显幼稚 |
+**目标**：让全应用所有 5 个 Harness 抽屉统一使用 `Sheet`（基于 `HostDialog`），继承统一的 Esc 所有权、焦点返回、背景 inert 与滚动锁定。
+
+**先读文件**：
+- `components/ui/sheet.tsx`
+- `components/harness/schedule-negotiate-drawer.tsx`（已迁移范本）
+- `components/harness/curriculum-manager-drawer.tsx`
+- `components/harness/reading-summary-drawer.tsx`
+- `components/harness/local-projects-drawer.tsx`
+- `components/harness/maintenance-panel-drawer.tsx`
+- `tests/render-today-queue.test.tsx`（第 35–95 行，学习 `mountNode` + `getComputedStyle` + `MutationObserver` + `InteractionLayersProvider` 写法）
+- 4 个待改测试：`tests/render-curriculum-maintenance.test.tsx`、`tests/render-drills-reading.test.tsx`、`tests/render-wave6-drawers.test.tsx`、`tests/render-wave6-ui.test.tsx`
+
+**精确改动清单**：
+
+1. **提取公共测试辅助 `tests/helpers/dialog-dom-shims.ts`**
+   - 导出 `installHostDialogShims(dom)`，统一注入 `ResizeObserver`、`MutationObserver` 与 `getComputedStyle`（返回 `paddingLeft/Right/Top/Bottom: "0px"`、`borderLeftWidth/RightWidth: "0px"`、`overflow/overflowX/overflowY: "visible"`、`getPropertyValue: () => ""`），供 `HostDialog` 内部的 `RemoveScroll` 在 linkedom 下正常运行。
+   - **避坑**：`Sheet` 通过 `HostDialog` 使用 `createPortal` 渲染，因此 `renderToStaticMarkup(<SomeDrawer open={true} />)` 在 SSR 下会返回空或报错（缺少 `InteractionLayersProvider`）。必须先更新对应测试再迁移抽屉，或者两者同步提交。
+
+2. **按顺序逐个迁移 4 个抽屉到 `<Sheet>`（每次只改 1 个抽屉 + 对应测试并立刻验证）**：
+   - 第 1 个：`components/harness/curriculum-manager-drawer.tsx`（同步修改 `tests/render-curriculum-maintenance.test.tsx`、`tests/render-wave6-drawers.test.tsx`）
+   - 第 2 个：`components/harness/reading-summary-drawer.tsx`（同步修改 `tests/render-drills-reading.test.tsx`、`tests/render-wave6-drawers.test.tsx`）
+   - 第 3 个：`components/harness/local-projects-drawer.tsx`（同步修改 `tests/render-wave6-ui.test.tsx`）
+   - 第 4 个：`components/harness/maintenance-panel-drawer.tsx`（同步修改 `tests/render-curriculum-maintenance.test.tsx`、`tests/render-wave6-ui.test.tsx`）
+   - 每个抽屉的机械替换规则：
+     - 删除手写的 `fixed inset-0` backdrop、手写 `window.addEventListener("keydown", ... Escape ...)`、手写顶部标题栏和关闭 `×` 按钮。
+     - 改用 `<Sheet open={open} onClose={onClose} title={...} description={...} width={...} footer={...} testid={...} closeTestid={...}>...</Sheet>`。
+     - **严禁丢失任何原有的 `data-testid`**（特别是外层抽屉 `testid`、关闭按钮 `closeTestid`、内部表单/标签/按钮的 `data-testid`）。
+   - 测试迁移规则：
+     - `open={false}` 的断言可继续用 `renderToStaticMarkup(...) === ""`。
+     - `open={true}` 的断言从 `renderToStaticMarkup(...)` 改为 `await mountNode(<InteractionLayersProvider>...</InteractionLayersProvider>)` 后读取 `document.body.innerHTML` 或 `document.querySelector(...)`。
+
+**验证命令与预期输出**：
+```bash
+npm run typecheck && npm run lint
+npx tsx --import ./tests/setup/isolated-data.ts --test tests/render-curriculum-maintenance.test.tsx tests/render-drills-reading.test.tsx tests/render-wave6-drawers.test.tsx tests/render-wave6-ui.test.tsx tests/render-today-queue.test.tsx
+grep -rn "ui/sheet" components/harness/
+```
+预期：5 个抽屉测试文件全部通过；`grep -rn "ui/sheet" components/harness/` 命中全部 5 个抽屉文件。
+
+**Re-plan if**：`grep -rn` 发现插件 API 或外部调用方依赖上述 4 个抽屉在 SSR `renderToStaticMarkup` 下输出打开态 DOM。
 
 ---
 
-## 四、设计系统 v2 详细规格
+### Phase C3：落地空转的 `components/ui/` 原语并补齐缺失的 4 个组件
 
-### 4.1 三层色彩令牌与插件兼容层
+**目标**：让已经创建的 `card.tsx`、`list-row.tsx`、`setting-row.tsx` 在真实业务代码中被消费，并补齐计划原定的 `tabs.tsx`、`dialog.tsx`、`select.tsx`、`menu.tsx` 4 个组件且完成业务接入。
 
-在 `src/core/themes.ts` 与 `app/globals.css` 建立清晰的三层令牌架构：
+**先读文件**：
+- `components/ui/card.tsx`、`components/ui/list-row.tsx`、`components/ui/setting-row.tsx`
+- `components/settings/controls.tsx`
+- `components/menu-shell.tsx`
+- `components/harness/quick-drill-modal.tsx`
+- `components/workspace/drills-workspace.tsx`
+- `components/workspace/code-workspace.tsx`
+- `components/dev-preview/preview-gallery.tsx`
 
-```text
-Layer 1: 主题 12 原色 (ThemeFile JSON 契约保持不变)
-   ↓  通过 OKLCH / color-mix(in oklab, ...) 自动推导
-Layer 2: 语义令牌 (页面与 UI 组件唯一消费的接口)
-   - 表面: --surface-canvas, --surface-subtle, --surface-elevated, --surface-hover, --surface-active
-   - 墨水: --ink-primary, --ink-secondary, --ink-tertiary, --ink-on-accent
-   - 边框: --border-subtle, --border-default, --border-strong
-   - 强调: --accent-solid, --accent-subtle, --accent-border, --accent-fg
-   - 状态: success / warning / danger / info × { fg, subtle, border }
-   ↓  映射导出
-Layer 3: 兼容层 (保障 core-plugins/* 与 Pele/Streamdown 零破坏)
-   - --background, --foreground, --card, --popover, --muted, --muted-foreground
-   - --border, --input, --accent, --ring, --lh-accent, --font-ui, --font-mono, --pele-*
+**精确改动清单**：
+
+1. **打通 `SettingRow`（`components/ui/setting-row.tsx`）与 `SettingsRow`（`components/settings/controls.tsx`）**
+   - 在 `components/settings/controls.tsx` 中，让 `SettingsRow` 内部直接渲染 `<SettingRow label={label} description={hint} control={children} testid={testid} className={cn(dimmed && "opacity-40")} />`（保留 `SettingsRow` 导出名与既有 props 不变，实现零破坏复用）。
+   - 修改 `components/settings/controls.tsx` 第 28 行的 `SettingsSection` `<h2>`：从 `text-sm uppercase tracking-widest text-foreground` 改为 `text-base font-semibold text-ink-primary`（只保留 `SettingsGroup` 小标题的轻大写）。
+
+2. **真实业务页面采用 `Card` 与 `ListRow`**
+   - `components/harness/today-queue-home.tsx`：将「Set up your workbench」容器和「Up next」聚焦卡改用 `<Card tone="elevated" padding="lg">`；队列项使用 `<ListRow>`（保留全部 `data-testid`）。
+   - `components/workspace/code-workspace.tsx`：将「Repository details」与「Quick CLI setup」容器改用 `<Card tone="elevated" padding="md">`。
+
+3. **新增并接入 4 个缺失的 `components/ui/` 组件**
+   - `components/ui/tabs.tsx`：导出 `Tabs`、`TabsList`、`TabsTrigger`（语义令牌统一样式，支持 `data-testid` 透传），在 `components/harness/curriculum-manager-drawer.tsx` 或 `components/workspace/courses-workspace.tsx` 的 tab 切换中接入。
+   - `components/ui/dialog.tsx`：导出 `Dialog`（薄封装 `<Sheet side="center" />`），在 `components/harness/quick-drill-modal.tsx` 中接入（注意：先确认 `tests/render-drills-reading.test.tsx` 中 `QuickDrillModal` 的 SSR 打开态断言，若使用 `renderToStaticMarkup` 则按 C2 同款方式改为 `mountNode` + `InteractionLayersProvider`）。
+   - `components/ui/select.tsx`：导出 `Select`（统一 `h-8 rounded-control border border-border-default bg-surface-elevated px-2.5 text-sm text-ink-primary outline-none focus:border-[var(--lh-accent)]`），接入 `components/workspace/courses-workspace.tsx` 的 `courses-course-switcher` 与 `components/workspace/drills-workspace.tsx` 的课程筛选下拉框。
+   - `components/ui/menu.tsx`：导出 `Menu`、`MenuItem`（对 `components/menu-shell.tsx` 做设计系统 v2 样式薄封装，保留既有图层与焦点契约），在 `components/notes-import.tsx` 或侧栏新建模式下拉中接入。
+   - 更新 `components/dev-preview/preview-gallery.tsx`：增加 `Tabs`、`Dialog`、`Select`、`Menu` 的画廊展示块。
+
+**验证命令与预期输出**：
+```bash
+npm run typecheck && npm run lint
+for f in card list-row setting-row sheet tabs dialog select menu; do echo "=== $f ==="; grep -rn "ui/$f" components/ | grep -v dev-preview; done
+```
+预期：8 个组件在非 `dev-preview` 业务文件中均至少有 1 处引用；`typecheck` 与 `lint` 通过；相关 `render-settings.test.tsx`、`render-drills-reading.test.tsx`、`render-today-queue.test.tsx`、`render-editorial-overhaul.test.tsx` 通过。
+
+---
+
+### Phase C4：清扫核心页面残留样式债务并收紧 `check-ui-tokens.mjs`
+
+**目标**：封堵 `rem/em` 字号漏洞，清扫核心工作区与会话页中残留的非代码 `font-mono`、正文/胶囊 `uppercase`、临时透明度拼色，并向下收紧 `scripts/ui-token-baseline.json`。
+
+**先读文件**：
+- `scripts/check-ui-tokens.mjs`
+- `scripts/ui-token-baseline.json`
+- `components/question-dock.tsx`（第 65–80 行）
+- `components/chat.tsx`（第 270–285、1915–1940、2130–2145、2275–2290、2350–2365 行）
+- `components/workspace/courses-workspace.tsx`（所有含 `font-mono` / `bg-background/` / `border-border/` 的行）
+- `components/workspace/code-workspace.tsx`、`components/workspace/drills-workspace.tsx`、`components/harness/today-queue-home.tsx`
+
+**精确改动清单**：
+
+1. **封堵任意 `rem/em` 字号漏洞**
+   - `components/question-dock.tsx` 第 71 行：`QC_OPTION_LETTER` 中的 `text-[0.625rem]` 改为 `text-xs`。
+   - `scripts/check-ui-tokens.mjs` 第 49 行：`arbitrary-text-size` 的正则改为 `/text-\[\d+(?:\.\d+)?(?:px|rem|em)\]/g`。
+
+2. **清理非代码场景的 `font-mono`**
+   - `components/workspace/courses-workspace.tsx`：将第 `607, 636, 954, 1007, 1041, 1056, 1076, 1106, 1190, 1217` 行的非代码 `font-mono` 改为 `tabular-nums` 或普通 UI 字体（**仅保留**第 1165–1167 行 `.pdf`/`.md`/`.txt` 扩展名的 `font-mono`）。
+   - `components/workspace/drills-workspace.tsx` 与 `components/workspace/code-workspace.tsx`：检查全部 `font-mono`，百分比、日期、章节数、倒计时、分数一律改为 `tabular-nums`，只保留路径、CLI 命令、commit hash、代码 diff 的 `font-mono`。
+
+3. **清理 `components/chat.tsx` 残留的大写胶囊**
+   - 检查 `components/chat.tsx` 第 `275, 1922, 1932, 2137, 2280, 2357` 行的 `uppercase tracking-wide` 及 `rounded-full border-border/75 bg-card/70`：去除 `uppercase`，将胶囊背景/边框改为语义令牌（如 `bg-surface-subtle text-ink-secondary`）。
+   - 若对应测试（如 `render-chat-turn.test.tsx`）断言了旧类名或全大写字符串，同步迁为 `data-testid` 或不区分大小写的语义断言。
+
+4. **清理四大工作区中的临时透明度拼色**
+   - 将 `courses-workspace.tsx`、`code-workspace.tsx`、`drills-workspace.tsx`、`today-queue-home.tsx` 中的 `bg-background/70`、`bg-card/80`、`border-border/80`、`text-muted-foreground/70` 等替换成语义令牌（`bg-surface-canvas`、`bg-surface-elevated`、`border-border-subtle`、`text-ink-secondary`、`text-ink-tertiary`）。
+
+5. **收紧静态守卫基线**
+   - 运行 `node scripts/check-ui-tokens.mjs --update-baseline`。
+   - 运行 `git diff scripts/ui-token-baseline.json`，逐行检查：**只允许数值减少或文件移除，严禁任何一项数值增加**。
+
+**验证命令与预期输出**：
+```bash
+npm run typecheck && npm run lint
+npx tsx --import ./tests/setup/isolated-data.ts --test tests/render-chat-turn.test.tsx tests/render-question-dock.test.tsx tests/render-settings.test.tsx tests/render-editorial-overhaul.test.tsx
 ```
 
-- **禁止**在业务组件中写 `text-muted-foreground/70` 或 `bg-background/80` 等临时透明度来拼凑色阶；透明度仅允许用于弹窗 Backdrop 遮罩或拖拽悬浮反馈。
-- **保留** 11 个内置预设主题与 JSON 导入/导出格式（`docs/themes.md` 契约完全不变）。
+---
 
-### 4.2 新默认双主题色板基准
+### Phase C5：巨型文件机械式拆分（零行为变更重构）
 
-以下色值作为 P0 `/dev/preview` 实测微调的基准规范：
+**目标**：按计划将 `sidebar.tsx`（1,745 行）、`courses-workspace.tsx`（1,484 行）、`chat.tsx`（3,510 行）拆分为职责清晰的模块。**本阶段只搬运代码，不做任何逻辑或外观改动；原文件必须保留所有既有公开 `export` 的 re-export**，确保外部调用零改动。
 
-- **Warm Paper（新默认浅色主题，取代旧 Default 作为默认启动主题）**：
-  - `background`: `#FAFAF8`（极浅暖白纸底）
-  - `surface`: `#F4F3EF`（侧栏与次级表面；高架卡片使用 `#FFFFFF` 配 `#E6E4DD` 细线）
-  - `border`: `#E5E3DC`
-  - `text`: `#1C1B18`（温润深炭黑墨水）
-  - `textMuted`: `#6B685F`
-  - `accent`: `#3B5B8C`（沉静石板靛蓝）
-  - `success`: `#2E7D5B` / `warning`: `#B8731E` / `error`: `#C4454D`
-- **Warm Charcoal（对等深色主题，更新默认深色外观）**：
-  - `background`: `#141413`（温润炭黑，替代冷蓝黑 `#0b0d12`）
-  - `surface`: `#1C1B19`
-  - `border`: `#2C2A27`
-  - `text`: `#ECEAE4`
-  - `textMuted`: `#9A968C`
-  - `accent`: `#7D9CE0`（暗底高可读石板靛蓝）
-  - `success`: `#4BB584` / `warning`: `#E09F42` / `error`: `#E56B73`
+**按顺序执行，每拆完一个文件立即跑完验证再拆下一个：**
 
-### 4.3 必须同步维护的主题契约文件
+1. **第一步：拆分 `components/sidebar.tsx`（当前 1,745 行 → 每个子文件 < 600 行）**
+   - 先读 `components/sidebar.tsx`（按函数分段读：1–305、306–1220、1221–1745）。
+   - 新建 `components/sidebar-context.tsx`：迁出 `STORAGE_KEY`、`SIDEBAR_AUTOCLOSE`、`SidebarProvider`、`useSidebar`、`useSidebarAutoCollapse`、`SidebarToggle` 及窄屏自动折叠逻辑。
+   - 新建 `components/sidebar-sessions-panel.tsx`：迁出 `SessionStatus`、`SessionRow`、`RenameRow`、`SessionsPanel`。
+   - 新建 `components/sidebar-workspace-panels.tsx`：迁出 `ActivityPopoverFrame`、`LayeredActivityPopover`、`StandaloneActivityPopover`、`ActivityTool`、`WorkspaceNav`、`NewSessionControl`、`SidebarFooter`、`CoursesContextPanel`、`CodeContextPanel`、`CanvasContextPanel`。
+   - 瘦身 `components/sidebar.tsx`：仅保留 `AppSidebar`、`AppShell`（< 150 行），并在文件顶部 re-export：`SidebarProvider, useSidebar, useSidebarAutoCollapse, SidebarToggle`、`SessionRow, RenameRow`。
+   - 立即验证：
+     ```bash
+     npm run typecheck && npm run lint
+     npx tsx --import ./tests/setup/isolated-data.ts --test tests/render-editorial-overhaul.test.tsx tests/file-path-drop-zone.test.tsx
+     ```
 
-修改默认主题与预设色板时，以下文件及单测必须同步更新以保持一致性校验通过：
-- `src/core/themes.ts`（`DEFAULT_THEME_ID`、`BUILTIN_THEMES`、`themeVars`）
-- `app/globals.css`（`:root` 默认变量必须与 `themeVars(DEFAULT_THEME)` 完全一致）
-- `electron/appearance-chrome.cjs`（`PRESET_APPEARANCE` 必须与 `BUILTIN_THEMES` 保持同步，确保 Electron 原生窗口首帧底色与标题栏图标对比度正确）
-- `tests/themes.test.ts` 与 `tests/appearance-chrome.test.ts`
-- `docs/themes.md`
+2. **第二步：拆分 `components/workspace/courses-workspace.tsx`（当前 1,484 行 → 4 个文件，每个 < 450 行）**
+   - 先读 `components/workspace/courses-workspace.tsx` 及 `ls tests/*course*` 确认相关测试文件名。
+   - 新建 `components/workspace/use-courses-workspace.ts`：迁出全部 `useState` / `useMemo` / `useEffect`、fetch、课程切换、大纲导入提交、章节 materialize 与状态辅助函数。
+   - 新建 `components/workspace/courses-import-panel.tsx`：迁出大纲导入 Tab（PDF/MD/TXT 拖放、里程碑表单、提交按钮）。
+   - 新建 `components/workspace/courses-chapter-list.tsx`：迁出吸顶模块分组头、44px 章节行、行内 Materialize 展开面板。
+   - 瘦身 `components/workspace/courses-workspace.tsx`（< 250 行），保留 `export function CoursesWorkspace` 及原有 props 不变。
+   - 立即验证：
+     ```bash
+     npm run typecheck && npm run lint
+     npx tsx --import ./tests/setup/isolated-data.ts --test tests/render-editorial-overhaul.test.tsx tests/courses-long-list-scroll.test.tsx
+     ```
 
-### 4.4 字体与排版规则
+3. **第三步：拆分 `components/chat.tsx`（当前 3,510 行 → 拆出独立表现层与控制器）**
+   - 先读 `components/chat.tsx` 头部状态、事件处理、Render 分区及底部导出（第 2770–3510 行）。
+   - 新建 `components/session/session-header.tsx`：迁出会话 `PageHeader`（含标题重命名输入框、`PhaseStepper`、`Plan`/`Recall`/`Exam`/`Studio`/`Code Diff` 工具组、`PluginTopBarActions`）。
+   - 新建 `components/session/transcript-stream.tsx`：迁出消息流渲染（`SystemLine`、`PendingTurnIndicator`、`UserTurn` 调用、导师 Markdown/Artifact 渲染、阶段分隔线、`TranscriptElementReporter`）。
+   - 新建 `components/session/composer-dock.tsx`：迁出 `DockOverlay` 及底部 `QuestionDock` / `PracticeDock` / `Composer` 容器与 `DOCK` 740px 轴。
+   - 视闭包复杂度决定是否提取 `components/session/use-chat-controller.ts`（若提取遇到循环依赖或状态同步风险，**优先保证前 3 个纯表现子模块干净落地，不要强行拆坏状态机**）。
+   - `components/chat.tsx` 保留全部既有公开导出：`export { Chat, DockOverlay, PendingTurnIndicator }`（以及其他测试直接导入的符号，先 `grep -rn "components/chat" tests/` 核对）。
+   - 立即验证：
+     ```bash
+     npm run typecheck && npm run lint
+     npx tsx --import ./tests/setup/isolated-data.ts --test tests/chat-flow.test.tsx tests/render-chat-turn.test.tsx tests/session-width-settings.test.tsx
+     ```
 
-在 `app/layout.tsx` 与 `app/globals.css` 重建排版系统：
-
-| 角色 | 字体栈与规则 |
-|---|---|
-| **UI 界面** | `Inter, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif` |
-| **数字与日期** | 与 UI 字体一致，启用 `tabular-nums`（**全面禁止使用 `font-mono` 显示日期、时长、分数、数量**） |
-| **代码与命令** | `JetBrains Mono, ui-monospace, SFMono-Regular, monospace`（严格仅限代码块、行内代码、路径、CLI 命令、快捷键） |
-| **页面与会话标题** | 使用 UI 字体 `600` 字重，**彻底移除 `lh-cmu`（CMU Serif Bold）字体文件及 `.font-title { font-weight: 900 }` 规则** |
-| **阅读正文** | 默认 `Source Sans 3` + 同套 CJK 字体栈（`16px` 字号，`1.65` 行高，正文内标题字重降为 `650` / `700`）；保留 Appearance 设置中的阅读字号、列宽与可选衬线切换 |
-
-- **字号阶梯**：`12px / 13px / 14px / 16px / 20px / 24px / 30px`；禁止在组件中使用 `text-[10px]` / `text-[11px]` 等任意像素值。
-- **字重约束**：UI 界面仅用 `400`（正文）/ `500`（标签与次级操作）/ `600`（标题与强调）。
-- **去噪清理**：全面删除 `.editorial-card`、`.editorial-panel`、`.editorial-pill`、`.editorial-hero` 全局类；全大写（`uppercase`）严格限制在侧栏/设置一级分组小标题（`11.5px`，微弱字距），其余状态、按钮、Tab 一律采用正常大小写。
-
-### 4.5 形状、层次、状态与动效
-
-- **圆角 3 级**：`6px`（按钮、输入框、列表高亮项）/ `10px`（卡片、气泡、弹层）/ `14px`（模态框、命令面板）。
-- **海拔 3 级**：页内元素**零阴影**，完全依靠 `1px` 细线（`--border-subtle`）与表面层级差建立层次；Popover/下拉菜单使用轻阴影；Dialog/CommandPalette 使用中阴影 + 柔化遮罩。
-- **防嵌套铁律**：页面内容区最多 **1 层**卡片容器，禁止在有边框卡片内部再套带边框卡片。
-- **状态表达降噪**：常规状态（Active、Outline、On Track、Ready）统一改为 **`6px` 小圆点 + 低对比度文字**；实心或半透明状态胶囊仅保留给需要立即注意的异常（Overdue、Error、高危警示）。
-- **动效与图标**：统一 `120ms` 微交互 / `200ms` 面板过渡曲线，严格遵守 `prefers-reduced-motion`；图标统一采用 `lucide-react`，常规 `16px`，`strokeWidth={1.6}`。
-
-### 4.6 防腐机制
-
-1. **静态风格检查脚本（`scripts/check-ui-tokens.mjs`，接入 `npm run lint`）**：自动扫描 `app/` 与 `components/`（白名单排除特定可视化/底层渲染文件），拦截 `text-[Npx]`、硬编码 `#hex` 色值、`shadow-lg/xl/2xl` 页内滥用、残留 `editorial-*` 类名以及白名单外的新增 `font-mono` / `uppercase`。
-2. **组件展示画廊**：P1 完成后，将 `/dev/preview` 升级或映射到实时组件画廊（或与 `plugins/ui-showcase` 协同），集中检视所有原语在浅色/深色主题下的状态。
-3. **截图回归基线（`scripts/ui-snapshots.mjs`）**：基于仓库已有 `puppeteer-core` + 系统 Chromium，一键抓取全核心路由 × `{Warm Paper Light, Warm Charcoal Dark, Catppuccin Mocha}` 的 1440×900 截图，每个阶段结束时用于验收对比。
+**Re-plan if**：拆分后 `wc -l` 未显著下降，或者出现任何循环 import / 测试状态不同步且两次修复未果。
 
 ---
 
-## 五、信息架构与应用外壳重构
+### Phase C6：全量回归、性能验证与最终交付验收
 
-### 5.1 单一上下文侧栏（替代 344px 双栏）
+**必须逐项执行并记录真实输出，不允许跳过或伪造结果：**
 
-```mermaid
-flowchart LR
-  subgraph Old["旧架构：双栏常驻 344px（占 24% 宽度）"]
-    R["AppRail 56px<br/>(5 个工作区图标)"] --- S["Sidebar 288px<br/>(所有页面强制显示会话列表)"]
-  end
-  subgraph New["新架构：单一上下文侧栏 240px / 折叠 56px"]
-    Top["顶部：品牌标识 + 折叠按钮（保留 Electron 红绿灯物理避让）"]
-    Nav["主导航：Today / Courses / Graph / Drills / Code + New Session"]
-    Ctx["上下文区（随路由变化）：<br/>• Today & Chat → 搜索 + 最近会话<br/>• Courses → 课程列表 & 学期切换<br/>• Code → 已连接仓库<br/>• Graph & Drills → 极简留白/自动收起"]
-    Foot["底部工具区：Command Palette ⌘K · 后台任务指示 · Settings"]
-    Top --> Nav --> Ctx --> Foot
-  end
-```
+1. **全量静态检查与单元测试**
+   ```bash
+   npm run typecheck
+   npm run lint
+   npm test
+   ls data/chats | wc -l
+   ```
+   预期：全部 0 错误；`data/chats` 保持为 `0`。
 
-合并 `components/workspace/app-rail.tsx` 与 `components/sidebar.tsx` 为统一的 `AppSidebar`：
-- **展开态 `240px` / 折叠态 `56px`**，窄窗口自动折叠并在放宽时恢复（延续原有响应式行为）。
-- **保留 Electron 桌面集成**：继续保留 `.lh-lights-gutter`、`--lh-zoom` 物理常量缩放换算以及 `window.lh.expandWindow` IPC 调用。
-- **消除侧栏内部重复**：将原来的 `TEACH` / `PRACTICE` / `EXPLORE` 三个新建按钮合并为一个清晰的 `+ New Session` 主按钮（配快捷下拉选模式），底部列表保留精简搜索框与轻量筛选（All / Teaching / Practice / Sidecar），去除大面积全大写胶囊栏。
+2. **生产构建与 `/dev/preview` 404 门禁**
+   ```bash
+   npm run build
+   ```
+   临时启动生产服务器：
+   ```bash
+   npx next start -H localhost -p 3125
+   ```
+   验证 `curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3125/dev/preview` 输出 `404`。
 
-### 5.2 统一 `PageHeader`（重构 `TopBar`）
+3. **多主题 1440×900 截图矩阵复核**
+   在生产服务器运行期间执行：
+   ```bash
+   npx tsx scripts/ui-snapshots.mjs --base-url http://localhost:3125 --out /tmp/dtudy-c6-shots --themes warm-paper,warm-charcoal,catppuccin-mocha
+   ```
+   停止 `3125` 端口服务器，并用读图工具打开 `/tmp/dtudy-c6-shots/warm-paper/*.png` 与 `/tmp/dtudy-c6-shots/warm-charcoal/*.png` 逐张核对：
+   - Today：无重复按钮、Step 2 自动打勾、状态点与过期里程碑无矛盾
+   - Courses：桌面侧栏展开时顶栏不出现被截断的课程下拉框、无重复里程碑
+   - Graph：`Extract files…` 与 `Chains` 扁平一致、无重阴影
+   - Drills / Code / New Session：布局、字阶、对比度一致
 
-基于 `components/top-bar.tsx` 重构为统一的 `PageHeader`：
-- **保留核心机制**：固定 `56px`（`h-14`）高度、`.lh-drag` 窗口拖拽带、原生交互子元素自动 no-drag carve-out 规则、DOM 层叠顺序约定与 `drag={false}` 重命名退出机制。
-- **视觉克制规则**：左侧为页面/会话标题（`20px / 600` 无衬线）+ 可选紧凑副标题/状态；右侧**最多 1 个主操作按钮** + 最多 2 个轻量辅助操作，其余次级功能收进 `⋯` 菜单。彻底杜绝同一页面出现重复 CTA。
+4. **千行级长对话渲染与滚动验证**
+   - 在 `/tmp/lh-perf-data`（通过 `LH_DATA_DIR=/tmp/lh-perf-data` 启动临时 `next start`，**严禁写入仓库 `data/`**）注入一个含 300 条消息（千行级文本 + LaTeX 公式 + 代码块）的临时会话 JSON。
+   - 用 `puppeteer-core` + `/usr/bin/chromium` 打开该会话页，记录首屏渲染完成时间与滚动到底部过程中是否出现崩溃/控制台报错，测试结束后删除 `/tmp/lh-perf-data`。
 
-### 5.3 三档标准内容宽度
+5. **Electron 桌面端核对**
+   - 若当前运行环境有可用桌面 GUI（`DISPLAY` / `WAYLAND_DISPLAY`）：实测启动 Electron 检查标题栏拖拽、`⌘+`/`⌘-`/`⌘0` 缩放下红绿灯避让与冷启动首帧主题色。
+   - 若当前为无头终端环境（无 GUI）：仅静态核对 `electron/appearance-chrome.cjs` 与 `.lh-drag` / `--lh-zoom` 规则仍在位，并在最终汇报中**如实注明**「无头环境未实机运行 Electron 窗口，需用户在桌面端打开核对」。
 
-| 宽度档位 | 宽度值 | 适用页面 |
-|---|---|---|
-| **Reading** | `max-w-[740px]` | 会话页（Transcript 与 Composer **严格同宽同轴对齐**）、阅读摘要抽屉 |
-| **Workbench** | `max-w-[1120px]` | Today 工作台、Courses 工作台、Code 概览 |
-| **Full-bleed** | `100%` | Graph 知识图谱画布、Code Defense Diff 双栏审阅 |
-
----
-
-## 六、逐页重写蓝图
-
-### 1. Today（`components/home.tsx` + `components/harness/today-queue-home.tsx`）
-- **去重与瘦身**：Header 仅保留 `Negotiate Schedule`（次级按钮）；`Quick Ask` 由全局侧栏与 `⌘K` 承载，不再重复堆在 Header 和首屏；未配置模型 Key 时顶部仅保留一行克制的横幅提示，去掉重复按钮。
-- **主栏（有任务态）**：
-  - 顶部单张 **「Up Next」聚焦卡**（展示最高优先级学习项、课程的**可读显示名称**而非原始 slug、预估分钟数、明确的主按钮 `Start Session`）。
-  - 下方为紧凑**时间线队列**，用细横线分隔队列条目，取消多层卡片套框。
-- **右栏（轻分组，零嵌套框）**：
-  - Daily Budget 细进度条 + `tabular-nums` 时长。
-  - Energy 分段器（Recovery / Steady / Sprint，改用标准 `SegmentedControl`）。
-  - Upcoming Milestones 紧凑清单，**修复语义矛盾**：过期项（如 `2d overdue`）不再错误显示绿色 `ON TRACK`，而是依据截止状态准确展示警示圆点与剩余/逾期天数。
-- **首次使用空态**：重做为干净的 **3 步入驻清单**（1. Connect an AI provider → 2. Import a course syllabus → 3. Start your first session），已完成项自动勾选置灰。
-
-### 2. Courses（`components/workspace/courses-workspace.tsx`）
-- **主从结构升级**：课程与学期列表移入侧栏上下文区（并在窄屏/折叠时在 Header 提供轻量课程切换器），释放主区全部宽度。
-- **单行课程概览带**：课程标题、学期范围、考试倒计时、目标留存率与整体进度细条整合为顶部一道清晰的信息带，替代原先上下堆叠的大卡片。
-- **高密度紧凑章节列表**：单行高度收紧至约 `44px`（`1440×900` 一屏可浏览 **14–16 章**，相比旧版 5 章大幅提升），完整保留已有的吸顶模块分组头；每行展示 `章节序号 + 章节名称 + 状态圆点 + 概念计数`，`Materialize` 与 `Study Chapter` 操作平时轻量化或悬停显现，消除满屏按钮墙。
-
-### 3. 会话页与核心学习交互（`components/chat.tsx`、`composer.tsx`、`question-dock.tsx`）
-- **结构拆解**：将 3533 行的 `chat.tsx` 拆分为职责清晰的表现模块与 hooks：`SessionHeader`、`TranscriptStream`、`MessageTurn`、`ComposerBar`、`SessionStudioSheet` 及状态 hooks。
-- **会话头部**：无衬线 `600` 会话标题（支持原地点击重命名）；学习阶段（Probing → Planning → Teaching）改用细步进指示；`Plan`、`Recall`、`Exam Mode`、`Studio` 收拢为统一风格的紧凑工具按钮组 + Tooltip。
-- **对话流（严格 `max-w-[740px]` 居中）**：
-  - **用户消息**：**轻柔右对齐气泡**（最大宽度 `75%`、极浅暖灰底 `--surface-subtle`、圆角 `10px`、无重边框、无左竖线、无全大写 `YOU` 标签）。
-  - **导师正文**：全宽左对齐无边框如讲义正文，完整保留 KaTeX 数学公式、代码块、表格、Pele 图表、引用芯片与流式渲染能力，并切换至新色阶与字体行高。
-  - **工具/探测折叠行**：精简为轻量单行结构（去全大写胶囊框）。
-- **底部输入区（Composer）**：与上方 Transcript **严格对齐 `740px` 左右边界**；将多行输入域、附件按钮、听写控制、模型/推理档位选择器与发送按钮统一封装进**同一个圆角容器**内（底栏集成操作行），不再漂浮拆分成两排零散按钮；Token 与费用计费信息以极低对比度小字居中置于容器下方。
-- **问题停靠栏与测验卡（`question-dock.tsx`、`answered-card.tsx`、`parsons-order-card.tsx` 等）**：保留全部键盘导览（↑/↓/1-9/←/→）与交互逻辑，重写视觉样式：统一 `10px` 圆角、选项行选中态采用强调色细边 + 极浅底色、置信度滑块改用主题强调色。
-
-### 4. Graph（`components/workspace/graph-workspace.tsx` + `components/graph-view.tsx`）
-- 保留力导向/簇图画布交互与渲染引擎；顶部控制栏重构为统一的悬浮工具条（新版 `SegmentedControl` 切换 Canvas/Table 与 Clusters/Memory/Frontier + 搜索框 + `Chains` / `Import`）。
-- 空态改为居中安静引导卡片（图标 + 简明说明 + `Import Notes` / `Start a Session` 双入口）。
-- 重点校对浅色主题（Warm Paper）下的节点填充、连线透明度与文字对比度，确保浅底清晰通透。
-
-### 5. Drills（`components/workspace/drills-workspace.tsx`）与 Code（`components/workspace/code-workspace.tsx`）
-- **Drills**：练习进行中自动收起侧栏进入**专注模式**（顶部极细进度线 + `tabular-nums` 计时器，居中单卡 + 底部快捷键提示），统计摘要移至本轮结束结算页；无题目空态居中展示简洁引导与预编译按钮，去掉空转统计栏。
-- **Code**：无连接仓库时展示单列清晰引导（一步绑定仓库表单 + 可复制 CLI 命令卡片）；已有仓库后，左侧栏显示已绑定仓库，主区展示干净的快照时间线与全宽 Diff 审阅视图。
-
-### 6. Settings、5 个 Harness 抽屉与对话框
-- **Settings（`components/settings/*`）**：
-  - 修复打开弹窗时 `<h1>Settings</h1>` 出现默认焦点外框的缺陷（焦点落在无视觉框的对话框容器或合理首交互控件上）。
-  - 抽象并全量应用 `SettingRow`（左侧标题 `14px/500` + 说明 `12.5px` 次级墨水，右侧统一对齐的控件），彻底拉齐 Providers、Agent、Appearance、Local Engine 各页字号、行距与控件高度。
-- **5 个 Harness 抽屉**（`curriculum-manager-drawer`、`reading-summary-drawer`、`schedule-negotiate-drawer`、`local-projects-drawer`、`maintenance-panel-drawer`）：全部迁移至统一的 `Sheet` 基础组件，统一头部、滚动主体、底部操作栏、层级栈与 `Esc` 关闭行为。
+6. **收尾文档与本地配置提醒**
+   - 在本文件第 5 节追加 C1–C6 的实测结果与文件行数对比。
+   - 在最终回复中提醒用户：仓库 `data/settings.json` 中仍保存着 `"theme": "ivory"`，若要体验新默认浅色主题，请到 Settings → Appearance 切换到 **Warm Paper**。
 
 ---
 
-## 七、技术路线、组件清单与测试策略
+## 4. 验收总表（Definition of Done）
 
-### 7.1 保留的底座与契约
-- **框架与核心依赖**：Next.js 16（App Router）/ React 19 / Tailwind CSS v4 / Radix UI / `cmdk` / `streamdown` / `motion` / KaTeX / Pele。
-- **向后兼容契约**：`ThemeFile` 12 色 JSON 结构、Appearance 个性化设置字段、Plugin CSS 变量契约、`TopBar` Electron 窗口拖拽与缩放机制。
+执行 Agent 在汇报完成前，必须确认以下每一项均为 `[x]` 并附对应命令输出摘要：
 
-### 7.2 补齐 `components/ui/` 基础组件库
-在保留并重构现有 10 个原语的基础上，新增标准化基础组件（全部基于 Radix + CVA + 语义令牌）：
-- `PageHeader`（含 Electron 拖拽与红绿灯避让支持）
-- `Card`（结构层面约束禁止嵌套）
-- `StatusDot`、`Badge`（克制版，常规隐藏底色、异常才高亮）
-- `Tabs`、`SegmentedControl`
-- `Sheet`（统一右侧/居中抽屉外壳）、`Dialog`
-- `Select`、`Menu`（基于 Radix DropdownMenu）
-- `EmptyState`、`ListRow`、`SettingRow`
-- `Kbd`、`ProgressBar`、`Stat`
-
-### 7.3 巨型组件解耦原则
-所有超过 600 行的重型工作区与对话文件，重写时必须执行**数据与视图分离**：
-- 数据获取（`fetch`）、SSE 事件订阅（`useNotifyHub`）、键盘监听与状态转换收拢到独立 hook（如 `use-today-queue.ts`、`use-courses-workspace.ts`、`use-chat-session.ts`）。
-- 视图层保持纯展示 Props 驱动，便于在 `/dev/preview` 与单元测试中直接渲染验收。
-
-### 7.4 测试调整与数据卫生隔离
-- **样式断言解耦**：仓内约 28 个直接断言旧 Tailwind 类名（`font-title`、`editorial-*`、`rounded-*` 等）的测试文件，同步迁移为基于 `data-testid`、ARIA 角色或结构语义的断言。
-- **数据卫生修复**：彻底排查所有调用读写存储的测试（包括 `tests/subscription-background.test.ts` 等），确保全部通过临时目录注入 `LH_DATA_DIR` 运行；清理仓库 `data/chats` 中误写入的约 270 条测试夹具会话，保留真实课程数据。
-- **实施前文档核对**：严格遵守 `AGENTS.md` 规范，动手修改 Next.js 字体、Layout 或路由前先查阅 `node_modules/next/dist/docs/` 中的对应版本说明。
+- [ ] **C1**：Today 无重复按钮、空态自动勾选、过期里程碑与顶部状态一致；Courses 展开侧栏时不重复/不截断课程下拉框、无重复单课程里程碑；Graph 右上角 `Extract files…` 与 6 处浮层移除重阴影与模糊，`ALLOW_DEEP_SHADOW` 已清空。
+- [ ] **C2**：全部 5 个 Harness 抽屉均迁移至 `components/ui/sheet.tsx`（`grep -rn "ui/sheet" components/harness/` 命中 5 个文件），对应单测改为挂载式断言并全绿。
+- [ ] **C3**：`card`、`list-row`、`setting-row` 在业务页面真实使用；新增并接入 `tabs`、`dialog`、`select`、`menu` 4 个组件并展示在画廊中。
+- [ ] **C4**：`question-dock.tsx` 无 `text-[0.625rem]`；`check-ui-tokens.mjs` 拦截 `px/rem/em`；`courses`/`drills`/`code`/`chat` 的残留非代码 `font-mono`、大写胶囊与临时 `/NN` 拼色已清理，`ui-token-baseline.json` 严格只减不增。
+- [ ] **C5**：`sidebar.tsx`（目标 < 200 行）、`courses-workspace.tsx`（目标 < 300 行）、`chat.tsx`（目标 < 800 行或已完成 3 个纯表现子模块拆分）全部拆分完成，原有导出与测试全绿。
+- [ ] **C6**：`npm run typecheck`、`npm run lint`、`npm test`（0 失败）、`npm run build`、`/dev/preview` 生产 404、`data/chats` 为 `0`、1440×900 截图核验、千行级长对话压测均已完成并如实记录（Electron 实机状态如实说明）。
 
 ---
 
-## 八、分阶段实施路线图（P0–P6）
+## 5. 执行日志（留给执行 Agent 逐阶段填写）
 
-```mermaid
-flowchart LR
-  P0["P0 原型定稿与数据卫生<br/>/dev/preview 浅深切换 + 隔离测试<br/>1–2 天"] --> P1["P1 设计系统地基<br/>三层令牌 + 字体 + UI 库 + Lint<br/>2–3 天"]
-  P1 --> P2["P2 外壳与单侧栏重构<br/>合并 Rail/Sidebar + PageHeader<br/>2 天"]
-  P2 --> P3["P3 四大工作区整页重写<br/>Today / Courses / Drills / Code<br/>4–5 天"]
-  P3 --> P4["P4 会话页与学习交互重写<br/>chat / composer / question-dock<br/>4–5 天"]
-  P4 --> P5["P5 Graph / Settings / 抽屉<br/>悬浮条 + SettingRow + Sheet<br/>3 天"]
-  P5 --> P6["P6 全量打磨与回归<br/>11 主题 QA + 插件 + 构建验收<br/>2 天"]
-```
+> 每完成一个 Phase，在此追加真实执行的命令、通过数、变更文件与发现的问题。
 
-| 阶段 | 预估周期 | 核心交付 | 阶段验收标准 |
-|---|---|---|---|
-| **P0：原型定稿与数据卫生** | 1–2 天 | 1. 新建仅开发环境可用的 `/dev/preview` 路由，渲染 Today、Courses、会话页高保真原型（支持 Warm Paper Light / Warm Charcoal Dark 切换）<br>2. 修复污染 `data/` 的测试隔离并清理 `data/chats` 夹具 | 浏览器实看色温、字号、留白、单侧栏与右对齐气泡定稿无异议；`npm test` 不再修改仓库 `data/` |
-| **P1：设计系统地基** | 2–3 天 | 落地三层令牌（`themes.ts` + `globals.css` + `appearance-chrome.cjs`）、新字体栈（去 CMU Serif + 补 CJK）、补齐 `components/ui/*` 全套原语、落地 `check-ui-tokens.mjs` 与 `ui-snapshots.mjs` | `typecheck`、`themes.test.ts`、`appearance-chrome.test.ts` 全绿；`/dev/preview` 切换为真实组件库展示画廊 |
-| **P2：外壳与单侧栏重构** | 2 天 | 合并 `app-rail.tsx` 与 `sidebar.tsx` 为 240px/56px 单一上下文侧栏；重构 `PageHeader`；同步 `CommandPalette` 视觉 | 折叠/展开、窄窗自动折叠、`⌘K` / `⌘,` 正常；Electron 拖拽与红绿灯避让无退化 |
-| **P3：四大工作区整页重写** | 4–5 天 | 拆解并重写 Today、Courses、Drills、Code（修复 slug 裸露与 overdue/ON TRACK 矛盾） | 逐页 × 浅/深色截图验收通过；所有课程导入、队列调度、训练、Code Defense 读写回归通过 |
-| **P4：会话页与核心交互重写** | 4–5 天 | 拆解并重写 `chat.tsx`、`composer.tsx`、`question-dock.tsx` 与答题卡；落地 `740px` 同宽对齐、右对齐气泡与统一 Composer | 长对话流畅；KaTeX/代码块/Pele 图表/流式输出/键盘做题与听写全部正常 |
-| **P5：Graph / Settings / 抽屉** | 3 天 | 重写 Graph 悬浮工具条与空态并校对浅色对比度；统一 Settings `SettingRow` 并修焦点框；5 个 Harness 抽屉迁至 `Sheet` | 所有弹窗/抽屉层级与键盘 Esc 行为一致，焦点环干净，浅色 Graph 清晰可读 |
-| **P6：全量打磨与回归验收** | 2 天 | 11 套预设主题 + 自定义主题导出验收；`plugins/ui-showcase` 与 4 个核心插件回归；移除临时开发预览入口或锁定仅 dev 可见；全量 `typecheck` + `lint` + `test` + `build` | 全测试绿灯、无控制台报错、1440×900 浅/深双默认主题及第三方主题截图基线无缺陷 |
-
----
-
-## 九、关键风险与缓解措施
-
-| 风险 | 影响 | 缓解措施 |
-|---|---|---|
-| **插件样式契约破坏** | `core-plugins/*` 或社区插件依赖旧 shadcn/LH 变量名导致渲染异常 | 在 `globals.css` 保留完整 Layer 3 兼容变量映射；P6 使用 `plugins/ui-showcase` 与 4 个内置插件做完整视觉回归 |
-| **Electron 原生壳退化** | 隐藏标题栏下的窗口拖拽失效、macOS 红绿灯与文字重叠、缩放错位 | 严格保留 `TopBar` 的 `.lh-drag` DOM 顺序规则、自动 no-drag carve-out 与 `--lh-zoom` 物理常量换算；在 Electron 桌面端实测验收 |
-| **主题同步单测失败** | `themes.test.ts` 与 `appearance-chrome.test.ts` 校验预设列表、首帧样式与 Electron 启动色不一致 | 建立单次变更同步清单：`src/core/themes.ts`、`app/globals.css` `:root`、`electron/appearance-chrome.cjs` 必须同批修改并立即跑对应测试 |
-| **长对话渲染性能下降** | 大面积阴影、模糊或动画导致千行级会话卡顿 | 页内全面禁用模糊（`backdrop-filter`）与重阴影；Transcript 渲染沿用既有 `data-session-surface` 与流式增量隔离机制 |
-| **跨平台中文渲染差异** | macOS / Windows / Linux 系统默认中文字体度量与字重表现不同 | 字体栈同时覆盖 `PingFang SC`、`Hiragino Sans GB`、`Noto Sans SC`、`Microsoft YaHei`；在目标桌面环境实拍核对基线与换行 |
-
----
-
-## 十、实施进度与记录
-
-> 本节是执行日志：每个阶段完成后记录交付、文件、验证与落地过程中补充的决定。计划正文保留为设计契约，遇到正文未覆盖的细节时，以这里的记录为准。
-
-### P0 — 原型定稿与数据卫生（已完成 2026-12-11）
-
-**交付**
-
-- 新增仅开发环境可访问的 `/dev/preview`（`app/dev/preview/page.tsx`，生产构建调用 `notFound()`）：
-  - `components/dev-preview/preview-app.tsx`：全屏原型外壳，路由切换（Today / Courses / Session）与 Warm Paper ↔ Warm Charcoal 一键切换。
-  - `components/dev-preview/preview-shell.tsx`：240px/56px 单一上下文侧栏原型、56px `PageHeader` 原型、状态圆点、进度条、分段控制器等原型原语。
-  - `components/dev-preview/preview-today.tsx`：单张 Up Next 聚焦卡 + 细线时间线队列 + 右栏（Daily Budget / Energy 分段器 / Milestones，过期项显示红色 `2d overdue` 且不再出现绿色 ON TRACK）+ 三步入驻空态。
-  - `components/dev-preview/preview-courses.tsx`：单行课程概览带 + 吸顶模块标题 + 44px 紧凑章节行（1440×900 实测 14 行）+ 悬停操作。
-  - `components/dev-preview/preview-session.tsx`：740px transcript 与 composer 同轴、用户消息右对齐 75% 气泡、导师正文无边框、单一圆角 composer 容器（操作行内嵌，计费信息置底）。
-  - `components/dev-preview/preview-themes.ts`：两套基准色板，P1 迁入 `src/core/themes.ts` 后删除。
-- 语义令牌层（Layer 2）落地于 `app/globals.css`（`:root` 与 `.lh-theme` 双作用域，便于原型/未来画廊局部换肤）：表面 5 级、墨水 4 级、边框 3 级、强调 4 级、状态 4×3、3 级圆角与 3 级海拔，全部由 Layer 1/3 变量 `color-mix` 派生，主题 JSON 契约不变。
-- 测试数据隔离（`tests/setup/isolated-data.ts` + `package.json` 的 `test` 预加载）：`--import` 在测试文件静态导入之前注入临时 `LH_DATA_DIR`/`LH_AUTH_FILE`，每个测试文件独立进程、退出即清理。定位根因：`tests/subscription-background.test.ts` 等文件在模块体内才设置 `LH_DATA_DIR`，但其静态导入（如 `src/agent/models.ts` → `config.ts`）已经在求值阶段把 `PATHS` 固定到仓库 `data/`。
-- 清理本地 `data/chats` 中 285 条测试夹具会话（10 种夹具标题，均为测试产物；备份于 `/tmp/lh-data-fixtures-*.tgz`），并移除引用这些会话的 114 条 job 记录。
-
-**验证**
-
-- `npm run typecheck` 通过。
-- 逐文件隔离验证：`tsx --import ./tests/setup/isolated-data.ts --test tests/activity-feed.test.ts tests/chat-flow.test.ts`（43 项全绿），运行前后 `data/chats` 均为 0。
-- 全量 `npm test` 基线在改动前为 EXIT 0；改动后的全量回归在 P6 统一执行。
-- `/dev/preview` 以 1440×900 无头 Chromium 实拍浅色/深色、Today/Courses/Session，色温、字阶、留白、单侧栏与右对齐气泡均按规格呈现，控制台无页面错误。
-
-**落地时补充的决定**
-
-1. **主题 id 策略**：`default`（旧深色）被 `warm-charcoal` 取代，新增 `warm-paper` 并成为 `DEFAULT_THEME_ID`；其余 11 个预设 id/色值原样保留，共 13 个内置主题。旧记录中的 `theme: "default"` 解析到新的默认浅色主题（与「浅色优先」一致），下一次外观保存会写回 `warm-paper`。
-2. **主题契约未给出的三个墨水色**（`bold`/`italic`/`code`）按同一色族推导：Warm Paper `#0E0D0B` / `#4A4740` / `#35507A`，Warm Charcoal `#FBFAF6` / `#C7C2B7` / `#9FBBEA`。
-3. **语义令牌命名**：在计划正文之外补 `--accent-ink`（强调色文字）与 `--text-…` 之外的 3 级圆角/海拔令牌；`--border-subtle` 保留既有拼写以避免大规模改名。
-4. **原型外壳**：由于根布局对全部路由套了 `AppShell`，`/dev/preview` 以 `fixed inset-0 z-[100]` 覆盖旧外壳，而不是重构根布局；P6 移除或锁定该入口时一并处理。
-
-### P1 — 设计系统地基（已完成 2026-12-11）
-
-**交付**
-
-- **三层令牌落地**：`src/core/themes.ts` 新增 `warm-paper`（默认，浅色）与 `warm-charcoal`（深色）两个内置主题并保留其余 11 个预设置；`DEFAULT_THEME_ID = "warm-paper"`；`FACTORY_SETTINGS.appearance.theme = "warm-paper"`。`app/globals.css` 的 `:root` 等于 `themeVars(Warm Paper)`、`.dark` 等于 `themeVars(Warm Charcoal)`，层 2 语义令牌（表面/墨水/边框/强调/状态/圆角/海拔）由层 3 兼容变量 `color-mix` 派生。`electron/appearance-chrome.cjs` 的 `PRESET_APPEARANCE` 同步，并新增 `DEFAULT_APPEARANCE` 让原生首帧就是浅色默认；`themes.test.ts` 同时钉住 `:root` 与 `.dark` 两份字面量。
-- **字体与排版**：删除 `public/fonts/cmunbx.ttf`（含 OFL）与 `lh-cmu` 字体面；`.font-title` 改为 UI 无衬线 `600` + `-0.011em`；移除「Session names in serif」设置项（字段保留在记录/sanitizer 中以兼容旧配置）。UI 与阅读字体栈补齐 `PingFang SC` / `Hiragino Sans GB` / `Noto Sans SC` / `Microsoft YaHei`。字号阶梯统一为 `12/13/14/16/20/24/30`，214 处 `text-[Npx]` 全部映射到阶梯；正文标题默认字重 `650`。
-- **形状与层次降噪**：圆角收敛为 `rounded-control`(6) / `rounded-card`(10) / `rounded-overlay`(14)，全局替换 461 处旧阶梯；`shadow-lg/xl/2xl` 全部改为 `--shadow-popover` 令牌；删除 `.editorial-card/.editorial-panel/.editorial-pill/.editorial-hero` 及 34 处调用；`StatusBadge` 默认改为「6px 圆点 + 次级文字」，`variant="chip"` 仅保留给插件徽章公开契约与必须打断的异常态；新增 `StatusDot`/`Badge`。
-- **组件库**：新增 `Card`、`Badge`/`StatusDot`/`CounterBadge`、`SegmentedControl`、`EmptyState`、`ListRow`、`Kbd`/`ProgressBar`/`Stat`、`SettingRow`、`Sheet`（基于 `HostDialog`，继承 Esc 所有权、焦点返回、滚动锁定与遮罩关闭契约）。
-- **防腐机制**：`scripts/check-ui-tokens.mjs` 接入 `npm run lint` —— 硬规则拦截任意像素字号、`editorial-*`、非阶梯圆角、深阴影、硬编码 hex（画布渲染白名单除外）；软规则（`font-mono`/`uppercase`/小阴影/透明度拼凑）以 `scripts/ui-token-baseline.json` 冻结，只允许下降。`scripts/ui-snapshots.mjs` 以 puppeteer-core + 系统 Chromium 抓取核心路由 × 主题矩阵（`npm run snapshots:ui`），主题以注入 CSS 变量实现，不写用户设置。
-- **组件画廊**：`/dev/preview` 新增 Gallery 页，实时渲染全部原语在浅/深默认主题下的常态与异常态。
-
-**验证**
-
-- `npm run typecheck` 通过；`npm run lint`（ESLint + token 检查）通过。
-- `npm test` 全绿：6038 项、0 失败；运行后仓库 `data/chats` 仍为 0（隔离生效）。
-- 1440×900 实拍 `/dev/preview` 的 Today/Courses/Session/Gallery × Warm Paper/Warm Charcoal，控制台无页面错误。
-- `scripts/ui-snapshots.mjs` 已对 `/`、`/courses` 实际出图；P3–P6 逐阶段补齐矩阵。
-
-**落地时补充的决定**
-
-1. 圆角/字号/透明度等机械替换涉及 100+ 文件，均以「令牌名替换 + 全量 `tsc`/测试」验证；`rounded`（4px 默认）仅保留在插件徽章 chip 契约中。
-2. `sessionNameSerif` 字段与 `headingWeight` 的取值区间（100–900）保持不变，仅把默认值改为 `650`，避免破坏既有设置记录。
-3. 旧的 `default` 主题 id 永久保留为保留字（不能被导入主题占用）；`src/core/themes.ts` 的 `isBuiltinThemeId` 同时识别它，避免旧选择的语义被劫持。
-
-### P2 — 外壳与单侧栏重构（已完成 2026-12-11）
-
-**交付**
-
-- **单一上下文侧栏**：删除 `components/workspace/app-rail.tsx`，把 5 个工作区入口、路由上下文与底部工具合并进 `components/sidebar.tsx` 的 `AppSidebar`（`data-testid="app-sidebar"`）。展开 `240px`（`w-60`）、折叠 `56px`（`w-14`）图标栏，宽度过渡沿用 `sidebar-motion`；窄窗口 `SIDEBAR_AUTOCLOSE` 自动折叠/恢复与 `window.lh.expandWindow` 行为未变。
-  - 上下文区随路由切换：Today/Chat → 搜索 + 筛选 + 会话树（原 `SessionsSidebar` 改为 `SessionsPanel`，文件夹拖拽、右键菜单、重命名、导出、删除与键盘搜索全部保留）；Courses → 按学期分组的课程列表 + Import；Code → 已连接仓库；Graph/Drills → 极简说明，不占用列表。
-  - 新建入口合并为单一 `+ New session` 主按钮 + 模式下拉（Teach/Practice/Explore），原三个全大写按钮删除。
-  - 底部工具：Activity（原 rail 的弹层与交互层契约整体迁入）、Command palette（⌘K）、Settings（⌘,）。
-  - 侧栏头部保留 `.lh-drag` / `.lh-lights-gutter`；折叠态保留 `.lh-rail-top-clearance` 物理避让与 `--lh-zoom` 换算。
-- **PageHeader**：`components/top-bar.tsx` 重构为 `components/page-header.tsx`（`PageHeader`），高度 56px（`h-14`），标题 `20px/600` + 可选副标题，右侧最多 1 主 + 2 轻量操作；`.lh-drag`、原生交互自动 no-drag、`drag={false}` 重命名逃生口、`sidebarToggle` 原样保留。Today / Courses / Drills / Code / 插件视图 / Chain 表 / 会话页全部改用新组件。
-- **CommandPalette**：换用 `rounded-overlay` + `--shadow-dialog`，去掉模糊与全大写分组标题，行高/字号对齐新阶梯。
-- **测试迁移**：`file-path-drop-zone` 与 `render-chain-table` 的旧类名/DOM 位置断言改为 `AppSidebar` 与 `h-14`；`render-editorial-overhaul` 的 AppRail 用例改为 AppSidebar（导航、活动、命令面板、设置入口）。
-
-**验证**
-
-- `npm run typecheck`、`npm run lint` 通过。
-- `npm test` 6038 项全绿（P2 首轮两处旧断言已迁移）。
-- 1440×900 实拍：展开/折叠两态、Courses 上下文、Today/Drills/Code 的 PageHeader；折叠态点击标题栏「Open sidebar」可恢复（`aria-label="Open sidebar"`，宽度回到 240）。
-- Electron 物理常量仅做静态核对（`.lh-lights-gutter`、`.lh-rail-top-clearance`、`--lh-zoom` 仍在原位置）；桌面端实机验收留待 P6。
-
-### P3 — 四大工作区整页重写（已完成 2026-12-11）
-
-**Today（`home.tsx` + `today-queue-home.tsx`）**
-
-- Header 只保留 `Negotiate schedule`；未配置模型时页面顶部只有一行提示 + 一个 `setup-cta`，删除重复的顶部按钮与首屏按钮。
-- 主栏：单张「Up next」聚焦卡（课程可读名 + 预估分钟 + 记忆强度 + `Start session`），下方为细线分隔的时间线队列（`today-queue-list`），无卡片套卡片。
-- 右栏：Daily budget 细进度条（`tabular-nums`）、Energy 改用 `SegmentedControl`、Upcoming Milestones 紧凑清单；**过期里程碑显示红色 `Nd overdue`，不再同时出现绿色 On Track**（`dueState` 只按日期判定 lateness，feasibility 另用圆点）。
-- 空态改为三步工作台清单（Connect provider → Import syllabus → Start session）。
-- 队列接口新增 `courseTitles`（`src/server/queue-service.ts`），Today 不再显示原始 slug，也不额外请求课程目录。
-
-**Courses（`courses-workspace.tsx`）**
-
-- 删除页面内 300px 课程栏：课程/学期列表进入侧栏上下文；`PageHeader` 增加紧凑课程切换器（`courses-course-switcher`，每个课程仍有 `workspace-course-<id>` 选项），窄屏/折叠侧栏仍可切换。
-- 顶部单行课程概览带：标题、Active 圆点、学期与起止日期、最近里程碑倒计时、材料化进度与目标留存率。
-- Milestone Horizon 改为单行紧凑卡（标题/课程/类型/读数/准确 lateness），修复 `2d overdue` 与 On Track 并存；无卡片嵌套。
-- 章节行降到 44px：序号 + 标题 + 状态圆点 + 概念数 + 目标日期；Materialize/Study 悬停显现；吸顶模块标题改为无边框分组带。1440×900 实测 14 行可见（原 5 行）。
-- 章节状态文案（Ready / Outline / L1 · Materialized / L0 · Skeleton）与全部 data-testid 保留。
-
-**Drills（`drills-workspace.tsx`）**
-
-- 进行中自动进入专注模式：新增 `useSidebarAutoCollapse`（临时折叠、不改持久偏好、离开即恢复）。
-- 顶部统计卡改为一条细进度线 + 进度/计时（`tabular-nums`）；准确率/最佳连击/中位延迟只在结算页展示。
-- 空态改用 `EmptyState`（保留 `drills-empty` 与预编译按钮）；结算页标题去全大写与等宽。
-
-**Code（`code-workspace.tsx`）**
-
-- 无仓库时改为单列居中的绑定引导（一步表单 + CLI 卡片），隐藏空的仓库列表与快照时间线；表单在无仓库时始终展开，隐藏无效的 Cancel/顶部切换。
-- 有仓库时保留 320px 仓库列表 + 快照时间线/全宽 Diff；标题与分组去除全大写，计数改 `tabular-nums`。
-
-**验证**
-
-- `npm run typecheck`、`npm run lint`、`npm test`（6038 项，0 失败）全绿。
-- 1440×900 实拍浅/深两套默认主题：Today 空态、Courses（真实中文课程数据，14 行）、Drills 空态、Code 绑定引导；无控制台页面错误。
-- 迁移了两处旧断言：课程长列表改为切换器断言、Drills 空态 testid 由 `EmptyState` 承载。
-
-### P4 — 会话页与核心学习交互重写（已完成 2026-12-11）
-
-**交付**
-
-- **用户消息**：`chat.tsx` 中的「文档行」（左竖线 + 全大写 YOU + 全宽底带）改为**轻柔右对齐气泡**：`max-w-[75%]`、`rounded-card`、`bg-surface-subtle`、无边框/无标签；学习者文本仍走纯文本路径（不套 LaTeX）。该回合抽为 `components/session/user-turn.tsx`（首个从 chat.tsx 拆出的表现模块）。
-- **会话头部**：标题 30px → `20px / 600`；Probing/Planning/Teaching 由单枚全大写 chip 改为 `PhaseStepper`（细线连接、当前阶段主墨色）；Plan/Recall/Exam/Studio/Code Diff 统一为安静 ghost 工具按钮（无胶囊、无全大写、共享 active 态）。
-- **同轴 740px**：`.lh-transcript-column` 改为 `min(var(--lh-transcript-max, 46.25rem), 46.25rem)`，`COLUMN` 与 `DOCK` 同为 `max-w-[46.25rem] px-4`，transcript 与 composer 左右边界严格对齐；Appearance 的宽度设置仍可收窄，但不能突破阅读测度。
-- **Composer**：stats/dictate/model 行从容器外移入同一个圆角容器（`border-t` 分隔的底栏操作行），shell 改为 `rounded-card` + `border-subtle`、去掉页面阴影；模型/思考触发器改为安静文字按钮；计费与上下文以低对比度小字留在容器底行。
-- **问题停靠栏**：选项行统一 `rounded-card`，选中态改为强调色细边 + `accent-subtle` 底、键盘行走用同色 ring；选项标记选中时使用 `accent-solid` 实心；置信度滑块与轨道改用主题强调色（移除与主题脱节的红→绿固定六档）；“你的回答/思考”标签去除全大写。
-- **阶段接缝**：保留点线分隔（旧契约），标签去胶囊化。
-
-**验证**
-
-- `npm run typecheck`、`npm run lint`、`npm test`（6038 项，0 失败）全绿。
-- 1440×900 实拍：会话页空态与 Warm Paper 注入下的页头、740px 轴、一体化 composer、安静工具组；`getComputedStyle` 核对标题/正文/统计行为 Inter + CJK 栈。
-- 迁移旧断言：模型触发器 token（`text-ink-primary`）、stats 触发器圆角、transcript 宽度 CSS 契约、PhaseChip 去大写。
-
-**未完成/后续**
-
-- `chat.tsx` 仍约 3300 行；本轮拆出了用户回合与阶段步进器，`SessionHeader`/`TranscriptStream`/`ComposerBar` 的进一步拆分留待后续迭代（行为与契约已由现有测试覆盖）。
-- 长对话性能回归（P6）尚未跑真机大数据集。
-
-### P5 — Graph / Settings / 抽屉（已完成 2026-12-11）
-
-**交付**
-
-- **Graph**：悬浮工具条改用 `SegmentedControl`（Canvas/Table、Clusters/Memory/Frontier），去除边框容器、`backdrop-blur` 与 `shadow-lg`；搜索、Chains、Import 外壳统一为 `surface-elevated` + 细线；图例改用语义状态色（`success/accent/warning/danger/ink-tertiary`），浅色主题下不再使用旧冷色调 hex。空态在 GraphView 内新增 `Import notes` / `Start a session` 双入口（保留原有文案与图标），删除了未触发的重复覆盖卡。
-- **Settings**：修复打开弹窗时标题 `Settings` 出现焦点外框（标题保留 `tabIndex=-1` 作为无障碍焦点落点，但内联 `outline: none`）；框架改为 `rounded-overlay` + `--shadow-dialog` + `surface-canvas`，头部 56px。`SettingsRow` 统一为「14px/500 主墨 + 13px 次级说明」并加行分隔线；Providers/Claude Code/Theme/Prompt 的标签同步到同一字阶；本地引擎、订阅与键位的控件行保持一致高度。
-- **抽屉**：新增 `components/ui/sheet.tsx`（基于 `HostDialog`，继承 Esc 所有权、焦点返回、背景 inert 与滚动锁定），`schedule-negotiate-drawer` 已迁移：去除手写 portal/backdrop/Esc 监听，标题与关闭由 Sheet 提供（保留 `schedule-negotiate-drawer`、`negotiate-close-btn`、`negotiate-input` 等 testid）。
-- 其余四个 harness 抽屉（curriculum-manager / reading-summary / local-projects / maintenance）统一了外壳视觉（`surface-canvas`、`border-subtle`、`--shadow-dialog`、去模糊遮罩、16/600 标题），Esc/遮罩逻辑暂留原实现。
-- 插件问题卡（`plugin-question-dock`）的 thinking 框同步为新的选项/输入令牌（`rounded-card`、`border-subtle`、`surface-canvas`、强调色焦点边、去全大写）。
-
-**验证**
-
-- `npm run typecheck`、`npm run lint`、`npm test`（6038 项，0 失败）全绿。
-- 1440×900 实拍 Graph（空态 + 悬浮工具条）与 Settings（Providers 页、无标题焦点环）；浅色下工具条/图例对比度正常。
-- 迁移的旧断言：graph 工具条 testid 仍由 `SegmentedControl` 输出；插件 thinking 框的类名断言更新到新令牌；Settings 标签/触发器字体契约更新。
-
-**未完成/后续**
-
-- 另外四个抽屉的 `HostDialog` 迁移被 SSR 测试契约挡住：这些组件用 `renderToStaticMarkup` 断言打开态标记，而 `HostDialog` 在 SSR 无 portal 时返回 null。迁移需要先把对应测试改成带 `InteractionLayersProvider` 的挂载式断言（并补 `getComputedStyle`/`MutationObserver` shim）。本轮完成了视觉与交互外壳统一，迁移清单保留在 P6 收尾项。
-
-### P6 — 全量打磨与回归验收（已完成 2026-12-11）
-
-**验证矩阵**
-
-| 检查 | 结果 |
-|---|---|
-| `npm run typecheck` | 通过 |
-| `npm run lint`（ESLint + `check-ui-tokens.mjs`） | 通过；软规则基线 104 文件 |
-| `npm test` | **6038 项 / 0 失败**（P0 基线同为 EXIT 0；`data/chats` 运行前后均为 0） |
-| `npm run build` | 成功（13 个路由 + `/dev/preview`） |
-| 生产构建 `/dev/preview` | **404**（`next start` 实测；开发态 200） |
-| 截图基线 | `scripts/ui-snapshots.mjs` 6 路由 × {Warm Paper, Warm Charcoal, Catppuccin Mocha} = 18 张 1440×900，无控制台/页面错误 |
-| 主题契约 | `themes.test.ts` 钉住 `:root`/`.dark` 与 13 个预设；JSON 导入/导出、覆盖色、自定义主题删除回退均有测试 |
-| 对比度 | 新默认：Warm Paper 正文 16.5:1 / 次级 5.3:1 / 强调 6.6:1；Warm Charcoal 15.3 / 6.3 / 6.8。其余 11 个预设保持原色（部分旧预设次级墨水低于 4.5:1，属既有主题保真，不改色板） |
-| 插件 | 插件 API、徽章契约（`variant="chip"` 保留 15% oklab）、问题卡/树/Markdown/Worker 结果等测试全绿；`npm run build` 同时构建 4 个核心插件 |
-
-**交付收尾**
-
-- `/dev/preview` 保持仅开发可见（生产 404），内部升级为「原型 + 组件画廊」；`scripts/ui-snapshots.mjs` 与 token 检查脚本已接入文档。
-- 文档同步：`docs/themes.md`（13 预设、默认 Warm Paper、`default` 保留字）、`docs/development.md`（测试隔离、预览、快照与 token 检查）。
-- 计划文档新增 P0–P6 实施记录与决策补充。
-
-**遗留项（非阻塞，建议后续迭代）**
-
-1. `curriculum-manager` / `reading-summary` / `local-projects` / `maintenance` 四个抽屉仍用自带 portal/遮罩/Esc（视觉已统一）；迁移到 `Sheet` 需先把其 `renderToStaticMarkup` 打开态断言改成带 providers 的挂载式测试。
-2. `chat.tsx` 仍偏大（本轮拆出 `UserTurn` 与 `PhaseStepper`）；继续拆 `SessionHeader`/`TranscriptStream`/`ComposerBar` 属结构优化，不改变已验收行为。
-3. Electron 桌面端实机验收（拖拽带、红绿灯避让、`--lh-zoom`）只做了静态契约核对；需在目标桌面环境跑一次。
-4. 千行级长对话的性能回归未跑真实大数据集；本轮未引入模糊/重阴影，风险已按计划降低。
+- **C1**：✅ 2026-12-12。完成 Today 去重（`showScheduleAction`/`showQuickAskAction` 默认 true，Home 传 false；header 承接 `today-queue-adjust-schedule`）、Today 空态 Step 1/2 自动勾选（`configured` / `hasCourses || courseTitles || milestoneForecasts`）、顶部状态点在过期里程碑时改 `danger · Milestone overdue`；Courses 下拉 `max-w-80` 且侧栏展开时 `md:sr-only`，单课程单里程碑不再重复顶部 horizon；Graph/NotesImport 6+1 处浮层去除 `shadow-lg/xl`、`backdrop-blur` 与 `/NN` 表面，`ALLOW_DEEP_SHADOW` 清空。
+  实测：`npm run typecheck` ✅；`npm run lint` ✅（基线仅 3 行删除，无任何数值增加）；`tests/render-today-queue.test.tsx` + `render-curriculum-maintenance` + `render-editorial-overhaul` + `render-graph-chrome` 共 38 项通过；`data/chats` = 0。测试迁移：单课程/单里程碑用例改为断言 horizon 不渲染且课程带仍显示 `Signals Midterm`。
+- **C2**：待执行
+- **C3**：待执行
+- **C4**：待执行
+- **C5**：待执行
+- **C6**：待执行

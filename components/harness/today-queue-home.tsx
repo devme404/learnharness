@@ -8,6 +8,7 @@ import {
 	BookOpenIcon,
 	CalendarCheck2Icon,
 	CalendarClockIcon,
+	CheckIcon,
 	Code2Icon,
 	NetworkIcon,
 	PlayIcon,
@@ -191,6 +192,15 @@ export interface TodayQueueHomeProps {
 	onConfirmTriage?: (proposal: TriageProposal) => Promise<void> | void;
 	onExternalConfirmed?: (chapterId: string, action: "confirm" | "skip" | "defer") => void;
 	onQueueUpdated?: (next: TodayQueueData) => void;
+	/** The page header already owns "Negotiate schedule" (default true keeps
+	 *  standalone renders — tests, previews — self-sufficient). */
+	showScheduleAction?: boolean;
+	/** The global command palette already owns Quick Ask. */
+	showQuickAskAction?: boolean;
+	/** A course exists (drives the onboarding checklist's second step). */
+	hasCourses?: boolean;
+	/** Model slots / provider keys are ready (the checklist's first step). */
+	configured?: boolean;
 }
 
 /**
@@ -208,6 +218,10 @@ export function TodayQueueHome({
 	onConfirmTriage,
 	onExternalConfirmed,
 	onQueueUpdated,
+	showScheduleAction = true,
+	showQuickAskAction = true,
+	hasCourses = false,
+	configured = false,
 }: TodayQueueHomeProps) {
 	const notifyHub = useNotifyHub();
 	const { appearance } = useAppearance();
@@ -352,6 +366,13 @@ export function TodayQueueHome({
 	const courseNames = activeQueue?.courseTitles ?? {};
 	const courseName = (courseId?: string) =>
 		courseId ? courseNames[courseId] ?? humanizeCourseId(courseId) : "";
+	const hasOverdueMilestone = milestones.some((m) => dueState(m.dueDate).overdue);
+	const step1Done = Boolean(configured);
+	const step2Done = Boolean(
+		hasCourses ||
+			Object.keys(activeQueue?.courseTitles ?? {}).length > 0 ||
+			(activeQueue?.milestoneForecasts ?? []).length > 0,
+	);
 
 	return (
 		<div
@@ -366,8 +387,20 @@ export function TodayQueueHome({
 				</span>
 				{activeQueue && (
 					<StatusDot
-						tone={activeQueue.horizonFeasible ? "success" : "warning"}
-						label={activeQueue.horizonFeasible ? "On track" : "Schedule tight"}
+						tone={
+							hasOverdueMilestone
+								? "danger"
+								: activeQueue.horizonFeasible
+									? "success"
+									: "warning"
+						}
+						label={
+							hasOverdueMilestone
+								? "Milestone overdue"
+								: activeQueue.horizonFeasible
+									? "On track"
+									: "Schedule tight"
+						}
 					/>
 				)}
 			</section>
@@ -469,16 +502,36 @@ export function TodayQueueHome({
 							</p>
 							<ol className="mt-5 flex flex-col">
 								<li className="flex items-center gap-3 border-b border-border-subtle py-3.5">
-									<span className="flex size-5 items-center justify-center rounded-full border border-border-default text-xs tabular-nums text-ink-tertiary">1</span>
+									<span
+										className={
+											step1Done
+												? "flex size-5 items-center justify-center rounded-full border border-success-border bg-success-subtle text-success-fg"
+												: "flex size-5 items-center justify-center rounded-full border border-border-default text-xs tabular-nums text-ink-tertiary"
+										}
+									>
+										{step1Done ? <CheckIcon className="size-3" /> : "1"}
+									</span>
 									<div className="min-w-0 flex-1">
-										<p className="text-base font-medium text-ink-primary">Connect an AI provider</p>
+										<p className={step1Done ? "text-base font-medium text-ink-secondary line-through" : "text-base font-medium text-ink-primary"}>
+											Connect an AI provider
+										</p>
 										<p className="text-sm text-ink-secondary">Add a key to unlock tutoring, drills and code defense.</p>
 									</div>
 								</li>
 								<li className="flex items-center gap-3 border-b border-border-subtle py-3.5">
-									<span className="flex size-5 items-center justify-center rounded-full border border-border-default text-xs tabular-nums text-ink-tertiary">2</span>
+									<span
+										className={
+											step2Done
+												? "flex size-5 items-center justify-center rounded-full border border-success-border bg-success-subtle text-success-fg"
+												: "flex size-5 items-center justify-center rounded-full border border-border-default text-xs tabular-nums text-ink-tertiary"
+										}
+									>
+										{step2Done ? <CheckIcon className="size-3" /> : "2"}
+									</span>
 									<div className="min-w-0 flex-1">
-										<p className="text-base font-medium text-ink-primary">Import a course syllabus</p>
+										<p className={step2Done ? "text-base font-medium text-ink-secondary line-through" : "text-base font-medium text-ink-primary"}>
+											Import a course syllabus
+										</p>
 										<p className="text-sm text-ink-secondary">PDF, Markdown, or a pasted outline.</p>
 									</div>
 									<Button asChild size="sm" variant="outline">
@@ -655,17 +708,23 @@ export function TodayQueueHome({
 						)}
 					</section>
 
-					<section className="flex flex-wrap items-center gap-x-3 gap-y-1">
-						<Button type="button" variant="ghost" size="xs" data-testid="today-queue-free-ask" onClick={onFreeQuestion}>
-							<SearchIcon className="size-3.5" />
-							Quick ask
-							<Kbd>⌘K</Kbd>
-						</Button>
-						<Button type="button" variant="ghost" size="xs" data-testid="today-queue-adjust-schedule" onClick={onOpenNegotiate}>
-							<CalendarClockIcon className="size-3.5" />
-							Adjust schedule
-						</Button>
-					</section>
+					{(showQuickAskAction || showScheduleAction) && (
+						<section className="flex flex-wrap items-center gap-x-3 gap-y-1">
+							{showQuickAskAction && (
+								<Button type="button" variant="ghost" size="xs" data-testid="today-queue-free-ask" onClick={onFreeQuestion}>
+									<SearchIcon className="size-3.5" />
+									Quick ask
+									<Kbd>⌘K</Kbd>
+								</Button>
+							)}
+							{showScheduleAction && (
+								<Button type="button" variant="ghost" size="xs" data-testid="today-queue-adjust-schedule" onClick={onOpenNegotiate}>
+									<CalendarClockIcon className="size-3.5" />
+									Adjust schedule
+								</Button>
+							)}
+						</section>
+					)}
 
 					{triage && (
 						<section

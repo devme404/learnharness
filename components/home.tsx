@@ -195,7 +195,13 @@ export function Home({
 				<PageHeader
 					title="Today"
 					actions={
-						<Button type="button" variant="outline" size="sm" onClick={() => setNegotiateOpen(true)}>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							data-testid="today-queue-adjust-schedule"
+							onClick={() => setNegotiateOpen(true)}
+						>
 							<CalendarClockIcon className="size-3.5" />
 							Negotiate schedule
 						</Button>
@@ -253,6 +259,10 @@ export function Home({
 						onFreeQuestion={openQuickAsk}
 						onStartCodeDefense={(summary) => void startCodeDefense(summary)}
 						onQueueUpdated={(next) => setQueueSnapshot(next)}
+						configured={configured && !zeroKeys}
+						hasCourses={Object.keys(queueSnapshot?.courseTitles ?? {}).length > 0}
+						showScheduleAction={false}
+						showQuickAskAction={false}
 					/>
 				</main>
 				<SurfaceRegion target={surfaceTarget} />

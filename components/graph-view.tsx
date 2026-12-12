@@ -376,7 +376,7 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 	// the pill and this panel must agree).
 	const { unpricedRuns } = displayCostTotals(costs);
 	return (
-		<div className="w-80 max-w-[calc(100vw-1.5rem)] rounded-card border bg-card/95 p-3 text-xs shadow-lg backdrop-blur">
+		<div className="w-80 max-w-[calc(100vw-1.5rem)] rounded-card border border-border-subtle bg-surface-elevated p-3 text-xs shadow-[var(--shadow-popover)]">
 			<div className="mb-2 flex items-baseline justify-between">
 				<span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
 					Graph pipeline costs
@@ -458,7 +458,7 @@ function GraphSettingsControl({
 				type="button"
 				aria-expanded={open}
 				onClick={() => setOpen((o) => !o)}
-				className={`flex size-9 items-center justify-center rounded-card border bg-card/85 shadow-lg backdrop-blur transition-colors hover:bg-accent ${
+				className={`flex size-9 items-center justify-center rounded-card border border-border-subtle bg-surface-elevated shadow-[var(--shadow-popover)] transition-colors hover:bg-surface-hover ${
 					open ? "text-foreground" : "text-muted-foreground hover:text-foreground"
 				}`}
 			>
@@ -477,7 +477,7 @@ function GraphSettingsControl({
 				// (pr-2.5) -> scrollbar -> 10px (p-2.5) -> panel edge. The
 				// scrollbar itself does NOT move: it stays pinned at the same
 				// distance from the panel's right border.
-				<div ref={panelRef} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-card border bg-card/85 p-2.5 shadow-lg backdrop-blur">
+				<div ref={panelRef} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-card border border-border-subtle bg-surface-elevated p-2.5 shadow-[var(--shadow-popover)]">
 					<div className="flex flex-col gap-2 overflow-y-auto pr-2.5">
 							{/* Size/zoom/region sliders: LADDER-mapped 0-100, step 10 (11
 							    stops, every DEFAULT dead-center at 50, every value a nice
@@ -1717,7 +1717,7 @@ export function GraphView({
 					onClose={() => { setCtxNode(null); return "closed"; }}
 					testid="node-context-menu"
 					preferredSide="down"
-					menuClass="flex w-fit flex-col gap-0.5 rounded-card border bg-card p-2 text-xs shadow-xl"
+					menuClass="flex w-fit flex-col gap-0.5 rounded-card border border-border-subtle bg-surface-elevated p-2 text-xs shadow-[var(--shadow-popover)]"
 				>
 					<button
 						type="button"
@@ -1817,7 +1817,7 @@ export function GraphView({
 			{pipelineRuns.map((run) => (
 				<div
 					key={run.id}
-					className="flex items-center gap-2 rounded-full border bg-card/85 px-3 py-1.5 text-xs text-muted-foreground shadow-lg backdrop-blur"
+					className="flex items-center gap-2 rounded-full border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs text-ink-secondary shadow-[var(--shadow-popover)]"
 				>
 					<Loader2Icon className="size-3.5 shrink-0 animate-spin" />
 					<span className="capitalize">{run.phase}</span>
@@ -1840,7 +1840,7 @@ export function GraphView({
 						// lh-no-drag: the card is placed anywhere on the canvas —
 						// when it lands in the top strip it must stay interactive
 						// over home.tsx's drag surface (2026-09-17).
-						className="lh-no-drag absolute z-10 w-80 max-w-[calc(100%-1rem)] rounded-card border bg-card p-4 text-left shadow-lg"
+						className="lh-no-drag absolute z-10 w-80 max-w-[calc(100%-1rem)] rounded-card border border-border-subtle bg-surface-elevated p-4 text-left shadow-[var(--shadow-popover)]"
 					>
 						<NodeCardText name={selected.node.name} statement={selected.node.statement} />
 						{memory && telemetry && (

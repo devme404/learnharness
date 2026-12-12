@@ -29,6 +29,7 @@ import {
 import { SetupDialog } from "@/components/setup-dialog";
 import { SessionStarter } from "@/components/start-session";
 import { PageHeader } from "@/components/page-header";
+import { useSidebar } from "@/components/sidebar";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { StatusDot } from "@/components/ui/badge";
@@ -185,6 +186,10 @@ export function CoursesWorkspace({
 	const notifyHub = useNotifyHub();
 	const { appearance } = useAppearance();
 	const telemetryMode = appearance.telemetryMode;
+	// The sidebar owns the course list on wide screens; the header switcher is
+	// the collapsed/narrow fallback. `useSidebar` has a safe default context,
+	// so standalone test renders (no provider) still work.
+	const { open: sidebarOpen } = useSidebar();
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 
 	const [curriculum, setCurriculum] = useState<CurriculumOverviewData | null>(initialCurriculum);
@@ -845,7 +850,7 @@ export function CoursesWorkspace({
 							aria-label="Select course"
 							value={selectedCourse?.courseId ?? ""}
 							onChange={(e) => selectCourse(e.target.value)}
-							className="h-7 max-w-56 shrink-0 rounded-control border border-border-subtle bg-surface-elevated px-2 text-sm text-ink-secondary outline-none"
+							className={cn("h-7 max-w-80 shrink-0 rounded-control border border-border-subtle bg-surface-elevated px-2 text-sm text-ink-secondary outline-none", sidebarOpen && "md:sr-only")}
 						>
 							{courses.map((course) => (
 								<option
@@ -1245,8 +1250,10 @@ export function CoursesWorkspace({
 						</section>
 					) : (
 						<>
-							{/* Milestone horizon: compact facts, accurate lateness. */}
-							{sortedMilestones.length > 0 && (
+							{/* Milestone horizon: compact facts, accurate lateness. With a
+							    single course and a single milestone the course band below
+							    already carries it — don't print the same fact twice. */}
+							{(courses.length > 1 || sortedMilestones.length > 1) && (
 								<section aria-label="Milestone Horizon" data-testid="milestone-horizon-bar">
 									<div className="mb-2 flex items-baseline justify-between">
 										<h2 className="text-sm font-medium text-ink-primary">Milestones</h2>
