@@ -291,7 +291,7 @@
 	},
 	"components/tree-presentation.tsx": {
 		"uppercase": 1,
-		"surface-alpha": 3
+		"surface-alpha": 2
 	},
 	"components/ui/button-group.tsx": {
 		"shadow-xs": 1

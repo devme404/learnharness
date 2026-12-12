@@ -87,5 +87,5 @@ export function TreeGuide({ depth = 0, selectionColumn, variant = "branch", thro
 export function TreeSeparator({ inset = 0, outside = false, className, style, ...props }: HTMLAttributes<HTMLDivElement> & {
 	inset?: number; outside?: boolean;
 }) {
-	return <div {...props} className={classes("pointer-events-none absolute", outside ? "bottom-[-1px]" : "bottom-0", "right-0 border-b border-border/60", className)} style={{ left: inset, ...style }} />;
+	return <div {...props} className={classes("pointer-events-none absolute", outside ? "bottom-[-1px]" : "bottom-0", "right-0 border-b border-border-subtle", className)} style={{ left: inset, ...style }} />;
 }

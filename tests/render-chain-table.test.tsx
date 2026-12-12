@@ -255,7 +255,7 @@ describe("ChainTableBody — THE shared TopBar + the lines law (owner, round 2)"
 		const html = render({ expandedClusters: new Set(["chat1"]) });
 		// every group wrapper carries the rule now — between groups AND under
 		// the last one; the header carries the TOP rule
-		const sep = html.split("border-b border-border/60").length - 1;
+		const sep = html.split("border-b border-border-subtle").length - 1;
 		assert.ok(sep >= 4, "header + 3 group rules");
 		// chain rows themselves carry NO border — their entire class list is
 		// the staircase law (pl-12 = aligned with the cluster's FOLDER icon);
@@ -424,7 +424,7 @@ describe("ChainTableBody — the floating selection bar (never shifts layout)", 
 		// opening a source-contribution confirmation, not global node deletion.
 		assert.ok(html.includes('data-testid="chain-danger-divider"'));
 		const del = html.match(/<button[^>]*data-testid="chain-delete"[^>]*>/)?.[0] ?? "";
-		assert.match(del, /border-destructive\/50/); // the destructive pair
+		assert.match(del, /border-danger-border/); // the danger pair
 		assert.match(del, /aria-label="Delete selected sources and folders"/);
 		assert.ok(html.includes("lucide-trash-2"), "the trash icon");
 		// the fence is before Delete in the DOM (right end of the bar)
