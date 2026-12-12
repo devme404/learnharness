@@ -356,3 +356,50 @@ npx tsx --import ./tests/setup/isolated-data.ts --test tests/render-chat-turn.te
   **chat**：`DockOverlay` 整体迁入 `session/composer-dock.tsx`（含常量与 3 个纯 helper，chat 继续 re-export）；会话头迁入 `session/session-header.tsx`；transcript 外壳/空态/状态行/滚动 reporter 迁入 `session/transcript-stream.tsx`，消息渲染器按 Re-plan 安全条款留在 chat.tsx。chat.tsx 2549 行（未达 <800；已拆出 4 个表现模块：user-turn/session-header/transcript-stream/composer-dock，满足 DoD 的「3 个表现子模块」分支；状态机与行为零改动）。
   实测：`npm run typecheck` ✅；`npm run lint` ✅；C5 指定 + sidebar/chat 相关测试共 126 项通过；`data/chats` = 0；基线只减不增。偏差：`sidebar-sessions-panel` 664 行、`use-courses-workspace` 700 行、`courses-chapter-list` 628 行，均超出计划建议的单文件行数（计划自身的分组若含 rows 会到 ~850）；已按职责拆分且行为不变。
 - **C6**：✅ 2026-12-12。**静态与单测**：`npm run typecheck` ✅；`npm run lint` ✅（`UI tokens OK.`）；`npm test` **6038 项 / 0 失败**（`data/chats` = 0）。注：本机 GPU 被用户常驻 `llama-server` 占用（7.5/8 GiB），夜间 embedding 测试的 CUDA 启动 OOM；以 `CUDA_VISIBLE_DEVICES= npm test` 走 CPU 复跑全绿，属环境资源冲突，非代码失败。**构建**：`npm run build` ✅；`next start :3125` 下 `/` = 200、`/dev/preview` = **404**。**截图矩阵**：6 路由 × {Warm Paper, Warm Charcoal, Catppuccin Mocha} = 18 张 1440×900 写入 `/tmp/dtudy-c6-shots`，无控制台/页面错误；实拍确认 Today 无重复按钮、Step 2 自动打勾、`Milestone overdue` 与过期里程碑一致；Courses 展开侧栏时课程下拉视觉隐藏、单课程里程碑不重复、16 行可见；Graph `Extract files…` 与 `Chains` 扁平一致、无重阴影；Drills/Code/New Session 版式一致。**长对话压测**：`/tmp/lh-perf-data` 注入 300 条消息（150 轮，含 LaTeX/代码块/表格），生产服务器实测首屏 transcript 渲染 ≈1003ms、150 个用户气泡 + 300 个 prose + 150 code + 150 KaTeX 全量渲染、40 次滚轮到底 2866ms、控制台 0 错误；测试后已删除临时数据目录。**Electron**：Wayland 桌面启动 `desktop:dev`，窗口 `Dtudy — Cognitive Learning Workspace`（app id `learnharness`）打开并渲染当前代码，首帧为活动主题（本地 profile 为 Ivory），右上原生控件可见且未压住 header；`.lh-drag`/`.lh-lights-gutter`/`.lh-wco-gutter`/`--lh-zoom` 静态契约仍在位。本机无 `wtype`/`ydotool` 等输入注入工具，标题栏拖拽与 `⌘±/⌘0` 缩放的交互未能自动化，需在桌面端手动核对（如实记录）。
+
+---
+
+### Phase C7：独立复审遗留项闭环（"fix all"）
+
+状态：C1–C6 完成后的一次独立代码复审发现 3 个 Medium、5 个 Low。本阶段只修这些已确认项，不新增视觉语言；所有决策以本文件 §2、§4.2 与既有组件契约（`Sheet`、`PhaseChip`、`danger-*` 令牌）为准。
+
+**必读文件**：`components/ui/sheet.tsx`、4 个 harness 抽屉、`components/harness/today-queue-home.tsx`、`components/phase-divider.tsx`、`components/sidebar-workspace-panels.tsx`、`components/chat.tsx`、`plugins/drawing-pad/tests/browser.mjs`、`scripts/check-ui-tokens.mjs`、`app/globals.css`、`docs/themes.md`。
+
+#### C7.1 抽屉几何（Medium）
+1. 抽屉内层 `flex-1 overflow-y-auto px-5 py-4` / `p-5` / `p-4` 包装层删除：`schedule-negotiate-drawer`、`local-projects-drawer`、`maintenance-panel-drawer`、`curriculum-manager-drawer`。`Sheet` 的 body 已负责滚动与内边距；删除后恢复单层内边距，不再出现双倍缩进。
+2. `schedule-negotiate-drawer` 补 `width={512}`（迁移前 `max-w-lg`），并把底部 `previewResult` 操作条改为 `Sheet` 的 `footer` prop（不再作为 body 内的重复横条）。
+3. `reading-summary-drawer` 已是单层，保持不动；所有 `data-testid` 保留。
+
+#### C7.2 绘图插件浏览器测试字体夹具（Medium）
+1. 把已删除的 CMU Serif 测试字体从历史恢复到 `plugins/drawing-pad/tests/fixtures/cmunbx.ttf`，同目录放 `OFL.txt`。该文件只作为插件浏览器测试的字体夹具，不进入应用 `public/`、不进入打包产物。
+2. `plugins/drawing-pad/tests/browser.mjs` 的 `/fonts/cmunbx.ttf` 服务路径改为该 fixture 路径；页面 URL 与 `browser-fixture.mjs` 的拦截路径不变。
+3. 用 `CHROME_PATH=/usr/bin/chromium node plugins/drawing-pad/tests/browser.mjs` 复跑（若本机无 Chromium，则记录为未执行，不伪造结果）。
+
+#### C7.3 Today 健壮性（Low）
+1. `today-queue-home.tsx` 三处 `border-border-subtle-default` 改为合法令牌 `border-border-default`。
+2. `dueState()` 对空值/非法日期返回 `{ label: "no due date", overdue: false }`，禁止渲染 `in NaN days`；在 `tests/render-today-queue.test.tsx` 增加空串与非法日期的断言。
+
+#### C7.4 新会话下拉与窄屏阶段指示（Low）
+1. `NewSessionControl` 的 `menuOpen` 增加 outside pointerdown 与 Escape 关闭（用 `rootRef` 包住主按钮 + 下拉，保持现有 DOM/testid）。
+2. `PhaseStepper` 在 `<md` 复用既有 `PhaseChip`（不是新设计），`md+` 继续显示三段 stepper；`data-testid="phase-stepper"` 保留在外层。
+
+#### C7.5 表面层级按锁定色板复原（Low）
+1. `app/globals.css` 语义层：`--surface-subtle: var(--card)`（侧栏/井使用主题 surface），`--surface-elevated` 在浅色主题为 `#ffffff`（高架卡片白），在 `.dark`/`.lh-theme-dark` 为 `color-mix(in oklab, var(--card) 92%, var(--foreground))`（深色比卡面亮一档）。
+2. 同步 `docs/themes.md` 对 `surface` 的说明（side rail/well，不再等同卡片）；不改变 12 色 JSON 契约与既有预设值。
+
+#### C7.6 残留样式、守卫与验收口径（Low）
+1. `components/chat.tsx` 的 `border-border/60`、`text-muted-foreground/40`、`bg-card/60` 改为 `border-border-subtle` / `text-ink-tertiary` / `bg-surface-subtle`。
+2. 审核列出的 `border-destructive/50 bg-destructive/10` 错误条统一改为 `border-danger-border bg-danger-subtle text-danger-fg`（含 `schedule`、`quick-drill`、`local-projects`、`curriculum`、`courses`、`drills`、`code`、`home`、`abort-turn` 与删除对话框）。
+3. 全仓移除 `backdrop-blur*`：浮层/弹窗遮罩保留现有不透明度背景，浮岛改用 `bg-surface-elevated` + `border-border-subtle` + 既有阴影令牌。
+4. `check-ui-tokens.mjs` 增加两条硬规则：`backdrop-blur` 与 `border-border-(subtle|default)-(subtle|default)` 误拼；不新增白名单、不增加 baseline 计数（删类后只允许 `--update-baseline` 收紧）。
+5. 在 C4 验收文字后补一句：守卫的 `surface-alpha` 仍只冻结既有核心表面词表，未做全仓 532 处 alpha 的一次性迁移（超出本次复审范围）；C7 已清理本复审点名的 chat/工作区残留。
+
+#### C7.7 验证与提交
+```bash
+npm run typecheck && npm run lint
+npx tsx --import ./tests/setup/isolated-data.ts --test tests/render-today-queue.test.tsx tests/render-curriculum-maintenance.test.tsx tests/render-drills-reading.test.tsx tests/render-wave6-drawers.test.tsx tests/render-wave6-ui.test.tsx tests/render-phase-divider.test.tsx tests/render-editorial-overhaul.test.tsx
+ls data/chats | wc -l
+```
+预期：typecheck/lint 通过（无新增 baseline）；指定测试全绿；`data/chats` = 0。最终再跑一次 `npm test`（本机按 C6 注记用 `CUDA_VISIBLE_DEVICES=` 规避 GPU 资源冲突）与 `npm run build`。
+
+**Re-plan if**：`Sheet` body 删除包装层后出现测试依赖的 DOM 层级；或清理 `backdrop-blur` 导致浮层对比度不可读——此时停止并只保留已确认安全的文件，不扩大改动。
