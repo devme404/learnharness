@@ -233,10 +233,13 @@ textarea:focus-visible,
    ───────────────────────────────────────────────────────────────────────── */
 :root,
 .lh-theme {
-	/* Surfaces: canvas → subtle (rails, wells) → elevated (cards) → states. */
+	/* Surfaces: canvas → subtle (rails, wells) → elevated (cards) → states.
+	   The theme's `surface` IS the rail/well tone (Warm Paper #F4F3EF);
+	   elevated cards sit one step above it — white on a light page, a
+	   faint foreground mix on a dark one (see .dark below). */
 	--surface-canvas: var(--background);
-	--surface-subtle: color-mix(in oklab, var(--card) 55%, var(--background));
-	--surface-elevated: var(--card);
+	--surface-subtle: var(--card);
+	--surface-elevated: #ffffff;
 	--surface-hover: var(--accent);
 	--surface-active: color-mix(in oklab, var(--accent) 62%, var(--foreground));
 
@@ -284,6 +287,9 @@ textarea:focus-visible,
 .dark,
 .lh-theme-dark {
 	--ink-on-accent: var(--background);
+	/* Dark pages have no white card: lift the card face toward the text
+	   ink just enough to read as a separate plane. */
+	--surface-elevated: color-mix(in oklab, var(--card) 92%, var(--foreground));
 }
 
 @theme inline {

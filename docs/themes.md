@@ -63,7 +63,7 @@ the key.
 | Key | Where it shows |
 |---|---|
 | `background` | Page background |
-| `surface` | Cards, popovers, inputs; hover states derive from it |
+| `surface` | Sidebar rails, wells, popovers and inputs; hover states derive from it. Elevated cards sit one step above it (white on light pages, a lifted card face on dark ones) |
 | `border` | Borders and input outlines |
 | `text` | Body text |
 | `textMuted` | Secondary text and hints |
