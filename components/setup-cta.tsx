@@ -16,6 +16,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { KeyRoundIcon } from "lucide-react";
 import { CUSTOM_PROVIDER, MODEL_SLOTS, type AuthKeyStatus, type ModelCatalogResponse } from "@/src/core";
 import { classifyKeys, type ProviderKeyInfo } from "@/components/settings/keys-section";
 import { useModelCatalog } from "@/components/model-catalog";
@@ -84,8 +85,9 @@ export function ZeroKeysPill({ onOpen, inline = false }: { onOpen: () => void; i
 			type="button"
 			data-testid="setup-cta-keys"
 			onClick={onOpen}
-			className="rounded-control border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
+			className="inline-flex cursor-pointer items-center gap-1.5 rounded-control border border-warning-border bg-warning-subtle px-3 py-1.5 font-ui text-xs font-medium text-warning-fg transition-opacity hover:opacity-90"
 		>
+			<KeyRoundIcon className="size-3.5" strokeWidth={1.6} />
 			Add a provider key
 		</button>
 	);

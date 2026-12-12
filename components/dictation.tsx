@@ -7,6 +7,7 @@ import { Hint } from "@/components/ui/hint";
 import { deepgramListenUrl, type DictationLanguage } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { setDictationActive } from "@/components/dictation-state";
+import { cn } from "@/lib/utils";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 export { isDictationActive } from "@/components/dictation-state";
 
@@ -826,7 +827,12 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 					disabled={disabled || blocked}
 					aria-label={error ? `Dictation failed: ${error}` : "Start dictation"}
 					data-testid="dictation-toggle"
-					className="flex h-7 w-full items-center justify-center gap-1.5 rounded-control border border-border-subtle bg-surface-elevated text-xs text-ink-secondary shadow-[var(--shadow-popover)] transition-colors hover:border-border-default hover:text-ink-secondary"
+					className={cn(
+						"inline-flex h-6 max-w-full items-center gap-1.5 rounded-control px-2 text-xs transition-colors",
+						error
+							? "text-danger-fg hover:bg-danger-subtle"
+							: "text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
+					)}
 				>
 					<MicIcon className="size-3.5" />
 					<span className="max-w-full truncate">{error ?? "Dictate"}</span>
@@ -844,18 +850,18 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 					disabled={phase === "stopping"}
 					aria-label="Stop dictation"
 					data-testid="dictation-toggle"
-					className="flex h-7 shrink-0 items-center gap-1.5 rounded-control bg-destructive/10 px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
+					className="flex h-7 shrink-0 items-center gap-1.5 rounded-control bg-danger-subtle px-2 text-xs font-medium text-danger-fg transition-colors hover:opacity-90"
 				>
 					{phase === "stopping" ? <Loader2Icon className="size-3.5 animate-spin" /> : <MicIcon className="size-3.5" />}
 					Stop
 				</button>
 			</Hint>
-			<span className="size-1.5 shrink-0 animate-pulse rounded-full bg-destructive" aria-hidden />
+			<span className="size-1.5 shrink-0 animate-pulse rounded-full bg-danger-fg" aria-hidden />
 			<div ref={meterRef} className="flex h-4 min-w-0 flex-1 items-center gap-[2px]" data-testid="dictation-meter">
 				{levels.slice(-cellCount).map((v, i) => (
 					<span
 						key={i}
-						className="min-w-0 flex-1 rounded-full bg-foreground/40"
+						className="min-w-0 flex-1 rounded-full bg-ink-secondary"
 						style={{ height: `${2 + Math.round(v * 14)}px` }}
 					/>
 				))}

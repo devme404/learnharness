@@ -230,8 +230,8 @@ export function Composer({
 						className={cn(
 							"flex size-10 shrink-0 items-center justify-center rounded-card transition-colors",
 							busy && !canSend
-								? "bg-secondary text-foreground hover:bg-accent"
-								: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
+								? "bg-surface-hover text-ink-primary hover:bg-surface-active"
+								: "bg-primary text-primary-foreground hover:opacity-90 disabled:bg-surface-hover disabled:text-ink-tertiary disabled:opacity-100",
 						)}
 					>
 						{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}

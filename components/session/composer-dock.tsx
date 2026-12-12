@@ -774,7 +774,7 @@ export function DockOverlay({
 							claim={revealPending}
 						/>
 					)}
-					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-card border border-border-subtle bg-surface-elevated">
+					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-card border border-border-default bg-surface-elevated shadow-[var(--shadow-card)] transition-colors focus-within:border-border-strong">
 						{examShieldActive && (
 							<div
 								data-testid="exam-dock-shield"

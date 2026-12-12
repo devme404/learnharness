@@ -272,6 +272,10 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 
 	return (
 		<div ref={containerRef} className="relative flex items-center gap-1.5" data-testid="model-control">
+			{/* The unselected state names the field (polish P3): a bare "— ▾" says
+			    nothing. The label stays OUTSIDE the pill so the pill's own text
+			    keeps its one value + chevron contract. */}
+			{!effectiveId && <span className="shrink-0 font-ui text-xs text-ink-tertiary">Model</span>}
 			<Hint
 				label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
 				action="open-model-picker"
@@ -283,6 +287,8 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					aria-expanded={open === "model"}
 				>{effectiveId ? prettyModel(effectiveId) : "—"}</ModelPickerPill>
 			</Hint>
+			{/* The thinking level only needs naming while it is unset. */}
+			{effectiveLevel === undefined && <span className="shrink-0 font-ui text-xs text-ink-tertiary">Thinking</span>}
 			<Hint
 				// "Thinking" + its real shortcut via the registry (owner interlude
 				// 2026-09-25): ⇧⇥ cycles the level, so "Thinking (⇧⇥)" —
@@ -309,7 +315,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					anchorRef={containerRef}
 					testid="model-menu" onClose={() => { setOpen(null); return "closed"; }}
 					preferredSide="up"
-					menuClass="flex w-[22rem] flex-col rounded-card border bg-card p-2 text-xs shadow-[var(--shadow-popover)]"
+					menuClass="flex w-[22rem] flex-col rounded-card border border-border-subtle bg-surface-elevated p-2 text-xs shadow-[var(--shadow-popover)]"
 				>
 					{error && <div className="mb-1.5 text-destructive">{error}</div>}
 					<ModelMenuList
@@ -333,7 +339,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					anchorRef={containerRef}
 					testid="thinking-menu" onClose={() => { setOpen(null); return "closed"; }}
 					preferredSide="up"
-					menuClass="flex w-44 flex-col gap-0.5 rounded-card border bg-card p-2 text-xs shadow-[var(--shadow-popover)]"
+					menuClass="flex w-44 flex-col gap-0.5 rounded-card border border-border-subtle bg-surface-elevated p-2 text-xs shadow-[var(--shadow-popover)]"
 				>
 					<ThinkingMenuList
 						levels={catalog ? levels : []}

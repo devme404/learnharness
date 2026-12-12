@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { DumbbellIcon } from "lucide-react";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
-import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai-elements/conversation";
 import { Composer } from "@/components/composer";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
 import { useFieldCycle } from "@/components/field-cycle";
+import { LhMark } from "@/components/lh-mark";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle } from "@/components/sidebar-context";
@@ -35,7 +36,13 @@ export type DraftPick = { id: string; name: string; statement: string };
  * server-side (per-session models, owner 2026-09-28).
  */
 
-const DOCK = "mx-auto w-full max-w-[46rem] px-4";
+/** Three quiet openers under the composer (polish P3): they FILL the input
+ *  (never send) so the learner keeps the last word on the wording. */
+const STARTER_PROMPTS = [
+	"Explain a concept from first principles",
+	"Walk me through a tricky proof",
+	"Quiz me on my weak spots",
+] as const;
 
 /**
  * Create, safely hand over the full opening text, then return a short
@@ -171,59 +178,76 @@ export function DraftShell({
 			<div className="lh-drag absolute inset-x-0 top-0 h-13" aria-hidden="true" />
 			<div className="flex min-w-0 flex-1 flex-col">
 				<div ref={bodyRef} className="relative flex min-h-0 flex-1">
-					{/* The pointer-events pattern (953b22b): the sticky wrapper is
-					    pointer-events-none so nothing here blocks the empty-state
-					    area; the blob and the stats row re-enable it themselves. */}
-					<div className="pointer-events-none sticky bottom-0 mt-auto w-full">
-						<Conversation className="h-full min-w-0 flex-1" initial="instant">
-							<ConversationContent className="min-h-full gap-0 p-0">
-								<ConversationEmptyState
-									title={mode === "practice" ? "New practice session" : "New session"}
-									description={
-										mode === "practice"
-											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
-											: "The teacher will open by probing what you already know."
-									}
+				{/* The centered opening (polish P3): the draft reads as a welcome with
+				    the composer in the visual golden section — previously the column
+				    pinned everything to the bottom and left ~70% of the page empty. */}
+				<div className="pointer-events-none flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-[10vh] pt-14">
+					<div className="flex w-full max-w-[46rem] flex-col items-center">
+						<div className="mb-7 flex flex-col items-center text-center">
+							<div className="mb-3 flex size-10 items-center justify-center rounded-card border border-border-subtle bg-surface-elevated text-ink-primary shadow-[var(--shadow-card)]">
+								{mode === "practice" ? <DumbbellIcon className="size-4.5" strokeWidth={1.6} /> : <LhMark className="size-5" />}
+							</div>
+							<h1 className="font-title text-2xl tracking-tight text-ink-primary">
+								{mode === "practice" ? "New practice session" : "New session"}
+							</h1>
+							<p className="mt-1.5 max-w-md text-sm leading-relaxed text-ink-secondary">
+								{mode === "practice"
+									? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
+									: "The teacher will open by probing what you already know."}
+							</p>
+						</div>
+						<div className="w-full">
+							<ComposerActions
+								picker={(picks.length > 0 || mode === "practice") && (
+									<NodePickerControl count={picks.length} onOpen={onOpenPicker} onClear={onClearPicks} />
+								)}
+								setup={setupCta}
+							/>
+						</div>
+						{startError && <p role="alert" className="pointer-events-auto mb-2 w-full text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+						<div data-attachment-composer="" className="pointer-events-auto w-full overflow-hidden rounded-card border border-border-default bg-surface-elevated shadow-[var(--shadow-card)] transition-colors focus-within:border-border-strong">
+							<Composer
+								busy={busy}
+								value={text}
+								onChange={onChange}
+								onSend={handleSend}
+								onStop={() => {}}
+								canSend={canSend}
+								inputRef={composerInputRef}
+								autoFocus
+								onEscape={dictation.active ? dictation.cancel : undefined}
+								// The opening question, same as the graph view's new-session
+								// input (owner refinement round, 2026-09-24) — no lesson has
+								// started yet, so the composer must not read like one is in
+								// flight.
+								placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+							/>
+							<div className="border-t border-border-subtle">
+								<StatsBar
+									dictationSlot={<DictationBar dictation={dictation} />}
+									turns={[]}
 								/>
-							</ConversationContent>
-						</Conversation>
-						<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
-						<div className="bg-background pb-4">
-							<div className={DOCK}>
-								<ComposerActions
-									picker={(picks.length > 0 || mode === "practice") && (
-										<NodePickerControl count={picks.length} onOpen={onOpenPicker} onClear={onClearPicks} />
-									)}
-									setup={setupCta}
-								/>
-								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
-								<div data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-card border border-border-subtle bg-surface-elevated">
-									<Composer
-										busy={busy}
-										value={text}
-										onChange={onChange}
-										onSend={handleSend}
-										onStop={() => {}}
-										canSend={canSend}
-										inputRef={composerInputRef}
-										autoFocus
-										onEscape={dictation.active ? dictation.cancel : undefined}
-										// The opening question, same as the graph view's new-session
-										// input (owner refinement round, 2026-09-24) — no lesson has
-										// started yet, so the composer must not read like one is in
-										// flight.
-										placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
-									/>
-									<div className="border-t border-border-subtle">
-										<StatsBar
-											dictationSlot={<DictationBar dictation={dictation} />}
-											turns={[]}
-										/>
-									</div>
-								</div>
 							</div>
 						</div>
+						{!text.trim() && mode === "teach" && (
+							<div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-2">
+								{STARTER_PROMPTS.map((prompt) => (
+									<button
+										key={prompt}
+										type="button"
+										onClick={() => {
+											onChange(prompt);
+											composerInputRef.current?.focus();
+										}}
+										className="rounded-control border border-border-subtle bg-surface-elevated px-2.5 py-1 font-ui text-xs text-ink-secondary transition-colors hover:border-border-default hover:text-ink-primary"
+									>
+										{prompt}
+									</button>
+								))}
+							</div>
+						)}
 					</div>
+				</div>
 					<SurfaceRegion target={surfaceTarget}>
 						<div className="contents pointer-events-auto">{overlay}</div>
 					</SurfaceRegion>
@@ -376,7 +400,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 								type="button"
 								data-testid="setup-cta"
 								onClick={() => setSetupOpen(true)}
-								className="rounded-control border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
+								className="inline-flex cursor-pointer items-center gap-1.5 rounded-control border border-accent-border bg-accent-subtle px-3 py-1.5 font-ui text-xs font-medium text-accent-ink transition-opacity hover:opacity-90"
 							>
 								Set up your models
 							</button>
