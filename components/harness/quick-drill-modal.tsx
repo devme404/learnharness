@@ -8,12 +8,10 @@ import {
 	RotateCcwIcon,
 	SparklesIcon,
 	XCircleIcon,
-	XIcon,
-	ZapIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { Dialog } from "@/components/ui/dialog";
 import type { CompiledDrillItem } from "@/src/core";
 import { cn } from "@/lib/utils";
 
@@ -104,7 +102,6 @@ export function QuickDrillModal({
 	courseId,
 	initialDrills,
 }: QuickDrillModalProps) {
-	const controller = useOptionalInteractionLayers();
 	const [drills, setDrills] = useState<CompiledDrillItem[]>(() =>
 		initialDrills ? [...initialDrills] : [],
 	);
@@ -195,18 +192,6 @@ export function QuickDrillModal({
 		return () => window.clearInterval(intervalId);
 	}, [open, loading, currentDrillId, currentIndex, feedback]);
 
-	useEffect(() => {
-		if (!open) return;
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				controller?.claimEscape(e);
-				e.preventDefault();
-				onClose();
-			}
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [open, onClose, controller]);
 
 	const stats = useMemo(() => computeDrillSessionStats(attempts), [attempts]);
 
@@ -337,43 +322,18 @@ export function QuickDrillModal({
 	const hasOptions = Boolean(currentDrill?.options && currentDrill.options.length > 0);
 
 	return (
-		<div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-			<div
-				aria-hidden="true"
-				data-testid="quick-drill-backdrop"
-				onClick={onClose}
-				className="fixed inset-0 bg-background/70 backdrop-blur-xs"
-			/>
-			<section
-				role="dialog"
-				aria-modal="true"
-				aria-label="Quick Micro-Drill"
-				data-testid="quick-drill-modal"
-				className="relative z-10 flex w-full max-w-xl flex-col rounded-overlay border border-border/80 bg-card text-card-foreground shadow-[var(--shadow-popover)]"
-			>
-				<div className="flex items-center justify-between border-b border-border/70 px-5 py-3.5">
-					<div className="flex items-center gap-2.5">
-						<ZapIcon className="size-4 text-[var(--lh-accent)]" aria-hidden />
-						<h2 className="font-title text-lg tracking-tight text-foreground">
-							Quick Micro-Drill
-						</h2>
-						{courseId && <StatusBadge text={courseId} color="var(--lh-accent)" />}
-					</div>
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon-sm"
-						aria-label="Close quick drill modal"
-						data-testid="quick-drill-close-btn"
-						onClick={onClose}
-					>
-						<XIcon className="size-4" />
-					</Button>
-				</div>
-
+		<Dialog
+			open={open}
+			onClose={onClose}
+			title="Quick Micro-Drill"
+			width={576}
+			testid="quick-drill-modal"
+			closeTestid="quick-drill-close-btn"
+			headerActions={courseId ? <StatusBadge text={courseId} color="var(--lh-accent)" /> : undefined}
+		>
 				<div
 					data-testid="quick-drill-stats"
-					className="grid grid-cols-4 gap-3 border-b border-border/60 bg-background/40 px-5 py-2.5 text-xs"
+					className="mb-4 grid grid-cols-4 gap-3 border-b border-border-subtle bg-surface-subtle px-3 py-2.5 text-xs"
 				>
 					<div>
 						<span className="text-muted-foreground">Answered</span>
@@ -402,7 +362,7 @@ export function QuickDrillModal({
 					</div>
 				</div>
 
-				<div className="flex flex-col gap-3.5 p-5">
+				<div className="flex flex-col gap-3.5">
 					{loading ? (
 						<div
 							data-testid="quick-drill-loading"
@@ -640,7 +600,6 @@ export function QuickDrillModal({
 						</>
 					)}
 				</div>
-			</section>
-		</div>
+		</Dialog>
 	);
 }

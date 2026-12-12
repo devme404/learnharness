@@ -7,7 +7,7 @@
  * selected and attention states in Warm Paper and Warm Charcoal without
  * hunting through workspaces.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BookOpenIcon, PlusIcon } from "lucide-react";
 import { Badge, CounterBadge, StatusDot } from "@/components/ui/badge";
 import { Card, CardTitle } from "@/components/ui/card";
@@ -17,6 +17,10 @@ import { Kbd, ProgressBar, Stat } from "@/components/ui/primitives";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SettingRow } from "@/components/ui/setting-row";
 import { Sheet } from "@/components/ui/sheet";
+import { Dialog } from "@/components/ui/dialog";
+import { Select } from "@/components/ui/select";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Menu, MenuItem } from "@/components/ui/menu";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { PreviewPageHeader } from "@/components/dev-preview/preview-shell";
@@ -34,6 +38,22 @@ function Section({ title, note, children }: { title: string; note?: string; chil
 export function PreviewGallery() {
 	const [view, setView] = useState("canvas");
 	const [sheet, setSheet] = useState(false);
+	const [tab, setTab] = useState("courses");
+	const [pacing, setPacing] = useState("steady");
+	const [dialog, setDialog] = useState(false);
+	const [menu, setMenu] = useState(false);
+	const menuAnchor = useRef<HTMLButtonElement>(null);
+	useEffect(() => {
+		if (!menu) return;
+		const onPointerDown = (event: PointerEvent) => {
+			const target = event.target as Node;
+			const panel = document.querySelector<HTMLElement>('[data-testid="gallery-menu"]');
+			if (menuAnchor.current?.contains(target) || panel?.contains(target)) return;
+			setMenu(false);
+		};
+		document.addEventListener("pointerdown", onPointerDown);
+		return () => document.removeEventListener("pointerdown", onPointerDown);
+	}, [menu]);
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			<PreviewPageHeader title="Design system" subtitle="Warm Paper / Warm Charcoal" />
@@ -133,6 +153,55 @@ export function PreviewGallery() {
 						</div>
 					</Section>
 
+					<Section title="Tabs, select, menu">
+						<Tabs value={tab} onValueChange={setTab}>
+							<TabsList label="Gallery tabs">
+								<TabsTrigger value="courses" testid="gallery-tab-courses">Courses</TabsTrigger>
+								<TabsTrigger value="import" testid="gallery-tab-import">Import</TabsTrigger>
+							</TabsList>
+						</Tabs>
+						<p className="mt-2 text-sm text-ink-secondary">Selected panel: {tab}</p>
+						<div className="mt-4 flex flex-wrap items-center gap-3">
+							<Select
+								aria-label="Gallery pacing"
+								value={pacing}
+								onChange={(event) => setPacing(event.target.value)}
+							>
+								<option value="recovery">Recovery</option>
+								<option value="steady">Steady</option>
+								<option value="sprint">Sprint</option>
+							</Select>
+							<span className="relative">
+								<button
+									ref={menuAnchor}
+									type="button"
+									aria-haspopup="menu"
+									aria-expanded={menu}
+									onClick={() => setMenu((value) => !value)}
+									className="flex h-8 items-center gap-1.5 rounded-control border border-border-subtle bg-surface-elevated px-2.5 text-sm text-ink-primary transition-colors hover:bg-surface-hover"
+								>
+									<span className="text-ink-secondary">Menu</span>
+									<span aria-hidden>▾</span>
+								</button>
+								{menu && (
+									<Menu
+										testid="gallery-menu"
+										anchorRef={menuAnchor}
+										onClose={() => {
+											setMenu(false);
+											return "closed";
+										}}
+										menuProps={{ role: "menu", "aria-label": "Gallery menu" }}
+									>
+										<MenuItem onSelect={() => setMenu(false)}>Start session</MenuItem>
+										<MenuItem onSelect={() => setMenu(false)}>Open graph</MenuItem>
+										<MenuItem danger onSelect={() => setMenu(false)}>Delete…</MenuItem>
+									</Menu>
+								)}
+							</span>
+						</div>
+					</Section>
+
 					<Section title="Settings rows">
 						<SettingRow label="Compact session list" description="One line per session in the sidebar." control={<Badge>Off</Badge>} />
 						<SettingRow label="Transcript width" hint="46 rem" control={<Badge>Slider</Badge>} />
@@ -155,6 +224,34 @@ export function PreviewGallery() {
 								}
 							/>
 						</Card>
+					</Section>
+
+					<Section title="Centered dialog">
+						<Button size="sm" variant="outline" onClick={() => setDialog(true)}>
+							Open dialog
+						</Button>
+						<Dialog
+							open={dialog}
+							onClose={() => setDialog(false)}
+							title="Replace the saved plan"
+							description="The same HostDialog contract as Sheet, centered."
+							width={520}
+							footer={
+								<>
+									<Button size="sm" variant="ghost" onClick={() => setDialog(false)}>
+										Cancel
+									</Button>
+									<Button size="sm" onClick={() => setDialog(false)}>
+										Replace
+									</Button>
+								</>
+							}
+						>
+							<p className="text-sm leading-relaxed text-ink-primary">
+								Dialogs are the centered geometry of the one shell; Escape, focus return and
+								background inertness are shared.
+							</p>
+						</Dialog>
 					</Section>
 
 					<Section title="Overlay shell (Sheet)">

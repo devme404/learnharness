@@ -111,8 +111,7 @@
 	"components/harness/curriculum-manager-drawer.tsx": {
 		"font-mono": 11,
 		"uppercase": 1,
-		"shadow-xs": 2,
-		"surface-alpha": 20
+		"surface-alpha": 18
 	},
 	"components/harness/exam-simulation-bar.tsx": {
 		"font-mono": 7,
@@ -131,7 +130,7 @@
 	},
 	"components/harness/quick-drill-modal.tsx": {
 		"font-mono": 8,
-		"surface-alpha": 9
+		"surface-alpha": 4
 	},
 	"components/harness/reading-summary-drawer.tsx": {
 		"font-mono": 9,
@@ -238,7 +237,7 @@
 		"surface-alpha": 1
 	},
 	"components/settings/controls.tsx": {
-		"uppercase": 2,
+		"uppercase": 1,
 		"shadow-sm": 1,
 		"surface-alpha": 3
 	},

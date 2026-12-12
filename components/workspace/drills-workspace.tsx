@@ -28,6 +28,7 @@ import { StatusDot } from "@/components/ui/badge";
 import { ProgressBar } from "@/components/ui/primitives";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useSidebarAutoCollapse } from "@/components/sidebar";
+import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import type { CompiledDrillItem } from "@/src/core";
 
@@ -405,7 +406,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 					<label htmlFor="drills-course-filter" className="sr-only">
 						Filter drills by course
 					</label>
-					<select
+					<Select
 						id="drills-course-filter"
 						data-testid="drills-course-filter"
 						value={selectedCourseId}
@@ -418,7 +419,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 								{courseId}
 							</option>
 						))}
-					</select>
+					</Select>
 					<Button
 						type="button"
 						size="sm"

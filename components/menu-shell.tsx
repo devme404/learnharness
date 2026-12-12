@@ -124,6 +124,7 @@ export function MenuShell({
 	preferredSide,
 	align = "right",
 	menuClass,
+	menuProps,
 	children,
 	onClose,
 	ownerId,
@@ -140,6 +141,8 @@ export function MenuShell({
 	/** The menu body classes: width, border, bg, padding, text — the
 	 *  shell adds position, z-index, the height cap, and scrolling. */
 	menuClass: string;
+	/** Extra attributes for the menu body (role, aria-label/describedby). */
+	menuProps?: React.HTMLAttributes<HTMLDivElement>;
 	children: ReactNode;
 	onClose?: (reason: CloseReason) => CloseOutcome | void;
 	ownerId?: string;
@@ -262,6 +265,7 @@ export function MenuShell({
 				ref={menuRef}
 				data-testid={testid}
 				data-lh-menu=""
+				{...menuProps}
 				style={{ position: "fixed", left: 0, top: 0, visibility: "hidden" }}
 				className={menuClass}
 			>
@@ -275,6 +279,7 @@ export function MenuShell({
 			ref={menuRef}
 			data-testid={testid}
 			data-lh-menu=""
+			{...menuProps}
 			tabIndex={-1}
 			onKeyDown={onBodyKeyDown}
 			style={{ position: "fixed", zIndex: INTERACTION_LAYER_Z_BASE + layer.order, ...placed.style, maxHeight: placed.maxHeight, overflowY: "auto" }}

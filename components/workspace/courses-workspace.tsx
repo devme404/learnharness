@@ -30,6 +30,7 @@ import { SetupDialog } from "@/components/setup-dialog";
 import { SessionStarter } from "@/components/start-session";
 import { PageHeader } from "@/components/page-header";
 import { useSidebar } from "@/components/sidebar";
+import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { StatusDot } from "@/components/ui/badge";
@@ -845,7 +846,7 @@ export function CoursesWorkspace({
 				title="Courses"
 				children={
 					activeTab === "courses" && courses.length > 0 ? (
-						<select
+						<Select
 							data-testid="courses-course-switcher"
 							aria-label="Select course"
 							value={selectedCourse?.courseId ?? ""}
@@ -861,7 +862,7 @@ export function CoursesWorkspace({
 									{course.title || humanizeId(course.courseId)}
 								</option>
 							))}
-						</select>
+						</Select>
 					) : undefined
 				}
 				actions={

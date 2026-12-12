@@ -4,8 +4,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEv
 import { WaypointsIcon } from "lucide-react";
 import { Hint } from "@/components/ui/hint";
 import { IMPORT_ACCEPT } from "@/lib/notes-import-limits.ts";
-import { useInteractionLayer, useInteractionLayers } from "@/components/interaction-layers";
-import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
+import { Menu, MenuItem } from "@/components/ui/menu";
 import { createNotesImportQueue, EMPTY_IMPORT_QUEUE, notesPath } from "./notes-import-queue";
 
 export { MAX_IMPORT_BYTES } from "@/lib/notes-import-limits.ts";
@@ -100,28 +99,53 @@ export function NotesImportControl({ importing, onImportFiles }: { importing: bo
 		event.target.value = "";
 	};
 	const rootRef = useRef<HTMLDivElement>(null);
-	const panelRef = useRef<HTMLDivElement>(null);
-	const interactions = useInteractionLayers();
-	const popupLayer = useInteractionLayer({ kind: "popup", enabled: open, rootRef: panelRef, anchorRef: rootRef,
-		onClose: () => { setOpen(false); return "closed"; } });
+	// MenuShell owns the layer/placement/Escape contract; the outside-pointer
+	// policy stays here (the shell never guesses a site's dismissal rules).
+	useEffect(() => {
+		if (!open) return;
+		const onPointerDown = (event: PointerEvent) => {
+			const target = event.target as Node;
+			const menu = document.querySelector<HTMLElement>('[data-testid="notes-import-menu"]');
+			if (rootRef.current?.contains(target) || menu?.contains(target)) return;
+			setOpen(false);
+		};
+		document.addEventListener("pointerdown", onPointerDown);
+		return () => document.removeEventListener("pointerdown", onPointerDown);
+	}, [open]);
 	const choices = [["Files", filesRef], ["Folder", folderRef]] as const;
 	return (
-		<div ref={rootRef} className="relative shrink-0 rounded-card border border-border-subtle bg-surface-elevated px-1 py-[3px]"
-			onBlur={(event) => { if (interactions.isElementEligible(panelRef.current) && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
+		<div ref={rootRef} className="relative shrink-0 rounded-card border border-border-subtle bg-surface-elevated px-1 py-[3px]">
 			<input ref={filesRef} type="file" multiple accept={IMPORT_ACCEPT} className="hidden" onChange={onChange} />
 			<input ref={folderRef} type="file" {...{ webkitdirectory: "" }} className="hidden" onChange={onChange} />
 			<Hint label="Extract files into the graph" side="bottom">
 				<button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="menu" data-testid="import-notes"
-					className="flex h-7 items-center gap-1.5 rounded-card px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent">
+					className="flex h-7 items-center gap-1.5 rounded-card px-2.5 text-xs text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary">
 					<WaypointsIcon className="size-3" />{importing ? "Extracting…" : "Extract files…"}
 				</button>
 			</Hint>
 			{open && (
-				<div ref={panelRef} role="menu" aria-label="Extract files into the graph" aria-describedby={hintId} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-1 w-52 rounded-card border border-border-subtle bg-surface-elevated p-1 shadow-[var(--shadow-popover)]">
-					<div role="none"><p id={hintId} className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">For lessons, attach material to a session instead.</p></div>
-					{choices.map(([label, input]) => <button key={label} type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
-						onClick={() => { setOpen(false); input.current?.click(); }}>{label}</button>)}
-				</div>
+				<Menu
+					testid="notes-import-menu"
+					anchorRef={rootRef}
+					preferredSide="down"
+					onClose={() => { setOpen(false); return "closed"; }}
+					menuProps={{
+						role: "menu",
+						"aria-label": "Extract files into the graph",
+						"aria-describedby": hintId,
+					}}
+				>
+					<div role="none">
+						<p id={hintId} className="px-2 py-1.5 text-xs leading-relaxed text-ink-secondary">
+							For lessons, attach material to a session instead.
+						</p>
+					</div>
+					{choices.map(([label, input]) => (
+						<MenuItem key={label} onSelect={() => { setOpen(false); input.current?.click(); }}>
+							{label}
+						</MenuItem>
+					))}
+				</Menu>
 			)}
 		</div>
 	);

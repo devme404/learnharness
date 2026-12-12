@@ -23,6 +23,7 @@ import { useNotifyHub } from "@/components/server-events";
 import { useAppearance } from "@/components/settings/appearance";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
 import type { LocalProjectRegistration, LocalProjectSnapshot } from "@/src/core";
@@ -476,10 +477,11 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 								</div>
 							)}
 							{(connectOpen || projects.length === 0) && (
+								<Card tone="elevated" padding="md">
 								<form
 									data-testid="code-connect-form"
 									onSubmit={(e) => void handleRegisterProject(e)}
-									className="rounded-card border border-border-subtle bg-surface-elevated flex flex-col gap-3 p-4 text-xs"
+									className="flex flex-col gap-3 text-xs"
 								>
 									<div className="flex items-center justify-between border-b border-border/60 pb-2.5">
 										<div className="flex items-center gap-2">
@@ -564,6 +566,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 										</Button>
 									</div>
 								</form>
+								</Card>
 							)}
 
 							{/* Registered Local Repositories */}
@@ -634,9 +637,11 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 							)}
 
 							{/* Quick CLI Setup Card */}
-							<section
+							<Card
+								tone="elevated"
+								padding="md"
 								data-testid="code-cli-setup"
-								className="rounded-card border border-border-subtle bg-surface-elevated flex flex-col gap-3 p-4 text-xs"
+								className="flex flex-col gap-3 text-xs"
 							>
 								<div className="flex items-center gap-2">
 									<TerminalIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
@@ -689,7 +694,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 										</div>
 									))}
 								</div>
-							</section>
+							</Card>
 						</aside>
 
 						{/* Right Column: Captured Snapshots Timeline */}

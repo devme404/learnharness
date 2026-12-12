@@ -11,8 +11,10 @@
 
 import { useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { SettingRow } from "@/components/ui/setting-row";
 
-/** A section block: pronounced mono heading + content. */
+/** A section block: the section title (the group labels below keep the only
+ *  small-caps treatment in settings). */
 export function SettingsSection({
 	title,
 	hint,
@@ -27,7 +29,7 @@ export function SettingsSection({
 }) {
 	return (
 		<section data-testid={testid} className="px-6 py-5">
-			<h2 className="text-sm uppercase tracking-widest text-foreground">{title}</h2>
+			<h2 className="text-base font-semibold text-ink-primary">{title}</h2>
 			{hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
 			<div className="mt-4 flex flex-col gap-3">{children}</div>
 		</section>
@@ -71,13 +73,13 @@ export function SettingsRow({
 	dimmed?: boolean;
 }) {
 	return (
-		<div data-testid={testid} className={cn("flex min-h-10 items-center justify-between gap-4 border-b border-border-subtle py-2 last:border-0", dimmed && "opacity-40")}>
-			<span className="min-w-0">
-				<span className="block text-base font-medium text-ink-primary">{label}</span>
-				{hint && <span className="block text-sm text-ink-secondary">{hint}</span>}
-			</span>
-			{children}
-		</div>
+		<SettingRow
+			label={label}
+			description={hint}
+			control={children}
+			testid={testid}
+			className={cn(dimmed && "opacity-40")}
+		/>
 	);
 }
 

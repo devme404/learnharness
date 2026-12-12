@@ -347,7 +347,8 @@ npx tsx --import ./tests/setup/isolated-data.ts --test tests/render-chat-turn.te
   实测：`npm run typecheck` ✅；`npm run lint` ✅（基线仅 3 行删除，无任何数值增加）；`tests/render-today-queue.test.tsx` + `render-curriculum-maintenance` + `render-editorial-overhaul` + `render-graph-chrome` 共 38 项通过；`data/chats` = 0。测试迁移：单课程/单里程碑用例改为断言 horizon 不渲染且课程带仍显示 `Signals Midterm`。
 - **C2**：✅ 2026-12-12。新增 `tests/helpers/dialog-dom-shims.ts`（`installHostDialogShims(dom)` 注入 ResizeObserver / MutationObserver / getComputedStyle），为 linkedom 下的 `HostDialog`（FocusScope + RemoveScroll）补环境。4 个抽屉全部迁移到 `Sheet`：`curriculum-manager`（headerActions 承 Refresh，tab bar 改为滚动区 sticky）、`reading-summary`（headerActions 承 `30–60s Recall` 徽章）、`local-projects`（headerActions 承 Refresh）、`maintenance-panel`（headerActions 承 Refresh）；手写 backdrop/Esc/关闭按钮全部删除，`curriculum-backdrop` 等旧 backdrop testid 随契约统一为 `<testid>-backdrop`（无测试依赖）。`Sheet` 增加可选 `headerActions`（不改既有 API）。同步把 4 个测试文件的打开态断言从 `renderToStaticMarkup` 改为 `mountNode` + `document.body.innerHTML`。
   实测：`npm run typecheck` ✅；`npm run lint` ✅；5 个抽屉测试文件共 30 项通过；`grep -rn "ui/sheet" components/harness/` 命中 5 个文件；`data/chats` = 0；基线仅收紧（3 行删除、无增加）。
-- **C3**：待执行
+- **C3**：✅ 2026-12-12。`SettingsRow` 改为委托 `components/ui/setting-row.tsx`（导出与 props 不变），`SettingsSection` 标题去掉小号全大写；`TodayQueueHome` 的 Up next/工作台/队列项改用 `Card` + `ListRow`（testid 全部保留），Code 的 Repository details 与 Quick CLI setup 改用 `Card`。新增并接入 4 个原语：`tabs`（curriculum 抽屉的 Courses/Import 切换）、`dialog`（Quick Micro-Drill，薄封装 Sheet centered）、`select`（Courses 顶栏切换器 + Drills 课程筛选）、`menu`（NotesImport 的 Files/Folder 菜单，薄封装 MenuShell；MenuShell 增加可选 `menuProps` 以保留 role/aria-label/aria-describedby）。画廊新增 Tabs/Select/Menu 与 Dialog 展示块。
+  实测：`npm run typecheck` ✅；`npm run lint` ✅；8 个原语在非 dev-preview 业务文件中均有引用；指定测试文件 + notes-import/dictation-picker 共 134 项通过；`data/chats` = 0；基线仅收紧。
 - **C4**：待执行
 - **C5**：待执行
 - **C6**：待执行

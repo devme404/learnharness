@@ -161,7 +161,7 @@ it("graph menu clearly distinguishes extraction from lesson material, above unch
 	assert.equal(trigger.textContent, "Extract files…");
 	assert.ok(trigger.querySelector(".lucide-waypoints"));
 	await act(async () => { trigger.click(); });
-	const menu = host.querySelector('[role="menu"]')!;
+	const menu = document.querySelector('[role="menu"]')!;
 	assert.equal(menu.getAttribute("aria-label"), "Extract files into the graph");
 	assert.equal(menu.querySelector("p")!.textContent, "For lessons, attach material to a session instead.");
 	assert.equal(menu.getAttribute("aria-describedby"), menu.querySelector("p")!.id);
@@ -174,7 +174,7 @@ it("graph menu clearly distinguishes extraction from lesson material, above unch
 	await act(async () => { menu.querySelector<HTMLButtonElement>("button")!.click(); });
 	assert.equal(filesClicks, 1);
 	await act(async () => { trigger.click(); });
-	await act(async () => { host!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[1]!.click(); });
+	await act(async () => { document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[1]!.click(); });
 	assert.equal(folderClicks, 1);
 	assert.deepEqual(selected, [], "opening either picker itself never enqueues work");
 });

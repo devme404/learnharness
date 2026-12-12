@@ -214,18 +214,23 @@ describe("QuickDrillModal — SSR rendering, stats helper, and interactive drill
 		assert.equal(stats.medianLatencyMs, 300);
 	});
 
-	it("renders closed, empty, and open seeded drills cleanly in renderToStaticMarkup", () => {
+	it("renders closed, empty, and open seeded drills cleanly", async () => {
 		assert.equal(
 			renderToStaticMarkup(<QuickDrillModal open={false} onClose={() => {}} />),
 			"",
 		);
 
-		const emptyHtml = renderToStaticMarkup(
-			<QuickDrillModal open={true} onClose={() => {}} initialDrills={[]} />,
-		);
-		assert.ok(emptyHtml.includes('data-testid="quick-drill-empty"'));
+		await mountNode(<QuickDrillModal open={true} onClose={() => {}} initialDrills={[]} />);
+		assert.ok(document.body.innerHTML.includes('data-testid="quick-drill-empty"'));
 
-		const seededHtml = renderToStaticMarkup(
+		await act(async () => {
+			root?.unmount();
+		});
+		root = null;
+		host?.remove();
+		host = null;
+
+		await mountNode(
 			<QuickDrillModal
 				open={true}
 				onClose={() => {}}
@@ -233,6 +238,7 @@ describe("QuickDrillModal — SSR rendering, stats helper, and interactive drill
 				initialDrills={SEEDED_DRILLS}
 			/>,
 		);
+		const seededHtml = document.body.innerHTML;
 		assert.ok(seededHtml.includes('data-testid="quick-drill-modal"'));
 		assert.ok(seededHtml.includes("recall_mcq"));
 		assert.ok(seededHtml.includes("Global total ordering of locks"));

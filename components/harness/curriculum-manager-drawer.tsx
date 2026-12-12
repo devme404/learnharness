@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Sheet } from "@/components/ui/sheet";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type {
 	CourseScope,
 	MaterializationStatus,
@@ -389,36 +390,26 @@ export function CurriculumManagerDrawer({
 			}
 		>
 		{/* Tab Bar (sticky under the sheet header) */}
-			<div className="sticky top-0 z-10 -mx-5 -mt-4 mb-4 flex items-center gap-1 border-b border-border-subtle bg-surface-canvas px-5 py-2">
-				<button
-					type="button"
-					data-testid="curriculum-tab-courses"
-					onClick={() => setActiveTab("courses")}
-					className={cn(
-						"flex items-center gap-1.5 rounded-card px-3 py-1.5 text-xs font-medium transition-colors",
-						activeTab === "courses"
-							? "border border-border/80 bg-card text-foreground shadow-xs"
-							: "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-					)}
-				>
-					<LayersIcon className="size-3.5" />
-					Courses &amp; Chapters
-				</button>
-				<button
-					type="button"
-					data-testid="curriculum-tab-import"
-					onClick={() => setActiveTab("import")}
-					className={cn(
-						"flex items-center gap-1.5 rounded-card px-3 py-1.5 text-xs font-medium transition-colors",
-						activeTab === "import"
-							? "border border-border/80 bg-card text-foreground shadow-xs"
-							: "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-					)}
-				>
-					<FileUpIcon className="size-3.5" />
-					Import Syllabus
-				</button>
-			</div>
+			<div className="sticky top-0 z-10 -mx-5 -mt-4 mb-4 border-b border-border-subtle bg-surface-canvas px-5 py-2">
+			<Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "courses" | "import")}>
+				<TabsList label="Curriculum sections">
+					<TabsTrigger
+						value="courses"
+						testid="curriculum-tab-courses"
+						icon={<LayersIcon className="size-3.5" />}
+					>
+						Courses &amp; Chapters
+					</TabsTrigger>
+					<TabsTrigger
+						value="import"
+						testid="curriculum-tab-import"
+						icon={<FileUpIcon className="size-3.5" />}
+					>
+						Import Syllabus
+					</TabsTrigger>
+				</TabsList>
+			</Tabs>
+		</div>
 
 			<div className="flex-1 overflow-y-auto px-5 py-4">
 				{error && (
