@@ -45,6 +45,7 @@ export function humanizeCourseId(courseId: string): string {
  *  ON TRACK because feasibility and lateness were conflated. */
 export function dueState(dueDate: string, now = new Date()): { label: string; overdue: boolean } {
 	const due = new Date(`${dueDate.slice(0, 10)}T12:00:00`);
+	if (!Number.isFinite(due.getTime())) return { label: "no due date", overdue: false };
 	const days = Math.round((due.getTime() - now.getTime()) / 86_400_000);
 	if (days < 0) return { label: `${Math.abs(days)}d overdue`, overdue: true };
 	if (days === 0) return { label: "due today", overdue: false };
@@ -512,7 +513,7 @@ export function TodayQueueHome({
 										className={
 											step1Done
 												? "flex size-5 items-center justify-center rounded-full border border-success-border bg-success-subtle text-success-fg"
-												: "flex size-5 items-center justify-center rounded-full border border-border-subtle-default text-xs tabular-nums text-ink-tertiary"
+												: "flex size-5 items-center justify-center rounded-full border border-border-default text-xs tabular-nums text-ink-tertiary"
 										}
 									>
 										{step1Done ? <CheckIcon className="size-3" /> : "1"}
@@ -529,7 +530,7 @@ export function TodayQueueHome({
 										className={
 											step2Done
 												? "flex size-5 items-center justify-center rounded-full border border-success-border bg-success-subtle text-success-fg"
-												: "flex size-5 items-center justify-center rounded-full border border-border-subtle-default text-xs tabular-nums text-ink-tertiary"
+												: "flex size-5 items-center justify-center rounded-full border border-border-default text-xs tabular-nums text-ink-tertiary"
 										}
 									>
 										{step2Done ? <CheckIcon className="size-3" /> : "2"}
@@ -548,7 +549,7 @@ export function TodayQueueHome({
 									</Button>
 								</li>
 								<li className="flex items-center gap-3 py-3.5">
-									<span className="flex size-5 items-center justify-center rounded-full border border-border-subtle-default text-xs tabular-nums text-ink-tertiary">3</span>
+									<span className="flex size-5 items-center justify-center rounded-full border border-border-default text-xs tabular-nums text-ink-tertiary">3</span>
 									<div className="min-w-0 flex-1">
 										<p className="text-base font-medium text-ink-primary">Start your first session</p>
 										<p className="text-sm text-ink-secondary">Pick the next concept from the graph or ask a question.</p>

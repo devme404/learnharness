@@ -80,7 +80,7 @@ type Root = import("react-dom/client").Root;
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
 const { PathnameContext } = await import("next/dist/shared/lib/hooks-client-context.shared-runtime.js");
-const { TodayQueueHome } = await import("../components/harness/today-queue-home.tsx");
+const { TodayQueueHome, dueState } = await import("../components/harness/today-queue-home.tsx");
 type TodayQueueData = import("../components/harness/today-queue-home.tsx").TodayQueueData;
 const { ScheduleNegotiateDrawer } = await import("../components/harness/schedule-negotiate-drawer.tsx");
 type ScheduleNegotiateResult = import("../components/harness/schedule-negotiate-drawer.tsx").ScheduleNegotiateResult;
@@ -106,6 +106,22 @@ afterEach(async () => {
 	host?.remove();
 	host = null;
 	globalThis.fetch = originalFetch;
+});
+
+describe("dueState — malformed dates never become NaN", () => {
+	const now = new Date("2026-01-10T12:00:00");
+
+	it("labels empty and invalid dates neutrally and never marks them overdue", () => {
+		for (const dueDate of ["", "not-a-date", "2026-13-45"]) {
+			assert.deepEqual(dueState(dueDate, now), { label: "no due date", overdue: false }, dueDate);
+		}
+	});
+
+	it("keeps the real countdown for valid dates", () => {
+		assert.deepEqual(dueState("2026-01-05", now), { label: "5d overdue", overdue: true });
+		assert.deepEqual(dueState("2026-01-10", now), { label: "due today", overdue: false });
+		assert.deepEqual(dueState("2026-01-12", now), { label: "in 2 days", overdue: false });
+	});
 });
 
 function sampleQueue(): TodayQueueData {
