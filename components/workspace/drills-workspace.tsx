@@ -411,7 +411,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 						data-testid="drills-course-filter"
 						value={selectedCourseId}
 						onChange={(e) => setSelectedCourseId(e.target.value)}
-						className="h-8 rounded-control border border-border/70 bg-background/80 px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
+						className="h-8 rounded-control border border-border-subtle bg-surface-canvas px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
 					>
 						<option value="">All Courses</option>
 						{knownCourseIds.map((courseId) => (
@@ -487,7 +487,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 					{precompileMessage && !precompileError && (
 						<div
 							data-testid="drills-precompile-message"
-							className="rounded-card border border-border/70 bg-card px-4 py-2.5 text-xs text-foreground"
+							className="rounded-card border border-border-subtle bg-card px-4 py-2.5 text-xs text-foreground"
 						>
 							{precompileMessage}
 						</div>
@@ -549,7 +549,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 							data-testid="drills-summary"
 							className="rounded-card border border-border-subtle bg-surface-elevated flex flex-col gap-6 p-6"
 						>
-							<div className="flex items-start justify-between gap-4 border-b border-border/70 pb-4">
+							<div className="flex items-start justify-between gap-4 border-b border-border-subtle pb-4">
 								<div>
 									<div className="flex items-center gap-2">
 										<TrophyIcon className="size-4 text-[var(--lh-success)]" aria-hidden />
@@ -638,7 +638,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 								</ul>
 							</div>
 
-							<div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-4">
+							<div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-4">
 								<Button type="button" variant="outline" size="sm" asChild>
 									<Link href="/">
 										<ArrowLeftIcon className="size-3.5" aria-hidden />
@@ -662,7 +662,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 								data-testid="drills-prompt-card"
 								className="rounded-card border border-border-subtle bg-surface-elevated flex flex-col gap-5 p-6 shadow-xs"
 							>
-								<div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3.5">
+								<div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3.5">
 									<div className="flex flex-wrap items-center gap-2">
 										<StatusBadge
 											text={formatQuestionType(currentDrill.questionType, telemetryMode)}
@@ -677,7 +677,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 										)}
 									</div>
 									{typeof currentDrill.expectedTimeLimitMs === "number" && (
-										<span className="font-mono text-xs text-muted-foreground">
+										<span className="tabular-nums text-xs text-ink-secondary">
 											Target {Math.round(currentDrill.expectedTimeLimitMs / 1000)}s
 										</span>
 									)}
@@ -706,10 +706,10 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 													className={cn(
 														"h-auto justify-start gap-3 whitespace-normal px-4 py-3 text-left text-sm transition-colors",
 														isExpected &&
-															"border-[var(--lh-success)] bg-[var(--lh-success)]/12 text-foreground",
+															"border-[var(--lh-success)] bg-success-subtle text-foreground",
 													)}
 												>
-													<span className="font-mono text-xs text-muted-foreground">
+													<span className="text-xs tabular-nums text-ink-tertiary">
 														{String.fromCharCode(65 + idx)}
 													</span>
 													<span>{opt.label}</span>
@@ -735,7 +735,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 												}
 											}}
 											placeholder="Type your answer and press Enter…"
-											className="h-10 min-w-0 flex-1 rounded-card border border-border/80 bg-background/80 px-3.5 text-sm text-foreground outline-none transition-colors focus:border-[var(--lh-accent)] disabled:opacity-60"
+											className="h-10 min-w-0 flex-1 rounded-card border border-border-subtle bg-surface-canvas px-3.5 text-sm text-foreground outline-none transition-colors focus:border-[var(--lh-accent)] disabled:opacity-60"
 										/>
 										<Button
 											type="button"
@@ -766,10 +766,10 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 															setConfidenceLevel((prev) => (prev === level ? null : level))
 														}
 														className={cn(
-															"size-7 cursor-pointer rounded-control border font-mono text-xs transition-colors disabled:cursor-default disabled:opacity-60",
+															"size-7 cursor-pointer rounded-control border text-xs tabular-nums transition-colors disabled:cursor-default disabled:opacity-60",
 															selected
-																? "border-[var(--lh-accent)] bg-[var(--lh-accent)]/15 font-semibold text-foreground"
-																: "border-border/70 bg-background/70 text-muted-foreground hover:border-[var(--lh-accent)]/50 hover:text-foreground",
+																? "border-[var(--lh-accent)] bg-accent-subtle font-semibold text-foreground"
+																: "border-border-subtle bg-surface-canvas text-muted-foreground hover:border-accent-border hover:text-foreground",
 														)}
 													>
 														{level}
@@ -778,7 +778,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 											})}
 										</div>
 									</div>
-									<span className="font-mono text-xs text-muted-foreground">
+									<span className="text-xs text-ink-tertiary">
 										Keys 1–5 confidence · Enter to {feedback ? "advance" : "submit"}
 									</span>
 								</div>
@@ -842,7 +842,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 										)}
 
 										<div className="flex items-center justify-between gap-2 pt-1">
-											<span className="font-mono text-xs text-muted-foreground">
+											<span className="text-xs text-ink-tertiary">
 												Press Enter to continue
 											</span>
 											<Button

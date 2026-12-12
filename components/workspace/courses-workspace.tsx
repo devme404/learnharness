@@ -610,7 +610,7 @@ export function CoursesWorkspace({
 			return (
 				<div className="mt-2.5 space-y-1.5">
 					<div className="flex items-center justify-between text-xs">
-						<span className="font-mono text-muted-foreground">{pct}% ready</span>
+						<span className="tabular-nums text-ink-secondary">{pct}% ready</span>
 						<StatusBadge
 							text={forecast.feasible ? "On Track" : "At Risk"}
 							color={forecast.feasible ? "var(--lh-success)" : "var(--lh-warning)"}
@@ -639,7 +639,7 @@ export function CoursesWorkspace({
 		return (
 			<div className="mt-2.5 space-y-1.5">
 				<div className="flex items-center justify-between text-xs">
-					<span className="font-mono text-muted-foreground">
+					<span className="tabular-nums text-ink-secondary">
 						{totalLinked > 0
 							? `${readyChapters}/${totalLinked} chapters ready`
 							: "Scheduled"}
@@ -763,7 +763,7 @@ export function CoursesWorkspace({
 						<div
 							ref={materializeFormRef}
 							data-testid={`ws-materialize-form-${ch.chapterId}`}
-							className="mt-3.5 flex flex-col gap-2.5 border-t border-border/60 pt-3.5"
+							className="mt-3.5 flex flex-col gap-2.5 border-t border-border-subtle pt-3.5"
 						>
 							<label
 								htmlFor={`ws-materialize-src-${ch.chapterId}`}
@@ -783,7 +783,7 @@ export function CoursesWorkspace({
 								value={sourceText}
 								onChange={(e) => setSourceText(e.target.value)}
 								placeholder="Paste lecture notes, textbook section, or bullet outline…"
-								className="w-full resize-y rounded-card border border-border/80 bg-background/70 px-3 py-2 text-xs outline-none focus:border-[var(--lh-accent)]"
+								className="w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3 py-2 text-xs outline-none focus:border-[var(--lh-accent)]"
 							/>
 							<div className="flex flex-wrap items-center justify-between gap-2">
 								<label className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -827,7 +827,7 @@ export function CoursesWorkspace({
 								"mt-3 rounded-card border px-3 py-2 text-xs",
 								materializeFeedback.kind === "error"
 									? "border-destructive/40 bg-destructive/10 text-destructive"
-									: "border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 text-foreground",
+									: "border-success-border bg-success-subtle text-foreground",
 							)}
 						>
 							{materializeFeedback.text}
@@ -927,9 +927,9 @@ export function CoursesWorkspace({
 					{activeTab === "import" ? (
 						<section
 							data-testid="courses-import-view"
-							className="mx-auto w-full max-w-3xl rounded-overlay border border-border/80 bg-card p-6 shadow-xs"
+							className="mx-auto w-full max-w-3xl rounded-overlay border border-border-subtle bg-card p-6 shadow-xs"
 						>
-							<div className="mb-5 border-b border-border/70 pb-4">
+							<div className="mb-5 border-b border-border-subtle pb-4">
 								<h2 className="font-title text-2xl tracking-tight text-foreground">
 									Import Syllabus
 								</h2>
@@ -941,7 +941,7 @@ export function CoursesWorkspace({
 							{importSummary && (
 								<div
 									data-testid="courses-import-summary"
-									className="mb-5 rounded-card border border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 p-4 text-xs"
+									className="mb-5 rounded-card border border-success-border bg-success-subtle p-4 text-xs"
 								>
 									<div className="flex flex-wrap items-center justify-between gap-2">
 										<div className="flex items-center gap-2 font-semibold text-foreground">
@@ -957,7 +957,7 @@ export function CoursesWorkspace({
 											View Course Timeline
 										</Button>
 									</div>
-									<p className="mt-1.5 font-mono text-muted-foreground">
+									<p className="mt-1.5 tabular-nums text-ink-secondary">
 										{importSummary.chapterCount} chapter(s) · {importSummary.milestoneCount}{" "}
 										milestone(s) saved.
 									</p>
@@ -994,7 +994,7 @@ export function CoursesWorkspace({
 											value={courseTitle}
 											onChange={(e) => setCourseTitle(e.target.value)}
 											placeholder="e.g. Signals & Systems"
-											className="h-9 w-full rounded-card border border-border/80 bg-background/70 px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-card border border-border-subtle bg-surface-canvas px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 									<div>
@@ -1010,7 +1010,7 @@ export function CoursesWorkspace({
 											value={courseCode}
 											onChange={(e) => setCourseCode(e.target.value)}
 											placeholder="e.g. EE201"
-											className="h-9 w-full rounded-card border border-border/80 bg-background/70 px-3 font-mono text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-card border border-border-subtle bg-surface-canvas px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 								</div>
@@ -1029,7 +1029,7 @@ export function CoursesWorkspace({
 											value={termTitle}
 											onChange={(e) => setTermTitle(e.target.value)}
 											placeholder="e.g. Fall 2026"
-											className="h-9 w-full rounded-card border border-border/80 bg-background/70 px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-card border border-border-subtle bg-surface-canvas px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 									<div>
@@ -1044,7 +1044,7 @@ export function CoursesWorkspace({
 											type="date"
 											value={startDate}
 											onChange={(e) => setStartDate(e.target.value)}
-											className="h-9 w-full rounded-card border border-border/80 bg-background/70 px-3 font-mono text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-card border border-border-subtle bg-surface-canvas px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 									<div>
@@ -1059,13 +1059,13 @@ export function CoursesWorkspace({
 											type="date"
 											value={endDate}
 											onChange={(e) => setEndDate(e.target.value)}
-											className="h-9 w-full rounded-card border border-border/80 bg-background/70 px-3 font-mono text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-card border border-border-subtle bg-surface-canvas px-3 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 								</div>
 
 								{/* Dynamic Milestone Rows */}
-								<div className="rounded-card border border-border/80 bg-background/45 p-3.5">
+								<div className="rounded-card border border-border-subtle bg-background/45 p-3.5">
 									<div className="mb-2 text-xs font-medium text-muted-foreground">
 										Milestones &amp; Exam Dates (optional)
 									</div>
@@ -1074,12 +1074,12 @@ export function CoursesWorkspace({
 											{milestones.map((ms, idx) => (
 												<li
 													key={idx}
-													className="flex items-center justify-between gap-2 rounded-card border border-border/70 bg-card px-2.5 py-1.5 text-xs"
+													className="flex items-center justify-between gap-2 rounded-card border border-border-subtle bg-card px-2.5 py-1.5 text-xs"
 												>
 													<span className="flex items-center gap-2">
 														<StatusBadge text={milestoneKindLabel(ms.kind)} color="var(--lh-accent)" />
 														<span className="font-medium text-foreground">{ms.title}</span>
-														<span className="font-mono text-muted-foreground">{ms.dueDate}</span>
+														<span className="tabular-nums text-ink-secondary">{ms.dueDate}</span>
 													</span>
 													<button
 														type="button"
@@ -1102,20 +1102,20 @@ export function CoursesWorkspace({
 											value={msTitle}
 											onChange={(e) => setMsTitle(e.target.value)}
 											placeholder="Milestone title (e.g. Midterm Exam)"
-											className="h-8 min-w-44 flex-1 rounded-card border border-border/80 bg-background px-2.5 text-xs outline-none focus:border-[var(--lh-accent)]"
+											className="h-8 min-w-44 flex-1 rounded-card border border-border-subtle bg-background px-2.5 text-xs outline-none focus:border-[var(--lh-accent)]"
 										/>
 										<input
 											type="date"
 											aria-label="Milestone Due Date"
 											value={msDueDate}
 											onChange={(e) => setMsDueDate(e.target.value)}
-											className="h-8 rounded-card border border-border/80 bg-background px-2.5 font-mono text-xs outline-none focus:border-[var(--lh-accent)]"
+											className="h-8 rounded-card border border-border-subtle bg-background px-2.5 text-xs outline-none focus:border-[var(--lh-accent)]"
 										/>
 										<select
 											aria-label="Milestone Kind"
 											value={msKind}
 											onChange={(e) => setMsKind(e.target.value as DraftMilestone["kind"])}
-											className="h-8 rounded-card border border-border/80 bg-background px-2.5 text-xs outline-none focus:border-[var(--lh-accent)]"
+											className="h-8 rounded-card border border-border-subtle bg-background px-2.5 text-xs outline-none focus:border-[var(--lh-accent)]"
 										>
 											<option value="exam">Exam</option>
 											<option value="quiz">Quiz</option>
@@ -1161,19 +1161,19 @@ export function CoursesWorkspace({
 										className={cn(
 											"mb-2.5 flex flex-wrap items-center justify-between gap-3 rounded-card border border-dashed px-4 py-3 text-xs transition-colors",
 											dragActive
-												? "border-[var(--lh-accent)] bg-[var(--lh-accent)]/10"
-												: "border-border/80 bg-background/45",
+												? "border-[var(--lh-accent)] bg-accent-subtle"
+												: "border-border-subtle bg-background/45",
 										)}
 									>
 										<div className="flex items-center gap-2.5 text-muted-foreground">
 											<FileUpIcon className="size-4 shrink-0 text-[var(--lh-accent)]" />
 											<span>
-												Drop a <span className="font-mono text-foreground">.pdf</span>,{" "}
-												<span className="font-mono text-foreground">.md</span>, or{" "}
-												<span className="font-mono text-foreground">.txt</span> syllabus here
+												Drop a <span className="font-mono text-ink-primary">.pdf</span>,{" "}
+												<span className="font-mono text-ink-primary">.md</span>, or{" "}
+												<span className="font-mono text-ink-primary">.txt</span> syllabus here
 											</span>
 										</div>
-										<label className="inline-flex cursor-pointer items-center gap-1.5 rounded-card border border-border/80 bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent">
+										<label className="inline-flex cursor-pointer items-center gap-1.5 rounded-card border border-border-subtle bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent">
 											<FileUpIcon className="size-3.5" />
 											Choose File
 											<input
@@ -1187,13 +1187,13 @@ export function CoursesWorkspace({
 									</div>
 
 									{selectedFile && (
-										<div className="mb-2.5 flex items-center justify-between gap-2 rounded-card border border-border/80 bg-muted/40 px-3 py-2 text-xs">
+										<div className="mb-2.5 flex items-center justify-between gap-2 rounded-card border border-border-subtle bg-muted/40 px-3 py-2 text-xs">
 											<div className="flex min-w-0 items-center gap-2">
 												<FileTextIcon className="size-3.5 shrink-0 text-[var(--lh-accent)]" />
 												<span className="truncate font-medium text-foreground">
 													{selectedFile.name}
 												</span>
-												<span className="shrink-0 font-mono text-xs text-muted-foreground">
+												<span className="shrink-0 tabular-nums text-xs text-ink-secondary">
 													{formatFileSize(selectedFile.size)}
 												</span>
 											</div>
@@ -1220,7 +1220,7 @@ export function CoursesWorkspace({
 												? "PDF attached — optionally add notes or extra chapters…"
 												: "# Week 1: Linear Time-Invariant Systems\n# Week 2: Fourier Series\n# Week 3: Laplace Transform"
 										}
-										className="w-full resize-y rounded-card border border-border/80 bg-background/70 px-3.5 py-2.5 font-mono text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
+										className="w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3.5 py-2.5 text-xs outline-none transition-colors focus:border-[var(--lh-accent)]"
 									/>
 								</div>
 
@@ -1315,15 +1315,15 @@ export function CoursesWorkspace({
 
 							{/* Empty state or Master-Detail 2-Column Layout */}
 							{loading && !curriculum ? (
-								<div className="rounded-overlay border border-border/75 bg-card p-8 text-center text-xs text-muted-foreground">
+								<div className="rounded-overlay border border-border-subtle bg-card p-8 text-center text-xs text-muted-foreground">
 									Loading courses and syllabi…
 								</div>
 							) : courses.length === 0 ? (
 								<div
 									data-testid="courses-empty-state"
-									className="rounded-overlay border border-dashed border-border/80 bg-card/60 p-10 text-center"
+									className="rounded-overlay border border-dashed border-border-subtle bg-surface-elevated p-10 text-center"
 								>
-									<BookOpenIcon className="mx-auto size-7 text-muted-foreground/70" />
+									<BookOpenIcon className="mx-auto size-7 text-ink-tertiary" />
 									<h2 className="mt-3 font-title text-xl tracking-tight text-foreground">
 										No courses added yet
 									</h2>
@@ -1411,7 +1411,7 @@ export function CoursesWorkspace({
 
 											{/* Chapter Timeline */}
 											{selectedCourseChapters.length === 0 ? (
-												<div className="rounded-card border border-border/75 bg-card/60 p-6 text-center text-xs text-muted-foreground">
+												<div className="rounded-card border border-border-subtle bg-surface-elevated p-6 text-center text-xs text-muted-foreground">
 													No chapters mapped to this course yet.
 												</div>
 											) : (

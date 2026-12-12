@@ -46,7 +46,7 @@ const RULES = {
 const HARD = [
 	{
 		id: "arbitrary-text-size",
-		pattern: /text-\[\d+(?:\.\d+)?px\]/g,
+		pattern: /text-\[\d+(?:\.\d+)?(?:px|rem|em)\]/g,
 		message: "use the type ladder (text-xs/sm/base/lg/xl/2xl/3xl), never arbitrary pixels",
 	},
 	{

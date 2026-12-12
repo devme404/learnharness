@@ -68,7 +68,7 @@ const QC_CONTEXT = "mb-3 text-sm text-ink-secondary";
 const QC_OPTION_LIST = "flex flex-col gap-2 pb-2";
 const QC_OPTION_ROW = "flex items-center gap-3 rounded-card border border-border-subtle px-3 py-2 text-left text-sm outline-none transition-colors";
 const QC_OPTION_MARK = "flex size-4 shrink-0 items-center justify-center border";
-const QC_OPTION_LETTER = "text-[0.625rem] font-medium leading-none";
+const QC_OPTION_LETTER = "text-xs font-medium leading-none";
 const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
 const OTHER_PLACEHOLDER = "Type your own answer…";
 // The confidence row has no separator: its padding (CONFIDENCE_ROW_PAD,

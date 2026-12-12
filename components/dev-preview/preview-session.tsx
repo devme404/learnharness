@@ -64,13 +64,13 @@ export function PreviewSession() {
 						<p>
 							Let&apos;s pick up where the reflection coefficient left off. On a lossy line
 							the propagation constant is complex,{" "}
-							<span className="font-mono text-[0.9em] text-accent-ink">γ = α + jβ</span>, so
+							<span className="font-mono text-sm text-accent-ink">γ = α + jβ</span>, so
 							the wave decays as it travels — the standing-wave ratio no longer saturates at
 							a fixed peak.
 						</p>
 						<p className="mt-3">
 							Before we derive the matching condition: what does{" "}
-							<span className="font-mono text-[0.9em] text-accent-ink">α = 0</span> recover,
+							<span className="font-mono text-sm text-accent-ink">α = 0</span> recover,
 							and why does that make the Smith chart a circle?
 						</p>
 						<div className="mt-4 flex items-center gap-2 text-sm text-ink-secondary">
@@ -107,7 +107,7 @@ export function PreviewSession() {
 
 					<article className="font-prose text-lg leading-[1.65] text-ink-primary">
 						<p>
-							Exactly right. With <span className="font-mono text-[0.9em]">α = 0</span> the
+							Exactly right. With <span className="font-mono text-sm">α = 0</span> the
 							Smith chart&apos;s unit circle is a constant-|Γ| locus. Now add loss:
 						</p>
 						<pre className="mt-3 overflow-x-auto rounded-card border border-border-subtle bg-surface-subtle p-3 font-mono text-sm leading-relaxed">

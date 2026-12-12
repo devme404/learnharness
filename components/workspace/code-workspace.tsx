@@ -361,7 +361,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 					{notice && (
 						<div
 							data-testid="code-notice"
-							className="flex items-center gap-2 rounded-card border border-[var(--lh-success)]/40 bg-[var(--lh-success)]/10 px-4 py-2.5 text-xs text-foreground"
+							className="flex items-center gap-2 rounded-card border border-success-border bg-success-subtle px-4 py-2.5 text-xs text-foreground"
 						>
 							<CheckCircle2Icon className="size-4 shrink-0 text-[var(--lh-success)]" aria-hidden />
 							<span>{notice}</span>
@@ -377,7 +377,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 							<div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
 								<div className="flex min-w-0 flex-1 flex-col gap-3">
 									<div className="flex flex-wrap items-center gap-2">
-										<span className="inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-wider text-[var(--lh-warning)]">
+										<span className="inline-flex items-center gap-1.5 text-xs font-medium text-warning-fg">
 											<ShieldAlertIcon className="size-3.5" aria-hidden />
 											Daily Oral Defense
 										</span>
@@ -394,7 +394,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 												: "Hotspot Ready for Defense"}
 										</h2>
 										{dailySummary.secondarySymbol && (
-											<span className="font-mono text-xs text-muted-foreground">
+											<span className="text-xs text-ink-secondary">
 												+ {dailySummary.secondarySymbol}
 											</span>
 										)}
@@ -411,7 +411,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 													{telemetryMode ? "Suspicion Score" : suspicion.label}
 												</span>
 												{telemetryMode && typeof dailySummary.suspicionScore === "number" && (
-													<span className="font-mono font-semibold tabular-nums text-foreground">
+													<span className="font-semibold tabular-nums text-ink-primary">
 														{Number.isInteger(dailySummary.suspicionScore)
 															? dailySummary.suspicionScore
 															: dailySummary.suspicionScore.toFixed(2)}
@@ -429,7 +429,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 											</div>
 										</div>
 
-										<div className="flex items-center gap-3 font-mono text-xs text-muted-foreground">
+										<div className="flex items-center gap-3 text-xs tabular-nums text-ink-secondary">
 											<span>{dailySummary.commitCount} commit(s)</span>
 											<span>·</span>
 											<span>{dailySummary.hotspotCount} hotspot(s)</span>
@@ -483,7 +483,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 									onSubmit={(e) => void handleRegisterProject(e)}
 									className="flex flex-col gap-3 text-xs"
 								>
-									<div className="flex items-center justify-between border-b border-border/60 pb-2.5">
+									<div className="flex items-center justify-between border-b border-border-subtle pb-2.5">
 										<div className="flex items-center gap-2">
 											<PlusIcon className="size-3.5 text-[var(--lh-accent)]" aria-hidden />
 											<h2 className="text-sm font-medium text-ink-primary">Repository details</h2>
@@ -505,7 +505,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 											value={repoPath}
 											onChange={(e) => setRepoPath(e.target.value)}
 											placeholder="/home/user/projects/my-repo"
-											className="h-9 w-full rounded-control border border-border/80 bg-background/80 px-2.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-control border border-border-subtle bg-surface-canvas px-2.5 text-xs text-ink-primary outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 
@@ -523,7 +523,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 											value={projectName}
 											onChange={(e) => setProjectName(e.target.value)}
 											placeholder="Auto-detected from folder"
-											className="h-9 w-full rounded-control border border-border/80 bg-background/80 px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-control border border-border-subtle bg-surface-canvas px-2.5 text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 
@@ -541,7 +541,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 											value={courseId}
 											onChange={(e) => setCourseId(e.target.value)}
 											placeholder="e.g. cs162"
-											className="h-9 w-full rounded-control border border-border/80 bg-background/80 px-2.5 font-mono text-xs text-foreground outline-none transition-colors focus:border-[var(--lh-accent)]"
+											className="h-9 w-full rounded-control border border-border-subtle bg-surface-canvas px-2.5 text-xs text-ink-primary outline-none transition-colors focus:border-[var(--lh-accent)]"
 										/>
 									</div>
 
@@ -583,7 +583,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 										<button
 											type="button"
 											onClick={() => setSelectedProjectId(null)}
-											className="cursor-pointer font-mono text-xs text-[var(--lh-accent)] hover:underline"
+											className="cursor-pointer text-xs text-accent-ink hover:underline"
 										>
 											Show all
 										</button>
@@ -607,8 +607,8 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 														className={cn(
 															"w-full cursor-pointer rounded-card border p-3 text-left text-xs transition-colors",
 															isSelected
-																? "border-[var(--lh-accent)] bg-[var(--lh-accent)]/10"
-																: "border-border/70 bg-background/60 hover:border-border",
+																? "border-[var(--lh-accent)] bg-accent-subtle"
+																: "border-border-subtle bg-surface-canvas hover:border-border-subtle",
 														)}
 													>
 														<div className="flex flex-wrap items-center justify-between gap-2">
@@ -619,11 +619,11 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 																<StatusBadge text={project.courseId} color="var(--lh-accent)" />
 															)}
 														</div>
-														<p className="mt-1 truncate font-mono text-xs text-muted-foreground">
+														<p className="mt-1 truncate font-mono text-xs text-ink-secondary">
 															{project.repoPath}
 														</p>
 														{project.lastSnapshotAt && (
-															<p className="mt-1 font-mono text-xs text-muted-foreground">
+															<p className="mt-1 text-xs tabular-nums text-ink-secondary">
 																Last snapshot: {formatTimestamp(project.lastSnapshotAt)}
 															</p>
 														)}
@@ -724,7 +724,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 									data-testid="code-snapshots-empty"
 									className="rounded-card border border-border-subtle bg-surface-elevated flex flex-col items-center px-6 py-14 text-center"
 								>
-									<FileCode2Icon className="mb-3 size-8 text-muted-foreground/70" aria-hidden />
+									<FileCode2Icon className="mb-3 size-8 text-ink-tertiary" aria-hidden />
 									<p className="font-title text-lg tracking-tight text-foreground">
 										No Snapshots Captured Yet
 									</p>
@@ -761,13 +761,13 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 																{resolvedName}
 															</span>
 															{sha && (
-																<span className="rounded-control border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-foreground">
+																<span className="rounded-control border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-ink-primary">
 																	<GitCommitHorizontalIcon className="size-3" aria-hidden />
 																	{sha}
 																</span>
 															)}
 															{snapshot.branch && (
-																<span className="rounded-control border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-muted-foreground">
+																<span className="rounded-control border border-border-subtle inline-flex items-center gap-1 px-2 py-0.5 font-mono text-xs text-ink-secondary">
 																	<GitBranchIcon className="size-3" aria-hidden />
 																	{snapshot.branch}
 																</span>
@@ -777,7 +777,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 															)}
 														</div>
 
-														<div className="mt-1.5 flex flex-wrap items-center gap-3 font-mono text-xs text-muted-foreground">
+														<div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs tabular-nums text-ink-secondary">
 															<span>{formatTimestamp(snapshot.capturedAt)}</span>
 															{snapshot.diffSlices.length > 0 && (
 																<span>
@@ -816,7 +816,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 
 												{/* File list with +added / -removed mono counts */}
 												{snapshot.diffSlices.length > 0 && (
-													<div className="flex flex-col gap-2 border-t border-border/60 pt-3">
+													<div className="flex flex-col gap-2 border-t border-border-subtle pt-3">
 														<div className="flex flex-wrap items-center justify-between gap-2">
 															<span className="text-xs font-medium text-muted-foreground">
 																Changed Files ({snapshot.diffSlices.length})
@@ -825,7 +825,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 																type="button"
 																data-testid={`code-snapshot-diff-toggle-${snapshot.snapshotId}`}
 																onClick={() => toggleSnapshotDiff(snapshot.snapshotId)}
-																className="inline-flex cursor-pointer items-center gap-1 font-mono text-xs text-[var(--lh-accent)] hover:underline"
+																className="inline-flex cursor-pointer items-center gap-1 text-xs text-accent-ink hover:underline"
 															>
 																{isExpanded ? (
 																	<>
@@ -871,9 +871,9 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 																{snapshot.diffSlices.map((slice, idx) => (
 																	<div
 																		key={`${slice.filePath}-diff-${idx}`}
-																		className="overflow-hidden rounded-card border border-border/70 bg-background/85"
+																		className="overflow-hidden rounded-card border border-border-subtle bg-surface-canvas"
 																	>
-																		<div className="flex items-center justify-between gap-2 border-b border-border/60 bg-card/80 px-3 py-1.5 font-mono text-xs">
+																		<div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-surface-elevated px-3 py-1.5 font-mono text-xs">
 																			<span className="truncate font-medium text-foreground">
 																				{slice.filePath}
 																			</span>

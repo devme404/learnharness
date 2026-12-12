@@ -349,6 +349,7 @@ npx tsx --import ./tests/setup/isolated-data.ts --test tests/render-chat-turn.te
   实测：`npm run typecheck` ✅；`npm run lint` ✅；5 个抽屉测试文件共 30 项通过；`grep -rn "ui/sheet" components/harness/` 命中 5 个文件；`data/chats` = 0；基线仅收紧（3 行删除、无增加）。
 - **C3**：✅ 2026-12-12。`SettingsRow` 改为委托 `components/ui/setting-row.tsx`（导出与 props 不变），`SettingsSection` 标题去掉小号全大写；`TodayQueueHome` 的 Up next/工作台/队列项改用 `Card` + `ListRow`（testid 全部保留），Code 的 Repository details 与 Quick CLI setup 改用 `Card`。新增并接入 4 个原语：`tabs`（curriculum 抽屉的 Courses/Import 切换）、`dialog`（Quick Micro-Drill，薄封装 Sheet centered）、`select`（Courses 顶栏切换器 + Drills 课程筛选）、`menu`（NotesImport 的 Files/Folder 菜单，薄封装 MenuShell；MenuShell 增加可选 `menuProps` 以保留 role/aria-label/aria-describedby）。画廊新增 Tabs/Select/Menu 与 Dialog 展示块。
   实测：`npm run typecheck` ✅；`npm run lint` ✅；8 个原语在非 dev-preview 业务文件中均有引用；指定测试文件 + notes-import/dictation-picker 共 134 项通过；`data/chats` = 0；基线仅收紧。
-- **C4**：待执行
+- **C4**：✅ 2026-12-12。`QC_OPTION_LETTER` 改 `text-xs`；`check-ui-tokens.mjs` 的任意字号规则扩展为 `px|rem|em`（预览页 3 处 `text-[0.9em]` 一并改为 `text-sm`）。清理非代码 `font-mono`：Courses 的百分比/章节数/日期/文件大小/日期输入/大纲文本域、Drills 的目标时长/选项字母/置信度/按键提示、Code 的非路径/命令/哈希字段全部改 `tabular-nums` 或 UI 字体；仅保留 Courses 的 `.pdf/.md/.txt` 扩展名与 Code 的 repoPath/CLI/commit/branch/diff。Chat 的 THINKING/EVALUATING/COMPACTING/Closed-Book/Next problem 去掉 `uppercase tracking-wide` 并改句首大写（更新 `submission-evaluation-indicator` 断言）；phase chip 与「Next problem」行改用 `surface-subtle/ink` 令牌。四大工作区的 `/NN` 拼色批量替换为语义表面/墨水/边框令牌（含 accent/success/error 的斜杠透明度）。基线收紧：无任何数值增加，移除 5 个条目。
+  实测：`npm run typecheck` ✅；`npm run lint` ✅（`UI tokens OK.`）；question-dock/settings/editorial/submission/composer/chat-dev-render/session-find 共 101 项通过；`data/chats` = 0。
 - **C5**：待执行
 - **C6**：待执行

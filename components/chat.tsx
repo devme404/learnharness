@@ -272,9 +272,9 @@ function SystemLine({ children, testId }: { children: React.ReactNode; testId?: 
  * host-managed submission evaluation. The spinner keeps its identity. */
 export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 	return (
-		<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+		<span className="flex items-center gap-2 font-ui text-xs font-medium text-ink-secondary">
 			<BrailleSpinner label={evaluating ? "Evaluating" : "Thinking"} />
-			<Shimmer duration={1}>{evaluating ? "EVALUATING…" : "THINKING…"}</Shimmer>
+			<Shimmer duration={1}>{evaluating ? "Evaluating…" : "Thinking…"}</Shimmer>
 		</span>
 	);
 }
@@ -1919,7 +1919,7 @@ export function Chat({
 									data-testid="phase-chip"
 									data-phase="practice"
 									aria-hidden="true"
-									className="pointer-events-none flex shrink-0 select-none items-center gap-1 rounded-full border border-border/75 bg-card/70 px-2 py-0.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
+									className="pointer-events-none flex shrink-0 select-none items-center gap-1 rounded-control border border-border-subtle bg-surface-subtle px-2 py-0.5 font-ui text-xs font-medium text-ink-secondary"
 								>
 									<DumbbellIcon className="size-3" />
 									Practice
@@ -1929,7 +1929,7 @@ export function Chat({
 									data-testid="phase-chip"
 									data-phase={sidecarKind}
 									aria-hidden="true"
-									className="pointer-events-none flex shrink-0 select-none items-center gap-1 rounded-full border border-border/75 bg-card/70 px-2 py-0.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
+									className="pointer-events-none flex shrink-0 select-none items-center gap-1 rounded-control border border-border-subtle bg-surface-subtle px-2 py-0.5 font-ui text-xs font-medium text-ink-secondary"
 								>
 									{sidecarKind === "code_defense" ? (
 										<Code2Icon className="size-3 text-primary" />
@@ -2134,7 +2134,7 @@ export function Chat({
 													<div
 														key={pi}
 														data-testid="practice-next-line"
-														className="my-4 flex items-center justify-center gap-1.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
+														className="my-4 flex items-center justify-center gap-1.5 font-ui text-xs font-medium text-ink-tertiary"
 													>
 														<ArrowRightIcon className="size-3" />
 														Next problem
@@ -2275,10 +2275,10 @@ export function Chat({
 																	<div
 																		key={pi}
 																		data-testid="exam-recorded-answer"
-																		className="rounded-card border bg-card p-4 text-sm text-muted-foreground"
+																		className="rounded-card border border-border-subtle bg-surface-elevated p-4 text-sm text-ink-secondary"
 																	>
-																		<div className="mb-1 text-xs font-medium uppercase tracking-wide">
-																			Closed-Book Response Recorded
+																		<div className="mb-1 text-xs font-medium text-ink-secondary">
+																			Closed-book response recorded
 																		</div>
 																		<div className="font-medium text-foreground">
 																			{ans?.questionText ?? "Response recorded"}
@@ -2354,9 +2354,9 @@ export function Chat({
 						    the THINKING placeholder by construction (the gate sits
 						    BEFORE beginTurn; the settle kick runs after endTurn). */}
 							{compacting && (
-								<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+								<span className="flex items-center gap-2 font-ui text-xs font-medium text-ink-secondary">
 									<BrailleSpinner label="Compacting context" />
-									<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
+									<Shimmer duration={1}>Compacting context…</Shimmer>
 								</span>
 							)}
 							{(status === "submitted" || turnInFlight) && (

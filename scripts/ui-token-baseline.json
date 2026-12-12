@@ -56,8 +56,7 @@
 		"surface-alpha": 10
 	},
 	"components/chat.tsx": {
-		"uppercase": 6,
-		"surface-alpha": 7
+		"surface-alpha": 3
 	},
 	"components/compaction-divider.tsx": {
 		"uppercase": 1,
@@ -336,25 +335,21 @@
 		"surface-alpha": 24
 	},
 	"components/workspace/code-workspace.tsx": {
-		"font-mono": 17,
-		"uppercase": 1,
-		"shadow-xs": 1,
-		"surface-alpha": 15
+		"font-mono": 7,
+		"shadow-xs": 1
 	},
 	"components/workspace/command-palette.tsx": {
 		"font-mono": 6,
 		"surface-alpha": 3
 	},
 	"components/workspace/courses-workspace.tsx": {
-		"font-mono": 13,
+		"font-mono": 3,
 		"uppercase": 1,
 		"shadow-xs": 1,
-		"surface-alpha": 33
+		"surface-alpha": 2
 	},
 	"components/workspace/drills-workspace.tsx": {
-		"font-mono": 5,
-		"shadow-xs": 1,
-		"surface-alpha": 10
+		"shadow-xs": 1
 	},
 	"components/workspace/session-studio-panel.tsx": {
 		"font-mono": 2,
