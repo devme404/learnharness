@@ -85,7 +85,7 @@ it("Start expanded: three switches that write the appearance section and apply l
 		correct: true, explanation: "Innermost orbit.", dontKnow: false, answeredAt: "2026-11-16T00:00:00.000Z",
 	} as QuestionAnswerData;
 	const toggle = (label: string) => document.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
-	const rowLabels = () => [...document.querySelectorAll('[data-testid^="row-expand-"]')].map(row => row.querySelector("span span")?.textContent);
+	const rowLabels = () => [...document.querySelectorAll('[data-testid^="row-expand-"]')].map(row => row.querySelector('[data-slot="setting-row-label"]')?.textContent);
 	try {
 		await act(async () => root.render(
 			<InteractionLayersProvider><AppearanceProvider initialAppearance={{ proseFontSize: 20 }} initialTheme={DEFAULT_THEME}>

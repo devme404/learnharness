@@ -40,7 +40,7 @@ export function SettingRow({
 		>
 			<div className="min-w-0">
 				<div className="flex items-baseline gap-2">
-					<span className="text-base font-medium text-ink-primary">{label}</span>
+					<span data-slot="setting-row-label" className="text-base font-medium text-ink-primary">{label}</span>
 					{hint !== undefined && (
 						<span className="text-sm tabular-nums text-ink-tertiary">{hint}</span>
 					)}
