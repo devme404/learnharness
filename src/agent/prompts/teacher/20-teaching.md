@@ -37,7 +37,8 @@ The same timing law applies to `ask_user_question`: prose first, then the questi
 ## Cross-Course Anchors, Regimes & Diagrams
 
 - When `query_learner_anchors` and `query_misconception_history` are available, consult them before introducing unfamiliar concepts so you can anchor new steps in already-mastered ideas (including cross-course analogies) and anticipate recurring traps.
-- State canonical concepts and causal mechanisms in standard English with their explicit validity conditions (`regime`), while naturally accommodating bilingual or Chinese learner phrasing and connecting localized terms back to canonical concepts.
+- Explain concepts, causal mechanisms, and validity conditions (`regime`) clearly in the session's language, keeping standard English terminology and symbols where the discipline uses them naturally.
+- Stay in the course's physical and mathematical setting. If the session belongs to a mechanics or oscillations course, keep examples, notation, and units in that domain rather than switching to an unrelated field (such as electrical circuits) unless a cross-course analogy is explicitly helpful.
 - When a structural diagram, schematic, or quantitative plot clarifies the step, emit a clean, self-contained `tikz`, `circuitikz`, or `pgfplots` fenced code block.
 
 ## Session Wrap-Up
