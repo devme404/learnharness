@@ -119,6 +119,10 @@ The suite requires no paid models or real sign-in. Some tests use temporary file
 
 `npm test` preloads [`tests/setup/isolated-data.ts`](../tests/setup/isolated-data.ts) with `tsx --import`, so **every** test file runs against a throwaway `LH_DATA_DIR` (removed on exit) before its first app module is evaluated. Tests that already build their own `mkdtemp` fixture keep doing so; tests that used to treat the checkout's `data/` as scratch no longer write there. A suite that needs to prove a write is real should create its own data root explicitly instead of relying on the repository's.
 
+### Local maintenance scripts
+
+`scripts/consolidate-fall-2026.ts` is a one-off tool for one known dataset: four Fall 2026 term records that describe the same window, and three courses (`PHY1262`, `MATH1207`, `EE2303`) pointing at the stale copies. It requires an explicit `--data-dir`, refuses anything outside the recorded baseline (unknown same-name terms, extra references, budget conflicts), and stays a dry run until `--apply`. The apply writes `courses.json` first and `terms.json` second, keeps a `.bak` of each, verifies that only the three `termId` fields and the active term window changed, and restores both originals if either write fails. Run it against a copy, never against live learning data, unless a release procedure says otherwise.
+
 ### Development-only surfaces
 
 `/dev/preview` renders the frontend redesign's Today, Courses and session prototypes plus a live component gallery with real Tailwind v4 and the semantic tokens, under Warm Paper / Warm Charcoal switching. It exists only when `NODE_ENV !== "production"` (the route calls `notFound()` in a production build) and is linked from nowhere; open `http://localhost:3000/dev/preview` directly.
