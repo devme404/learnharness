@@ -408,3 +408,47 @@ npx electron-builder --linux --x64 --publish never
 2. 任何既有测试因未预见的跨模块依赖失败；
 3. 拆分或导出 `buildProberDagCatHint` 辅助函数需要变更现有公共 API 签名；
 4. Phase 4 执行打包命令时遇到缺失离线缓存或网络阻断（禁止绕过校验或禁用 checksum）。
+
+---
+
+## 9. 执行记录（Executor 维护）
+
+### Phase 1 — 完成（commit `7eb75e26`，`fix(graph): close the extraction, scheduling and replay loops`）
+
+- **P1.1** `NodeRole` 增加 `"supporting"`；`upgradeLegacyGraphNode` 经 `...node` 原样保留 `nodeRole`，全库无强转回 `"concept"` 的分支。
+- **P1.2** `outer-fringe.ts`：先按 `resolveTombstoneChain` 聚合有效角色（任一活跃行非 supporting 即非 supporting），仅全 supporting 的 id 移出 `activeNodeMap`；`remappedChains` 跳过 supporting 结论，过滤 supporting 前提，过滤后为空则跳过链（不产生 `blockedNodeIds` 死锁）。`daily-queue.ts`：`nodeById` 合并角色遵循同一「非 supporting 优先」规则，Step 2 开头 `if (node.nodeRole === "supporting") continue;`。`src/server/graph.ts` 已直接传 `scopedNodes`，无需改动。
+- **P1.3** `extraction.ts`：
+  - `ExtractionPipelineDeps` 新增可选 `derivedIndex` / `curriculumStore`（仅从 `core/ports.ts` 导入）。
+  - 新增并导出 `resolveSessionExtractionScope(record, graphStore, curriculumStore?)`：读取 graph-context picks → tombstone 解析 → 节点 `courseIds` + 章节 `courseId` 汇总（首行优先、容错读取课程目录）。
+  - `propositionProps` 新增 `corePolarity`，并纳入 `hasStructuredMetadata` 与 `asSessionFindings`；新增导出 `normalizeCorePolarity`（>48 字符或含句末标点 → `"positive"`）。
+  - `buildScopedNodeFromExtraction(..., scope?)`：链接已有节点时严格保留 `name`/`statement`/`nodeRole`，合并 `courseIds`，保留合法旧 `corePolarity`；新语句与新名称并入 `aliases`；新建节点继承 `courseIds`，课程会话为 `"supporting"`，否则 `"concept"`，`corePolarity` 走规整函数。
+  - `persistStructuredPropositionMetadata(..., scope?)`：早退条件改为 `!hasStructuredMetadata && !scope.isCourseBound`，课程会话对每个 proposition 落 scoped 行。
+  - 会话与笔记两条 merge 路径均新增 `syncTouchedNodesToDerivedIndex`（以 `beforeNodes.length` 为追加边界，首行优先取 `IndexedNodeRecord`，`try/catch` 仅告警）。
+  - `EXTRACTOR_INSTRUCTIONS`：每批最多 3–5 个 textbook-grade 核心命题；优先引用 `THE GRAPH SO FAR` 的 `n_…` id；明确禁止比喻/过渡句/换词复述/单例数值结论/应归入 `regime` 的适用条件。
+- **P1.4** `maintenance-scheduler.ts`：deterministic extractor 的 `corePolarity` 改为 `"positive"`；强模型 prompt 改为 4–7 个内聚概念节点 + 非空 `chains` 示例（无环 DAG、`corePolarity` 短标记、中文 `surfaceTerms`、`keyPoints` 注入）。为可测性导出 `CHAPTER_EXTRACTOR_SYSTEM_PROMPT`、`buildChapterExtractionPrompt`、`buildDeterministicChapterExtractor`。
+- **P1.5** `replay.ts`：新增 `GENERIC_ERROR_KIND_TAGS`（`structural`/`cue_miss`/`execution_slip`/`careless`），仅在 `demonstrated` + `directAttempt` + `hintRung === 0` 且非 `regime_bypassed` 时清除；具名 `misconceptionTag` 与 `confusable:*` 保留。
+- **P1.6** `app/api/chats/route.ts`：以 `getGraph`（首行权威）构建 canonical 映射 + tombstone 解析；标题式 pick（`statement === name` 或空）由服务端补全真实 `statement`/`name` 并规范化 id；`chapterId` 分支与链构建共用同一视图。`chat-handler.ts`：`buildProberDagCatHint` 改用 `readScopedNodesSafe()`、严格首行优先、全 supporting 才排除；新增并导出纯函数 `selectDagCatCandidateIds`——picked 仅扩展「直接、未掌握（`belief < 0.75`）、非 supporting」先修前提，禁止下游与已掌握邻居；无 picks 时排除 supporting。
+- **决策/偏差记录**：
+  1. `app/**` 受 ESLint 架构法约束只能 import `@/src/core` 与 `@/src/server`；`getGraph` 属 server-only core 模块，故在 `src/server/graph.ts` 重新导出并从 `@/src/server` 导入（等价于计划中的 `@/src/core` 导入，不破坏六边形边界）。
+  2. `tests/extraction.test.ts` 的 `EXTRACTOR_INSTRUCTIONS` 逐字节哈希因 P1.3.7 的获批 prompt 收紧而重新基线为 `1afdb156…`（仍为逐字节锁定，未删除任何断言）。
+  3. `derivedIndex.syncIncremental` 在 audit 锁内、`persistStructuredPropositionMetadata` 与 `settleGraphLayout` 之后 `await`，保证索引只看到已定型的节点行。
+- **P4.1 新增/补全测试**：`tests/mpc-scheduler.test.ts`（supporting 不进 fringe/queue、不作前提死锁/暖场、同名 concept 行优先）、`tests/epistemic-replay.test.ts`（通用错误标签清除、具名/confusable 保留、hinted 不清除）、`tests/wave5-prompts-and-extraction.test.ts`（课程继承 + supporting + 极性、链接保身份并合并 aliases、derivedIndex 同步、笔记/普通会话保持 concept + legacy 行不变）、`tests/graph-context.test.ts`（服务端 hydration + `selectDagCatCandidateIds`）、`tests/consolidation-graph-ci.test.ts`（4–7 节点/非空 chains prompt + deterministic 极性）。
+- **Phase 1 定向验证**：`tsc --noEmit` 0 error；`eslint`（全仓）0 error；`node scripts/check-ui-tokens.mjs` OK；`mpc-scheduler`、`epistemic-replay`、`extraction`、`wave5-prompts-and-extraction`、`graph-context`、`session-lifecycle`、`consolidation-graph-ci`、`graph-telemetry` 全部通过。
+
+### Phase 3 — 完成（本机数据目录，无仓库提交）
+
+1. **进程门禁**：`pgrep -af "LearnHarness|learnharness"` 与 `standalone/server.js` 均无运行实例（仅 pgrep 自身命令行匹配）；未强杀任何进程。
+2. **备份**：`/home/devme/.config/LearnHarness/data` → `data.bak-2026-12-13`（1.9M，完整复制）。
+3. **章节重置**：仅 `ch_PHY1262_1_0c6c92`（15 → 0）与 `ch_PHY1262_2_c1f91d`（16 → 0）改为 `materializationStatus: "skeleton"`、`nodeIds: []`；与备份逐字段比对后仅这 4 处差异；章节总数 66 不变，`keyPoints`/标题/顺序等元数据原样保留。
+4. **清空运行目录**：`chats/`、`graph/`、`epistemic/`、`jobs/`、`index/`（含 `derived.sqlite`）均为空；`maintenance-state.json` 已删除；`plugins/`、`local-projects/`、`prompts/` 保留。
+5. **配置修正**：`data/settings.json` 写入计划指定内容（`agent.teachingPace: "concise"`、strong `medium`、cheap/vision `low`、保留 `shared/10-voice.md` 覆盖、移除 `compaction.thresholdTokens`）。
+- **核验**：`data/prompts/shared/10-voice.md` SHA-256 前后一致（`a71b8495…`），`auth.json` SHA-256 未变（`d3c560ad…`），`data.bak-2026-12-13` 存在；`settings.json` / `courses.json` 均可 JSON 解析且断言全部通过。
+
+### Phase 4 — 完成（验证矩阵）
+
+- `npm run typecheck` → exit 0，零 TypeScript 报错。
+- `npm run lint`（`eslint .` + `scripts/check-ui-tokens.mjs`）→ exit 0，零 lint / token 违规。
+- `npm test` → exit 0，全量 **6126 例：6122 pass / 4 环境固有跳过 / 0 fail**（新增 14 例覆盖 P4.1 全部条目）。
+- 首轮全量运行出现 3 例与本次改动无关的 spawn 超时抖动（`tests/custom-provider-restart.test.ts` 2 例、`tests/job-delivery-recovery.test.ts` 1 例）；两文件单独重跑均全绿（8/8、18/18），第二轮全量运行 0 fail。
+- 本机数据核验（P4.2.4）全部通过（见 Phase 3 记录）。
+- **P4.3 未执行**：AppImage 重新打包需用户确认本机 Electron/AppImage 缓存与「是否立即重打包」，且会覆盖 `$HOME/Applications/` 下的安装文件；本计划将其保留为待用户批准的后续动作。
