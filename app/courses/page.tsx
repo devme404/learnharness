@@ -16,7 +16,7 @@ export default async function CoursesPage({
 	return (
 		<CoursesWorkspace
 			initialCurriculum={initialCurriculum}
-			initialTab={tab === "import" ? "import" : "courses"}
+			initialTab={tab === "new" ? "new" : "courses"}
 			initialCourseId={course ?? null}
 			initialConfigured={initialConfigured}
 		/>

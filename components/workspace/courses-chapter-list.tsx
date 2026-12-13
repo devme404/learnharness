@@ -1,269 +1,355 @@
 "use client";
 
-"use client";
-
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useState } from "react";
+import Link from "next/link";
 import {
+	ArrowDownIcon,
+	ArrowUpIcon,
 	BookOpenIcon,
 	CalendarClockIcon,
 	CheckCircle2Icon,
 	ChevronDownIcon,
 	ChevronRightIcon,
-	FileTextIcon,
-	FileUpIcon,
+	CornerDownRightIcon,
+	FolderOpenIcon,
 	LayersIcon,
+	ListChecksIcon,
+	NetworkIcon,
+	PencilIcon,
 	PlayIcon,
 	PlusIcon,
-	RefreshCwIcon,
+	RotateCcwIcon,
 	SparklesIcon,
 	Trash2Icon,
 } from "lucide-react";
-import type { CurriculumOverviewData } from "@/components/harness/curriculum-manager-drawer";
-import { ScheduleNegotiateDrawer } from "@/components/harness/schedule-negotiate-drawer";
-import { useNotifyHub } from "@/components/server-events";
-import { useAppearance } from "@/components/settings/appearance";
-import {
-	openModelPicker,
-	selectedModelUnavailable,
-	useModelSetup,
-} from "@/components/setup-cta";
-import { SetupDialog } from "@/components/setup-dialog";
-import { SessionStarter } from "@/components/start-session";
-import { PageHeader } from "@/components/page-header";
-import { useSidebar } from "@/components/sidebar";
-import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { StatusDot } from "@/components/ui/badge";
 import { ProgressBar } from "@/components/ui/primitives";
+import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { courseDisplayTitle, groupChapters } from "@/src/core";
-import type {
-	CourseScope,
-	MaterializationStatus,
-	Milestone,
-	MilestoneForecast,
-	NaturalChapter,
-} from "@/src/core";
-
-export interface CoursesWorkspaceProps {
-	initialCurriculum?: CurriculumOverviewData | null;
-	initialTab?: "courses" | "import";
-	initialCourseId?: string | null;
-	initialConfigured?: boolean;
-}
-
-interface DraftMilestone {
-	title: string;
-	dueDate: string;
-	kind: "exam" | "homework" | "project" | "checkpoint" | "quiz" | "assignment";
-}
-
-interface ImportSummary {
-	courseId?: string;
-	courseTitle: string;
-	chapterCount: number;
-	milestoneCount: number;
-	chapterTitles: string[];
-}
-
-import type { CoursesWorkspaceModel } from "./use-courses-workspace";
+import { courseDisplayTitle } from "@/src/core";
+import type { CourseScope, NaturalChapter } from "@/src/core";
 import {
 	chapterStatusBadge,
 	chapterTone,
 	formatCountdown,
 	humanizeId,
 	milestoneKindLabel,
-} from "./use-courses-workspace";
+	type CoursesWorkspaceModel,
+} from "@/components/workspace/use-courses-workspace";
+import { CoursesOutlineRevise } from "@/components/workspace/courses-outline-revise";
 
-/** The course detail body (C5 split): overview band, milestone horizon and
- *  the dense chapter rows with their inline materialize panel. */
+const DETAIL_TABS = [
+	{ id: "outline", label: "Outline", icon: ListChecksIcon },
+	{ id: "materials", label: "Materials", icon: FolderOpenIcon },
+	{ id: "sessions", label: "Sessions", icon: CornerDownRightIcon },
+	{ id: "knowledge", label: "Knowledge", icon: NetworkIcon },
+] as const;
+
+function SourceMaterials({ course }: { course: CourseScope }) {
+	const [directory, setDirectory] = useState(course.materialDirectory ?? "");
+	const [canvasId, setCanvasId] = useState(course.canvasCourseId ?? "");
+	const [saving, setSaving] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const [saved, setSaved] = useState(false);
+
+	const save = async (patch: Record<string, unknown>) => {
+		setSaving(true);
+		setError(null);
+		setSaved(false);
+		try {
+			const res = await fetch("/api/curriculum", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					action: "updateCourse",
+					courseId: course.courseId,
+					...patch,
+				}),
+			});
+			const data = (await res.json().catch(() => ({}))) as { error?: string };
+			if (!res.ok) throw new Error(data.error || `Save failed (${res.status})`);
+			setSaved(true);
+		} catch (err) {
+			setError(err instanceof Error ? err.message : "Could not save the source");
+		} finally {
+			setSaving(false);
+		}
+	};
+
+	return (
+		<div className="flex flex-col gap-4" data-testid="course-materials-tab">
+			<section className="rounded-card border border-border-subtle bg-surface-elevated p-4">
+				<h3 className="text-sm font-medium text-ink-primary">Local material directory</h3>
+				<p className="mt-1 text-xs text-muted-foreground">
+					Point this course at a folder you already own. Files are read from there on demand;
+					nothing is copied or parsed automatically.
+				</p>
+				<div className="mt-3 flex flex-col gap-2 sm:flex-row">
+					<input
+						type="text"
+						data-testid="course-material-directory"
+						value={directory}
+						onChange={(event) => setDirectory(event.target.value)}
+						placeholder="/home/you/materials/analysis"
+						className="min-w-0 flex-1 rounded-card border border-border-subtle bg-surface-canvas px-3 py-1.5 text-sm outline-none focus:border-[var(--lh-accent)]"
+					/>
+					<div className="flex gap-2">
+						<Button
+							type="button"
+							size="sm"
+							disabled={saving}
+							data-testid="course-material-directory-save"
+							onClick={() => void save({ materialDirectory: directory.trim() || null })}
+						>
+							{saving ? "Saving…" : "Save"}
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant="ghost"
+							disabled={saving || !course.materialDirectory}
+							onClick={() => {
+								setDirectory("");
+								void save({ materialDirectory: null });
+							}}
+						>
+							Clear
+						</Button>
+					</div>
+				</div>
+			</section>
+
+			<section className="rounded-card border border-border-subtle bg-surface-elevated p-4">
+				<h3 className="text-sm font-medium text-ink-primary">Canvas source</h3>
+				<p className="mt-1 text-xs text-muted-foreground">
+					The numeric Canvas course id links this course to lecture downloads and slides.
+					Binding is an explicit choice; nothing is matched by name or code.
+				</p>
+				<div className="mt-3 flex flex-col gap-2 sm:flex-row">
+					<input
+						type="text"
+						inputMode="numeric"
+						data-testid="course-canvas-id"
+						value={canvasId}
+						onChange={(event) => setCanvasId(event.target.value)}
+						placeholder="93085"
+						className="min-w-0 flex-1 rounded-card border border-border-subtle bg-surface-canvas px-3 py-1.5 text-sm outline-none focus:border-[var(--lh-accent)]"
+					/>
+					<div className="flex gap-2">
+						<Button
+							type="button"
+							size="sm"
+							disabled={saving}
+							onClick={() => void save({ canvasCourseId: canvasId.trim() || null })}
+						>
+							Save
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant="ghost"
+							disabled={saving || !course.canvasCourseId}
+							onClick={() => {
+								setCanvasId("");
+								void save({ canvasCourseId: null });
+							}}
+						>
+							Unlink
+						</Button>
+					</div>
+				</div>
+			</section>
+
+			{error && (
+				<p role="alert" className="text-xs text-danger-fg">
+					{error}
+				</p>
+			)}
+			{saved && (
+				<p role="status" className="text-xs text-ink-secondary">
+					Saved.
+				</p>
+			)}
+		</div>
+	);
+}
+
 export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) {
 	const {
 		telemetryMode,
-		sidebarOpen,
-		catalog,
-		configured,
-		zeroKeys,
-		curriculum,
-		forecasts,
 		activeTab,
 		setActiveTab,
-		selectedCourseId,
-		setSelectedCourseId,
+		detailTab,
+		setDetailTab,
+		courses,
+		chapters,
+		curriculum,
+		selectedCourse,
+		selectedTerm,
+		notFoundCourseId,
+		selectedCourseChapters,
+		selectedCourseGroups,
+		selectedCourseMilestones,
+		selectedCourseProgress,
+		selectedCourseExtracted,
+		selectedCurrentChapter,
+		selectedFirstIncomplete,
+		selectCourse,
 		loading,
-		error,
-		contentScrollRef,
+		refreshWorkspace,
+		busyAction,
+		startingChapterId,
+		handleStudyChapter,
+		editingChapterId,
+		editDraft,
+		setEditDraft,
+		openChapterEditor,
+		closeChapterEditor,
+		saveChapterEditor,
+		addingChapter,
+		setAddingChapter,
+		newChapterTitle,
+		setNewChapterTitle,
+		newChapterGroup,
+		setNewChapterGroup,
+		addChapter,
+		moveChapter,
+		setCurrentChapter,
+		startFirstChapter,
+		jumpToCurrentChapter,
+		toggleComplete,
+		completeAndAdvance,
+		pendingDelete,
+		setPendingDelete,
+		pendingDeleteReferences,
+		confirmDeleteChapter,
+		showCompleted,
+		toggleShowCompleted,
+		collapsedChapterGroups,
+		toggleChapterGroup,
+		expandedChapterId,
+		toggleMaterializePanel,
 		materializeFormRef,
 		materializeFeedbackRef,
-		startingChapterId,
-		setupOpen,
-		setSetupOpen,
-		negotiateOpen,
-		setNegotiateOpen,
-		expandedChapterId,
-		setExpandedChapterId,
-		collapsedChapterGroups,
-		setCollapsedChapterGroups,
 		sourceText,
 		setSourceText,
 		deterministic,
 		setDeterministic,
 		materializing,
-		setMaterializing,
 		materializeFeedback,
-		setMaterializeFeedback,
-		courseTitle,
-		setCourseTitle,
-		courseCode,
-		setCourseCode,
-		termTitle,
-		setTermTitle,
-		startDate,
-		setStartDate,
-		endDate,
-		setEndDate,
-		syllabusText,
-		setSyllabusText,
-		selectedFile,
-		setSelectedFile,
-		dragActive,
-		setDragActive,
-		fileInputRef,
-		milestones,
-		setMilestones,
-		msTitle,
-		setMsTitle,
-		msDueDate,
-		setMsDueDate,
-		msKind,
-		setMsKind,
-		importing,
-		setImporting,
-		importSummary,
-		setImportSummary,
-		refreshWorkspace,
-		terms,
-		courses,
-		chapters,
-		allMilestones,
-		deferredByCourse,
-		termsById,
-		coursesById,
-		forecastsByMilestoneId,
-		sortedMilestones,
-		selectedCourse,
-		selectedCourseChapters,
-		selectedCourseGroups,
-		toggleChapterGroup,
-		selectCourse,
-		selectedCourseMilestones,
-		handleStudyChapter,
 		handleMaterialize,
-		handleClearSelectedFile,
-		handleFileSelect,
-		handleAddMilestone,
-		handleImportSubmit,
+		openReviseOutline,
 	} = model;
 
-	const selectedTerm = selectedCourse?.termId ? termsById.get(selectedCourse.termId) : undefined;
+	const [deleteArmed, setDeleteArmed] = useState(false);
 
-	const renderMilestoneReadiness = (ms: Milestone) => {
-		const forecast = forecastsByMilestoneId.get(ms.milestoneId);
-		if (forecast) {
-			const pct = Math.round(forecast.projectedReadiness * 100);
-			return (
-				<div className="mt-2.5 space-y-1.5">
-					<div className="flex items-center justify-between text-xs">
-						<span className="tabular-nums text-ink-secondary">{pct}% ready</span>
-						<StatusBadge
-							text={forecast.feasible ? "On Track" : "At Risk"}
-							color={forecast.feasible ? "var(--lh-success)" : "var(--lh-warning)"}
-						/>
-					</div>
-					<div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-						<div
-							className="h-full rounded-full transition-all"
-							style={{
-								width: `${Math.max(0, Math.min(100, pct))}%`,
-								backgroundColor: forecast.feasible ? "var(--lh-success)" : "var(--lh-warning)",
-							}}
-						/>
-					</div>
-				</div>
-			);
-		}
-
-		const linkedChapters = chapters.filter((ch) => ms.chapterIds.includes(ch.chapterId));
-		const readyChapters = linkedChapters.filter(
-			(ch) => ch.materializationStatus === "materialized",
-		).length;
-		const totalLinked = linkedChapters.length;
-		const ratio = totalLinked > 0 ? Math.round((readyChapters / totalLinked) * 100) : 0;
-
+	if (notFoundCourseId) {
 		return (
-			<div className="mt-2.5 space-y-1.5">
-				<div className="flex items-center justify-between text-xs">
-					<span className="tabular-nums text-ink-secondary">
-						{totalLinked > 0
-							? `${readyChapters}/${totalLinked} chapters ready`
-							: "Scheduled"}
-					</span>
-					<StatusBadge
-						text={totalLinked > 0 && readyChapters === totalLinked ? "Prepared" : "Upcoming"}
-						color={
-							totalLinked > 0 && readyChapters === totalLinked
-								? "var(--lh-success)"
-								: "var(--lh-accent)"
-						}
-					/>
-				</div>
-				{totalLinked > 0 && (
-					<div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-						<div
-							className="h-full rounded-full bg-[var(--lh-accent)] transition-all"
-							style={{ width: `${ratio}%` }}
-						/>
-					</div>
-				)}
+			<div
+				data-testid="course-not-found"
+				className="mx-auto flex max-w-lg flex-col items-center gap-3 rounded-overlay border border-border-subtle bg-surface-elevated p-10 text-center"
+			>
+				<BookOpenIcon className="size-7 text-ink-tertiary" />
+				<h2 className="font-title text-xl tracking-tight text-foreground">Course not found</h2>
+				<p className="text-xs text-muted-foreground">
+					No course has the id <span className="font-mono">{notFoundCourseId}</span>. It may
+					have been removed; nothing else was opened in its place.
+				</p>
+				<Button type="button" size="sm" onClick={() => setActiveTab("courses")}>
+					Back to courses
+				</Button>
 			</div>
 		);
-	};
+	}
 
-	const renderChapterRow = (course: CourseScope, ch: NaturalChapter) => {
-		const badge = chapterStatusBadge(
-			ch.materializationStatus,
-			telemetryMode,
+	if (loading && !curriculum) {
+		return (
+			<div className="rounded-overlay border border-border-subtle bg-card p-8 text-center text-xs text-muted-foreground">
+				Loading courses and syllabi…
+			</div>
 		);
-		const isUnmaterialized =
-			ch.materializationStatus !== "materialized";
-		const isExpanded = expandedChapterId === ch.chapterId;
-		const prereqCount = ch.prerequisiteNodeIds?.length ?? 0;
-		const isStarting = startingChapterId === ch.chapterId;
+	}
+
+	if (courses.length === 0) {
+		return (
+			<div
+				data-testid="courses-empty-state"
+				className="rounded-overlay border border-dashed border-border-subtle bg-surface-elevated p-10 text-center"
+			>
+				<BookOpenIcon className="mx-auto size-7 text-ink-tertiary" />
+				<h2 className="mt-3 font-title text-xl tracking-tight text-foreground">
+					No courses yet
+				</h2>
+				<p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
+					Start with an empty course and add chapters as you go, or import an outline from
+					Markdown, a syllabus PDF, or pasted text. No model is needed for either.
+				</p>
+				<Button type="button" size="sm" className="mt-4" onClick={() => setActiveTab("new")}>
+					<PlusIcon className="size-3.5" />
+					New Course
+				</Button>
+			</div>
+		);
+	}
+
+	if (!selectedCourse) {
+		return (
+			<div className="rounded-overlay border border-border-subtle bg-surface-elevated p-8 text-center text-xs text-muted-foreground">
+				Select a course to see its outline.
+			</div>
+		);
+	}
+
+	const completedChapters = selectedCourseChapters.filter((chapter) => chapter.completedAt);
+	const visibleGroups = selectedCourseGroups
+		.map((entry) => ({
+			...entry,
+			chapters: entry.group.chapters.filter(
+				(chapter) => showCompleted || !chapter.completedAt,
+			),
+			completedCount: entry.group.chapters.filter((chapter) => chapter.completedAt).length,
+		}))
+		.filter((entry) => entry.chapters.length > 0);
+
+	const currentReferences = selectedCurrentChapter
+		? null
+		: selectedFirstIncomplete;
+	const allDone =
+		selectedCourseChapters.length > 0 &&
+		selectedCourseChapters.every((chapter) => Boolean(chapter.completedAt));
+
+	const renderRow = (course: CourseScope, chapter: NaturalChapter) => {
+		const badge = chapterStatusBadge(chapter.materializationStatus, telemetryMode);
+		const isCurrent = selectedCurrentChapter?.chapterId === chapter.chapterId;
+		const isCompleted = Boolean(chapter.completedAt);
+		const isEditing = editingChapterId === chapter.chapterId;
+		const isExpanded = expandedChapterId === chapter.chapterId;
+		const isStarting = startingChapterId === chapter.chapterId;
+		const canExpand = chapter.materializationStatus !== "materialized";
+		const own = selectedCourseChapters;
+		const index = own.findIndex((candidate) => candidate.chapterId === chapter.chapterId);
 
 		return (
 			<li
-				key={ch.chapterId}
-				data-testid={`workspace-chapter-${ch.chapterId}`}
-				className="group scroll-mt-16"
+				key={chapter.chapterId}
+				data-testid={`workspace-chapter-${chapter.chapterId}`}
+				data-current={isCurrent ? "true" : undefined}
+				className={cn(
+					"group scroll-mt-16",
+					isCurrent && "rounded-card border-l-2 border-[var(--lh-accent)] bg-surface-subtle",
+				)}
 			>
-				<div className="flex h-11 items-center gap-3 border-b border-border-subtle px-1 transition-colors hover:bg-surface-subtle">
-					{isUnmaterialized ? (
+				<div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle px-1 py-1">
+					{canExpand ? (
 						<button
 							type="button"
 							dir="ltr"
-							aria-label={isExpanded ? `Collapse ${ch.title}` : `Expand ${ch.title}`}
+							data-testid={`ws-materialize-toggle-${chapter.chapterId}`}
+							aria-label={isExpanded ? `Collapse ${chapter.title}` : `Expand ${chapter.title}`}
 							aria-expanded={isExpanded}
-							onClick={() => {
-								if (isExpanded) {
-									setExpandedChapterId(null);
-								} else {
-									setExpandedChapterId(ch.chapterId);
-									setMaterializeFeedback(null);
-									setSourceText((ch.keyPoints ?? []).map((point) => `- ${point}`).join("\n"));
-								}
-							}}
+							onClick={() => toggleMaterializePanel(chapter)}
 							className="flex size-6 shrink-0 items-center justify-center rounded-control text-ink-tertiary transition-colors hover:bg-surface-hover hover:text-ink-primary"
 						>
 							<ChevronRightIcon
@@ -272,370 +358,727 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 							/>
 						</button>
 					) : (
-						/* A materialized chapter has nothing to expand, so the slot
-						   reports the state instead of offering a dead click. */
-						<span className="flex size-6 shrink-0 items-center justify-center text-success-fg" aria-hidden="true">
+						<span
+							className="flex size-6 shrink-0 items-center justify-center text-success-fg"
+							aria-hidden="true"
+						>
 							<CheckCircle2Icon className="size-3.5" strokeWidth={1.7} />
 						</span>
 					)}
 					<span className="w-5 shrink-0 text-right text-xs tabular-nums text-ink-tertiary">
-						{ch.order}
+						{chapter.order}
 					</span>
 					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
-						<span className="truncate text-base text-ink-primary">{ch.title}</span>
-						<StatusDot tone={chapterTone(ch.materializationStatus)} label={badge.text} />
-						{prereqCount > 0 && (
-							<StatusDot label={telemetryMode ? `L2 · ${prereqCount} prereq` : `${prereqCount} prereq`} />
-						)}
-						{telemetryMode && (
-							<span className="text-xs tabular-nums text-ink-tertiary">
-								{ch.chapterId} · ~{ch.estimatedMinutes ?? 0}m
-							</span>
+						<span
+							className={cn(
+								"truncate text-base text-ink-primary",
+								isCompleted && "text-ink-secondary line-through decoration-1",
+							)}
+						>
+							{chapter.title}
+						</span>
+						{isCurrent && <StatusBadge text="Current" color="var(--lh-accent)" />}
+						{isCompleted && <StatusDot tone="success" label="Done" />}
+						<StatusDot tone={chapterTone(chapter.materializationStatus)} label={badge.text} />
+						{chapter.groupTitle && (
+							<span className="truncate text-xs text-ink-tertiary">{chapter.groupTitle}</span>
 						)}
 					</div>
-					<span className="hidden w-36 shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-ink-secondary sm:block">
-						{ch.targetDate ? `Target ${ch.targetDate.slice(0, 10)}` : "No date"}
+					<span className="hidden w-32 shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-ink-secondary sm:block">
+						{chapter.targetDate ? `Target ${chapter.targetDate.slice(0, 10)}` : "No date"}
 					</span>
-					<span className="w-24 shrink-0 text-right text-xs tabular-nums text-ink-secondary">
-						{ch.nodeIds.length} concept{ch.nodeIds.length === 1 ? "" : "s"}
+					<span className="hidden w-20 shrink-0 text-right text-xs tabular-nums text-ink-secondary sm:block">
+						{chapter.nodeIds.length} concept{chapter.nodeIds.length === 1 ? "" : "s"}
 					</span>
-					<span className="flex shrink-0 items-center justify-end gap-1">
-						{isUnmaterialized && (
+					<span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+						<Button
+							type="button"
+							size="xs"
+							variant="ghost"
+							aria-label={`Edit ${chapter.title}`}
+							data-testid={`chapter-edit-${chapter.chapterId}`}
+							onClick={() => (isEditing ? closeChapterEditor() : openChapterEditor(chapter))}
+						>
+							<PencilIcon className="size-3" />
+						</Button>
+						<Button
+							type="button"
+							size="xs"
+							variant="ghost"
+							aria-label={`Move ${chapter.title} up`}
+							data-testid={`chapter-move-up-${chapter.chapterId}`}
+							disabled={index <= 0 || busyAction !== null}
+							onKeyDown={(event) => {
+								if (event.key === "ArrowUp") {
+									event.preventDefault();
+									void moveChapter(course, chapter, -1);
+								}
+							}}
+							onClick={() => void moveChapter(course, chapter, -1)}
+						>
+							<ArrowUpIcon className="size-3" />
+						</Button>
+						<Button
+							type="button"
+							size="xs"
+							variant="ghost"
+							aria-label={`Move ${chapter.title} down`}
+							data-testid={`chapter-move-down-${chapter.chapterId}`}
+							disabled={index < 0 || index >= own.length - 1 || busyAction !== null}
+							onKeyDown={(event) => {
+								if (event.key === "ArrowDown") {
+									event.preventDefault();
+									void moveChapter(course, chapter, 1);
+								}
+							}}
+							onClick={() => void moveChapter(course, chapter, 1)}
+						>
+							<ArrowDownIcon className="size-3" />
+						</Button>
+						{!isCompleted && !isCurrent && (
 							<Button
 								type="button"
 								size="xs"
 								variant="ghost"
-								data-testid={`ws-materialize-toggle-${ch.chapterId}`}
-								onClick={() => {
-									if (isExpanded) {
-										setExpandedChapterId(null);
-									} else {
-										setExpandedChapterId(ch.chapterId);
-										setMaterializeFeedback(null);
-										setSourceText((ch.keyPoints ?? []).map((point) => `- ${point}`).join("\n"));
-									}
-								}}
+								data-testid={`chapter-set-current-${chapter.chapterId}`}
+								disabled={busyAction !== null}
+								onClick={() => void setCurrentChapter(course.courseId, chapter.chapterId)}
 							>
-								<SparklesIcon className="size-3" />
-								{telemetryMode ? "Materialize L1" : "Materialize"}
+								Set current
 							</Button>
 						)}
 						<Button
 							type="button"
 							size="xs"
+							variant="ghost"
+							data-testid={`chapter-complete-${chapter.chapterId}`}
+							disabled={busyAction !== null}
+							onClick={() => void toggleComplete(course, chapter)}
+						>
+							{isCompleted ? (
+								<>
+									<RotateCcwIcon className="size-3" />
+									Undo
+								</>
+							) : (
+								<>
+									<CheckCircle2Icon className="size-3" />
+									Mark done
+								</>
+							)}
+						</Button>
+						<Button
+							type="button"
+							size="xs"
 							variant="outline"
-							data-testid={`study-chapter-${ch.chapterId}`}
+							data-testid={`study-chapter-${chapter.chapterId}`}
 							disabled={Boolean(startingChapterId)}
-							onClick={() => void handleStudyChapter(course, ch)}
+							onClick={() => void handleStudyChapter(course, chapter)}
 						>
 							<PlayIcon className="size-3" />
 							{isStarting ? "Starting…" : "Study"}
 						</Button>
+						<Button
+							type="button"
+							size="xs"
+							variant="ghost"
+							aria-label={`Delete ${chapter.title}`}
+							data-testid={`chapter-delete-${chapter.chapterId}`}
+							onClick={() => {
+								setDeleteArmed(false);
+								setPendingDelete(chapter);
+							}}
+						>
+							<Trash2Icon className="size-3" />
+						</Button>
 					</span>
 				</div>
 
-				{isExpanded && (
-						<div
-							ref={materializeFormRef}
-							data-testid={`ws-materialize-form-${ch.chapterId}`}
-							className="mt-3.5 flex flex-col gap-2.5 border-t border-border-subtle pt-3.5"
-						>
-							<label
-								htmlFor={`ws-materialize-src-${ch.chapterId}`}
-								className="text-xs font-medium text-muted-foreground"
-							>
-								Paste lecture notes or textbook excerpt to extract concepts
-							</label>
-							{ch.keyPoints && ch.keyPoints.length > 0 ? (
-								<p className="text-xs text-muted-foreground">
-									Prefilled from the imported syllabus outline.
-								</p>
-							) : null}
-							<textarea
-								id={`ws-materialize-src-${ch.chapterId}`}
-								data-testid={`ws-materialize-source-${ch.chapterId}`}
-								rows={4}
-								value={sourceText}
-								onChange={(e) => setSourceText(e.target.value)}
-								placeholder="Paste lecture notes, textbook section, or bullet outline…"
-								className="w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3 py-2 text-xs outline-none focus:border-[var(--lh-accent)]"
+				{isEditing && (
+					<form
+						data-testid={`chapter-edit-form-${chapter.chapterId}`}
+						className="mt-2 flex flex-col gap-2 rounded-card border border-border-subtle bg-surface-elevated p-3"
+						onSubmit={(event) => {
+							event.preventDefault();
+							void saveChapterEditor(course.courseId, chapter.chapterId);
+						}}
+					>
+						<label className="text-xs text-muted-foreground">
+							Title
+							<input
+								type="text"
+								value={editDraft.title}
+								onChange={(event) =>
+									setEditDraft((prev) => ({ ...prev, title: event.target.value }))
+								}
+								className="mt-1 w-full rounded-card border border-border-subtle bg-surface-canvas px-2.5 py-1.5 text-sm outline-none focus:border-[var(--lh-accent)]"
 							/>
-							<div className="flex flex-wrap items-center justify-between gap-2">
-								<label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-									<input
-										type="checkbox"
-										checked={deterministic}
-										onChange={(e) => setDeterministic(e.target.checked)}
-									/>
-									Use deterministic offline parser (no LLM)
-								</label>
-								<div className="flex items-center gap-1.5">
-									<Button
-										type="button"
-										size="xs"
-										variant="ghost"
-										disabled={materializing}
-										onClick={() => setExpandedChapterId(null)}
-									>
-										Cancel
-									</Button>
-									<Button
-										type="button"
-										size="xs"
-										data-testid={`ws-materialize-submit-${ch.chapterId}`}
-										disabled={!sourceText.trim() || materializing}
-										onClick={() => void handleMaterialize(ch)}
-									>
-										{materializing ? "Extracting…" : "Extract Concepts"}
-									</Button>
-								</div>
+						</label>
+						<div className="flex flex-col gap-2 sm:flex-row">
+							<label className="flex-1 text-xs text-muted-foreground">
+								Group
+								<input
+									type="text"
+									value={editDraft.groupTitle}
+									placeholder="No group"
+									onChange={(event) =>
+										setEditDraft((prev) => ({ ...prev, groupTitle: event.target.value }))
+									}
+									className="mt-1 w-full rounded-card border border-border-subtle bg-surface-canvas px-2.5 py-1.5 text-sm outline-none focus:border-[var(--lh-accent)]"
+								/>
+							</label>
+							<label className="w-full text-xs text-muted-foreground sm:w-48">
+								Target date
+								<input
+									type="date"
+									value={editDraft.targetDate}
+									onChange={(event) =>
+										setEditDraft((prev) => ({ ...prev, targetDate: event.target.value }))
+									}
+									className="mt-1 w-full rounded-card border border-border-subtle bg-surface-canvas px-2.5 py-1.5 text-sm outline-none focus:border-[var(--lh-accent)]"
+								/>
+							</label>
+						</div>
+						<label className="text-xs text-muted-foreground">
+							Key points (one per line)
+							<textarea
+								rows={3}
+								value={editDraft.keyPoints}
+								onChange={(event) =>
+									setEditDraft((prev) => ({ ...prev, keyPoints: event.target.value }))
+								}
+								className="mt-1 w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-2.5 py-1.5 text-sm outline-none focus:border-[var(--lh-accent)]"
+							/>
+						</label>
+						<div className="flex items-center justify-end gap-2">
+							<Button type="button" size="xs" variant="ghost" onClick={closeChapterEditor}>
+								Cancel
+							</Button>
+							<Button type="submit" size="xs" disabled={busyAction !== null}>
+								Save chapter
+							</Button>
+						</div>
+					</form>
+				)}
+
+				{isExpanded && (
+					<div
+						ref={materializeFormRef}
+						data-testid={`ws-materialize-form-${chapter.chapterId}`}
+						className="mt-3 flex flex-col gap-2.5 border-t border-border-subtle pt-3"
+					>
+						<label
+							htmlFor={`ws-materialize-src-${chapter.chapterId}`}
+							className="text-xs font-medium text-muted-foreground"
+						>
+							Paste lecture notes or a textbook excerpt to extract concepts
+						</label>
+						{chapter.keyPoints && chapter.keyPoints.length > 0 ? (
+							<p className="text-xs text-muted-foreground">
+								Prefilled from the imported syllabus outline.
+							</p>
+						) : null}
+						<textarea
+							id={`ws-materialize-src-${chapter.chapterId}`}
+							data-testid={`ws-materialize-source-${chapter.chapterId}`}
+							rows={4}
+							value={sourceText}
+							onChange={(event) => setSourceText(event.target.value)}
+							placeholder="Paste lecture notes, a textbook section, or a bullet outline…"
+							className="w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3 py-2 text-xs outline-none focus:border-[var(--lh-accent)]"
+						/>
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+								<input
+									type="checkbox"
+									checked={deterministic}
+									onChange={(event) => setDeterministic(event.target.checked)}
+								/>
+								Use the deterministic offline parser (no model)
+							</label>
+							<div className="flex items-center gap-1.5">
+								<Button
+									type="button"
+									size="xs"
+									variant="ghost"
+									disabled={materializing}
+									onClick={() => toggleMaterializePanel(chapter)}
+								>
+									Cancel
+								</Button>
+								<Button
+									type="button"
+									size="xs"
+									data-testid={`ws-materialize-submit-${chapter.chapterId}`}
+									disabled={!sourceText.trim() || materializing}
+									onClick={() => void handleMaterialize(chapter)}
+								>
+									{materializing ? "Extracting…" : "Extract concepts"}
+								</Button>
 							</div>
 						</div>
-					)}
+					</div>
+				)}
 
-					{materializeFeedback?.chapterId === ch.chapterId && (
-						<p
-							ref={materializeFeedbackRef}
-							role={materializeFeedback.kind === "error" ? "alert" : "status"}
-							data-testid={`ws-materialize-feedback-${ch.chapterId}`}
-							className={cn(
-								"mt-3 rounded-card border px-3 py-2 text-xs",
-								materializeFeedback.kind === "error"
-									? "border-danger-border bg-danger-subtle text-danger-fg"
-									: "border-success-border bg-success-subtle text-foreground",
-							)}
-						>
-							{materializeFeedback.text}
-						</p>
-					)}
+				{materializeFeedback?.chapterId === chapter.chapterId && (
+					<p
+						ref={materializeFeedbackRef}
+						role={materializeFeedback.kind === "error" ? "alert" : "status"}
+						data-testid={`ws-materialize-feedback-${chapter.chapterId}`}
+						className={cn(
+							"mt-3 rounded-card border px-3 py-2 text-xs",
+							materializeFeedback.kind === "error"
+								? "border-danger-border bg-danger-subtle text-danger-fg"
+								: "border-success-border bg-success-subtle text-foreground",
+						)}
+					>
+						{materializeFeedback.text}
+					</p>
+				)}
 			</li>
 		);
 	};
 
 	return (
 		<>
-							{/* Milestone horizon: compact facts, accurate lateness. With a
-							    single course and a single milestone the course band below
-							    already carries it — don't print the same fact twice. */}
-							{(courses.length > 1 || sortedMilestones.length > 1) && (
-								<section aria-label="Milestone Horizon" data-testid="milestone-horizon-bar">
-									<div className="mb-2 flex items-baseline justify-between">
-										<h2 className="text-sm font-medium text-ink-primary">Milestones</h2>
-										<span className="text-xs tabular-nums text-ink-tertiary">
-											{sortedMilestones.length} upcoming
-										</span>
-									</div>
-									<div className="flex gap-2 overflow-x-auto pb-1">
-										{sortedMilestones.map((ms) => {
-											const course = coursesById.get(ms.courseId);
-											const countdown = formatCountdown(ms.dueDate);
-											const overdue = countdown.label.includes("overdue");
-											const forecast = forecastsByMilestoneId.get(ms.milestoneId);
-											const pct = forecast
-												? Math.max(0, Math.min(100, Math.round(forecast.projectedReadiness * 100)))
-												: null;
-											const isSelectedCourse = selectedCourse?.courseId === ms.courseId;
-											return (
-												<button
-													key={ms.milestoneId}
-													type="button"
-													data-testid={`horizon-milestone-${ms.milestoneId}`}
-													onClick={() => selectCourse(ms.courseId)}
-													className={cn(
-														"flex min-w-64 shrink-0 items-center gap-2 rounded-card border px-3 py-1.5 text-left transition-colors",
-														isSelectedCourse
-															? "border-accent-border bg-surface-elevated"
-															: "border-border-subtle bg-surface-elevated hover:bg-surface-hover",
-													)}
-												>
-													<div className="min-w-0 flex-1">
-														<p className="truncate text-sm font-medium text-ink-primary">{ms.title}</p>
-														<p className="truncate text-xs text-ink-secondary">
-															{course?.title || humanizeId(ms.courseId)} · {milestoneKindLabel(ms.kind)}
-														</p>
-													</div>
-													<span className="shrink-0 text-xs tabular-nums text-ink-secondary">
-														{pct === null ? "—" : `${pct}%`}
-													</span>
-													{overdue ? (
-														<span className="shrink-0 whitespace-nowrap rounded-control bg-danger-subtle px-1.5 py-0.5 text-xs font-medium text-danger-fg">
-															{countdown.label}
-														</span>
-													) : (
-														<span className="shrink-0 whitespace-nowrap">
-															<StatusDot
-																tone={countdown.urgent ? "warning" : forecast?.feasible ? "success" : "warning"}
-																label={countdown.label}
-															/>
-														</span>
-													)}
-												</button>
-											);
-										})}
-									</div>
-								</section>
+			<section
+				data-testid={`course-detail-${selectedCourse.courseId}`}
+				className="flex flex-col gap-4"
+			>
+				<header
+					data-testid={`course-overview-band-${selectedCourse.courseId}`}
+					className="flex flex-col gap-4 border-b border-border-subtle pb-5 md:flex-row md:items-end md:justify-between"
+				>
+					<div className="min-w-0">
+						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+							<h2 className="text-xl font-semibold tracking-tight text-ink-primary">
+								{courseDisplayTitle(selectedCourse) || humanizeId(selectedCourse.courseId)}
+							</h2>
+							<StatusDot
+								tone={selectedCourse.lifecycle === "active" ? "success" : "neutral"}
+								label={
+									selectedCourse.lifecycle === "active"
+										? "Active"
+										: selectedCourse.lifecycle[0]!.toUpperCase() +
+											selectedCourse.lifecycle.slice(1)
+								}
+							/>
+						</div>
+						<p className="mt-0.5 text-sm text-ink-secondary">
+							{selectedTerm?.name ?? "Self-paced"}
+							{selectedTerm && (
+								<>
+									{" · "}
+									<span className="tabular-nums">
+										{selectedTerm.startDate.slice(0, 10)} →{" "}
+										{selectedTerm.endDate.slice(0, 10)}
+									</span>
+								</>
 							)}
+							{telemetryMode && (
+								<span>
+									{" "}
+									· {selectedCourse.courseId} · {selectedCourse.memoryPoolId}
+								</span>
+							)}
+						</p>
+						{selectedCourse.goal ? (
+							<p
+								data-testid="course-goal"
+								className="mt-1 max-w-2xl text-sm text-ink-secondary"
+							>
+								{selectedCourse.goal}
+							</p>
+						) : null}
+						<div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-secondary">
+							<span data-testid="course-progress" className="tabular-nums">
+								{selectedCourseProgress.completed} / {selectedCourseProgress.total} chapters
+								done
+							</span>
+							<span data-testid="course-concepts" className="tabular-nums text-ink-tertiary">
+								{selectedCourseExtracted.extracted} / {selectedCourseExtracted.total} chapters
+								· Concepts extracted
+							</span>
+						</div>
+						<ProgressBar
+							label="Course completion"
+							value={
+								selectedCourseProgress.total > 0
+									? (selectedCourseProgress.completed / selectedCourseProgress.total) * 100
+									: 0
+							}
+							className="mt-2 h-1 max-w-md"
+						/>
+					</div>
+					<div className="flex shrink-0 flex-col items-start gap-2 md:items-end">
+						{selectedCourseMilestones[0] && (
+							<StatusDot
+								tone={
+									formatCountdown(selectedCourseMilestones[0].dueDate).urgent
+										? "danger"
+										: "info"
+								}
+								label={`${selectedCourseMilestones[0].title} · ${formatCountdown(selectedCourseMilestones[0].dueDate).label}`}
+							/>
+						)}
+						<div className="flex flex-wrap items-center gap-2">
+							<Button
+								type="button"
+								size="sm"
+								variant="ghost"
+								data-testid="course-negotiate-btn"
+								onClick={() => model.setNegotiateOpen(true)}
+							>
+								<CalendarClockIcon className="size-3.5" />
+								Adjust schedule
+							</Button>
+							<Button
+								type="button"
+								size="sm"
+								variant="ghost"
+								onClick={() => void refreshWorkspace()}
+								disabled={loading}
+							>
+								<LayersIcon className="size-3.5" />
+								Refresh
+							</Button>
+						</div>
+					</div>
+				</header>
 
-							{/* Empty state or Master-Detail 2-Column Layout */}
-							{loading && !curriculum ? (
-								<div className="rounded-overlay border border-border-subtle bg-card p-8 text-center text-xs text-muted-foreground">
-									Loading courses and syllabi…
-								</div>
-							) : courses.length === 0 ? (
-								<div
-									data-testid="courses-empty-state"
-									className="rounded-overlay border border-dashed border-border-subtle bg-surface-elevated p-10 text-center"
+				{/* Current chapter band: one action, no second copy of the row. */}
+				<section
+					data-testid="course-current-chapter"
+					className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border-subtle bg-surface-elevated px-3 py-2"
+				>
+					{selectedCurrentChapter ? (
+						<div className="min-w-0">
+							<p className="text-xs tracking-wide text-ink-tertiary">Current chapter</p>
+							<p className="truncate text-sm font-medium text-ink-primary">
+								{selectedCurrentChapter.title}
+							</p>
+						</div>
+					) : (
+						<div className="min-w-0">
+							<p className="text-xs tracking-wide text-ink-tertiary">Current chapter</p>
+							<p className="truncate text-sm text-ink-secondary">
+								{allDone
+									? "All chapters are marked done."
+									: currentReferences
+										? `Next up: ${currentReferences.title}`
+										: "No chapter selected."}
+							</p>
+						</div>
+					)}
+					<div className="flex flex-wrap items-center gap-2">
+						{selectedCurrentChapter ? (
+							<>
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									onClick={jumpToCurrentChapter}
 								>
-									<BookOpenIcon className="mx-auto size-7 text-ink-tertiary" />
-									<h2 className="mt-3 font-title text-xl tracking-tight text-foreground">
-										No courses added yet
-									</h2>
-									<p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
-										Import a course syllabus (PDF, Markdown, or pasted outline) to organize chapters, track milestones, and launch focused study sessions.
-									</p>
-									<Button
-										type="button"
-										size="sm"
-										className="mt-4"
-										onClick={() => setActiveTab("import")}
-									>
-										<PlusIcon className="size-3.5" />
-										Import Syllabus
-									</Button>
-								</div>
-							) : (
-								<div className="flex flex-col gap-5">
-									{/* Right Column: Selected Course Chapter Timeline */}
-									{selectedCourse && (
-										<section
-											data-testid={`course-detail-${selectedCourse.courseId}`}
-											className="flex flex-col gap-4"
-										>
-											<section
-												data-testid={`course-overview-band-${selectedCourse.courseId}`}
-												className="flex flex-col gap-4 border-b border-border-subtle pb-5 md:flex-row md:items-end md:justify-between"
-											>
-												<div className="min-w-0">
-													<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-														<h2 className="text-xl font-semibold tracking-tight text-ink-primary">
-															{courseDisplayTitle(selectedCourse) || humanizeId(selectedCourse.courseId)}
-														</h2>
-														<StatusDot
-															tone={selectedCourse.lifecycle === "active" ? "success" : "neutral"}
-															label={selectedCourse.lifecycle === "active" ? "Active" : selectedCourse.lifecycle}
+									Locate
+								</Button>
+								<Button
+									type="button"
+									size="sm"
+									data-testid="current-chapter-complete-next"
+									disabled={busyAction !== null}
+									onClick={() =>
+										void completeAndAdvance(selectedCourse, selectedCurrentChapter)
+									}
+								>
+									<CheckCircle2Icon className="size-3.5" />
+									Complete &amp; Next
+								</Button>
+							</>
+						) : currentReferences ? (
+							<Button
+								type="button"
+								size="sm"
+								data-testid="course-start-first-chapter"
+								disabled={busyAction !== null}
+								onClick={() => void startFirstChapter(selectedCourse)}
+							>
+								<CornerDownRightIcon className="size-3.5" />
+								Make “{currentReferences.title}” current
+							</Button>
+						) : null}
+					</div>
+				</section>
+
+				<nav
+					aria-label="Course sections"
+					className="flex flex-wrap items-center gap-1 border-b border-border-subtle"
+				>
+					{DETAIL_TABS.map((tab) => {
+						const Icon = tab.icon;
+						const active = detailTab === tab.id;
+						return (
+							<button
+								key={tab.id}
+								type="button"
+								data-testid={`course-tab-${tab.id}`}
+								aria-current={active ? "page" : undefined}
+								onClick={() => setDetailTab(tab.id)}
+								className={cn(
+									"flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm transition-colors",
+									active
+										? "border-[var(--lh-accent)] text-ink-primary"
+										: "border-transparent text-ink-secondary hover:text-ink-primary",
+								)}
+							>
+								<Icon className="size-3.5" />
+								{tab.label}
+							</button>
+						);
+					})}
+				</nav>
+
+				{detailTab === "outline" && (
+					<div className="flex flex-col gap-4" data-testid="course-outline-tab">
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<div className="flex flex-wrap items-center gap-2">
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									data-testid="course-add-chapter"
+									onClick={() => setAddingChapter((prev) => !prev)}
+								>
+									<PlusIcon className="size-3.5" />
+									Add chapter
+								</Button>
+								<Button
+									type="button"
+									size="sm"
+									variant="ghost"
+									data-testid="course-revise-append"
+									onClick={() => void openReviseOutline("append")}
+								>
+									Append outline
+								</Button>
+								<Button
+									type="button"
+									size="sm"
+									variant="ghost"
+									data-testid="course-revise-replace"
+									onClick={() => void openReviseOutline("replace")}
+								>
+									Revise outline
+								</Button>
+							</div>
+							{completedChapters.length > 0 && (
+								<Button
+									type="button"
+									size="sm"
+									variant="ghost"
+									data-testid="course-toggle-completed"
+									onClick={toggleShowCompleted}
+								>
+									{showCompleted ? "Hide" : "Show"} completed ({completedChapters.length})
+								</Button>
+							)}
+						</div>
+
+						{addingChapter && (
+							<form
+								data-testid="course-add-chapter-form"
+								className="flex flex-col gap-2 rounded-card border border-border-subtle bg-surface-elevated p-3 sm:flex-row sm:items-end"
+								onSubmit={(event) => {
+									event.preventDefault();
+									void addChapter(selectedCourse.courseId);
+								}}
+							>
+								<label className="flex-1 text-xs text-muted-foreground">
+									Chapter title
+									<input
+										type="text"
+										value={newChapterTitle}
+										onChange={(event) => setNewChapterTitle(event.target.value)}
+										placeholder="Mathematical Expectation"
+										className="mt-1 w-full rounded-card border border-border-subtle bg-surface-canvas px-2.5 py-1.5 text-sm outline-none focus:border-[var(--lh-accent)]"
+									/>
+								</label>
+								<label className="w-full text-xs text-muted-foreground sm:w-56">
+									Group (optional)
+									<input
+										type="text"
+										value={newChapterGroup}
+										onChange={(event) => setNewChapterGroup(event.target.value)}
+										placeholder="Module 1"
+										className="mt-1 w-full rounded-card border border-border-subtle bg-surface-canvas px-2.5 py-1.5 text-sm outline-none focus:border-[var(--lh-accent)]"
+									/>
+								</label>
+								<Button type="submit" size="sm" disabled={!newChapterTitle.trim()}>
+									Add
+								</Button>
+							</form>
+						)}
+
+						{selectedCourseChapters.length === 0 ? (
+							<div className="rounded-card border border-dashed border-border-subtle bg-surface-elevated p-6 text-center text-xs text-muted-foreground">
+								This course has no chapters yet. Add one, or revise the outline from a
+								syllabus.
+							</div>
+						) : (
+							<div className="flex flex-col gap-3">
+								{visibleGroups.map(({ group, groupIndex }) => {
+									const collapsed = collapsedChapterGroups.has(group.key);
+									return (
+										<section key={group.key} className="flex flex-col gap-2">
+											{group.title ? (
+												<h3
+													data-testid={`workspace-chapter-group-${groupIndex}`}
+													className="sticky top-0 z-10 bg-surface-canvas py-2 text-xs font-medium text-ink-tertiary"
+												>
+													<button
+														type="button"
+														aria-expanded={!collapsed}
+														data-testid={`workspace-chapter-group-toggle-${groupIndex}`}
+														onClick={() => toggleChapterGroup(group.key)}
+														className="flex w-full items-center gap-2 text-left"
+													>
+														<ChevronDownIcon
+															className={cn(
+																"size-3.5 shrink-0 text-muted-foreground transition-transform",
+																collapsed && "-rotate-90",
+															)}
 														/>
-													</div>
-													<p className="mt-0.5 text-sm text-ink-secondary">
-														{selectedTerm?.name ?? "Self-paced"}
-														{selectedTerm && (
-															<>
-																{" · "}
-																<span className="tabular-nums">
-																	{selectedTerm.startDate.slice(0, 10)} →{" "}
-																	{selectedTerm.endDate.slice(0, 10)}
-																</span>
-															</>
-														)}
-														{telemetryMode && (
-															<span> · {selectedCourse.courseId} · {selectedCourse.memoryPoolId}</span>
-														)}
-													</p>
-												</div>
-												<div className="flex shrink-0 flex-col items-start gap-2 md:items-end">
-												{selectedCourseMilestones[0] && (
-													<StatusDot
-														tone={formatCountdown(selectedCourseMilestones[0].dueDate).urgent ? "danger" : "info"}
-														label={`${selectedCourseMilestones[0].title} · ${formatCountdown(selectedCourseMilestones[0].dueDate).label}`}
-													/>
-												)}
-												<div className="w-full md:w-64">
-													<div className="mb-1 flex items-center justify-between gap-2 text-xs text-ink-secondary">
-														<span>Progress</span>
-														<span className="tabular-nums">
-															{selectedCourseChapters.filter((ch) => ch.materializationStatus === "materialized").length} /{" "}
-															{selectedCourseChapters.length} chapters · target{" "}
-															{Math.round(selectedCourse.targetRetentionBand[0] * 100)}–
-															{Math.round(selectedCourse.targetRetentionBand[1] * 100)}%
+														<span className="min-w-0 flex-1 truncate">{group.title}</span>
+														<span className="shrink-0 normal-case tracking-normal">
+															{group.chapters.length} chapter
+															{group.chapters.length === 1 ? "" : "s"}
 														</span>
-													</div>
-													<ProgressBar
-														label="Course materialization progress"
-														value={
-															selectedCourseChapters.length > 0
-																? (selectedCourseChapters.filter((ch) => ch.materializationStatus === "materialized").length /
-																		selectedCourseChapters.length) *
-																	100
-																: 0
-														}
-														className="h-1"
-													/>
-												</div>
-												</div>
-											</section>
-
-
-											{/* Chapter Timeline */}
-											{selectedCourseChapters.length === 0 ? (
-												<div className="rounded-card border border-border-subtle bg-surface-elevated p-6 text-center text-xs text-muted-foreground">
-													No chapters mapped to this course yet.
-												</div>
-											) : (
-												<div className="flex flex-col">
-													{selectedCourseGroups.map(({ group, groupIndex }) => {
-														const collapsed = collapsedChapterGroups.has(group.key);
-														return (
-															<section key={group.key} className="flex flex-col gap-3">
-																{group.title ? (
-																	<h3
-																		data-testid={`workspace-chapter-group-${groupIndex}`}
-																		className="sticky top-0 z-10 bg-surface-canvas py-2 text-xs font-medium text-ink-tertiary"
-																	>
-																		<button
-																			type="button"
-																			aria-expanded={!collapsed}
-																			data-testid={`workspace-chapter-group-toggle-${groupIndex}`}
-																			onClick={() => {
-																				if (!collapsed) {
-																					if (group.chapters.some((c) => c.chapterId === expandedChapterId)) {
-																						setExpandedChapterId(null);
-																					}
-																					if (group.chapters.some((c) => c.chapterId === materializeFeedback?.chapterId)) {
-																						setMaterializeFeedback(null);
-																					}
-																				}
-																				toggleChapterGroup(group.key);
-																			}}
-																			className="flex w-full items-center gap-2 text-left"
-																		>
-																			<ChevronDownIcon
-																				className={cn(
-																					"size-3.5 shrink-0 text-muted-foreground transition-transform",
-																					collapsed && "-rotate-90",
-																				)}
-																			/>
-																			<span className="min-w-0 flex-1 truncate">
-																				{group.title}
-																			</span>
-																			<span className="shrink-0 normal-case tracking-normal">
-																				{group.chapters.length} chapter{group.chapters.length === 1 ? "" : "s"}
-																			</span>
-																		</button>
-																	</h3>
-																) : null}
-																{!collapsed && (
-																	<ol className="flex flex-col border-t border-border-subtle">
-																		{group.chapters.map((ch) => renderChapterRow(selectedCourse, ch))}
-																	</ol>
-																)}
-															</section>
-														);
-													})}
-												</div>
+													</button>
+												</h3>
+											) : null}
+											{!collapsed && (
+												<ol className="flex flex-col border-t border-border-subtle">
+													{group.chapters.map((chapter) =>
+														renderRow(selectedCourse, chapter),
+													)}
+												</ol>
 											)}
 										</section>
-									)}
-								</div>
+									);
+								})}
+							</div>
+						)}
+					</div>
+				)}
+
+				{detailTab === "materials" && <SourceMaterials course={selectedCourse} />}
+
+				{detailTab === "sessions" && (
+					<div
+						data-testid="course-sessions-tab"
+						className="rounded-card border border-border-subtle bg-surface-elevated p-6 text-center text-xs text-muted-foreground"
+					>
+						Sessions you start from this course will be listed here. Start one from a chapter
+						in the outline.
+					</div>
+				)}
+
+				{detailTab === "knowledge" && (
+					<div
+						data-testid="course-knowledge-tab"
+						className="flex flex-col items-start gap-3 rounded-card border border-border-subtle bg-surface-elevated p-6"
+					>
+						<p className="text-sm text-ink-primary">
+							{selectedCourseChapters.reduce(
+								(total, chapter) => total + chapter.nodeIds.length,
+								0,
+							)}{" "}
+							concepts are linked to this course&apos;s chapters.
+						</p>
+						<Button asChild size="sm" variant="outline">
+							<Link href={`/graph?course=${encodeURIComponent(selectedCourse.courseId)}`}>
+								<NetworkIcon className="size-3.5" />
+								Open the graph
+							</Link>
+						</Button>
+					</div>
+				)}
+			</section>
+
+			{pendingDelete && (
+				<div
+					role="dialog"
+					aria-modal="true"
+					data-testid="chapter-delete-dialog"
+					className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+				>
+					<div className="w-full max-w-md rounded-overlay border border-border-subtle bg-card p-5">
+						<h2 className="font-title text-lg tracking-tight text-foreground">
+							Delete “{pendingDelete.title}”?
+						</h2>
+						<p className="mt-1.5 text-xs text-muted-foreground">
+							This removes the chapter from the outline. Graph concepts, past sessions and
+							events are kept.
+						</p>
+						{(pendingDeleteReferences.milestones.length > 0 ||
+							pendingDeleteReferences.prerequisites.length > 0 ||
+							pendingDeleteReferences.isCurrent) && (
+							<div className="mt-3 rounded-card border border-warning-border bg-warning-subtle p-3 text-xs text-foreground">
+								<p className="font-medium">These references will be removed:</p>
+								<ul className="mt-1 list-disc pl-4">
+									{pendingDeleteReferences.isCurrent && <li>It is the current chapter</li>}
+									{pendingDeleteReferences.milestones.map((milestone) => (
+										<li key={milestone.milestoneId}>
+											Milestone “{milestone.title}” no longer lists it
+										</li>
+									))}
+									{pendingDeleteReferences.prerequisites.map((chapter) => (
+										<li key={chapter.chapterId}>
+											“{chapter.title}” no longer requires it
+										</li>
+									))}
+								</ul>
+							</div>
+						)}
+						<div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+							<Button
+								type="button"
+								size="sm"
+								variant="ghost"
+								onClick={() => {
+									setDeleteArmed(false);
+									setPendingDelete(null);
+								}}
+							>
+								Cancel
+							</Button>
+							{!deleteArmed ? (
+								<Button
+									type="button"
+									size="sm"
+									variant="destructive"
+									data-testid="chapter-delete-armed"
+									onClick={() => setDeleteArmed(true)}
+								>
+									Delete chapter
+								</Button>
+							) : (
+								<Button
+									type="button"
+									size="sm"
+									variant="destructive"
+									data-testid="chapter-delete-confirm"
+									disabled={busyAction !== null}
+									onClick={() => void confirmDeleteChapter()}
+								>
+									Confirm delete
+								</Button>
 							)}
+						</div>
+					</div>
+				</div>
+			)}
+
+			<CoursesOutlineRevise model={model} />
 		</>
 	);
 }

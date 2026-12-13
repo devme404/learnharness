@@ -18,6 +18,7 @@ import {
 	distributeTargetDates,
 	type CourseScope,
 	type CurriculumAction,
+	type CurriculumOverviewData,
 	type Milestone,
 	type NaturalChapter,
 	type ScheduleConstraint,
@@ -30,15 +31,9 @@ import type { CurriculumStore } from "../core/ports.ts";
 import { CurriculumFileError } from "../store/curriculum.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
 
-export interface CurriculumOverview {
-	terms: Term[];
-	courses: CourseScope[];
-	chapters: NaturalChapter[];
-	milestones: Milestone[];
-	constraints: ScheduleConstraint[];
-	patches: SchedulePatch[];
+export type CurriculumOverview = CurriculumOverviewData & {
 	deferredNodeIdsByCourse: Record<string, string[]>;
-}
+};
 
 export interface CurriculumServiceDeps {
 	curriculumStore?: CurriculumStore;

@@ -63,7 +63,6 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
 const { PathnameContext } = await import("next/dist/shared/lib/hooks-client-context.shared-runtime.js");
 const { CoursesWorkspace } = await import("../components/workspace/courses-workspace.tsx");
-const { CurriculumManagerDrawer } = await import("../components/harness/curriculum-manager-drawer.tsx");
 const { SYLLABUS_OUTLINE_PROMPT } = await import("../components/harness/syllabus-prompt-helper.tsx");
 const { InteractionLayersProvider } = await import("../components/interaction-layers.tsx");
 const { ServerEventsProvider } = await import("../components/server-events.tsx");
@@ -170,17 +169,62 @@ describe("SyllabusPromptHelper", () => {
 		assert.ok(!/^(?:你是一位|你是|请扮演|作为一名)/.test(SYLLABUS_OUTLINE_PROMPT));
 	});
 
-	it("renders copy and preview controls in CoursesWorkspace import tab with preview hidden by default", () => {
-		const html = renderToStaticMarkup(
-			wrapApp(<CoursesWorkspace initialTab="import" initialCurriculum={null} />),
+	it("renders copy and preview controls in the course create form with preview hidden by default", async () => {
+		mockEmptyCurriculumFetch();
+		const curriculum = {
+			terms: [],
+			courses: [],
+			chapters: [],
+			milestones: [],
+			constraints: [],
+			patches: [],
+			deferredNodeIdsByCourse: {},
+		};
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.startsWith("/api/curriculum")) return Response.json(curriculum);
+			if (url.includes("/api/models")) {
+				return Response.json({
+					providers: [],
+					models: [],
+					slots: { strong: null, cheap: null, vision: null },
+				});
+			}
+			if (url.includes("/api/plugins")) return Response.json({ plugins: [] });
+			if (url.includes("/api/chats")) return Response.json({ chats: [] });
+			return Response.json({});
+		}) as typeof fetch;
+
+		await mountNode(
+			wrapApp(<CoursesWorkspace initialTab="new" initialCurriculum={curriculum} />),
 		);
-		assert.ok(html.includes('data-testid="ws-syllabus-prompt-copy-btn"'));
-		assert.ok(html.includes('data-testid="ws-syllabus-prompt-preview-toggle"'));
-		assert.ok(!html.includes('data-testid="ws-syllabus-prompt-preview"'));
+		await clickEl('[data-testid="course-source-text"]');
+
+		const copyBtn = document.querySelector<HTMLButtonElement>(
+			'[data-testid="ws-syllabus-prompt-copy-btn"]',
+		);
+		const previewToggle = document.querySelector<HTMLButtonElement>(
+			'[data-testid="ws-syllabus-prompt-preview-toggle"]',
+		);
+		assert.ok(copyBtn, "expected ws-syllabus-prompt-copy-btn");
+		assert.ok(previewToggle, "expected ws-syllabus-prompt-preview-toggle");
+		assert.equal(previewToggle.getAttribute("aria-expanded"), "false");
+		assert.equal(document.querySelector('[data-testid="ws-syllabus-prompt-preview"]'), null);
+
+		await clickEl('[data-testid="ws-syllabus-prompt-preview-toggle"]');
+		assert.equal(previewToggle.getAttribute("aria-expanded"), "true");
+		const previewEl = document.querySelector<HTMLElement>(
+			'[data-testid="ws-syllabus-prompt-preview"]',
+		);
+		assert.ok(previewEl, "expected ws-syllabus-prompt-preview after toggle");
+		assert.equal(previewEl.querySelector("pre")?.textContent, SYLLABUS_OUTLINE_PROMPT);
+
+		await clickEl('[data-testid="ws-syllabus-prompt-preview-toggle"]');
+		assert.equal(previewToggle.getAttribute("aria-expanded"), "false");
+		assert.equal(document.querySelector('[data-testid="ws-syllabus-prompt-preview"]'), null);
 	});
 
-	it("renders copy and preview controls in CurriculumManagerDrawer import tab and toggles preview + copies prompt", async () => {
-		mockEmptyCurriculumFetch();
+	it("copies the outline prompt from the course create form", async () => {
 		const copiedTexts: string[] = [];
 		Object.defineProperty(globalThis.navigator, "clipboard", {
 			configurable: true,
@@ -190,48 +234,40 @@ describe("SyllabusPromptHelper", () => {
 				},
 			},
 		});
+		const curriculum = {
+			terms: [],
+			courses: [],
+			chapters: [],
+			milestones: [],
+			constraints: [],
+			patches: [],
+			deferredNodeIdsByCourse: {},
+		};
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.startsWith("/api/curriculum")) return Response.json(curriculum);
+			if (url.includes("/api/models")) {
+				return Response.json({
+					providers: [],
+					models: [],
+					slots: { strong: null, cheap: null, vision: null },
+				});
+			}
+			if (url.includes("/api/plugins")) return Response.json({ plugins: [] });
+			if (url.includes("/api/chats")) return Response.json({ chats: [] });
+			return Response.json({});
+		}) as typeof fetch;
 
 		await mountNode(
-			<InteractionLayersProvider>
-				<CurriculumManagerDrawer
-					open={true}
-					onClose={() => {}}
-					initialTab="import"
-				/>
-			</InteractionLayersProvider>,
+			wrapApp(<CoursesWorkspace initialTab="new" initialCurriculum={curriculum} />),
 		);
-
-		const copyBtn = document.querySelector<HTMLButtonElement>(
-			'[data-testid="drawer-syllabus-prompt-copy-btn"]',
-		);
-		const previewToggle = document.querySelector<HTMLButtonElement>(
-			'[data-testid="drawer-syllabus-prompt-preview-toggle"]',
-		);
-		assert.ok(copyBtn, "expected drawer-syllabus-prompt-copy-btn");
-		assert.ok(previewToggle, "expected drawer-syllabus-prompt-preview-toggle");
-		assert.equal(previewToggle.getAttribute("aria-expanded"), "false");
-		assert.equal(
-			document.querySelector('[data-testid="drawer-syllabus-prompt-preview"]'),
-			null,
-		);
-
-		await clickEl('[data-testid="drawer-syllabus-prompt-preview-toggle"]');
-		assert.equal(previewToggle.getAttribute("aria-expanded"), "true");
-		const previewEl = document.querySelector<HTMLElement>(
-			'[data-testid="drawer-syllabus-prompt-preview"]',
-		);
-		assert.ok(previewEl, "expected drawer-syllabus-prompt-preview after toggle");
-		assert.equal(previewEl.querySelector("pre")?.textContent, SYLLABUS_OUTLINE_PROMPT);
-
-		await clickEl('[data-testid="drawer-syllabus-prompt-preview-toggle"]');
-		assert.equal(previewToggle.getAttribute("aria-expanded"), "false");
-		assert.equal(
-			document.querySelector('[data-testid="drawer-syllabus-prompt-preview"]'),
-			null,
-		);
-
-		await clickEl('[data-testid="drawer-syllabus-prompt-copy-btn"]');
+		await clickEl('[data-testid="course-source-text"]');
+		await clickEl('[data-testid="ws-syllabus-prompt-copy-btn"]');
 		assert.deepEqual(copiedTexts, [SYLLABUS_OUTLINE_PROMPT]);
-		assert.ok(copyBtn.textContent?.includes("Copied"));
+		const copyBtn = document.querySelector<HTMLButtonElement>(
+			'[data-testid="ws-syllabus-prompt-copy-btn"]',
+		);
+		assert.ok(copyBtn?.textContent?.includes("Copied"));
 	});
+
 });

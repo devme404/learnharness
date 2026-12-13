@@ -228,6 +228,29 @@ and reports `stale` instead of writing nodes or resurrecting the chapter. When a
 chapter was already confirmed as lectured, those extracted nodes receive the
 missing `external_sync` events at the chapter's original coverage timestamp.
 
+### The Courses surface
+
+`app/courses/page.tsx` reads `?course=<id>` and `?tab=new`, so selection survives
+refresh, and forward/back keeps the address bar and the visible course in step.
+An explicit unknown id renders a not-found panel instead of silently opening a
+different course; without an id the first active course wins, then the first
+course in the file. The rail groups courses by lifecycle, shows personal
+completion, the current chapter and the next exam, and collapses on wide
+screens; narrow screens keep the header selector. The detail view is one course
+with tabs: Outline (default), Materials, Sessions and Knowledge.
+
+Only server actions change the outline. Chapter edits, moves (including across
+groups), completion, pointer changes, deletion and revision previews all post
+their named action; the always-visible current-chapter band offers the single
+`Complete & Next` step and never writes progress just by locating a chapter.
+Completed chapters are hidden until the learner asks for them. Deletion lists
+the milestones, prerequisites and pointer it will clear before the second
+confirm click. The create form starts from an empty course, a pasted outline or
+an uploaded PDF/Markdown/text syllabus; a text file fills the outline field,
+while a PDF is posted as multipart through the existing extraction pipeline.
+Both preview modes of an outline revision share one panel that shows how many
+chapters are kept, added, renamed and removed.
+
 ## Storage and notifications
 
 [`config.ts`](../config.ts) anchors immutable prompt assets to the application root and mutable state to `LH_DATA_DIR` (default repo `data/`). Storage ports are semantic interfaces in [`ports.ts`](../src/core/ports.ts).

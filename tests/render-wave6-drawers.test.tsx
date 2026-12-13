@@ -44,8 +44,6 @@ const { createRoot } = await import("react-dom/client");
 type Root = import("react-dom/client").Root;
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { InteractionLayersProvider } = await import("../components/interaction-layers.tsx");
-const { CurriculumManagerDrawer } = await import("../components/harness/curriculum-manager-drawer.tsx");
-type CurriculumOverviewData = import("../components/harness/curriculum-manager-drawer.tsx").CurriculumOverviewData;
 const { QuickDrillModal } = await import("../components/harness/quick-drill-modal.tsx");
 const { ReadingSummaryDrawer } = await import("../components/harness/reading-summary-drawer.tsx");
 type CompiledDrillItem = import("../src/core").CompiledDrillItem;
@@ -63,17 +61,6 @@ afterEach(async () => {
 	host = null;
 	globalThis.fetch = originalFetch;
 });
-
-function emptyCurriculum(): CurriculumOverviewData {
-	return {
-		terms: [],
-		courses: [],
-		chapters: [],
-		milestones: [],
-		constraints: [],
-		patches: [],
-	};
-}
 
 async function mountNode(node: React.ReactNode) {
 	host = document.createElement("div");
@@ -103,100 +90,6 @@ function setFieldValue(selector: string, value: string) {
 	el.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
 	el.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
 }
-
-describe("Wave 6B — CurriculumManagerDrawer PDF syllabus upload", () => {
-	it("renders .pdf in file input accept attribute", async () => {
-		await mountNode(
-			<CurriculumManagerDrawer
-				open={true}
-				initialTab="import"
-				initialCurriculum={emptyCurriculum()}
-				onClose={() => {}}
-			/>,
-		);
-		assert.equal(
-			document.querySelector<HTMLInputElement>('[data-testid="import-file-input"]')?.getAttribute("accept"),
-			".pdf,.md,.txt,text/markdown,text/plain,application/pdf",
-			"expected .pdf and application/pdf in file input accept attribute",
-		);
-	});
-
-	it("attaches a PDF file, renders filename/size/Clear pill, and submits FormData without syllabusText", async () => {
-		const calls: Array<{
-			url: string;
-			method: string;
-			body: unknown;
-			headers?: HeadersInit;
-		}> = [];
-
-		globalThis.fetch = async (input, init) => {
-			const url = String(input);
-			const method = init?.method ?? "GET";
-			calls.push({ url, method, body: init?.body, headers: init?.headers });
-			if (url.includes("/api/curriculum") && method === "GET") {
-				return Response.json(emptyCurriculum());
-			}
-			if (url === "/api/curriculum/import-syllabus" && method === "POST") {
-				return Response.json({
-					ok: true,
-					course: { courseId: "ee201", title: "Signals_Syllabus" },
-					chapters: [{ chapterId: "ch_1", title: "Week 1: LTI Systems" }],
-					milestones: [],
-				});
-			}
-			return Response.json({});
-		};
-
-		await mountNode(
-			<CurriculumManagerDrawer open={true} initialTab="import" onClose={() => {}} />,
-		);
-
-		const fileInput = document.querySelector<HTMLInputElement>('[data-testid="import-file-input"]');
-		assert.ok(fileInput);
-		assert.equal(
-			fileInput.getAttribute("accept"),
-			".pdf,.md,.txt,text/markdown,text/plain,application/pdf",
-		);
-
-		const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]);
-		const pdfFile = new File([pdfBytes], "Signals_Syllabus.pdf", { type: "application/pdf" });
-
-		await act(async () => {
-			Object.defineProperty(fileInput, "files", { configurable: true, value: [pdfFile] });
-			fileInput.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-		});
-
-		const selectedPill = document.querySelector('[data-testid="import-selected-pdf"]');
-		assert.ok(selectedPill, "expected selected PDF pill");
-		assert.ok(selectedPill.textContent?.includes("Signals_Syllabus.pdf"));
-		assert.ok(selectedPill.textContent?.includes("8 B"));
-
-		const submitBtn = document.querySelector<HTMLButtonElement>('[data-testid="import-submit-btn"]');
-		assert.ok(submitBtn);
-		assert.equal(submitBtn.disabled, false, "submit should be enabled with PDF attached and no pasted text");
-
-		// Test Clear button removes PDF and disables submit when syllabusText is empty
-		await clickEl('[data-testid="import-clear-pdf-btn"]');
-		assert.equal(document.querySelector('[data-testid="import-selected-pdf"]'), null);
-		assert.equal(submitBtn.disabled, true);
-
-		// Re-attach PDF and submit
-		await act(async () => {
-			Object.defineProperty(fileInput, "files", { configurable: true, value: [pdfFile] });
-			fileInput.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-		});
-		await clickEl('[data-testid="import-submit-btn"]');
-
-		const importCall = calls.find((c) => c.url === "/api/curriculum/import-syllabus");
-		assert.ok(importCall, "expected POST /api/curriculum/import-syllabus");
-		assert.ok(importCall.body instanceof FormData, "expected multipart FormData body for PDF upload");
-		assert.equal(importCall.body.get("courseTitle"), "Signals_Syllabus");
-		const uploaded = importCall.body.get("file");
-		assert.ok(uploaded instanceof File);
-		assert.equal(uploaded.name, "Signals_Syllabus.pdf");
-		assert.ok(document.querySelector('[data-testid="import-summary-banner"]'));
-	});
-});
 
 describe("Wave 6B — QuickDrillModal empty-state Q6 generation", () => {
 	it("renders Precompile Timed Drills in empty state and explains when 0 drills are created", async () => {

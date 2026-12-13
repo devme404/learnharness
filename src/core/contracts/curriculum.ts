@@ -135,3 +135,14 @@ export interface SchedulePatch {
 	createdAt: string;
 	appliedAt?: string;
 }
+
+/** The complete L0/L1 curriculum projection the browser reads and renders. */
+export interface CurriculumOverviewData {
+	terms: Term[];
+	courses: CourseScope[];
+	chapters: NaturalChapter[];
+	milestones: Milestone[];
+	constraints: ScheduleConstraint[];
+	patches: SchedulePatch[];
+	deferredNodeIdsByCourse?: Record<string, string[]>;
+}

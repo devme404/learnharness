@@ -71,7 +71,7 @@ const { SessionStudioPanel } = await import("../components/workspace/session-stu
 const { CodeDefenseDiffPane } = await import("../components/workspace/code-defense-diff-pane.tsx");
 const { TodayQueueHome } = await import("../components/harness/today-queue-home.tsx");
 type TodayQueueData = import("../components/harness/today-queue-home.tsx").TodayQueueData;
-type CurriculumOverviewData = import("../components/harness/curriculum-manager-drawer.tsx").CurriculumOverviewData;
+type CurriculumOverviewData = import("../src/core/contracts/curriculum.ts").CurriculumOverviewData;
 type LocalProjectsOverviewData = import("../components/harness/local-projects-drawer.tsx").LocalProjectsOverviewData;
 const { InteractionLayersProvider } = await import("../components/interaction-layers.tsx");
 const { ServerEventsProvider } = await import("../components/server-events.tsx");
@@ -442,11 +442,11 @@ describe("Editorial Overhaul — CoursesWorkspace", () => {
 		assert.ok(telemetryHtml.includes("L1 · Materialized"));
 		assert.ok(telemetryHtml.includes("L0 · Skeleton"));
 
-		const importHtml = renderToStaticMarkup(
-			wrapApp(<CoursesWorkspace initialCurriculum={curriculum} initialTab="import" />),
+		const createHtml = renderToStaticMarkup(
+			wrapApp(<CoursesWorkspace initialCurriculum={curriculum} initialTab="new" />),
 		);
-		assert.ok(importHtml.includes('data-testid="courses-import-view"'));
-		assert.ok(importHtml.includes('data-testid="ws-import-course-title"'));
+		assert.ok(createHtml.includes('data-testid="course-create-form"'));
+		assert.ok(createHtml.includes('data-testid="course-create-title"'));
 	});
 });
 

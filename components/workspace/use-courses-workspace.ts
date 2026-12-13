@@ -1,25 +1,8 @@
 "use client";
 
-"use client";
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-	BookOpenIcon,
-	CalendarClockIcon,
-	CheckCircle2Icon,
-	ChevronDownIcon,
-	ChevronRightIcon,
-	FileTextIcon,
-	FileUpIcon,
-	LayersIcon,
-	PlayIcon,
-	PlusIcon,
-	RefreshCwIcon,
-	SparklesIcon,
-	Trash2Icon,
-} from "lucide-react";
-import type { CurriculumOverviewData } from "@/components/harness/curriculum-manager-drawer";
+import type { CurriculumOverviewData } from "@/src/core";
 import { ScheduleNegotiateDrawer } from "@/components/harness/schedule-negotiate-drawer";
 import { useNotifyHub } from "@/components/server-events";
 import { useAppearance } from "@/components/settings/appearance";
@@ -28,17 +11,9 @@ import {
 	selectedModelUnavailable,
 	useModelSetup,
 } from "@/components/setup-cta";
-import { SetupDialog } from "@/components/setup-dialog";
 import { SessionStarter } from "@/components/start-session";
-import { PageHeader } from "@/components/page-header";
 import { useSidebar } from "@/components/sidebar-context";
-import { Select } from "@/components/ui/select";
-import { Button } from "@/components/ui/button";
-import { StatusBadge } from "@/components/ui/status-badge";
-import { StatusDot } from "@/components/ui/badge";
-import { ProgressBar } from "@/components/ui/primitives";
-import { cn } from "@/lib/utils";
-import { groupChapters } from "@/src/core";
+import { groupChapters, parseSyllabusOutline } from "@/src/core";
 import type {
 	CourseScope,
 	MaterializationStatus,
@@ -49,10 +24,13 @@ import type {
 
 export interface CoursesWorkspaceProps {
 	initialCurriculum?: CurriculumOverviewData | null;
-	initialTab?: "courses" | "import";
+	initialTab?: "courses" | "new";
 	initialCourseId?: string | null;
 	initialConfigured?: boolean;
 }
+
+export type CourseDetailTab = "outline" | "materials" | "sessions" | "knowledge";
+export type CourseCreateSource = "blank" | "text" | "file";
 
 interface DraftMilestone {
 	title: string;
@@ -68,6 +46,56 @@ interface ImportSummary {
 	chapterTitles: string[];
 }
 
+export interface CourseRailItem {
+	course: CourseScope;
+	completed: number;
+	total: number;
+	currentChapter: NaturalChapter | null;
+	nextExam: Milestone | null;
+	selfPaced: boolean;
+}
+
+export interface ChapterEditDraft {
+	title: string;
+	groupTitle: string;
+	keyPoints: string;
+	targetDate: string;
+}
+
+export interface ChapterReferences {
+	milestones: Milestone[];
+	prerequisites: NaturalChapter[];
+	isCurrent: boolean;
+}
+
+export interface RevisionEntry {
+	title: string;
+	groupTitle?: string;
+	keyPoints: string[];
+	/** Existing chapter this entry keeps, when the learner chose one. */
+	retainChapterId?: string;
+}
+
+export interface RevisionPreview {
+	mode: "append" | "replace";
+	entries: RevisionEntry[];
+	created: number;
+	renamed: number;
+	retainedChapterIds: string[];
+	removed: NaturalChapter[];
+}
+
+export class CurriculumActionFailure extends Error {
+	readonly status: number;
+	readonly code: string;
+
+	constructor(message: string, status: number, code: string) {
+		super(message);
+		this.name = "CurriculumActionFailure";
+		this.status = status;
+		this.code = code;
+	}
+}
 
 export function chapterStatusBadge(
 	status: MaterializationStatus,
@@ -100,7 +128,9 @@ export function chapterStatusBadge(
 }
 
 /** Dot tone for a chapter's materialization state. */
-export function chapterTone(status: NaturalChapter["materializationStatus"]): "success" | "info" | "neutral" {
+export function chapterTone(
+	status: NaturalChapter["materializationStatus"],
+): "success" | "info" | "neutral" {
 	if (status === "materialized") return "success";
 	if (status === "skeleton") return "neutral";
 	return "info";
@@ -168,21 +198,208 @@ export function formatFileSize(bytes: number): string {
 	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/**
+ * The selected course for a URL. An explicit `course` id wins even when it
+ * does not exist, so the page can say "not found" instead of silently opening
+ * a different course. Without an explicit id the first active course wins,
+ * then the first course in the file.
+ */
 export function resolveInitialCourseId(
 	curriculum: CurriculumOverviewData | null | undefined,
 	preferredId?: string | null,
 ): string | null {
 	const courses = curriculum?.courses ?? [];
 	if (courses.length === 0) return null;
-	if (preferredId && courses.some((c) => c.courseId === preferredId)) {
-		return preferredId;
-	}
+	if (preferredId) return preferredId;
 	return courses.find((c) => c.lifecycle === "active")?.courseId ?? courses[0]!.courseId;
 }
 
+function chaptersOf(chapters: NaturalChapter[], courseId: string): NaturalChapter[] {
+	return chapters
+		.filter((chapter) => chapter.courseId === courseId)
+		.sort((a, b) => a.order - b.order);
+}
+
+/** Personal progress: chapters the learner marked done. */
+export function personalProgress(
+	chapters: NaturalChapter[],
+	courseId: string,
+): { completed: number; total: number } {
+	const own = chapters.filter((chapter) => chapter.courseId === courseId);
+	return {
+		completed: own.filter((chapter) => Boolean(chapter.completedAt)).length,
+		total: own.length,
+	};
+}
+
+export function conceptsExtracted(
+	chapters: NaturalChapter[],
+	courseId: string,
+): { extracted: number; total: number } {
+	const own = chapters.filter((chapter) => chapter.courseId === courseId);
+	return {
+		extracted: own.filter((chapter) => chapter.materializationStatus === "materialized").length,
+		total: own.length,
+	};
+}
+
+export function currentChapterOf(
+	course: CourseScope | null | undefined,
+	chapters: NaturalChapter[],
+): NaturalChapter | null {
+	if (!course?.currentChapterId) return null;
+	const chapter = chapters.find((ch) => ch.chapterId === course.currentChapterId);
+	if (!chapter || chapter.courseId !== course.courseId || chapter.completedAt) return null;
+	return chapter;
+}
+
+export function firstIncompleteChapterOf(
+	chapters: NaturalChapter[],
+	courseId: string,
+): NaturalChapter | null {
+	return chaptersOf(chapters, courseId).find((chapter) => !chapter.completedAt) ?? null;
+}
+
+export function nextIncompleteAfter(
+	chapters: NaturalChapter[],
+	courseId: string,
+	order: number,
+): NaturalChapter | null {
+	return (
+		chaptersOf(chapters, courseId).find(
+			(chapter) => chapter.order > order && !chapter.completedAt,
+		) ?? null
+	);
+}
+
+export function chapterReferences(
+	curriculum: CurriculumOverviewData | null | undefined,
+	course: CourseScope | null | undefined,
+	chapterId: string,
+): ChapterReferences {
+	const chapters = curriculum?.chapters ?? [];
+	const milestones = (curriculum?.milestones ?? []).filter((milestone) =>
+		milestone.chapterIds.includes(chapterId),
+	);
+	const prerequisites = chapters.filter((chapter) =>
+		chapter.prerequisiteChapterIds?.includes(chapterId),
+	);
+	return {
+		milestones,
+		prerequisites,
+		isCurrent: course?.currentChapterId === chapterId,
+	};
+}
+
+/** Renders the current outline as editable Markdown for a replace preview. */
+export function outlineToMarkdown(chapters: NaturalChapter[]): string {
+	return chapters
+		.map((chapter) => {
+			const lines = [`# ${chapter.title}`];
+			for (const point of chapter.keyPoints ?? []) lines.push(`- ${point}`);
+			return lines.join("\n");
+		})
+		.join("\n\n");
+}
+
+export interface RevisionDraft {
+	entries: RevisionEntry[];
+	removed: NaturalChapter[];
+	created: number;
+	renamed: number;
+	retainedChapterIds: string[];
+}
+
+/**
+ * Builds the revision preview. A chapter is auto-retained only when exactly one
+ * existing chapter and exactly one new entry share the same trimmed title;
+ * every other pairing is an explicit learner choice.
+ */
+export function buildRevisionDraft(
+	existing: NaturalChapter[],
+	entries: RevisionEntry[],
+	mode: "append" | "replace",
+): RevisionDraft {
+	if (mode === "append") {
+		return {
+			entries,
+			removed: [],
+			created: entries.length,
+			renamed: 0,
+			retainedChapterIds: [],
+		};
+	}
+	const own = [...existing].sort((a, b) => a.order - b.order);
+	const explicit = new Set(
+		entries.flatMap((entry) => (entry.retainChapterId ? [entry.retainChapterId] : [])),
+	);
+
+	const titleCounts = new Map<string, number>();
+	for (const entry of entries) {
+		if (entry.retainChapterId) continue;
+		titleCounts.set(entry.title, (titleCounts.get(entry.title) ?? 0) + 1);
+	}
+	const byTitle = new Map<string, NaturalChapter | "ambiguous">();
+	for (const chapter of own) {
+		if (explicit.has(chapter.chapterId)) continue;
+		const key = chapter.title.trim();
+		byTitle.set(key, byTitle.has(key) ? "ambiguous" : chapter);
+	}
+
+	const used = new Set(explicit);
+	const resolved = entries.map((entry) => {
+		if (entry.retainChapterId) return entry;
+		if (titleCounts.get(entry.title) !== 1) return entry;
+		const candidate = byTitle.get(entry.title.trim());
+		if (!candidate || candidate === "ambiguous" || used.has(candidate.chapterId)) return entry;
+		used.add(candidate.chapterId);
+		return { ...entry, retainChapterId: candidate.chapterId };
+	});
+
+	const renamed = resolved.filter((entry) => {
+		if (!entry.retainChapterId) return false;
+		const original = own.find((chapter) => chapter.chapterId === entry.retainChapterId);
+		return original ? original.title !== entry.title : false;
+	}).length;
+	const removed = own.filter((chapter) => !used.has(chapter.chapterId));
+	return {
+		entries: resolved,
+		removed,
+		created: resolved.filter((entry) => !entry.retainChapterId).length,
+		renamed,
+		retainedChapterIds: [...used],
+	};
+}
+
+async function postCurriculumAction<T>(
+	body: Record<string, unknown>,
+): Promise<{ curriculum: CurriculumOverviewData; value: T }> {
+	const res = await fetch("/api/curriculum", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	const data = (await res.json().catch(() => ({}))) as {
+		error?: string;
+		code?: string;
+		curriculum?: CurriculumOverviewData;
+		value?: T;
+	};
+	if (!res.ok) {
+		throw new CurriculumActionFailure(
+			data.error || `Request failed (${res.status})`,
+			res.status,
+			data.code || "request_failed",
+		);
+	}
+	if (!data.curriculum) {
+		throw new CurriculumActionFailure("The server returned no curriculum", 500, "no_curriculum");
+	}
+	return { curriculum: data.curriculum, value: data.value as T };
+}
+
 /** The workspace model: every piece of data, state and handler the Courses
- *  surfaces render. Extracted from CoursesWorkspace (C5) without behaviour
- *  changes; panels receive this object. */
+ *  surfaces render. Panels receive this object. */
 export function useCoursesWorkspace({
 	initialCurriculum = null,
 	initialTab = "courses",
@@ -193,37 +410,33 @@ export function useCoursesWorkspace({
 	const notifyHub = useNotifyHub();
 	const { appearance } = useAppearance();
 	const telemetryMode = appearance.telemetryMode;
-	// The sidebar owns the course list on wide screens; the header switcher is
-	// the collapsed/narrow fallback. `useSidebar` has a safe default context,
-	// so standalone test renders (no provider) still work.
 	const { open: sidebarOpen } = useSidebar();
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 
 	const [curriculum, setCurriculum] = useState<CurriculumOverviewData | null>(initialCurriculum);
 	const [forecasts, setForecasts] = useState<MilestoneForecast[]>([]);
-	const [activeTab, setActiveTab] = useState<"courses" | "import">(initialTab);
-	const [selectedCourseId, setSelectedCourseId] = useState<string | null>(() =>
-		resolveInitialCourseId(initialCurriculum, initialCourseId),
-	);
+	const [activeTab, setActiveTabState] = useState<"courses" | "new">(initialTab);
+	const [explicitCourseId, setExplicitCourseId] = useState<string | null>(initialCourseId);
+	const [detailTab, setDetailTab] = useState<CourseDetailTab>("outline");
+	const [railCollapsed, setRailCollapsed] = useState(false);
 	const [loading, setLoading] = useState(initialCurriculum === null);
 	const [error, setError] = useState<string | null>(null);
+	const [notice, setNotice] = useState<string | null>(null);
+	const [busyAction, setBusyAction] = useState<string | null>(null);
 
-	// Study Chapter session launch
+	// Study / materialize
 	const starterRef = useRef(new SessionStarter());
 	const contentScrollRef = useRef<HTMLDivElement | null>(null);
 	const materializeFormRef = useRef<HTMLDivElement | null>(null);
 	const materializeFeedbackRef = useRef<HTMLParagraphElement | null>(null);
 	const [startingChapterId, setStartingChapterId] = useState<string | null>(null);
 	const [setupOpen, setSetupOpen] = useState(false);
-
-	// Schedule Simulator drawer
 	const [negotiateOpen, setNegotiateOpen] = useState(false);
-
-	// Inline chapter materialization
 	const [expandedChapterId, setExpandedChapterId] = useState<string | null>(null);
 	const [collapsedChapterGroups, setCollapsedChapterGroups] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	);
+	const [showCompleted, setShowCompleted] = useState(false);
 	const [sourceText, setSourceText] = useState("");
 	const [deterministic, setDeterministic] = useState(true);
 	const [materializing, setMaterializing] = useState(false);
@@ -233,51 +446,205 @@ export function useCoursesWorkspace({
 		text: string;
 	} | null>(null);
 
-	// Syllabus importer state
+	// Outline editing
+	const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
+	const [editDraft, setEditDraft] = useState<ChapterEditDraft>({
+		title: "",
+		groupTitle: "",
+		keyPoints: "",
+		targetDate: "",
+	});
+	const [addingChapter, setAddingChapter] = useState(false);
+	const [newChapterTitle, setNewChapterTitle] = useState("");
+	const [newChapterGroup, setNewChapterGroup] = useState("");
+	const [pendingDelete, setPendingDelete] = useState<NaturalChapter | null>(null);
+
+	// Create form
+	const [createSource, setCreateSource] = useState<CourseCreateSource>("blank");
 	const [courseTitle, setCourseTitle] = useState("");
 	const [courseCode, setCourseCode] = useState("");
-	const [termTitle, setTermTitle] = useState("");
+	const [courseGoal, setCourseGoal] = useState("");
+	const [termChoice, setTermChoice] = useState("");
+	const [newTermName, setNewTermName] = useState("");
 	const [startDate, setStartDate] = useState("");
 	const [endDate, setEndDate] = useState("");
 	const [syllabusText, setSyllabusText] = useState("");
 	const [selectedFile, setSelectedFile] = useState<File | null>(null);
 	const [dragActive, setDragActive] = useState(false);
 	const fileInputRef = useRef<HTMLInputElement>(null);
-	const [milestones, setMilestones] = useState<DraftMilestone[]>([]);
+	const [draftMilestones, setDraftMilestones] = useState<DraftMilestone[]>([]);
 	const [msTitle, setMsTitle] = useState("");
 	const [msDueDate, setMsDueDate] = useState("");
 	const [msKind, setMsKind] = useState<DraftMilestone["kind"]>("exam");
-	const [importing, setImporting] = useState(false);
+	const [creating, setCreating] = useState(false);
 	const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
 
-	useEffect(() => {
-		setActiveTab(initialTab);
-	}, [initialTab]);
+	// Outline revision
+	const [reviseOpen, setReviseOpen] = useState(false);
+	const [reviseMode, setReviseMode] = useState<"append" | "replace">("append");
+	const [reviseText, setReviseText] = useState("");
+	const [reviseBaseline, setReviseBaseline] = useState<string | null>(null);
+	const [reviseRetains, setReviseRetains] = useState<Record<number, string>>({});
+	const [reviseBusy, setReviseBusy] = useState(false);
 
-	useEffect(() => {
-		if (initialCourseId) {
-			setSelectedCourseId(initialCourseId);
-		}
-	}, [initialCourseId]);
+	// ─── Data ─────────────────────────────────────────────────────────────────
 
-	// A chapter deep in a long syllabus must not open its editor off-screen,
-	// and the result of the action must be visible where it happened.
-	useEffect(() => {
-		if (!expandedChapterId) return;
-		const form = materializeFormRef.current;
-		if (!form) return;
-		form.scrollIntoView?.({ block: "nearest" });
-		form.querySelector<HTMLTextAreaElement>("textarea")?.focus?.({ preventScroll: true });
-	}, [expandedChapterId]);
+	const terms = useMemo(() => curriculum?.terms ?? [], [curriculum]);
+	const courses = useMemo(() => curriculum?.courses ?? [], [curriculum]);
+	const chapters = useMemo(() => curriculum?.chapters ?? [], [curriculum]);
+	const allMilestones = useMemo(() => curriculum?.milestones ?? [], [curriculum]);
 
-	useEffect(() => {
-		if (!materializeFeedback) return;
-		materializeFeedbackRef.current?.scrollIntoView?.({ block: "nearest" });
-	}, [materializeFeedback]);
+	const termsById = useMemo(() => new Map(terms.map((t) => [t.termId, t])), [terms]);
+	const coursesById = useMemo(() => new Map(courses.map((c) => [c.courseId, c])), [courses]);
+	const forecastsByMilestoneId = useMemo(
+		() => new Map(forecasts.map((f) => [f.milestoneId, f])),
+		[forecasts],
+	);
+	const sortedMilestones = useMemo(
+		() => [...allMilestones].sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+		[allMilestones],
+	);
 
-	const refreshWorkspace = useCallback(async () => {
+	const selectedCourseId = resolveInitialCourseId(curriculum, explicitCourseId);
+	const selectedCourse = useMemo(
+		() => (selectedCourseId ? coursesById.get(selectedCourseId) ?? null : null),
+		[coursesById, selectedCourseId],
+	);
+	const notFoundCourseId =
+		explicitCourseId && curriculum && !coursesById.has(explicitCourseId)
+			? explicitCourseId
+			: null;
+
+	const selectedCourseChapters = useMemo(
+		() => (selectedCourse ? chaptersOf(chapters, selectedCourse.courseId) : []),
+		[chapters, selectedCourse],
+	);
+	const selectedCourseGroups = useMemo(() => {
+		let titled = 0;
+		return groupChapters(selectedCourseChapters).map((group) => ({
+			group,
+			groupIndex: group.title ? ++titled : 0,
+		}));
+	}, [selectedCourseChapters]);
+	const selectedCourseMilestones = useMemo(
+		() =>
+			selectedCourse
+				? sortedMilestones.filter((ms) => ms.courseId === selectedCourse.courseId)
+				: [],
+		[sortedMilestones, selectedCourse],
+	);
+	const selectedCourseProgress = useMemo(
+		() =>
+			selectedCourse
+				? personalProgress(chapters, selectedCourse.courseId)
+				: { completed: 0, total: 0 },
+		[chapters, selectedCourse],
+	);
+	const selectedCourseExtracted = useMemo(
+		() =>
+			selectedCourse
+				? conceptsExtracted(chapters, selectedCourse.courseId)
+				: { extracted: 0, total: 0 },
+		[chapters, selectedCourse],
+	);
+	const selectedCurrentChapter = useMemo(
+		() => currentChapterOf(selectedCourse, chapters),
+		[chapters, selectedCourse],
+	);
+	const selectedFirstIncomplete = useMemo(
+		() =>
+			selectedCourse ? firstIncompleteChapterOf(chapters, selectedCourse.courseId) : null,
+		[chapters, selectedCourse],
+	);
+
+	const railItems = useMemo<CourseRailItem[]>(
+		() =>
+			courses.map((course) => {
+				const progress = personalProgress(chapters, course.courseId);
+				const nextExam = sortedMilestones.find(
+					(ms) =>
+						ms.courseId === course.courseId &&
+						ms.kind === "exam" &&
+						/^\d{4}-\d{2}-\d{2}/.test(ms.dueDate) &&
+						Date.parse(ms.dueDate) >= Date.now() - 86_400_000,
+				);
+				return {
+					course,
+					completed: progress.completed,
+					total: progress.total,
+					currentChapter: currentChapterOf(course, chapters),
+					nextExam: nextExam ?? null,
+					selfPaced: !course.termId,
+				};
+			}),
+		[chapters, courses, sortedMilestones],
+	);
+
+	const railGroups = useMemo(() => {
+		const lifecycleOrder: CourseScope["lifecycle"][] = [
+			"active",
+			"planned",
+			"paused",
+			"archived",
+		];
+		return lifecycleOrder.map((lifecycle) => ({
+			lifecycle,
+			items: railItems.filter((item) => item.course.lifecycle === lifecycle),
+		}));
+	}, [railItems]);
+
+	// ─── URL + refresh ────────────────────────────────────────────────────────
+
+	const syncUrl = useCallback(
+		(nextCourseId: string | null, nextTab: "courses" | "new") => {
+			const params = new URLSearchParams();
+			if (nextTab === "new") params.set("tab", "new");
+			else if (nextCourseId) params.set("course", nextCourseId);
+			const query = params.toString();
+			router.replace(query ? `/courses?${query}` : "/courses");
+		},
+		[router],
+	);
+
+	const setActiveTab = useCallback(
+		(next: "courses" | "new") => {
+			setActiveTabState(next);
+			syncUrl(explicitCourseId, next);
+		},
+		[explicitCourseId, syncUrl],
+	);
+
+	const selectCourse = useCallback(
+		(courseId: string) => {
+			setExplicitCourseId(courseId);
+			setMaterializeFeedback(null);
+			setEditingChapterId(null);
+			setPendingDelete(null);
+			setReviseOpen(false);
+			contentScrollRef.current?.scrollTo?.({ top: 0 });
+			syncUrl(courseId, "courses");
+		},
+		[syncUrl],
+	);
+
+	// Back/forward keeps the visible course in step with the address bar.
+	useEffect(() => {
+		if (typeof window === "undefined") return;
+		const read = () => {
+			const params = new URLSearchParams(window.location.search);
+			const course = params.get("course");
+			const tab = params.get("tab");
+			setActiveTabState(tab === "new" ? "new" : "courses");
+			setExplicitCourseId(course && course.trim() ? course : null);
+		};
+		const onPopState = () => read();
+		window.addEventListener("popstate", onPopState);
+		return () => window.removeEventListener("popstate", onPopState);
+	}, []);
+
+	const refreshWorkspace = useCallback(async (preserveError = false) => {
 		setLoading(true);
-		setError(null);
+		if (!preserveError) setError(null);
 		try {
 			const [currRes, queueRes] = await Promise.all([
 				fetch("/api/curriculum", { cache: "no-store" }),
@@ -290,11 +657,6 @@ export function useCoursesWorkspace({
 				throw new Error(currData.error || `Failed to load courses (${currRes.status})`);
 			}
 			setCurriculum(currData);
-			setSelectedCourseId((prev) => {
-				if (prev && currData.courses.some((c) => c.courseId === prev)) return prev;
-				return resolveInitialCourseId(currData, initialCourseId);
-			});
-
 			if (queueRes?.ok) {
 				const queueData = (await queueRes.json().catch(() => null)) as {
 					milestoneForecasts?: MilestoneForecast[];
@@ -308,13 +670,12 @@ export function useCoursesWorkspace({
 		} finally {
 			setLoading(false);
 		}
-	}, [initialCourseId]);
+	}, []);
 
 	useEffect(() => {
 		if (initialCurriculum === null) {
 			void refreshWorkspace();
 		} else {
-			// Load milestone forecasts non-blockingly when curriculum was SSR-seeded
 			void fetch("/api/queue", { cache: "no-store" })
 				.then((res) => (res.ok ? res.json() : null))
 				.then((data: { milestoneForecasts?: MilestoneForecast[] } | null) => {
@@ -337,46 +698,46 @@ export function useCoursesWorkspace({
 		};
 	}, [notifyHub, refreshWorkspace]);
 
-	const terms = useMemo(() => curriculum?.terms ?? [], [curriculum]);
-	const courses = useMemo(() => curriculum?.courses ?? [], [curriculum]);
-	const chapters = useMemo(() => curriculum?.chapters ?? [], [curriculum]);
-	const allMilestones = useMemo(() => curriculum?.milestones ?? [], [curriculum]);
-	const deferredByCourse = useMemo(
-		() => curriculum?.deferredNodeIdsByCourse ?? {},
-		[curriculum],
+	useEffect(() => {
+		if (!expandedChapterId) return;
+		const form = materializeFormRef.current;
+		if (!form) return;
+		form.scrollIntoView?.({ block: "nearest" });
+		form.querySelector<HTMLTextAreaElement>("textarea")?.focus?.({ preventScroll: true });
+	}, [expandedChapterId]);
+
+	useEffect(() => {
+		if (!materializeFeedback) return;
+		materializeFeedbackRef.current?.scrollIntoView?.({ block: "nearest" });
+	}, [materializeFeedback]);
+
+	// ─── Actions ──────────────────────────────────────────────────────────────
+
+	const runAction = useCallback(
+		async <T,>(
+			key: string,
+			body: Record<string, unknown>,
+		): Promise<T | null> => {
+			setBusyAction(key);
+			setError(null);
+			setNotice(null);
+			try {
+				const result = await postCurriculumAction<T>(body);
+				setCurriculum(result.curriculum);
+				return result.value;
+			} catch (err) {
+				if (err instanceof CurriculumActionFailure && err.code === "stale_outline_preview") {
+					setError("That preview is out of date. Review it again and reapply.");
+				} else {
+					setError(err instanceof Error ? err.message : "The change was not saved");
+				}
+				return null;
+			} finally {
+				setBusyAction(null);
+			}
+		},
+		[],
 	);
-
-	const termsById = useMemo(() => new Map(terms.map((t) => [t.termId, t])), [terms]);
-	const coursesById = useMemo(() => new Map(courses.map((c) => [c.courseId, c])), [courses]);
-	const forecastsByMilestoneId = useMemo(
-		() => new Map(forecasts.map((f) => [f.milestoneId, f])),
-		[forecasts],
-	);
-
-	const sortedMilestones = useMemo(
-		() => [...allMilestones].sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
-		[allMilestones],
-	);
-
-	const selectedCourse = useMemo(
-		() => courses.find((c) => c.courseId === selectedCourseId) ?? courses[0] ?? null,
-		[courses, selectedCourseId],
-	);
-
-	const selectedCourseChapters = useMemo(() => {
-		if (!selectedCourse) return [];
-		return chapters
-			.filter((ch) => ch.courseId === selectedCourse.courseId)
-			.sort((a, b) => a.order - b.order);
-	}, [chapters, selectedCourse]);
-
-	const selectedCourseGroups = useMemo(() => {
-		let titled = 0;
-		return groupChapters(selectedCourseChapters).map((group) => ({
-			group,
-			groupIndex: group.title ? ++titled : 0,
-		}));
-	}, [selectedCourseChapters]);
 
 	const toggleChapterGroup = useCallback((key: string) => {
 		setCollapsedChapterGroups((prev) => {
@@ -387,96 +748,301 @@ export function useCoursesWorkspace({
 		});
 	}, []);
 
-	const selectCourse = useCallback((courseId: string) => {
-		setSelectedCourseId(courseId);
-		setMaterializeFeedback(null);
-		// The rail is sticky: without a reset, switching while deep in one
-		// syllabus lands mid-list in the next one.
-		contentScrollRef.current?.scrollTo?.({ top: 0 });
+	const toggleShowCompleted = useCallback(() => setShowCompleted((prev) => !prev), []);
+
+	// ─── Chapter actions ──────────────────────────────────────────────────────
+
+	const openChapterEditor = useCallback((chapter: NaturalChapter) => {
+		setEditingChapterId(chapter.chapterId);
+		setEditDraft({
+			title: chapter.title,
+			groupTitle: chapter.groupTitle ?? "",
+			keyPoints: (chapter.keyPoints ?? []).join("\n"),
+			targetDate: chapter.targetDate?.slice(0, 10) ?? "",
+		});
 	}, []);
 
-	const selectedCourseMilestones = useMemo(() => {
-		if (!selectedCourse) return [];
-		return sortedMilestones.filter((ms) => ms.courseId === selectedCourse.courseId);
-	}, [sortedMilestones, selectedCourse]);
+	const closeChapterEditor = useCallback(() => setEditingChapterId(null), []);
 
-	const handleStudyChapter = async (course: CourseScope, chapter: NaturalChapter) => {
-		if (startingChapterId) return;
-		if (catalog && (!configured || zeroKeys)) {
-			setSetupOpen(true);
-			return;
-		}
-		const strong = catalog?.slots.strong?.model;
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
-			openModelPicker();
-			return;
-		}
-
-		setStartingChapterId(chapter.chapterId);
-		setError(null);
-		const courseLabel = course.title || course.courseId;
-		const promptTitle = `Study ${courseLabel}: ${chapter.title}`;
-		try {
-			const target = await starterRef.current.start(
-				{ title: promptTitle, chapterId: chapter.chapterId },
-				fetch,
-				JSON.stringify(catalog?.slots.strong),
-			);
-			router.push(target);
-		} catch {
-			router.push(`/chat/new?prompt=${encodeURIComponent(promptTitle)}`);
-		} finally {
-			setStartingChapterId(null);
-		}
-	};
-
-	const handleMaterialize = async (chapter: NaturalChapter) => {
-		const trimmed = sourceText.trim();
-		if (!trimmed || materializing) return;
-		setMaterializing(true);
-		setError(null);
-		setMaterializeFeedback(null);
-		try {
-			const res = await fetch("/api/maintenance", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					action: "run",
-					kind: "chapter_materialize",
-					chapterId: chapter.chapterId,
-					sourceText: trimmed,
-					...(deterministic ? { deterministic: true } : {}),
-				}),
-			});
-			const data = (await res.json().catch(() => ({}))) as {
-				error?: string;
-				result?: { createdNodeIds?: string[]; linkedNodeIds?: string[] };
-			};
-			if (!res.ok) {
-				throw new Error(data.error || `Materialization failed (${res.status})`);
+	const saveChapterEditor = useCallback(
+		async (courseId: string, chapterId: string) => {
+			if (!editDraft.title.trim()) {
+				setError("A chapter needs a title");
+				return;
 			}
-			const createdCount = data.result?.createdNodeIds?.length ?? 0;
-			const linkedCount = data.result?.linkedNodeIds?.length ?? 0;
-			setMaterializeFeedback({
-				chapterId: chapter.chapterId,
-				kind: "ok",
-				text: `Extracted concepts for "${chapter.title}" (${createdCount} created, ${linkedCount} linked).`,
+			const value = await runAction("edit:" + chapterId, {
+				action: "editChapter",
+				courseId,
+				chapterId,
+				title: editDraft.title.trim(),
+				groupTitle: editDraft.groupTitle.trim() ? editDraft.groupTitle.trim() : null,
+				keyPoints: editDraft.keyPoints
+					.split("\n")
+					.map((line) => line.trim())
+					.filter(Boolean),
+				targetDate: editDraft.targetDate.trim() ? editDraft.targetDate.trim() : null,
 			});
-			setExpandedChapterId(null);
-			setSourceText("");
-			await refreshWorkspace();
-		} catch (err) {
-			setMaterializeFeedback({
-				chapterId: chapter.chapterId,
-				kind: "error",
-				text: err instanceof Error ? err.message : "Failed to materialize chapter",
-			});
-		} finally {
-			setMaterializing(false);
-		}
-	};
+			if (value !== null) setEditingChapterId(null);
+		},
+		[editDraft, runAction],
+	);
 
-	const handleClearSelectedFile = () => {
+	const addChapter = useCallback(
+		async (courseId: string) => {
+			const title = newChapterTitle.trim();
+			if (!title) return;
+			const value = await runAction("add-chapter", {
+				action: "addChapter",
+				courseId,
+				title,
+				...(newChapterGroup.trim() ? { groupTitle: newChapterGroup.trim() } : {}),
+			});
+			if (value !== null) {
+				setNewChapterTitle("");
+				setAddingChapter(false);
+				setNotice(`Added "${title}".`);
+			}
+		},
+		[newChapterGroup, newChapterTitle, runAction],
+	);
+
+	const moveChapter = useCallback(
+		async (course: CourseScope, chapter: NaturalChapter, direction: -1 | 1) => {
+			const own = chaptersOf(chapters, course.courseId);
+			const index = own.findIndex((ch) => ch.chapterId === chapter.chapterId);
+			const target = own[index + direction];
+			if (index < 0 || !target) return;
+			const reordered = [...own];
+			reordered.splice(index, 1);
+			reordered.splice(index + direction, 0, chapter);
+			const groupTitle = target.groupTitle ?? null;
+			await runAction("move:" + chapter.chapterId, {
+				action: "reorderChapters",
+				courseId: course.courseId,
+				chapterIds: reordered.map((ch) => ch.chapterId),
+				movedChapterId: chapter.chapterId,
+				groupTitle,
+			});
+		},
+		[chapters, runAction],
+	);
+
+	const setCurrentChapter = useCallback(
+		async (courseId: string, chapterId: string | null) => {
+			await runAction("current:" + (chapterId ?? "clear"), {
+				action: "setCurrentChapter",
+				courseId,
+				chapterId,
+			});
+		},
+		[runAction],
+	);
+
+	const startFirstChapter = useCallback(
+		async (course: CourseScope) => {
+			const next = firstIncompleteChapterOf(chapters, course.courseId);
+			if (!next) return;
+			await setCurrentChapter(course.courseId, next.chapterId);
+			requestAnimationFrame(() => {
+				document
+					.querySelector(`[data-testid="workspace-chapter-${next.chapterId}"]`)
+					?.scrollIntoView?.({ block: "center" });
+			});
+		},
+		[chapters, setCurrentChapter],
+	);
+
+	const jumpToCurrentChapter = useCallback(() => {
+		if (!selectedCurrentChapter) return;
+		document
+			.querySelector(`[data-testid="workspace-chapter-${selectedCurrentChapter.chapterId}"]`)
+			?.scrollIntoView?.({ block: "center" });
+	}, [selectedCurrentChapter]);
+
+	const toggleComplete = useCallback(
+		async (course: CourseScope, chapter: NaturalChapter) => {
+			await runAction("complete:" + chapter.chapterId, {
+				action: "completeChapter",
+				courseId: course.courseId,
+				chapterId: chapter.chapterId,
+				completed: !chapter.completedAt,
+			});
+		},
+		[runAction],
+	);
+
+	const completeAndAdvance = useCallback(
+		async (course: CourseScope, chapter: NaturalChapter) => {
+			const value = await runAction<{ currentChapterId: string | null }>(
+				"advance:" + chapter.chapterId,
+				{
+					action: "completeAndAdvance",
+					courseId: course.courseId,
+					chapterId: chapter.chapterId,
+				},
+			);
+			if (value === null) return;
+			const remaining = chaptersOf(chapters, course.courseId).filter(
+				(ch) => ch.chapterId !== chapter.chapterId && !ch.completedAt,
+			);
+			if (!value.currentChapterId && remaining.length === 0) {
+				setNotice("Outline complete. Mark another chapter current whenever you come back.");
+			}
+		},
+		[chapters, runAction],
+	);
+
+	const confirmDeleteChapter = useCallback(async () => {
+		if (!pendingDelete || !selectedCourse) return;
+		const value = await runAction("delete:" + pendingDelete.chapterId, {
+			action: "deleteChapter",
+			courseId: selectedCourse.courseId,
+			chapterId: pendingDelete.chapterId,
+		});
+		if (value !== null) {
+			setPendingDelete(null);
+			setNotice("Chapter removed from the outline.");
+		}
+	}, [pendingDelete, runAction, selectedCourse]);
+
+	// ─── Study + materialize ──────────────────────────────────────────────────
+
+	const handleStudyChapter = useCallback(
+		async (course: CourseScope, chapter: NaturalChapter) => {
+			if (startingChapterId) return;
+			if (catalog && (!configured || zeroKeys)) {
+				setSetupOpen(true);
+				return;
+			}
+			const strong = catalog?.slots.strong?.model;
+			if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+				openModelPicker();
+				return;
+			}
+
+			setStartingChapterId(chapter.chapterId);
+			setError(null);
+			const courseLabel = course.title ?? course.courseId;
+			const promptTitle = `Study ${courseLabel}: ${chapter.title}`;
+			try {
+				const target = await starterRef.current.start(
+					{ title: promptTitle, chapterId: chapter.chapterId },
+					fetch,
+					JSON.stringify(catalog?.slots.strong),
+				);
+				router.push(target);
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Could not start a session");
+			} finally {
+				setStartingChapterId(null);
+			}
+		},
+		[catalog, configured, router, startingChapterId, zeroKeys],
+	);
+
+	const toggleMaterializePanel = useCallback(
+		(chapter: NaturalChapter) => {
+			if (expandedChapterId === chapter.chapterId) {
+				setExpandedChapterId(null);
+				return;
+			}
+			setExpandedChapterId(chapter.chapterId);
+			setMaterializeFeedback(null);
+			setSourceText((chapter.keyPoints ?? []).map((point) => `- ${point}`).join("\n"));
+		},
+		[expandedChapterId],
+	);
+
+	const handleMaterialize = useCallback(
+		async (chapter: NaturalChapter) => {
+			const trimmed = sourceText.trim();
+			if (!trimmed || materializing) return;
+			// The deterministic parser is offline; only a model-backed extraction
+			// needs the model setup.
+			if (!deterministic && catalog && (!configured || zeroKeys)) {
+				setSetupOpen(true);
+				return;
+			}
+			setMaterializing(true);
+			setError(null);
+			setMaterializeFeedback(null);
+			try {
+				const res = await fetch("/api/maintenance", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						action: "run",
+						kind: "chapter_materialize",
+						chapterId: chapter.chapterId,
+						sourceText: trimmed,
+						...(deterministic ? { deterministic: true } : {}),
+					}),
+				});
+				const data = (await res.json().catch(() => ({}))) as {
+					error?: string;
+					result?: {
+						createdNodeIds?: string[];
+						linkedNodeIds?: string[];
+						stale?: boolean;
+						staleReason?: string;
+					};
+				};
+				if (!res.ok) {
+					throw new Error(data.error || `Materialization failed (${res.status})`);
+				}
+				if (data.result?.stale) {
+					setMaterializeFeedback({
+						chapterId: chapter.chapterId,
+						kind: "error",
+						text:
+							data.result.staleReason ??
+							"The chapter changed while concepts were extracted. Review the outline and run it again.",
+					});
+					await refreshWorkspace();
+					return;
+				}
+				const createdCount = data.result?.createdNodeIds?.length ?? 0;
+				const linkedCount = data.result?.linkedNodeIds?.length ?? 0;
+				setMaterializeFeedback({
+					chapterId: chapter.chapterId,
+					kind: "ok",
+					text: `Extracted concepts for "${chapter.title}" (${createdCount} created, ${linkedCount} linked).`,
+				});
+				setExpandedChapterId(null);
+				setSourceText("");
+				await refreshWorkspace();
+			} catch (err) {
+				setMaterializeFeedback({
+					chapterId: chapter.chapterId,
+					kind: "error",
+					text: err instanceof Error ? err.message : "Failed to materialize chapter",
+				});
+			} finally {
+				setMaterializing(false);
+			}
+		},
+		[catalog, configured, deterministic, materializing, refreshWorkspace, sourceText, zeroKeys],
+	);
+
+	// ─── Create form ──────────────────────────────────────────────────────────
+
+	const clearCreateForm = useCallback(() => {
+		setCourseTitle("");
+		setCourseCode("");
+		setCourseGoal("");
+		setTermChoice("");
+		setNewTermName("");
+		setStartDate("");
+		setEndDate("");
+		setSyllabusText("");
+		setSelectedFile(null);
+		setDraftMilestones([]);
+		setMsTitle("");
+		setMsDueDate("");
+		setImportSummary(null);
+	}, []);
+
+	const handleClearSelectedFile = useCallback(() => {
 		setSelectedFile(null);
 		if (fileInputRef.current) {
 			try {
@@ -485,156 +1051,413 @@ export function useCoursesWorkspace({
 				// Ignore synthetic DOM restrictions
 			}
 		}
-	};
+	}, []);
 
-	const handleFileSelect = (file: File | undefined) => {
+	const handleFileSelect = useCallback((file: File | undefined) => {
 		if (!file) return;
-		setError(null);
 		if (isPdfFile(file)) {
 			setSelectedFile(file);
-			if (!courseTitle.trim()) {
-				setCourseTitle(file.name.replace(/\.pdf$/i, ""));
-			}
 			return;
 		}
 		setSelectedFile(null);
 		const reader = new FileReader();
 		reader.onload = () => {
 			const content = typeof reader.result === "string" ? reader.result : "";
-			if (content) {
-				setSyllabusText(content);
-				if (!courseTitle.trim()) {
-					setCourseTitle(file.name.replace(/\.(md|markdown|txt)$/i, ""));
-				}
-			}
+			if (content) setSyllabusText(content);
 		};
-		reader.onerror = () => setError("Failed to read selected file");
+		reader.onerror = () => setError("Failed to read the selected file");
 		reader.readAsText(file);
-	};
+	}, []);
 
-	const handleAddMilestone = () => {
+	const handleAddMilestone = useCallback(() => {
 		const title = msTitle.trim();
 		const dueDate = msDueDate.trim();
 		if (!title || !dueDate) return;
-		setMilestones((prev) => [...prev, { title, dueDate, kind: msKind }]);
+		setDraftMilestones((prev) => [...prev, { title, dueDate, kind: msKind }]);
 		setMsTitle("");
 		setMsDueDate("");
-	};
+	}, [msDueDate, msKind, msTitle]);
 
-	const handleImportSubmit = async (e?: React.FormEvent) => {
-		e?.preventDefault();
-		const trimmedCourse = courseTitle.trim();
-		const trimmedSyllabus = syllabusText.trim();
-		if (!trimmedCourse || (!trimmedSyllabus && !selectedFile) || importing) return;
+	const handleCreateSubmit = useCallback(
+		async (event?: React.FormEvent) => {
+			event?.preventDefault();
+			const title = courseTitle.trim();
+			if (!title) {
+				setError("A course needs a title");
+				return;
+			}
+			if (creating) return;
 
-		const allPendingMilestones: DraftMilestone[] =
-			msTitle.trim() && msDueDate.trim()
-				? [...milestones, { title: msTitle.trim(), dueDate: msDueDate.trim(), kind: msKind }]
-				: milestones;
+			const pendingMilestones: DraftMilestone[] =
+				msTitle.trim() && msDueDate.trim()
+					? [...draftMilestones, { title: msTitle.trim(), dueDate: msDueDate.trim(), kind: msKind }]
+					: draftMilestones;
 
-		setImporting(true);
-		setError(null);
-		setImportSummary(null);
-		try {
-			let res: Response;
-			if (selectedFile) {
-				const formData = new FormData();
-				formData.append("file", selectedFile);
-				formData.append("courseTitle", trimmedCourse);
-				if (courseCode.trim()) formData.append("courseId", courseCode.trim());
-				if (termTitle.trim()) formData.append("termTitle", termTitle.trim());
-				if (startDate.trim()) formData.append("startDate", startDate.trim());
-				if (endDate.trim()) formData.append("endDate", endDate.trim());
-				if (allPendingMilestones.length > 0) {
-					formData.append("milestones", JSON.stringify(allPendingMilestones));
-				}
-				if (trimmedSyllabus) formData.append("syllabusText", trimmedSyllabus);
-				res = await fetch("/api/curriculum/import-syllabus", {
-					method: "POST",
-					body: formData,
-				});
-			} else {
-				res = await fetch("/api/curriculum/import-syllabus", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						courseTitle: trimmedCourse,
+			setCreating(true);
+			setError(null);
+			setNotice(null);
+			setImportSummary(null);
+			try {
+				if (createSource === "blank") {
+					let termId: string | undefined;
+					if (termChoice === "__new") {
+						if (!newTermName.trim() || !startDate.trim() || !endDate.trim()) {
+							throw new Error("A new term needs a name, a start date and an end date");
+						}
+						const termValue = await postCurriculumAction<{ term: { termId: string } }>({
+							action: "createTerm",
+							name: newTermName.trim(),
+							startDate: startDate.trim(),
+							endDate: endDate.trim(),
+						});
+						setCurriculum(termValue.curriculum);
+						termId = termValue.value.term.termId;
+					} else if (termChoice) {
+						termId = termChoice;
+					}
+					const created = await postCurriculumAction<{ course: CourseScope }>({
+						action: "createCourse",
+						title,
 						...(courseCode.trim() ? { courseId: courseCode.trim() } : {}),
-						...(termTitle.trim() ? { termTitle: termTitle.trim() } : {}),
-						...(startDate.trim() ? { startDate: startDate.trim() } : {}),
-						...(endDate.trim() ? { endDate: endDate.trim() } : {}),
-						...(allPendingMilestones.length > 0 ? { milestones: allPendingMilestones } : {}),
-						syllabusText: trimmedSyllabus,
-					}),
+						...(termId ? { termId } : {}),
+						...(courseGoal.trim() ? { goal: courseGoal.trim() } : {}),
+					});
+					setCurriculum(created.curriculum);
+					selectCourse(created.value.course.courseId);
+					setActiveTab("courses");
+					setNotice(`Created "${title}". Add chapters whenever you are ready.`);
+					clearCreateForm();
+					return;
+				}
+
+				if (!syllabusText.trim() && !selectedFile) {
+					throw new Error("Provide a syllabus file or paste the outline");
+				}
+
+				let res: Response;
+				if (selectedFile) {
+					const formData = new FormData();
+					formData.append("file", selectedFile);
+					formData.append("courseTitle", title);
+					if (courseCode.trim()) formData.append("courseId", courseCode.trim());
+					if (courseGoal.trim()) formData.append("goal", courseGoal.trim());
+					if (termChoice && termChoice !== "__new") formData.append("termId", termChoice);
+					if (termChoice === "__new" && newTermName.trim()) {
+						formData.append("termTitle", newTermName.trim());
+					}
+					if (startDate.trim()) formData.append("startDate", startDate.trim());
+					if (endDate.trim()) formData.append("endDate", endDate.trim());
+					if (pendingMilestones.length > 0) {
+						formData.append("milestones", JSON.stringify(pendingMilestones));
+					}
+					if (syllabusText.trim()) formData.append("syllabusText", syllabusText.trim());
+					res = await fetch("/api/curriculum/import-syllabus", {
+						method: "POST",
+						body: formData,
+					});
+				} else {
+					res = await fetch("/api/curriculum/import-syllabus", {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({
+							courseTitle: title,
+							...(courseCode.trim() ? { courseId: courseCode.trim() } : {}),
+							...(courseGoal.trim() ? { goal: courseGoal.trim() } : {}),
+							...(termChoice === "__new"
+								? newTermName.trim()
+									? { termTitle: newTermName.trim() }
+									: {}
+								: termChoice
+									? { termId: termChoice }
+									: {}),
+							...(startDate.trim() ? { startDate: startDate.trim() } : {}),
+							...(endDate.trim() ? { endDate: endDate.trim() } : {}),
+							...(pendingMilestones.length > 0 ? { milestones: pendingMilestones } : {}),
+							syllabusText: syllabusText.trim(),
+						}),
+					});
+				}
+
+				const data = (await res.json().catch(() => ({}))) as {
+					error?: string;
+					code?: string;
+					course?: CourseScope;
+					chapters?: NaturalChapter[];
+					milestones?: Milestone[];
+				};
+				if (!res.ok) {
+					if (res.status === 409 && data.code === "course_exists") {
+						throw new Error(
+							`A course with that id already exists. Open it and revise its outline instead.`,
+						);
+					}
+					throw new Error(data.error || `Import failed (${res.status})`);
+				}
+
+				const importedChapters = data.chapters ?? [];
+				setImportSummary({
+					courseId: data.course?.courseId,
+					courseTitle: data.course?.title ?? title,
+					chapterCount: importedChapters.length,
+					milestoneCount: (data.milestones ?? []).length,
+					chapterTitles: importedChapters.map((chapter) => chapter.title),
 				});
+				if (data.course?.courseId) selectCourse(data.course.courseId);
+				setActiveTab("courses");
+				clearCreateForm();
+				await refreshWorkspace();
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Could not create the course");
+			} finally {
+				setCreating(false);
 			}
+		},
+		[
+			clearCreateForm,
+			courseCode,
+			courseGoal,
+			courseTitle,
+			createSource,
+			creating,
+			draftMilestones,
+			endDate,
+			msDueDate,
+			msKind,
+			msTitle,
+			newTermName,
+			refreshWorkspace,
+			selectCourse,
+			selectedFile,
+			setActiveTab,
+			startDate,
+			syllabusText,
+			termChoice,
+		],
+	);
 
-			const data = (await res.json().catch(() => ({}))) as {
-				error?: string;
-				course?: CourseScope;
-				chapters?: NaturalChapter[];
-				milestones?: Milestone[];
+	// ─── Outline revision ─────────────────────────────────────────────────────
+
+	const openReviseOutline = useCallback(
+		async (mode: "append" | "replace") => {
+			if (!selectedCourse) return;
+			setReviseMode(mode);
+			setReviseOpen(true);
+			setReviseBusy(true);
+			setReviseRetains({});
+			setError(null);
+			try {
+				const res = await fetch(
+					`/api/curriculum/baseline?courseId=${encodeURIComponent(selectedCourse.courseId)}`,
+					{ cache: "no-store" },
+				);
+				const data = (await res.json().catch(() => ({}))) as { baseline?: string; error?: string };
+				if (!res.ok || !data.baseline) {
+					throw new Error(data.error || "Could not prepare the outline preview");
+				}
+				setReviseBaseline(data.baseline);
+				setReviseText(
+					mode === "replace"
+						? outlineToMarkdown(chaptersOf(chapters, selectedCourse.courseId))
+						: "",
+				);
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Could not prepare the outline preview");
+				setReviseOpen(false);
+			} finally {
+				setReviseBusy(false);
+			}
+		},
+		[chapters, selectedCourse],
+	);
+
+	const closeReviseOutline = useCallback(() => {
+		setReviseOpen(false);
+		setReviseText("");
+		setReviseRetains({});
+		setReviseBaseline(null);
+	}, []);
+
+	const parsedRevisionEntries = useMemo<RevisionEntry[]>(() => {
+		const parsed = parseSyllabusOutline(reviseText);
+		return parsed.chapters.map((chapter, index) => {
+			const override = reviseRetains[index];
+			return {
+				title: chapter.title,
+				...(chapter.groupTitle ? { groupTitle: chapter.groupTitle } : {}),
+				keyPoints: chapter.keyPoints,
+				...(override ? { retainChapterId: override } : {}),
 			};
-			if (!res.ok) {
-				throw new Error(data.error || `Import failed (${res.status})`);
-			}
+		});
+	}, [reviseRetains, reviseText]);
 
-			const importedChapters = data.chapters ?? [];
-			const importedMilestones = data.milestones ?? [];
-			setImportSummary({
-				courseId: data.course?.courseId,
-				courseTitle: data.course?.title ?? trimmedCourse,
-				chapterCount: importedChapters.length,
-				milestoneCount: importedMilestones.length,
-				chapterTitles: importedChapters.map((c) => c.title),
-			});
-			if (data.course?.courseId) {
-				selectCourse(data.course.courseId);
+	const revisionDraft = useMemo(
+		() =>
+			buildRevisionDraft(
+				selectedCourse ? chaptersOf(chapters, selectedCourse.courseId) : [],
+				parsedRevisionEntries,
+				reviseMode,
+			),
+		[chapters, parsedRevisionEntries, reviseMode, selectedCourse],
+	);
+
+	const setRevisionRetain = useCallback((index: number, chapterId: string) => {
+		setReviseRetains((prev) => {
+			const next = { ...prev };
+			// One old chapter can back only one new entry.
+			for (const [key, value] of Object.entries(next)) {
+				if (value === chapterId) delete next[Number(key)];
 			}
-			setCourseTitle("");
-			setCourseCode("");
-			setTermTitle("");
-			setStartDate("");
-			setEndDate("");
-			setSyllabusText("");
-			handleClearSelectedFile();
-			setMilestones([]);
-			setMsTitle("");
-			setMsDueDate("");
-			await refreshWorkspace();
-		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to import syllabus");
-		} finally {
-			setImporting(false);
+			if (chapterId) next[index] = chapterId;
+			else delete next[index];
+			return next;
+		});
+	}, []);
+
+	const applyRevision = useCallback(async () => {
+		if (!selectedCourse || !reviseBaseline) return;
+		if (parsedRevisionEntries.length === 0) {
+			setError("The revision has no chapters to apply");
+			return;
 		}
-	};
+		setReviseBusy(true);
+		const value = await runAction("revise-outline", {
+			action: "reviseOutline",
+			courseId: selectedCourse.courseId,
+			mode: reviseMode,
+			baseline: reviseBaseline,
+			chapters: revisionDraft.entries,
+		});
+		if (value === null) {
+			// Keep the learner's text and refresh the baseline so the next apply
+			// runs against the outline as it is now.
+			try {
+				const res = await fetch(
+					`/api/curriculum/baseline?courseId=${encodeURIComponent(selectedCourse.courseId)}`,
+					{ cache: "no-store" },
+				);
+				const data = (await res.json().catch(() => ({}))) as { baseline?: string };
+				if (res.ok && data.baseline) setReviseBaseline(data.baseline);
+			} catch {
+				// The visible error already explains the failed apply.
+			}
+			await refreshWorkspace(true);
+		}
+		setReviseBusy(false);
+		if (value !== null) {
+			setNotice(
+				reviseMode === "append"
+					? `Added ${revisionDraft.created} chapter${revisionDraft.created === 1 ? "" : "s"}.`
+					: `Outline updated: ${revisionDraft.created} new, ${revisionDraft.retainedChapterIds.length} kept, ${revisionDraft.removed.length} removed.`,
+			);
+			closeReviseOutline();
+		}
+	}, [
+		closeReviseOutline,
+		parsedRevisionEntries.length,
+		revisionDraft,
+		reviseBaseline,
+		reviseBusy,
+		refreshWorkspace,
+		reviseMode,
+		runAction,
+		selectedCourse,
+	]);
+
+	// ─── Derived UI bits ──────────────────────────────────────────────────────
+
+	const pendingDeleteReferences = useMemo(
+		() =>
+			pendingDelete
+				? chapterReferences(curriculum, selectedCourse, pendingDelete.chapterId)
+				: { milestones: [], prerequisites: [], isCurrent: false },
+		[curriculum, pendingDelete, selectedCourse],
+	);
 
 	return {
+		// shell
 		telemetryMode,
 		sidebarOpen,
+		railCollapsed,
+		setRailCollapsed,
 		catalog,
 		configured,
 		zeroKeys,
-		curriculum,
-		forecasts,
 		activeTab,
 		setActiveTab,
-		selectedCourseId,
-		setSelectedCourseId,
+		detailTab,
+		setDetailTab,
 		loading,
 		error,
+		setError,
+		notice,
+		setNotice,
+		busyAction,
+		refreshWorkspace,
 		contentScrollRef,
-		materializeFormRef,
-		materializeFeedbackRef,
+		// data
+		curriculum,
+		terms,
+		courses,
+		chapters,
+		allMilestones,
+		termsById,
+		coursesById,
+		forecastsByMilestoneId,
+		sortedMilestones,
+		railItems,
+		railGroups,
+		selectedCourseId,
+		selectedCourse,
+		selectedTerm: selectedCourse?.termId ? termsById.get(selectedCourse.termId) : undefined,
+		notFoundCourseId,
+		selectedCourseChapters,
+		selectedCourseGroups,
+		selectedCourseMilestones,
+		selectedCourseProgress,
+		selectedCourseExtracted,
+		selectedCurrentChapter,
+		selectedFirstIncomplete,
+		selectCourse,
+		// chapter editing
+		editingChapterId,
+		editDraft,
+		setEditDraft,
+		openChapterEditor,
+		closeChapterEditor,
+		saveChapterEditor,
+		addingChapter,
+		setAddingChapter,
+		newChapterTitle,
+		setNewChapterTitle,
+		newChapterGroup,
+		setNewChapterGroup,
+		addChapter,
+		moveChapter,
+		setCurrentChapter,
+		startFirstChapter,
+		jumpToCurrentChapter,
+		toggleComplete,
+		completeAndAdvance,
+		pendingDelete,
+		setPendingDelete,
+		pendingDeleteReferences,
+		confirmDeleteChapter,
+		showCompleted,
+		toggleShowCompleted,
+		collapsedChapterGroups,
+		toggleChapterGroup,
+		// study + materialize
 		startingChapterId,
+		handleStudyChapter,
 		setupOpen,
 		setSetupOpen,
 		negotiateOpen,
 		setNegotiateOpen,
 		expandedChapterId,
 		setExpandedChapterId,
-		collapsedChapterGroups,
-		setCollapsedChapterGroups,
+		toggleMaterializePanel,
+		materializeFormRef,
+		materializeFeedbackRef,
 		sourceText,
 		setSourceText,
 		deterministic,
@@ -643,12 +1466,20 @@ export function useCoursesWorkspace({
 		setMaterializing,
 		materializeFeedback,
 		setMaterializeFeedback,
+		handleMaterialize,
+		// create
+		createSource,
+		setCreateSource,
 		courseTitle,
 		setCourseTitle,
 		courseCode,
 		setCourseCode,
-		termTitle,
-		setTermTitle,
+		courseGoal,
+		setCourseGoal,
+		termChoice,
+		setTermChoice,
+		newTermName,
+		setNewTermName,
 		startDate,
 		setStartDate,
 		endDate,
@@ -660,40 +1491,31 @@ export function useCoursesWorkspace({
 		dragActive,
 		setDragActive,
 		fileInputRef,
-		milestones,
-		setMilestones,
+		draftMilestones,
+		setDraftMilestones,
 		msTitle,
 		setMsTitle,
 		msDueDate,
 		setMsDueDate,
 		msKind,
 		setMsKind,
-		importing,
-		setImporting,
+		creating,
 		importSummary,
-		setImportSummary,
-		refreshWorkspace,
-		terms,
-		courses,
-		chapters,
-		allMilestones,
-		deferredByCourse,
-		termsById,
-		coursesById,
-		forecastsByMilestoneId,
-		sortedMilestones,
-		selectedCourse,
-		selectedCourseChapters,
-		selectedCourseGroups,
-		toggleChapterGroup,
-		selectCourse,
-		selectedCourseMilestones,
-		handleStudyChapter,
-		handleMaterialize,
+		handleCreateSubmit,
 		handleClearSelectedFile,
 		handleFileSelect,
 		handleAddMilestone,
-		handleImportSubmit,
+		// revision
+		reviseOpen,
+		reviseMode,
+		reviseText,
+		setReviseText,
+		reviseBusy,
+		openReviseOutline,
+		closeReviseOutline,
+		revisionDraft,
+		setRevisionRetain,
+		applyRevision,
 	};
 }
 

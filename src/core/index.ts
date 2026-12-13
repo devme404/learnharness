@@ -166,6 +166,7 @@ export {
 	type ChapterGroup,
 	type ChapterTimelineEntry,
 	type CourseProgress,
+	type CurriculumOverviewData,
 	type CurriculumState,
 	type LazyWindowInput,
 	type LazyWindowPlan,

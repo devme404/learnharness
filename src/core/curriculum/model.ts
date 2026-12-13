@@ -14,6 +14,7 @@ import type {
 export type {
 	CourseLifecycle,
 	CourseScope,
+	CurriculumOverviewData,
 	MaterializationStatus,
 	Milestone,
 	NaturalChapter,

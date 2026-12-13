@@ -100,9 +100,6 @@
 	"components/graph-folder-filter.tsx": {
 		"uppercase": 1
 	},
-	"components/harness/curriculum-manager-drawer.tsx": {
-		"font-mono": 11
-	},
 	"components/harness/local-projects-drawer.tsx": {
 		"font-mono": 7
 	},
@@ -287,5 +284,14 @@
 	"components/workspace/command-palette.tsx": {
 		"font-mono": 6,
 		"surface-alpha": 3
+	},
+	"components/workspace/courses-chapter-list.tsx": {
+		"font-mono": 1
+	},
+	"components/workspace/courses-import-panel.tsx": {
+		"font-mono": 1
+	},
+	"components/workspace/courses-outline-revise.tsx": {
+		"font-mono": 1
 	}
 }
