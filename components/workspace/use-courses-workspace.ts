@@ -27,6 +27,8 @@ export interface CoursesWorkspaceProps {
 	initialCurriculum?: CurriculumOverviewData | null;
 	initialTab?: "courses" | "new";
 	initialCourseId?: string | null;
+	/** A deep link may name one chapter to open and locate. */
+	initialChapterId?: string | null;
 	initialConfigured?: boolean;
 }
 
@@ -433,6 +435,7 @@ export function useCoursesWorkspace({
 	initialCurriculum = null,
 	initialTab = "courses",
 	initialCourseId = null,
+	initialChapterId = null,
 	initialConfigured = true,
 }: CoursesWorkspaceProps) {
 	const router = useRouter();
@@ -447,6 +450,9 @@ export function useCoursesWorkspace({
 	const [chats, setChats] = useState<ChatListItem[]>([]);
 	const [activeTab, setActiveTabState] = useState<"courses" | "new">(initialTab);
 	const [explicitCourseId, setExplicitCourseId] = useState<string | null>(initialCourseId);
+	// A deep link may name one chapter to open and locate; it never starts a
+	// session by itself.
+	const [explicitChapterId, setExplicitChapterId] = useState<string | null>(initialChapterId);
 	const [detailTab, setDetailTab] = useState<CourseDetailTab>("outline");
 	const [railCollapsed, setRailCollapsed] = useState(false);
 	const [loading, setLoading] = useState(initialCurriculum === null);
@@ -544,6 +550,28 @@ export function useCoursesWorkspace({
 		explicitCourseId && curriculum && !coursesById.has(explicitCourseId)
 			? explicitCourseId
 			: null;
+	const notFoundChapterId =
+		!notFoundCourseId &&
+		explicitChapterId &&
+		selectedCourse &&
+		curriculum &&
+		!chapters.some(
+			(chapter) =>
+				chapter.chapterId === explicitChapterId &&
+				chapter.courseId === selectedCourse.courseId,
+		)
+			? explicitChapterId
+			: null;
+
+	useEffect(() => {
+		if (!explicitChapterId || notFoundChapterId) return;
+		const handle = requestAnimationFrame(() => {
+			document
+				.querySelector(`[data-testid="workspace-chapter-${explicitChapterId}"]`)
+				?.scrollIntoView?.({ block: "center" });
+		});
+		return () => cancelAnimationFrame(handle);
+	}, [explicitChapterId, notFoundChapterId, selectedCourse?.courseId]);
 
 	const selectedCourseChapters = useMemo(
 		() => (selectedCourse ? chaptersOf(chapters, selectedCourse.courseId) : []),
@@ -672,6 +700,7 @@ export function useCoursesWorkspace({
 			setMaterializeFeedback(null);
 			setEditingChapterId(null);
 			setPendingDelete(null);
+			setExplicitChapterId(null);
 			setReviseOpen(false);
 			contentScrollRef.current?.scrollTo?.({ top: 0 });
 			syncUrl(courseId, "courses");
@@ -683,11 +712,14 @@ export function useCoursesWorkspace({
 	useEffect(() => {
 		if (typeof window === "undefined") return;
 		const read = () => {
+			if (!window.location) return;
 			const params = new URLSearchParams(window.location.search);
 			const course = params.get("course");
 			const tab = params.get("tab");
+			const chapter = params.get("chapter");
 			setActiveTabState(tab === "new" ? "new" : "courses");
 			setExplicitCourseId(course && course.trim() ? course : null);
+			setExplicitChapterId(chapter && chapter.trim() ? chapter : null);
 		};
 		const onPopState = () => read();
 		window.addEventListener("popstate", onPopState);
@@ -763,6 +795,12 @@ export function useCoursesWorkspace({
 			for (const off of offs) off();
 		};
 	}, [notifyHub, refreshWorkspace]);
+
+	useEffect(() => {
+		if (typeof window === "undefined" || !window.location) return;
+		const chapter = new URLSearchParams(window.location.search).get("chapter");
+		if (chapter && chapter.trim()) setExplicitChapterId(chapter);
+	}, []);
 
 	useEffect(() => {
 		if (!expandedChapterId) return;
@@ -1533,6 +1571,7 @@ export function useCoursesWorkspace({
 		selectedCourse,
 		selectedTerm: selectedCourse?.termId ? termsById.get(selectedCourse.termId) : undefined,
 		notFoundCourseId,
+		notFoundChapterId,
 		selectedCourseChapters,
 		selectedCourseGroups,
 		selectedCourseMilestones,

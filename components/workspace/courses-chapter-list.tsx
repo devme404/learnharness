@@ -189,6 +189,7 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 		selectedCourse,
 		selectedTerm,
 		notFoundCourseId,
+		notFoundChapterId,
 		selectedCourseChapters,
 		selectedCourseGroups,
 		selectedCourseMilestones,
@@ -660,6 +661,16 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 				data-testid={`course-detail-${selectedCourse.courseId}`}
 				className="flex flex-col gap-4"
 			>
+				{notFoundChapterId && (
+					<p
+						role="alert"
+						data-testid="course-chapter-not-found"
+						className="rounded-card border border-danger-border bg-danger-subtle px-3 py-2 text-xs text-danger-fg"
+					>
+						Chapter <span className="tabular-nums">{notFoundChapterId}</span> is not part of
+						this course. Nothing was created.
+					</p>
+				)}
 				<header
 					data-testid={`course-overview-band-${selectedCourse.courseId}`}
 					className="flex flex-col gap-4 border-b border-border-subtle pb-5 md:flex-row md:items-end md:justify-between"

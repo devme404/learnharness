@@ -7,9 +7,9 @@ export const dynamic = "force-dynamic";
 export default async function CoursesPage({
 	searchParams,
 }: {
-	searchParams: Promise<{ tab?: string; course?: string }>;
+	searchParams: Promise<{ tab?: string; course?: string; chapter?: string }>;
 }) {
-	const { tab, course } = await searchParams;
+	const { tab, course, chapter } = await searchParams;
 	const initialCurriculum = getCurriculumOverview();
 	const initialConfigured = slotsConfigured(readSettingsRecord()?.models);
 
@@ -18,6 +18,7 @@ export default async function CoursesPage({
 			initialCurriculum={initialCurriculum}
 			initialTab={tab === "new" ? "new" : "courses"}
 			initialCourseId={course ?? null}
+			initialChapterId={chapter ?? null}
 			initialConfigured={initialConfigured}
 		/>
 	);

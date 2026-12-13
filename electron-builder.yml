@@ -156,6 +156,13 @@ dmg:
       y: 190
       type: link
       path: /Applications
+# dtudy:// deep links (B1). electron-builder writes the Linux
+# x-scheme-handler MIME entry and the macOS CFBundleURLTypes; the renderer
+# only navigates on a validated link.
+protocols:
+  - name: Dtudy
+    schemes:
+      - dtudy
 afterPack: scripts/after-pack.cjs
 win:
   icon: build/icon.ico

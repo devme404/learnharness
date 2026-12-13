@@ -27,6 +27,10 @@
  *   window.lh.onOpenSettings(cb) — menu navigation, buffered until React
  *   subscribes after a window is reopened. Browser builds have no bridge.
  *
+ *   window.lh.onDeepLink(cb) — a parsed dtudy:// link from the shell
+ *   (cold start, second instance or macOS open-url). Buffered until React
+ *   subscribes; the link object is already validated by the main process.
+ *
  *   window.lh.setAppearance(a) — the active theme's { mode, background }
  *   (theme wave, 2026-11-04): main sets nativeTheme.themeSource and
  *   repaints the native window background / control overlay to match.
@@ -37,6 +41,12 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 let openSettingsListener = null;
 let pendingOpenSettings = null;
+let deepLinkListener = null;
+const pendingDeepLinks = [];
+ipcRenderer.on("lh:deep-link", (_event, link) => {
+	if (deepLinkListener) deepLinkListener(link);
+	else pendingDeepLinks.push(link);
+});
 ipcRenderer.on("lh:open-settings", (_event, section) => {
 	if (openSettingsListener) openSettingsListener(section);
 	else pendingOpenSettings = section;
@@ -102,6 +112,16 @@ contextBridge.exposeInMainWorld("lh", {
 	installUpdate: () => ipcRenderer.send("lh:update-install"),
 	getUpdateState: () => ipcRenderer.invoke("lh:update:get"),
 	checkForUpdates: () => ipcRenderer.invoke("lh:update:check"),
+	onDeepLink: (cb) => {
+		deepLinkListener = cb;
+		while (pendingDeepLinks.length > 0) {
+			const link = pendingDeepLinks.shift();
+			if (link) cb(link);
+		}
+		return () => {
+			if (deepLinkListener === cb) deepLinkListener = null;
+		};
+	},
 	onOpenSettings: (cb) => {
 		openSettingsListener = cb;
 		if (pendingOpenSettings !== null) {

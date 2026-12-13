@@ -23,6 +23,9 @@ if (!process.env.LH_TEST_ISOLATED_DATA) {
 	fs.writeFileSync(authFile, "{}");
 	process.env.LH_DATA_DIR = path.join(root, "data");
 	process.env.LH_AUTH_FILE = authFile;
+	// Dtudy publishes its learning summary under XDG_DATA_HOME; tests must never
+	// touch the machine's real ~/.local/share/dtudy file.
+	process.env.XDG_DATA_HOME = path.join(root, "xdg-data");
 	process.env.LH_TEST_ISOLATED_DATA = "1";
 	const cleanup = () => {
 		fs.rmSync(root, { recursive: true, force: true });

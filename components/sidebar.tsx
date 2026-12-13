@@ -11,6 +11,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { PanelLeftCloseIcon } from "lucide-react";
 import { LhMark } from "@/components/lh-mark";
+import { DeepLinkBridge } from "@/components/deep-link-bridge";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import { CommandPalette } from "@/components/workspace/command-palette";
 import { SettingsDialogProvider } from "@/components/settings/settings-dialog.tsx";
@@ -115,6 +116,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 				<KeyboardShortcuts />
 				<CommandPalette />
 				<PluginWidgets />
+				<DeepLinkBridge />
 				<StartupMessage />
 			</SettingsDialogProvider></InteractionLayersProvider>
 		</HostContentRootContext.Provider>

@@ -853,3 +853,47 @@ describe("Courses workspace — sessions", () => {
 		void otherCourse;
 	});
 });
+
+describe("Courses workspace — deep-linked chapter", () => {
+	it("opens and locates the named chapter", async () => {
+		resetCurriculum();
+		seedCourse({ chapters: 3 });
+		installRouteFetch();
+		await mountNode(
+			wrapApp(
+				<CoursesWorkspace
+					initialCurriculum={null}
+					initialCourseId="course_ui"
+					initialChapterId="ch_ui_2"
+				/>,
+			),
+		);
+		await flush();
+		assert.ok(document.querySelector('[data-testid="workspace-chapter-ch_ui_2"]'));
+		assert.equal(document.querySelector('[data-testid="course-chapter-not-found"]'), null);
+	});
+
+	it("says a foreign chapter is not part of the course and creates nothing", async () => {
+		resetCurriculum();
+		const { chapterIds } = seedCourse({ chapters: 2 });
+		installRouteFetch();
+		await mountNode(
+			wrapApp(
+				<CoursesWorkspace
+					initialCurriculum={null}
+					initialCourseId="course_ui"
+					initialChapterId="ch_elsewhere"
+				/>,
+			),
+		);
+		await flush();
+		const notice = document.querySelector('[data-testid="course-chapter-not-found"]');
+		assert.ok(notice);
+		assert.ok(notice.textContent?.includes("ch_elsewhere"));
+		assert.equal(
+			stores.curriculumStore.readCourses().chapters.length,
+			chapterIds.length,
+			"nothing was created",
+		);
+	});
+});

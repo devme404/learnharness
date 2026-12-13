@@ -1,0 +1,364 @@
+/**
+ * Read-only learning summary export (B1.2).
+ *
+ * Dtudy is the only writer. It publishes one small JSON file under
+ * `$XDG_DATA_HOME/dtudy/learning-summary.json` (or
+ * `~/.local/share/dtudy/learning-summary.json`) so Personal System can show
+ * today's study plan without reading Dtudy's chats, curriculum files, internal
+ * Electron data or random ports. The file carries only ids, titles, counts and
+ * plan minutes: no paths, conversations, answers, graph state or model settings.
+ *
+ * A refresh reuses the existing queue and curriculum calculations. Refreshes
+ * coalesce per batch so one curriculum edit does not write the file three
+ * times, and the write never emits a queue event (which would loop). A failed
+ * export keeps the last complete file and records a diagnostic for the route.
+ */
+
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import {
+	courseDisplayTitle,
+	courseProgress,
+	resolveCurrentChapter,
+	type CourseScope,
+	type NaturalChapter,
+	type QueueItem,
+} from "../core/index.ts";
+import { writeFileAtomicSync } from "../store/atomic-write.ts";
+import { getCurriculumOverview } from "./curriculum-service.ts";
+import { getTodayQueue } from "./queue-service.ts";
+
+export const SUMMARY_VERSION = 1;
+export const SUMMARY_LANGUAGE = "Asia/Shanghai";
+
+export interface LearningSummaryCourse {
+	id: string;
+	title: string;
+	lifecycle: CourseScope["lifecycle"];
+	completed: number;
+	total: number;
+	currentChapter?: string;
+	canvasCourseId?: string;
+}
+
+export interface LearningSummaryTodayItem {
+	courseId?: string;
+	title: string;
+	action: QueueItem["actionKind"];
+	minutes: number;
+}
+
+export interface LearningSummaryFile {
+	version: typeof SUMMARY_VERSION;
+	generatedAt: string;
+	date: string;
+	budgetMinutes: number;
+	courses: LearningSummaryCourse[];
+	today: LearningSummaryTodayItem[];
+}
+
+export type LearningSummaryStatus = "current" | "stale" | "missing" | "invalid";
+
+export interface LearningSummaryReadResult {
+	status: LearningSummaryStatus;
+	summary: LearningSummaryFile | null;
+	error?: string;
+}
+
+/** `$XDG_DATA_HOME/dtudy/learning-summary.json`, else `~/.local/share/dtudy/…`. */
+export function learningSummaryPath(env: NodeJS.ProcessEnv = process.env): string {
+	const dataHome = env.XDG_DATA_HOME?.trim()
+		? env.XDG_DATA_HOME.trim()
+		: path.join(env.HOME?.trim() || os.homedir(), ".local", "share");
+	return path.join(dataHome, "dtudy", "learning-summary.json");
+}
+
+/** The local calendar day the summary describes (Asia/Shanghai). */
+export function summaryDate(nowMs: number = Date.now()): string {
+	return new Intl.DateTimeFormat("en-CA", {
+		timeZone: SUMMARY_LANGUAGE,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).format(new Date(nowMs));
+}
+
+/** ISO timestamp with the zone offset, so the reader never guesses the clock. */
+export function summaryTimestamp(nowMs: number = Date.now()): string {
+	const formatter = new Intl.DateTimeFormat("en-CA", {
+		timeZone: SUMMARY_LANGUAGE,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		second: "2-digit",
+		hour12: false,
+	});
+	const parts = Object.fromEntries(
+		formatter.formatToParts(new Date(nowMs)).map((part) => [part.type, part.value]),
+	);
+	const offsetName = new Intl.DateTimeFormat("en-US", {
+		timeZone: SUMMARY_LANGUAGE,
+		timeZoneName: "longOffset",
+	})
+		.formatToParts(new Date(nowMs))
+		.find((part) => part.type === "timeZoneName")?.value;
+	const offset = offsetName?.replace("GMT", "") || "+00:00";
+	return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${offset}`;
+}
+
+function summaryCourse(course: CourseScope, chapters: NaturalChapter[]): LearningSummaryCourse {
+	const progress = courseProgress(chapters, course.courseId);
+	const current = resolveCurrentChapter(course, chapters);
+	return {
+		id: course.courseId,
+		title: courseDisplayTitle(course),
+		lifecycle: course.lifecycle,
+		completed: progress.completed,
+		total: progress.total,
+		...(current ? { currentChapter: current.title } : {}),
+		...(course.canvasCourseId ? { canvasCourseId: course.canvasCourseId } : {}),
+	};
+}
+
+function summaryItem(item: QueueItem): LearningSummaryTodayItem {
+	return {
+		...(item.courseId ? { courseId: item.courseId } : {}),
+		title: item.title,
+		action: item.actionKind,
+		minutes: Math.max(0, Math.round(item.estimatedMinutes)),
+	};
+}
+
+/**
+ * Computes the summary from the same curriculum and queue the app shows.
+ * The queue read runs without the inbox hook: an export must never consume
+ * inbox work as a side effect of reading.
+ */
+export async function computeLearningSummary(
+	nowMs: number = Date.now(),
+): Promise<LearningSummaryFile> {
+	const curriculum = getCurriculumOverview();
+	// A no-op hook for the same reason `GET /api/queue` may take one: the export
+	// is a read, not another consumer of the inbox check.
+	const queue = await getTodayQueue({ nowMs, onBeforeQueueRead: () => {} });
+	return {
+		version: SUMMARY_VERSION,
+		generatedAt: summaryTimestamp(nowMs),
+		date: summaryDate(nowMs),
+		budgetMinutes: queue.budgetMinutes,
+		courses: curriculum.courses.map((course) =>
+			summaryCourse(course, curriculum.chapters),
+		),
+		today: queue.items.map(summaryItem),
+	};
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const ACTIONS = new Set([
+	"warmup_review",
+	"new_encode",
+	"review_recall",
+	"practice_interleave",
+	"l2_probe",
+	"micro_repair",
+	"closed_book_drill",
+]);
+
+function parseSummary(value: unknown): LearningSummaryFile | null {
+	if (!isRecord(value)) return null;
+	if (value.version !== SUMMARY_VERSION) return null;
+	if (typeof value.generatedAt !== "string" || !Number.isFinite(Date.parse(value.generatedAt))) {
+		return null;
+	}
+	if (typeof value.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.date)) return null;
+	if (typeof value.budgetMinutes !== "number" || !Number.isInteger(value.budgetMinutes)) return null;
+	if (!Array.isArray(value.courses) || !Array.isArray(value.today)) return null;
+
+	const ids = new Set<string>();
+	const courses: LearningSummaryCourse[] = [];
+	for (const raw of value.courses) {
+		if (!isRecord(raw)) return null;
+		const { id, title, lifecycle, completed, total } = raw;
+		if (typeof id !== "string" || !id.trim() || ids.has(id)) return null;
+		ids.add(id);
+		if (typeof title !== "string") return null;
+		if (
+			lifecycle !== "planned" &&
+			lifecycle !== "active" &&
+			lifecycle !== "paused" &&
+			lifecycle !== "archived"
+		) {
+			return null;
+		}
+		if (
+			typeof completed !== "number" ||
+			typeof total !== "number" ||
+			!Number.isInteger(completed) ||
+			!Number.isInteger(total) ||
+			completed < 0 ||
+			total < 0 ||
+			completed > total
+		) {
+			return null;
+		}
+		if (raw.currentChapter !== undefined && typeof raw.currentChapter !== "string") return null;
+		if (raw.canvasCourseId !== undefined && typeof raw.canvasCourseId !== "string") return null;
+		courses.push({
+			id,
+			title,
+			lifecycle,
+			completed,
+			total,
+			...(typeof raw.currentChapter === "string" ? { currentChapter: raw.currentChapter } : {}),
+			...(typeof raw.canvasCourseId === "string"
+				? { canvasCourseId: raw.canvasCourseId }
+				: {}),
+		});
+	}
+
+	const today: LearningSummaryTodayItem[] = [];
+	for (const raw of value.today) {
+		if (!isRecord(raw)) return null;
+		if (typeof raw.title !== "string" || !raw.title.trim()) return null;
+		if (typeof raw.action !== "string" || !ACTIONS.has(raw.action)) return null;
+		if (typeof raw.minutes !== "number" || !Number.isFinite(raw.minutes) || raw.minutes < 0) {
+			return null;
+		}
+		if (raw.courseId !== undefined && typeof raw.courseId !== "string") return null;
+		today.push({
+			...(typeof raw.courseId === "string" ? { courseId: raw.courseId } : {}),
+			title: raw.title,
+			action: raw.action as QueueItem["actionKind"],
+			minutes: Math.round(raw.minutes),
+		});
+	}
+
+	return {
+		version: SUMMARY_VERSION,
+		generatedAt: value.generatedAt,
+		date: value.date,
+		budgetMinutes: value.budgetMinutes,
+		courses,
+		today,
+	};
+}
+
+/**
+ * Reads the file and classifies it. A valid file from an earlier day is
+ * `stale` — the reader keeps the courses but must not show its plan or budget
+ * as today's.
+ */
+export function readLearningSummary(nowMs: number = Date.now()): LearningSummaryReadResult {
+	let raw: string;
+	try {
+		raw = fs.readFileSync(learningSummaryPath(), "utf-8");
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+			return { status: "missing", summary: null };
+		}
+		return {
+			status: "invalid",
+			summary: null,
+			error: "The learning summary could not be read",
+		};
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return { status: "invalid", summary: null, error: "The learning summary is not valid JSON" };
+	}
+	const summary = parseSummary(parsed);
+	if (!summary) {
+		return {
+			status: "invalid",
+			summary: null,
+			error: "The learning summary has an unsupported shape or version",
+		};
+	}
+	const date = summaryDate(nowMs);
+	if (summary.date > date) {
+		return {
+			status: "invalid",
+			summary: null,
+			error: "The learning summary is dated in the future",
+		};
+	}
+	return { status: summary.date === date ? "current" : "stale", summary };
+}
+
+// ─── Publisher ──────────────────────────────────────────────────────────────
+
+let lastError: string | null = null;
+let pendingRefresh: ReturnType<typeof setTimeout> | null = null;
+let refreshChain: Promise<void> = Promise.resolve();
+let subscribed = false;
+
+/** The last export failure, for the route to surface honestly. */
+export function lastLearningSummaryError(): string | null {
+	return lastError;
+}
+
+function writeSummary(summary: LearningSummaryFile): void {
+	const file = learningSummaryPath();
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	writeFileAtomicSync(file, `${JSON.stringify(summary, null, "\t")}\n`);
+}
+
+/**
+ * Serializes one export batch. Concurrent callers share the same chain, so a
+ * burst of curriculum/queue events produces at most one trailing write.
+ */
+export function refreshLearningSummary(nowMs?: number): Promise<void> {
+	refreshChain = refreshChain
+		.catch(() => {})
+		.then(async () => {
+			try {
+				writeSummary(await computeLearningSummary(nowMs));
+				lastError = null;
+			} catch (err) {
+				lastError = err instanceof Error ? err.message : String(err);
+				console.error("[learning-summary] export failed; keeping the last complete file:", err);
+			}
+		});
+	return refreshChain;
+}
+
+/** Coalesces refreshes triggered by events into one trailing write. */
+export function scheduleLearningSummary(delayMs = 250): void {
+	if (pendingRefresh) return;
+	pendingRefresh = setTimeout(() => {
+		pendingRefresh = null;
+		void refreshLearningSummary();
+	}, delayMs);
+	pendingRefresh.unref?.();
+}
+
+/**
+ * Wires the export to the events that can change it. Idempotent per process.
+ * Only queue/curriculum/epistemic changes are watched: session settlement emits
+ * epistemic + queue events, a budget change emits queue, and the daily rollover
+ * is caught by comparing dates on the next write.
+ */
+export function startLearningSummaryExport(): void {
+	if (subscribed) return;
+	subscribed = true;
+	void import("../core/events.ts").then(({ subscribe }) => {
+		subscribe((event) => {
+			if (
+				event.type === "curriculum-changed" ||
+				event.type === "queue-changed" ||
+				event.type === "epistemic-changed"
+			) {
+				scheduleLearningSummary();
+			}
+		});
+		void refreshLearningSummary();
+	});
+}

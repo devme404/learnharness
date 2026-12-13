@@ -31,6 +31,7 @@ const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt
 const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cjs");
 const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
+const { deepLinkFromArgv, parseDeepLink } = require("./deep-link.cjs");
 const { repointDesktopEntries } = require("./desktop-entry.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
 const { randomBytes } = require("node:crypto");
@@ -134,10 +135,20 @@ if (process.argv.includes("--browser-service")) {
 	// The whole normal boot — lock included — lives in this else: a helper is
 	// a SECOND instance of this very binary on purpose (the running app owns
 	// the lock), so it must never reach this check.
+	// Deep links belong to the normal boot only: never the browser-service
+	// helper, never the dev shell's protocol registration.
+	registerDeepLinkScheme();
+	app.on("open-url", (event, url) => {
+		event.preventDefault();
+		deliverDeepLink(url);
+	});
+
 	if (!app.requestSingleInstanceLock()) {
 		app.quit();
 	} else {
-		app.on("second-instance", () => {
+		app.on("second-instance", (_event, argv) => {
+			const link = deepLinkFromArgv(argv);
+			if (link) deliverDeepLink(link);
 			const win = BrowserWindow.getAllWindows()[0];
 			if (win) {
 				if (win.isMinimized()) win.restore();
@@ -157,6 +168,47 @@ let subscriptionChild = null;
 let desktopAPISecret = null;
 let reopenWindow = null;
 const trustedAppWindows = new Set();
+// The cold-start URI (Windows/Linux) and any link waiting for a window.
+let pendingDeepLink = null;
+
+/** Flush one queued deep link into the app window. */
+function flushDeepLink() {
+	const link = pendingDeepLink;
+	pendingDeepLink = null;
+	if (!link) return;
+	const win = BrowserWindow.getAllWindows()[0];
+	if (win && !win.webContents.isDestroyed()) win.webContents.send("lh:deep-link", link);
+}
+
+/** Parse + deliver one raw URI. Invalid links are logged, never navigated. */
+function deliverDeepLink(raw) {
+	const parsed = parseDeepLink(raw);
+	if (!parsed.ok) {
+		log(`deep link rejected: ${parsed.reason}`);
+		return;
+	}
+	const win = BrowserWindow.getAllWindows()[0];
+	if (win) {
+		if (win.isMinimized()) win.restore();
+		win.focus();
+		if (win.webContents.isLoadingMainFrame()) {
+			pendingDeepLink = parsed.link;
+			win.webContents.once("did-finish-load", flushDeepLink);
+			return;
+		}
+		win.webContents.send("lh:deep-link", parsed.link);
+		return;
+	}
+	// No window yet (cold activation before boot): keep the latest link and
+	// flush it once the window has loaded.
+	pendingDeepLink = parsed.link;
+}
+
+/** The packaged app owns the dtudy: scheme; a dev build never registers it. */
+function registerDeepLinkScheme() {
+	if (process.env.LH_DEV_URL || !app.isPackaged) return;
+	if (process.platform !== "darwin") app.setAsDefaultProtocolClient("dtudy");
+}
 
 // A GUI shell must never die to a stray exception (EPIPE dialogs, a race
 // in an event handler): the window + child server are the product, and
@@ -413,6 +465,7 @@ function createWindow(url, beforeLoad) {
 	// two applies any given zoom keypress.
 	win.webContents.on("did-finish-load", () => {
 		win.webContents.send("lh:zoom", win.webContents.getZoomFactor());
+		flushDeepLink();
 	});
 	win.webContents.on("before-input-event", (event, input) => {
 		if (input.type !== "keyDown" || !(input.meta || input.control)) return;
@@ -885,6 +938,10 @@ async function main() {
 		ipcMain.handle("lh:startup-message:take", event => messages && fromFirstWindow(event) ? messages.take() : null);
 		ipcMain.handle("lh:startup-message:dismiss", (event, id) => !!messages && fromFirstWindow(event) && messages.dismiss(id));
 	});
+	// A cold start passes the URI on argv (Windows/Linux); macOS uses open-url,
+	// which may already have queued it. Either way it waits for the window.
+	const coldLink = deepLinkFromArgv(process.argv);
+	if (coldLink) deliverDeepLink(coldLink);
 	log(`window open: ${url}`);
 	// Startup + 24h checks stay main-owned and read the current preference.
 	// No renderer subscription is required; late loads retrieve the snapshot.

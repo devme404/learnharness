@@ -58,6 +58,7 @@ import {
 } from "../agent/schedule-negotiator.ts";
 import { runSubagent } from "../agent/subagents/pi-run.ts";
 export { ScheduleNegotiationError };
+import { readExplicitBudget } from "./daily-budget.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
 
 export interface CodeDefenseSummary {
@@ -268,10 +269,15 @@ function readHypergraphData(graphStore: HypergraphStore | GraphStore): {
 function resolveDailyBudget(
 	requested: number | undefined,
 	terms: ReadonlyArray<Term>,
+	nowMs: number = Date.now(),
 ): number {
 	if (typeof requested === "number" && Number.isFinite(requested) && requested >= 0) {
 		return Math.round(requested);
 	}
+	// A budget the learner set for today wins over the term default; it expires
+	// with the local date and `0` is a real budget.
+	const explicit = readExplicitBudget(nowMs);
+	if (explicit !== undefined) return explicit;
 	const activeTerm = terms.find((t) => t.active) ?? terms[0];
 	if (
 		activeTerm &&
@@ -318,7 +324,7 @@ export async function getTodayQueue(
 	const states = replayEpistemicState(events, tombstones, crossEdges, nowMs);
 	const state = resolved.curriculumStore.readState();
 
-	const budgetMinutes = resolveDailyBudget(options.budgetMinutes, state.terms);
+	const budgetMinutes = resolveDailyBudget(options.budgetMinutes, state.terms, nowMs);
 
 	const queueResult: DailyQueueResult = solveDailyQueue({
 		nodes,
@@ -567,7 +573,7 @@ export async function negotiateSchedule(
 	const nowMs = input.nowMs ?? Date.now();
 	const nowIso = new Date(nowMs).toISOString();
 	const state = resolved.curriculumStore.readState();
-	const budgetMinutes = resolveDailyBudget(input.dailyBudgetMinutes, state.terms);
+	const budgetMinutes = resolveDailyBudget(input.dailyBudgetMinutes, state.terms, nowMs);
 
 	let patch: SchedulePatch;
 	if (input.patch) {

@@ -285,6 +285,48 @@ context), **Complete and advance** (the `completeAndAdvance` action plus the
 course page), and **Later**; once the pointer moved, advancing is not offered
 and the course page is the place to sort it out.
 
+## Desktop deep links
+
+The packaged shell owns the `dtudy:` scheme. A development build never
+registers it, so it cannot steal the owner's handler. `electron/deep-link.cjs`
+is the whole security boundary: it accepts only `dtudy://today`,
+`dtudy://today?budgetMinutes=<0–1440>`, `dtudy://course/<id>`,
+`dtudy://course/<id>/resume` and `dtudy://course/<id>/chapter/<id>`. Everything
+else — another scheme, credentials, a port, a fragment, unknown paths, extra or
+repeated parameters, a second decode layer, a separator smuggled into an id —
+is rejected and logged. Ids stay case-sensitive and are decoded exactly once.
+
+The URI arrives from a cold start's argv, a second instance's argv or macOS
+`open-url`, waits for the window to load, and is delivered as one parsed object
+to the renderer, which only navigates. Opening `today` with a budget stores it
+as the explicit budget for the local day; `/courses?course=…` selects the
+course; `…/resume` opens the newest unfinished teaching session for the current
+chapter when one exists and otherwise just opens the course; `…/chapter/…` opens
+and locates the chapter, and a chapter from another course says so. No link
+starts a session, calls a model or writes progress by itself.
+
+## Learning summary export
+
+Dtudy publishes one read-only file, `learning-summary.json`, under
+`$XDG_DATA_HOME/dtudy/` (or `~/.local/share/dtudy/`). It is the only thing
+Personal System reads from this app: it never reads chats, curriculum files,
+Electron's data directory or a random port. The file carries a version, a
+zone-aware timestamp, the local (`Asia/Shanghai`) day, the day's budget, every
+course with its personal completion and current chapter, and today's plan in
+solver order — no paths, conversations, answers, graph state or model settings.
+
+`src/server/learning-summary.ts` writes it from the same curriculum and queue
+the app shows, without the inbox hook (an export is a read, never a second
+consumer of inbox work) and without overwriting the explicit budget. Refreshes
+coalesce per event batch and never emit queue events, so the export cannot loop.
+Writes are atomic in the same directory; a failure keeps the last complete file
+and is surfaced by both routes. Readers classify the file as current, stale (an
+earlier day: courses stay, today's plan and budget do not), missing or invalid.
+
+The explicit daily budget lives in `data/learning-budget.json` and applies to
+every queue read for that local day — `0` is a real budget. Reads never write
+it; only a deliberate learner action (a deep link or Today) does.
+
 ## Storage and notifications
 
 [`config.ts`](../config.ts) anchors immutable prompt assets to the application root and mutable state to `LH_DATA_DIR` (default repo `data/`). Storage ports are semantic interfaces in [`ports.ts`](../src/core/ports.ts).

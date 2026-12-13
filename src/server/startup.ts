@@ -12,6 +12,7 @@ import type {
 import { migrateLegacyGraphAndFlashcards } from "./migration-v1.ts";
 import { reconcilePendingEpistemicSync } from "./epistemic-sync.ts";
 import { startMaintenanceScheduler } from "./maintenance-scheduler.ts";
+import { startLearningSummaryExport } from "./learning-summary.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
 
 const STARTUP_GUARD_KEY = Symbol.for("lh.harness.startup.v1");
@@ -81,6 +82,14 @@ export async function runHarnessStartupHooks(
 		reconciled = true;
 	} catch (err) {
 		console.error("[startup] epistemic sync reconciliation failed:", err);
+	}
+
+	// The learning summary is published in every environment (tests isolate
+	// XDG_DATA_HOME), because a running app must keep its reader current.
+	try {
+		startLearningSummaryExport();
+	} catch (err) {
+		console.error("[startup] learning summary export failed to start:", err);
 	}
 
 	if (process.env.NODE_ENV !== "test") {

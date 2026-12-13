@@ -44,6 +44,7 @@ absolute AppImage path and keep the filename stable across reinstalls:
 [Desktop Entry]
 Name=LearnHarness
 Exec=/absolute/path/to/LearnHarness-<version>-x86_64.AppImage --no-sandbox %U
+MimeType=x-scheme-handler/dtudy;
 Terminal=false
 Type=Application
 Icon=learnharness
@@ -51,6 +52,10 @@ StartupWMClass=learnharness
 Comment=An agent harness for learning: adaptive teaching, practice, and a persistent knowledge graph.
 Categories=Education;
 ```
+
+`%U` passes a `dtudy://` link to the app, and the `MimeType` line is what lets
+the desktop associate that scheme with this entry; the packaged build writes
+both itself. `latest-linux.yml` stays unused while the updater is disabled.
 
 Then refresh caches if they exist:
 
