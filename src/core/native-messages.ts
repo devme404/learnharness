@@ -191,11 +191,13 @@ export function isSideQuestionMarker(
 }
 
 /** Neutral record markers that never terminate or break a trailing tool-result
- *  batch: closed side threads, compaction dividers, and UI-only plan blocks. */
-function isNeutralTailMarker(m: LhMessage | AgentMessage | undefined): boolean {
-  if ((m as { role?: string } | undefined)?.role !== "custom") return false;
-  const type = (m as LhMarkerMessage).customType;
-  return type === "side-question" || type === "side-question-told" || type === "compaction" || type === "plan-block";
+ *  batch: closed side threads, compaction dividers (which land between a posed
+ *  question and its answer, or after a turn settles — #518), and UI-only plan
+ *  blocks (which land after plan_init in a mixed plan_init + quiz batch). */
+export function isNeutralTailMarker(m: LhMessage | AgentMessage | undefined): boolean {
+	if ((m as { role?: string } | undefined)?.role !== "custom") return false;
+	const type = (m as LhMarkerMessage).customType;
+	return type === "side-question" || type === "side-question-told" || type === "compaction" || type === "plan-block";
 }
 
 function tailIgnoringNeutralMarkers<T>(messages: readonly T[]): readonly T[] {
