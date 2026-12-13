@@ -29,11 +29,11 @@ The AppImage has no system installer. Place it at a stable path and add a
 desktop entry:
 
 ```sh
-mkdir -p "$HOME/Applications" \
+mkdir -p "$HOME/applications" \
   "$HOME/.local/share/icons/hicolor/512x512/apps" \
   "$HOME/.local/share/applications"
-cp dist/LearnHarness-<version>-x86_64.AppImage "$HOME/Applications/"
-chmod +x "$HOME/Applications/LearnHarness-<version>-x86_64.AppImage"
+cp dist/LearnHarness-<version>-x86_64.AppImage "$HOME/applications/"
+chmod +x "$HOME/applications/LearnHarness-<version>-x86_64.AppImage"
 cp build/icon.png "$HOME/.local/share/icons/hicolor/512x512/apps/learnharness.png"
 ```
 

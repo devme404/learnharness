@@ -85,6 +85,14 @@ A matching successful `probe_done` result ends the prober's turn, selects the te
 
 Practice uses the same turn/persistence/recovery path, not a separate problem-set service. [`tools/practice.ts`](../src/agent/tools/practice.ts) commits a statement and solution with `problem`; `conclude` records the outcome and reveals that solution. A turn-scoped gate enforces one active problem. The post-conclusion pause is doctrine, not a terminating `conclude` result. Next adds an explicit marker. Practice outcomes are session evidence, not graph mastery; ordinary practice settlement skips extraction.
 
+### Session completion, probing fast lane, and pace
+
+A finished session carries `ChatRecord.completedAt`; absent means in progress. `POST /api/chats/:id/complete` silently settles a dangling question or problem, settles the session's real graph targets, stamps the timestamp without reordering the sidebar, and hands a Teach session's tail to extraction. Graph settlement is an LLM-graded recall summary when the learner supplied one; otherwise it is an idempotent `session_complete` demonstration for targets that have learner evidence and no negative evidence. `DELETE` on the same route reopens by clearing the stamp; the transcript and ledgers stay. A running turn refuses either direction with 409. A new learner submission clears the stamp, and a completed session shows no pending docks.
+
+`POST /api/chats/:id/skip-probe` is the learner's lane out of probing. It applies only to Teach sessions and never while a turn runs (400/409), and is idempotent once `probe_done` exists. It silently answers a dangling probe or plugin question, writes the schema-valid synthetic `probe_done` pair, ensures provider history starts from a user turn, clears a completion stamp, and queues the same probe→teach handoff a real `probe_done` fires. The prober budget is one or two questions, with handoff available immediately.
+
+Teaching pace is `agent.teachingPace` (`concise` | `standard` | `deep`, factory default `standard`) with an optional per-session `ChatSettings.teachingPace` override. The Teacher turn gets a `[Teaching Pace: …]` dynamic note; it changes explanation chunking and check frequency, not the method or question standards.
+
 [Prompt composition](../src/agent/prompts/README.md) and [tool-content display recovery](tool-content-recovery.md) have separate references. Plugins can add bounded question/problem types without replacing builtins; see [Trusted local plugins](#trusted-local-plugins-api-v1).
 
 ## Background work
@@ -135,6 +143,18 @@ The pipeline batches oldest uncovered messages without splitting one message. Th
 Manual session extraction validates the session, holds a single-flight claim through subscription catalog preparation and model/key readiness, then returns `202` only after admitting work. Already-running sessions return `409`; readiness refusals return `503`; no uncovered prose returns `200` without a job. Catalog preparation has an abortable queued row; cancellation prevents admission even if the catalog request itself is still winding down. Coverage exposes the latest sanitized extraction failure in process memory (not saved); partial failures leave failed batches uncovered, and a later run clears the previous error. The sidebar menu and coverage ring refresh against this derived status, including fast failures that never appear as active rows in a client activity read. Overlapping reads coalesce into one trailing refresh without dropping slow responses.
 
 The [extractor](../src/agent/subagents/extraction.ts) reads source text and proposes anchored propositions/chains. The auditor sees propositions and the current graph, not source passages or chains, and submits identity links. The deterministic merger resolves identities/endpoints, unions provenance, deduplicates arguments, simplifies redundant chains, and checkpoints coverage after graph writes. Failed stages leave material uncovered; completed chunks and usage survive later failure/abort. Ordered ledger operations are not an atomic multi-file transaction.
+
+### Extraction scope and node roles
+
+A session started from the map carries one `graph-context` marker with proposition ids, names, and statements. Session creation hydrates a title-only pick from the canonical first-line graph view (tombstone-resolved) and expands a `chapterId` to that chapter's node ids; the marker is the target list for probing, teaching, Finish settlement, and extraction scoping.
+
+A session is **course-bound** when a picked node belongs to a course, by node `courseIds` or chapter membership. A course-bound session puts those course ids on every node it creates and may create only `nodeRole: "supporting"` nodes; plain sessions and notes imports create `concept` nodes. A link to an existing node enriches it: the first ledger row keeps `name`, `statement`, `nodeRole`, and a valid `corePolarity`, while the session's phrasings and localized terms join `aliases` and `surfaceTerms`. `corePolarity` is a short token, never a pasted statement. Each session batch is asked for at most 3–5 enduring propositions, and not for metaphors, transitions, restatements, single-example numbers, or applicability conditions that belong in `regime`.
+
+`supporting` nodes help a derivation but never own study work: `computeOuterFringe()` drops them and their edges, and `solveDailyQueue()` never schedules them. Any non-supporting row for the same id wins, so a linked concept cannot be downgraded; a dropped supporting premise leaves its conclusion ready instead of blocked, and creates no warmup review. The derived search index receives every touched node's merged ledger rows — aliases, terms, courses, regimes, and an upgraded bearer — not just the first row.
+
+With a strong model, chapter materialization asks for 4–7 cohesive concept nodes aligned with the chapter's key points and a non-empty acyclic prerequisite chain set. The deterministic fallback used without a strong model emits one node per syllabus line with a polarity token.
+
+Epistemic replay clears generic error-kind tags (`structural`, `cue_miss`, `execution_slip`, `careless`) after a clean unassisted demonstration; named misconceptions and `confusable:*` tags remain until their own evidence clears them. The prober's DAG-CAT hint starts from the session's picks and may add only their direct, unmastered (`< 0.75`), non-supporting prerequisites — never downstream nodes or mastered neighbours.
 
 ### Notes and source organization
 
@@ -215,4 +235,4 @@ Native and plugin dialogs, anchored popups and page surfaces share [`interaction
 
 ## Verification starting points
 
-Tests use injected engines/ports, fake transports, and renderer seams. Start with `chat-flow`, `session-core`, `turn-recovery`, `job-delivery-recovery`, `extraction`, `notes-import-route`, `practice-flow`, `prompt-overrides`, `golden-fixtures`, and `plugin-*` under `tests/`. Fixture checks establish their exercised contracts, not live account entitlements, teaching quality, or cross-process durability. Commands and runtime prerequisites belong in [Development](development.md#checks). Historical plugin verification records live in the [archive](archive/plugin-implementation-history.md), not the current runtime contract.
+Tests use injected engines/ports, fake transports, and renderer seams. Start with `chat-flow`, `session-core`, `turn-recovery`, `job-delivery-recovery`, `extraction`, `notes-import-route`, `practice-flow`, `prompt-overrides`, `golden-fixtures`, and `plugin-*` under `tests/`. Fixture checks establish their exercised contracts, not live account entitlements, teaching quality, or cross-process durability. Commands and runtime prerequisites belong in [Development](development.md#checks).
