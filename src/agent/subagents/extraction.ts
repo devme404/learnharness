@@ -702,13 +702,11 @@ export function resolveSessionExtractionScope(
 		typeof store.readScopedNodes === "function"
 			? store.readScopedNodes()
 			: graphStore.readNodes().map((node) => upgradeLegacyGraphNode(node));
-	const firstRowById = new Map<string, ScopedGraphNode>();
+	// Link-append rows carry the course binding a later session added; every
+	// row for a picked id contributes, not just the first (2026-12-13).
 	for (const node of scoped) {
-		const id = resolveTombstoneChain(node.id, tombstones);
-		if (!firstRowById.has(id)) firstRowById.set(id, node);
-	}
-	for (const id of resolvedIds) {
-		for (const courseId of firstRowById.get(id)?.courseIds ?? []) addCourse(courseId);
+		if (!resolvedIds.includes(resolveTombstoneChain(node.id, tombstones))) continue;
+		for (const courseId of node.courseIds) addCourse(courseId);
 	}
 
 	if (curriculumStore) {
@@ -742,6 +740,49 @@ function toIndexedNode(node: ScopedGraphNode): IndexedNodeRecord {
 	};
 }
 
+/** Fold every ledger row of ONE node into the single record the derived
+ *  index stores (2026-12-13). Link-append rows carry the enrichment a
+ *  later session added — aliases, localized terms, course bindings,
+ *  regimes, an upgraded bearer/canonicalKey — so indexing the first row
+ *  alone loses it. Identity stays the first row's (getGraph's law). */
+function mergeScopedRowsForIndex(rows: ReadonlyArray<ScopedGraphNode>): ScopedGraphNode {
+	const base = rows[0]!;
+	const hasRealBearer = (node: ScopedGraphNode): boolean => {
+		const entity = node.bearer.entity.trim().toLowerCase();
+		return entity.length > 0 && entity !== "unknown";
+	};
+	let bearer = base.bearer;
+	let canonicalKey = base.canonicalKey;
+	if (!hasRealBearer(base)) {
+		for (let i = rows.length - 1; i >= 0; i--) {
+			const row = rows[i]!;
+			if (!hasRealBearer(row)) continue;
+			bearer = row.bearer;
+			canonicalKey = row.canonicalKey;
+			break;
+		}
+	}
+	const alternates: string[] = [];
+	for (const row of rows.slice(1)) {
+		if (row.name.trim().length > 0 && row.name.trim() !== base.name.trim()) alternates.push(row.name);
+		if (row.statement.trim().length > 0 && row.statement.trim() !== base.statement.trim()) {
+			alternates.push(row.statement);
+		}
+	}
+	return {
+		...base,
+		bearer,
+		canonicalKey,
+		aliases: mergeAliases(...rows.map((row) => row.aliases), alternates),
+		surfaceTerms: rows.reduce<SurfaceTerm[]>(
+			(acc, row) => mergeSurfaceTerms(acc, row.surfaceTerms),
+			[],
+		),
+		courseIds: [...new Set(rows.flatMap((row) => row.courseIds))],
+		regime: [...new Set(rows.flatMap((row) => row.regime))],
+	};
+}
+
 /** Push the nodes this merge touched into the derived index (the search /
  *  BM25 view). Rows appended by the merge cover both new nodes and
  *  link-appends, so `beforeNodes.length` is the exact boundary. */
@@ -759,13 +800,18 @@ async function syncTouchedNodesToDerivedIndex(
 		typeof store.readScopedNodes === "function"
 			? store.readScopedNodes()
 			: graphStore.readNodes().map((node) => upgradeLegacyGraphNode(node));
-	const firstRowById = new Map<string, ScopedGraphNode>();
+	const touchedIdSet = new Set(touchedIds);
+	const rowsById = new Map<string, ScopedGraphNode[]>();
 	for (const node of scoped) {
-		if (!firstRowById.has(node.id)) firstRowById.set(node.id, node);
+		if (!touchedIdSet.has(node.id)) continue;
+		const rows = rowsById.get(node.id);
+		if (rows) rows.push(node);
+		else rowsById.set(node.id, [node]);
 	}
 	const touchedNodes = touchedIds
-		.map((id) => firstRowById.get(id))
-		.filter((node): node is ScopedGraphNode => node !== undefined);
+		.map((id) => rowsById.get(id))
+		.filter((rows): rows is ScopedGraphNode[] => rows !== undefined && rows.length > 0)
+		.map(mergeScopedRowsForIndex);
 	if (touchedNodes.length === 0) return;
 	try {
 		await derivedIndex.syncIncremental({ nodes: touchedNodes.map(toIndexedNode) });

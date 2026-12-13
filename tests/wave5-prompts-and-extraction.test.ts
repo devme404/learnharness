@@ -22,7 +22,9 @@ fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 
 const { composeInstructions } = await import("../src/agent/teacher-agent.ts");
 const { newGraphContextMessage } = await import("../src/core/native-messages.ts");
-const { createExtractionPipeline } = await import("../src/agent/subagents/extraction.ts");
+const { createExtractionPipeline, resolveSessionExtractionScope } = await import(
+	"../src/agent/subagents/extraction.ts"
+);
 const { getGraph } = await import("../src/core/graph.ts");
 const { projectHypergraphView } = await import("../src/core/hypergraph/projection.ts");
 const { stores } = await import("../src/server/stores.ts");
@@ -607,5 +609,107 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 		const rawNode = stores.graphStore.readNodes().find((n) => n.name === "Entropy Increase")! as unknown as Record<string, unknown>;
 		assert.equal("bearer" in rawNode, false);
 		assert.equal("canonicalKey" in rawNode, false);
+	});
+	it("indexes the merged link-append row, not just the first ledger row", async () => {
+		stores.graphStore.appendScopedNode(
+			scoped({
+				id: "n_link_merge",
+				name: "Simple Harmonic Motion",
+				statement: "A harmonic oscillator's restoring force is proportional to displacement.",
+				courseIds: ["PHY1262"],
+				aliases: ["SHM"],
+			}),
+		);
+		const chatId = await courseBoundChat("n_link_merge", "SHM link merge");
+
+		type SyncedNode = {
+			id: string;
+			name: string;
+			statement: string;
+			aliases: string[];
+			courseIds: string[];
+		};
+		const syncCalls: Array<{ nodes?: SyncedNode[] }> = [];
+		const mockDerivedIndex = {
+			syncIncremental: async (input: { nodes?: SyncedNode[] }) => {
+				syncCalls.push(input);
+				return {
+					nodesIndexed: input.nodes?.length ?? 0,
+					passagesIndexed: 0,
+					statesUpdated: 0,
+				};
+			},
+		} as never;
+
+		const pipeline = createExtractionPipeline({
+			chatStore: stores.chatStore,
+			graphStore: stores.graphStore,
+			derivedIndex: mockDerivedIndex,
+			extractor: submitModel("submit_findings", {
+				propositions: [
+					{
+						id: "p1",
+						name: "Oscillatory Motion",
+						statement: "A body oscillates when a restoring force pulls it back toward equilibrium.",
+						aliases: ["周期运动"],
+						messageId: "a1",
+						surfaceTerms: ["简谐振动"],
+					},
+				],
+				chains: [],
+			}),
+			auditor: submitModel("submit_review", { links: [{ id: "p1", linkTo: "n_link_merge" }] }),
+		});
+
+		await pipeline.runExtraction(chatId);
+		assert.equal(syncCalls.length, 1);
+		const indexed = syncCalls[0]?.nodes?.find((n) => n.id === "n_link_merge");
+		assert.ok(indexed);
+		// Identity stays the canonical first row.
+		assert.equal(indexed.name, "Simple Harmonic Motion");
+		assert.equal(
+			indexed.statement,
+			"A harmonic oscillator's restoring force is proportional to displacement.",
+		);
+		// Everything the link-append row added rides along.
+		assert.ok(indexed.aliases.includes("SHM"));
+		assert.ok(indexed.aliases.includes("周期运动"));
+		assert.ok(indexed.aliases.includes("简谐振动"));
+		assert.ok(indexed.aliases.includes("Oscillatory Motion"));
+		assert.ok(
+			indexed.aliases.includes(
+				"A body oscillates when a restoring force pulls it back toward equilibrium.",
+			),
+		);
+		assert.deepEqual(indexed.courseIds, ["PHY1262"]);
+	});
+
+	it("resolves a course from a later link-append row's courseIds", () => {
+		stores.graphStore.appendScopedNode(
+			scoped({
+				id: "n_late_course",
+				name: "Late Course Row",
+				statement: "The first ledger row carries no course binding.",
+				courseIds: [],
+			}),
+		);
+		stores.graphStore.appendScopedNode(
+			scoped({
+				id: "n_late_course",
+				name: "Late Course Row",
+				statement: "A later link row binds the course.",
+				courseIds: ["PHY1262"],
+			}),
+		);
+		const chat = stores.chatStore.createChat("late course scope");
+		stores.chatStore.saveMessages(chat.id, [
+			newGraphContextMessage(
+				[{ id: "n_late_course", name: "Late Course Row", statement: "Late Course Row" }],
+				[],
+			),
+		]);
+
+		const scope = resolveSessionExtractionScope(stores.chatStore.getChat(chat.id)!, stores.graphStore);
+		assert.deepEqual(scope, { isCourseBound: true, courseIds: ["PHY1262"] });
 	});
 });

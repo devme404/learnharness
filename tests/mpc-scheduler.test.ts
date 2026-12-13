@@ -524,6 +524,31 @@ describe("MPC Scheduler — supporting nodes", () => {
 		assert.equal(queue.items[0]!.nodeId, "concept");
 	});
 
+	it("drops an accumulated supporting role when a later row has no nodeRole", () => {
+		const supportingFirst = supporting("mixed", "Supporting First");
+		const { nodeRole: _ignoredRole, ...legacyRow } = makeNode("mixed", "Legacy Row");
+		const states = new Map<string, DerivedNodeState>([
+			[
+				"mixed",
+				makeGroundedState("mixed", {
+					stability: 2,
+					elapsedDays: 4,
+					dueOffsetDays: -2,
+					reps: 2,
+				}),
+			],
+		]);
+
+		const queue = solveDailyQueue({
+			nodes: [supportingFirst, legacyRow],
+			chains: [],
+			states,
+			nowMs: NOW_MS,
+		});
+		assert.equal(queue.items.length, 1);
+		assert.equal(queue.items[0]!.nodeId, "mixed");
+	});
+
 	it("treats a node as schedulable when any row for its id is not supporting", () => {
 		const nodes = [
 			supporting("both", "Merged Supporting Row"),

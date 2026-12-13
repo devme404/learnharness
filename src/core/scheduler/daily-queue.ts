@@ -435,8 +435,11 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 				(existing.nodeRole === "supporting" && n.nodeRole === "supporting"
 					? "supporting"
 					: undefined);
+			// An undefined merge result means a later row has no role: the
+			// accumulated `supporting` must be DROPPED, not carried over.
+			const { nodeRole: _droppedRole, ...existingWithoutRole } = existing;
 			nodeById.set(id, {
-				...existing,
+				...existingWithoutRole,
 				...(mergedRole ? { nodeRole: mergedRole } : {}),
 				courseIds: [...new Set([...(existing.courseIds ?? []), ...mergedCourseIds])],
 			});
