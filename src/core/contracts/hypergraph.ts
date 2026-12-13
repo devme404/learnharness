@@ -14,7 +14,7 @@ export type MemoryPoolId =
 	| "procedural_execution"
 	| "argumentative_case";
 
-export type NodeRole = "concept" | "language_semantic_rule";
+export type NodeRole = "concept" | "language_semantic_rule" | "supporting";
 
 export type BearerKind =
 	| "abstract_formal"

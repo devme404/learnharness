@@ -236,21 +236,56 @@ export function buildTeachingPaceNote(pace: TeachingPace): string {
 	}
 }
 
+/** The DAG-CAT candidate scope (owner, 2026-12-13): from the learner's
+ *  picks, only DIRECT unmastered prerequisites may join — never the
+ *  downstream nodes a pick would unlock, never an already-mastered
+ *  neighbour hijacking the session's direction, never a `supporting`
+ *  extraction node. With no picks, supporting nodes are excluded too.
+ *  Pure; the hint builder supplies the graph facts. */
+export function selectDagCatCandidateIds(input: {
+	nodeIds: ReadonlyArray<string>;
+	supportingNodeIds: ReadonlySet<string>;
+	edges: ReadonlyArray<DagCatEdge>;
+	pickedIds: ReadonlyArray<string>;
+	beliefs: Readonly<Record<string, number>>;
+	masteryThreshold?: number;
+}): string[] {
+	const masteryThreshold = input.masteryThreshold ?? 0.75;
+	if (input.pickedIds.length === 0) {
+		return input.nodeIds.filter((id) => !input.supportingNodeIds.has(id));
+	}
+	const pickedSet = new Set(input.pickedIds);
+	const candidates = new Set<string>(input.pickedIds);
+	for (const edge of input.edges) {
+		if (!pickedSet.has(edge.to) || edge.from === edge.to) continue;
+		if (input.supportingNodeIds.has(edge.from)) continue;
+		if ((input.beliefs[edge.from] ?? 0.5) >= masteryThreshold) continue;
+		candidates.add(edge.from);
+	}
+	return [...candidates];
+}
+
 function buildProberDagCatHint(messages: readonly LhMessage[]): string | undefined {
 	try {
-		const rawNodes = stores.graphStore.readNodes();
+		const rawNodes = readScopedNodesSafe();
 		if (rawNodes.length === 0) return undefined;
 		const tombstones = readTombstonesSafe();
 		const crossEdges = readCrossEdgesSafe();
 		const retired = collectRetiredNodeIds(tombstones);
-		const nodeById = new Map<string, GraphNode>();
+		const nodeById = new Map<string, ScopedGraphNode>();
+		// A node is supporting only when EVERY active row for its resolved id
+		// says so; one concept row keeps it eligible. First row wins for the
+		// display identity — the same rule getGraph() applies.
+		const supportingNodeIds = new Set<string>();
+		const nonSupportingNodeIds = new Set<string>();
 		for (const node of rawNodes) {
 			if (retired.has(node.id)) continue;
 			const resolvedId = resolveTombstoneChain(node.id, tombstones);
-			if (!nodeById.has(resolvedId) || node.id === resolvedId) {
-				nodeById.set(resolvedId, node);
-			}
+			if (!nodeById.has(resolvedId)) nodeById.set(resolvedId, node);
+			if (node.nodeRole === "supporting") supportingNodeIds.add(resolvedId);
+			else nonSupportingNodeIds.add(resolvedId);
 		}
+		for (const id of nonSupportingNodeIds) supportingNodeIds.delete(id);
 		if (nodeById.size === 0) return undefined;
 
 		const chains = stores.graphStore.readChains();
@@ -267,17 +302,6 @@ function buildProberDagCatHint(messages: readonly LhMessage[]): string | undefin
 		const pickedIds = extractGraphContextNodeIds(messages)
 			.map((id) => resolveTombstoneChain(id, tombstones))
 			.filter((id) => nodeById.has(id));
-		let candidateIds: string[];
-		if (pickedIds.length > 0) {
-			const scoped = new Set<string>(pickedIds);
-			for (const edge of edges) {
-				if (scoped.has(edge.from)) scoped.add(edge.to);
-				if (scoped.has(edge.to)) scoped.add(edge.from);
-			}
-			candidateIds = [...scoped];
-		} else {
-			candidateIds = [...nodeById.keys()];
-		}
 
 		const epistemicStore = (stores as Partial<typeof stores>).epistemicStore;
 		const beliefs: Record<string, number> = {};
@@ -285,11 +309,19 @@ function buildProberDagCatHint(messages: readonly LhMessage[]): string | undefin
 			const events = epistemicStore.readEvents();
 			if (events.length > 0) {
 				const states = replayEpistemicState(events, tombstones, crossEdges);
-				for (const id of candidateIds) {
+				for (const id of nodeById.keys()) {
 					beliefs[id] = beliefFromDerivedState(states.get(id));
 				}
 			}
 		}
+
+		const candidateIds = selectDagCatCandidateIds({
+			nodeIds: [...nodeById.keys()],
+			supportingNodeIds,
+			edges,
+			pickedIds,
+			beliefs,
+		});
 
 		const ranked = rankProbeCandidates({ nodes: candidateIds, edges }, beliefs);
 		const top = ranked[0];

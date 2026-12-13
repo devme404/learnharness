@@ -24,7 +24,10 @@ export type NodeStateLookup =
 	| Readonly<Record<string, DerivedNodeState>>;
 
 export interface OuterFringeInput {
-	nodes: ReadonlyArray<Pick<GraphNode, "id" | "name"> & Partial<Pick<ScopedGraphNode, "courseIds">>>;
+	nodes: ReadonlyArray<
+		Pick<GraphNode, "id" | "name"> &
+			Partial<Pick<ScopedGraphNode, "courseIds" | "nodeRole">>
+	>;
 	chains: ReadonlyArray<Pick<GraphChain, "id" | "premises" | "conclusion">>;
 	tombstones?: ReadonlyArray<TombstoneEntry>;
 	states?: NodeStateLookup;
@@ -160,6 +163,10 @@ export function computeOuterFringe(input: OuterFringeInput): OuterFringeResult {
 		{ id: string; courseIds: string[] }
 	>();
 	const retiredNodeIds = new Set<string>(retiredByTombstone);
+	// A node is supporting only when every active row for its resolved id says so;
+	// a single concept / language_semantic_rule row keeps it schedulable.
+	const supportingNodeIds = new Set<string>();
+	const nonSupportingNodeIds = new Set<string>();
 
 	for (const rawNode of input.nodes) {
 		const id = resolveTombstoneChain(rawNode.id, tombstones);
@@ -170,6 +177,11 @@ export function computeOuterFringe(input: OuterFringeInput): OuterFringeResult {
 		if (state?.schedulingPolicy === "shadow_retired") {
 			retiredNodeIds.add(id);
 			continue;
+		}
+		if (rawNode.nodeRole === "supporting") {
+			supportingNodeIds.add(id);
+		} else {
+			nonSupportingNodeIds.add(id);
 		}
 
 		const chapterCourses = (chaptersByNodeId.get(id) ?? []).map((ch) => ch.courseId);
@@ -186,16 +198,22 @@ export function computeOuterFringe(input: OuterFringeInput): OuterFringeResult {
 		}
 	}
 
+	for (const id of nonSupportingNodeIds) supportingNodeIds.delete(id);
+	for (const id of supportingNodeIds) activeNodeMap.delete(id);
+
 	const remappedChains: Array<Pick<GraphChain, "id" | "premises" | "conclusion">> = [];
 	for (const chain of input.chains) {
 		const conclusion = resolveTombstoneChain(chain.conclusion, tombstones);
+		if (supportingNodeIds.has(conclusion)) continue;
 		const premises = [
 			...new Set(
 				chain.premises
 					.map((p) => resolveTombstoneChain(p, tombstones))
-					.filter((p) => p !== conclusion),
+					.filter((p) => p !== conclusion && !supportingNodeIds.has(p)),
 			),
 		];
+		// Dropping a supporting premise must never leave the conclusion locked:
+		// an emptied premise set means the chain is skipped, not a deadlock.
 		if (premises.length === 0) continue;
 		remappedChains.push({
 			id: chain.id,

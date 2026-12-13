@@ -152,3 +152,99 @@ describe("POST /api/chats — graphContext becomes message[0]", () => {
 		}
 	});
 });
+
+// ── server-side hydration (the title-only pick, 2026-12-13) ─────────────────
+
+describe("POST /api/chats — server hydrates a title-only pick from the canonical graph", () => {
+	it("replaces statement === name with the first-line statement and canonical name", async () => {
+		graphStore.appendNode({
+			id: "n_title_only",
+			name: "Damped Oscillation Decay",
+			statement: "An underdamped oscillator's amplitude decays exponentially at rate gamma over two.",
+			aliases: [],
+			createdAt: "2026-10-01T00:00:00.000Z",
+			provenance: [],
+		});
+
+		const res = await POST(new Request("http://test/api/chats", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				title: "damped motion",
+				kind: "practice",
+				graphContext: {
+					propositions: [{ id: "n_title_only", name: "Damped Oscillation Decay", statement: "Damped Oscillation Decay" }],
+				},
+			}),
+		}));
+		assert.equal(res.status, 200);
+		const { id } = (await res.json()) as { id: string };
+		const record = chatStore.getChat(id)!;
+		const marker = record.messages[0] as { details: { propositions: Array<{ id: string; name: string; statement: string }> } };
+		assert.deepEqual(marker.details.propositions, [
+			{
+				id: "n_title_only",
+				name: "Damped Oscillation Decay",
+				statement: "An underdamped oscillator's amplitude decays exponentially at rate gamma over two.",
+			},
+		]);
+	});
+
+	it("keeps a genuine custom statement but still canonicalises the node id", async () => {
+		const res = await POST(new Request("http://test/api/chats", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				title: "custom pick",
+				kind: "practice",
+				graphContext: {
+					propositions: [
+						{ id: "n_title_only", name: "Damping", statement: "Decay rate is set by gamma, so amplitude falls exponentially." },
+					],
+				},
+			}),
+		}));
+		const { id } = (await res.json()) as { id: string };
+		const marker = chatStore.getChat(id)!.messages[0] as { details: { propositions: Array<{ id: string; statement: string }> } };
+		assert.equal(
+			marker.details.propositions[0]!.statement,
+			"Decay rate is set by gamma, so amplitude falls exponentially.",
+		);
+		assert.equal(marker.details.propositions[0]!.id, "n_title_only");
+	});
+});
+
+// ── the DAG-CAT candidate scope (2026-12-13) ───────────────────────────────
+
+const { selectDagCatCandidateIds } = await import("../src/server/chat-handler.ts");
+
+describe("selectDagCatCandidateIds", () => {
+	const edges = [
+		{ from: "prereq", to: "picked" },
+		{ from: "picked", to: "downstream" },
+		{ from: "mastered_pre", to: "picked" },
+		{ from: "supporting_pre", to: "picked" },
+	];
+
+	it("expands only direct, unmastered, non-supporting prerequisites of a pick", () => {
+		const candidateIds = selectDagCatCandidateIds({
+			nodeIds: ["prereq", "picked", "downstream", "mastered_pre", "supporting_pre"],
+			supportingNodeIds: new Set(["supporting_pre"]),
+			edges,
+			pickedIds: ["picked"],
+			beliefs: { prereq: 0.3, picked: 0.5, downstream: 0.5, mastered_pre: 0.9, supporting_pre: 0.2 },
+		});
+		assert.deepEqual([...candidateIds].sort(), ["picked", "prereq"]);
+	});
+
+	it("excludes supporting nodes when nothing is picked", () => {
+		const candidateIds = selectDagCatCandidateIds({
+			nodeIds: ["prereq", "picked", "supporting_pre"],
+			supportingNodeIds: new Set(["supporting_pre"]),
+			edges,
+			pickedIds: [],
+			beliefs: {},
+		});
+		assert.deepEqual([...candidateIds].sort(), ["picked", "prereq"]);
+	});
+});

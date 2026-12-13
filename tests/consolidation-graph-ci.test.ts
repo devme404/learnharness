@@ -30,6 +30,11 @@ const {
 	evaluateSectionReadingSummary,
 } = await import("../src/agent/consolidation/index.ts");
 const { dispatchMaintenanceJob } = await import("../src/server/jobs.ts");
+const {
+	CHAPTER_EXTRACTOR_SYSTEM_PROMPT,
+	buildChapterExtractionPrompt,
+	buildDeterministicChapterExtractor,
+} = await import("../src/server/maintenance-scheduler.ts");
 const { configureWorkerRequestAdmission } = await import(
 	"../src/agent/worker-request-admission.ts"
 );
@@ -610,5 +615,53 @@ describe("dispatchMaintenanceJob shared workerRequestConcurrency pool", () => {
 		assert.equal(g[poolKey]?.queue.length ?? 0, 0);
 
 		configureWorkerRequestAdmission(() => 8);
+	});
+});
+
+
+describe("chapter materialization contract (2026-12-13)", () => {
+	const chapter: NaturalChapter = {
+		chapterId: "ch_pacing_contract",
+		courseId: "PHY1262",
+		order: 1,
+		title: "Kinematics of Simple Harmonic Motion",
+		targetDate: "2026-12-20",
+		materializationStatus: "queued",
+		nodeIds: [],
+		keyPoints: ["振幅与周期", "角频率与相位", "速度与加速度"],
+	};
+
+	it("asks for 4-7 cohesive nodes wired by a non-empty acyclic chain set", () => {
+		assert.match(CHAPTER_EXTRACTOR_SYSTEM_PROMPT, /4 to 7 cohesive core concept nodes/);
+		assert.match(CHAPTER_EXTRACTOR_SYSTEM_PROMPT, /Merge tightly related definitions/);
+		assert.match(CHAPTER_EXTRACTOR_SYSTEM_PROMPT, /acyclic DAG/);
+		assert.match(CHAPTER_EXTRACTOR_SYSTEM_PROMPT, /never a full statement/);
+		assert.match(CHAPTER_EXTRACTOR_SYSTEM_PROMPT, /surfaceTerms with lang "zh"/);
+
+		const prompt = buildChapterExtractionPrompt({
+			chapter,
+			sourceText: "Amplitude, angular frequency, period and phase describe the motion.",
+			existingCandidates: [],
+			searchQueries: [],
+		});
+		assert.match(prompt, /Key points:/);
+		assert.ok(prompt.includes("- 振幅与周期"));
+		assert.ok(prompt.includes('"chains":[{"premises":["p1"],"conclusion":"p2"}]'));
+		assert.equal(prompt.includes('"chains":[]'), false);
+	});
+
+	it("the deterministic fallback writes a polarity token, not the statement", async () => {
+		const extract = buildDeterministicChapterExtractor(chapter);
+		const proposal = await extract({
+			chapter,
+			sourceText: "Amplitude is the maximum displacement from equilibrium.\nAngular frequency sets the oscillation rate.",
+			existingCandidates: [],
+			searchQueries: [],
+		});
+		assert.ok(proposal.nodes.length >= 2);
+		for (const node of proposal.nodes) {
+			assert.equal(node.corePolarity, "positive");
+			assert.notEqual(node.corePolarity, node.statement);
+		}
 	});
 });

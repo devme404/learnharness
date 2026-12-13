@@ -14,6 +14,9 @@ import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
 import { replayEpistemicState } from "../core/epistemic/index.ts";
 import { getGraph, graphSnapshot } from "../core/graph.ts";
+// Routes create graph-context markers from the canonical first-line view;
+// the core barrel deliberately omits this server-only accessor.
+export { getGraph } from "../core/graph.ts";
 import { MIN_CLUSTER_SIZE } from "../core/clusters.ts";
 import { computeOuterFringe, estimateStateRetrievability } from "../core/scheduler/outer-fringe.ts";
 import { birthSessionPartition } from "../core/session-clusters.ts";

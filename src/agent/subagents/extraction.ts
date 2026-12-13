@@ -33,7 +33,14 @@ import type {
 } from "../../core/contracts.ts";
 import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphDeps } from "../../core/graph.ts";
 import { upgradeLegacyGraphNode } from "../../core/hypergraph/projection.ts";
-import type { GraphStore, HypergraphStore } from "../../core/ports.ts";
+import { resolveTombstoneChain } from "../../core/hypergraph/tombstones.ts";
+import type {
+	CurriculumStore,
+	DerivedIndexPort,
+	GraphStore,
+	HypergraphStore,
+	IndexedNodeRecord,
+} from "../../core/ports.ts";
 import { emit } from "../../core/events.ts";
 import { settleGraphLayout } from "../../core/layout-settle.ts";
 import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts";
@@ -189,6 +196,12 @@ const propositionProps = {
 		Type.Array(Type.String(), {
 			description:
 				"Optional applicability condition predicates in English (e.g. ['saturation_region', 'v_ds >= v_gs - v_th']).",
+		}),
+	),
+	corePolarity: Type.Optional(
+		Type.String({
+			description:
+				"Optional short canonical polarity token in English (e.g. 'positive', 'negative', 'neutral', or short snake_case label). Never paste the full statement.",
 		}),
 	),
 	surfaceTerms: Type.Optional(
@@ -398,6 +411,7 @@ export type ExtractedStructuredProposition = ExtractedProposition & {
 	canonicalKey?: string;
 	bearerEntity?: string;
 	regime?: string[];
+	corePolarity?: string;
 	surfaceTerms?: string[];
 	kliType?: KliType;
 };
@@ -427,6 +441,41 @@ function normalizeRegimes(raw: ReadonlyArray<string> | undefined): string[] {
 	for (const item of raw) {
 		const trimmed = item.trim();
 		if (trimmed.length > 0 && !out.includes(trimmed)) out.push(trimmed);
+	}
+	return out;
+}
+
+/** The polarity field is a SHORT token, never prose: a full statement
+ *  pasted here pollutes every downstream polarity consumer. Anything
+ *  sentence-shaped collapses to the neutral default. */
+export function normalizeCorePolarity(raw?: string): string {
+	const trimmed = raw?.trim() ?? "";
+	if (trimmed.length > 0 && trimmed.length <= 48 && !/[.!?。！？]/.test(trimmed)) {
+		return normalizeSnakeCase(trimmed) || "positive";
+	}
+	return "positive";
+}
+
+/** An existing node's polarity survives only when it is already a real
+ *  token (not the old statement-as-polarity corruption). */
+function isRetainableCorePolarity(value: string | undefined, statement: string): value is string {
+	if (!value) return false;
+	const trimmed = value.trim();
+	if (trimmed.length === 0 || trimmed.length > 48) return false;
+	if (trimmed === statement.trim()) return false;
+	return !/[.!?。！？]/.test(trimmed);
+}
+
+function mergeAliases(...groups: ReadonlyArray<ReadonlyArray<string>>): string[] {
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const group of groups) {
+		for (const raw of group) {
+			const alias = raw.trim();
+			if (alias.length === 0 || seen.has(alias)) continue;
+			seen.add(alias);
+			out.push(alias);
+		}
 	}
 	return out;
 }
@@ -466,15 +515,26 @@ function hasStructuredMetadata(p: ExtractedStructuredProposition): boolean {
 		p.canonicalKey !== undefined ||
 		p.bearerEntity !== undefined ||
 		p.regime !== undefined ||
+		p.corePolarity !== undefined ||
 		p.surfaceTerms !== undefined ||
 		p.kliType !== undefined
 	);
 }
 
+export interface ExtractionScope {
+	isCourseBound: boolean;
+	courseIds: readonly string[];
+}
+
+/** A link to an existing node must ENRICH it — the first line's identity
+ *  (name, statement, role, polarity) stands; the session's phrasing joins
+ *  the aliases instead of overwriting the node. A new node inherits the
+ *  session's course binding and, in a course session, is supporting only. */
 function buildScopedNodeFromExtraction(
 	appended: GraphNode,
 	p: ExtractedStructuredProposition,
 	prevRaw: GraphNode | ScopedGraphNode | undefined,
+	scope?: ExtractionScope,
 ): ScopedGraphNode {
 	const incomingKey = normalizeSnakeCase(p.canonicalKey);
 	const incomingBearer = normalizeSnakeCase(p.bearerEntity);
@@ -491,17 +551,32 @@ function buildScopedNodeFromExtraction(
 				: prev.bearer;
 		const canonicalKey = prevHasBearer ? prev.canonicalKey : (incomingKey || prev.canonicalKey);
 		const kliType = prevHasBearer ? prev.kliType : (p.kliType ?? prev.kliType);
+		// Alternate phrasings the extractor attached to this known idea are
+		// aliases, never a replacement for the canonical identity.
+		const alternates: string[] = [];
+		if (appended.statement.trim().length > 0 && appended.statement.trim() !== prev.statement.trim()) {
+			alternates.push(appended.statement);
+		}
+		if (appended.name.trim().length > 0 && appended.name.trim() !== prev.name.trim()) {
+			alternates.push(appended.name);
+		}
+		const corePolarity = isRetainableCorePolarity(prev.corePolarity, prev.statement)
+			? prev.corePolarity
+			: normalizeCorePolarity(p.corePolarity);
 		return {
 			...prev,
 			id: appended.id,
 			canonicalKey,
-			name: appended.name,
-			statement: appended.statement,
+			name: prev.name,
+			statement: prev.statement,
+			courseIds: [...new Set([...prev.courseIds, ...(scope?.courseIds ?? [])])],
+			nodeRole: prev.nodeRole,
 			bearer,
 			regime: [...new Set([...prev.regime, ...incomingRegime])],
+			corePolarity,
 			kliType,
 			surfaceTerms: mergeSurfaceTerms(prev.surfaceTerms, incomingSurface),
-			aliases: [...appended.aliases],
+			aliases: mergeAliases(prev.aliases, appended.aliases, alternates),
 			provenance: [...appended.provenance],
 			createdAt: appended.createdAt,
 			enrichmentStatus: bearer.entity !== "unknown" ? "complete" : "pending_enrichment",
@@ -515,11 +590,11 @@ function buildScopedNodeFromExtraction(
 		canonicalKey,
 		name: appended.name,
 		statement: appended.statement,
-		courseIds: [],
-		nodeRole: "concept",
+		courseIds: [...(scope?.courseIds ?? [])],
+		nodeRole: scope?.isCourseBound ? "supporting" : "concept",
 		bearer: { kind: "other", entity: bearerEntity },
 		regime: incomingRegime,
-		corePolarity: appended.statement,
+		corePolarity: normalizeCorePolarity(p.corePolarity),
 		kliType: p.kliType ?? "principle",
 		repTags: [],
 		surfaceTerms: incomingSurface,
@@ -532,15 +607,17 @@ function buildScopedNodeFromExtraction(
 
 /**
  * Upgrade newly appended node lines in-place when any extracted proposition
- * includes optional English-first / ScopedGraphNode metadata. Legacy batches
- * without optional fields incur zero extra ledger writes.
+ * includes optional English-first / ScopedGraphNode metadata, or when the
+ * session is course-bound (its nodes owe courseIds + the supporting role).
+ * Legacy batches outside a course session incur zero extra ledger writes.
  */
 function persistStructuredPropositionMetadata(
 	graphStore: GraphStore,
 	findings: StructuredSessionFindings,
 	beforeNodes: ReadonlyArray<GraphNode>,
+	scope?: ExtractionScope,
 ): void {
-	if (!findings.propositions.some(hasStructuredMetadata)) return;
+	if (!findings.propositions.some(hasStructuredMetadata) && !scope?.isCourseBound) return;
 
 	const seenPropIds = new Set<string>();
 	const uniqueProps: ExtractedStructuredProposition[] = [];
@@ -564,8 +641,13 @@ function persistStructuredPropositionMetadata(
 		const lineIndex = beforeNodes.length + i;
 		const appended = afterNodes[lineIndex];
 		if (!appended) continue;
-		if (hasStructuredMetadata(p)) {
-			const scoped = buildScopedNodeFromExtraction(appended, p, latestById.get(appended.id));
+		if (hasStructuredMetadata(p) || scope?.isCourseBound) {
+			const scoped = buildScopedNodeFromExtraction(
+				appended,
+				p,
+				latestById.get(appended.id),
+				scope,
+			);
 			updatedNodes[lineIndex] = scoped;
 			latestById.set(appended.id, scoped);
 			changed = true;
@@ -582,6 +664,116 @@ function persistStructuredPropositionMetadata(
 	}
 }
 
+/** The session's own extraction scope (owner decision, 2026-12-13): a
+ *  course-bound session (any of its graph-context picks belongs to a
+ *  course, by node courseIds or by chapter membership) inherits that
+ *  course for every node it creates and may only create `supporting`
+ *  nodes. A plain session or a notes import stays `concept`-scoped. */
+export function resolveSessionExtractionScope(
+	record: ChatRecord,
+	graphStore: GraphStore,
+	curriculumStore?: CurriculumStore,
+): ExtractionScope {
+	const pickedIds: string[] = [];
+	for (const msg of record.messages) {
+		if (msg.role !== "custom" || msg.customType !== "graph-context") continue;
+		const props = (msg.details as { propositions?: unknown } | null | undefined)?.propositions;
+		if (!Array.isArray(props)) continue;
+		for (const item of props) {
+			const id = (item as { id?: unknown } | null)?.id;
+			if (typeof id === "string" && id.trim().length > 0) pickedIds.push(id.trim());
+		}
+	}
+	if (pickedIds.length === 0) return { isCourseBound: false, courseIds: [] };
+
+	const store = graphStore as Partial<HypergraphStore>;
+	const tombstones =
+		typeof store.readTombstones === "function" ? store.readTombstones() : [];
+	const resolvedIds = [
+		...new Set(pickedIds.map((id) => resolveTombstoneChain(id, tombstones))),
+	];
+	const courseIds: string[] = [];
+	const addCourse = (courseId: string | undefined): void => {
+		if (!courseId || courseIds.includes(courseId)) return;
+		courseIds.push(courseId);
+	};
+
+	const scoped =
+		typeof store.readScopedNodes === "function"
+			? store.readScopedNodes()
+			: graphStore.readNodes().map((node) => upgradeLegacyGraphNode(node));
+	const firstRowById = new Map<string, ScopedGraphNode>();
+	for (const node of scoped) {
+		const id = resolveTombstoneChain(node.id, tombstones);
+		if (!firstRowById.has(id)) firstRowById.set(id, node);
+	}
+	for (const id of resolvedIds) {
+		for (const courseId of firstRowById.get(id)?.courseIds ?? []) addCourse(courseId);
+	}
+
+	if (curriculumStore) {
+		try {
+			for (const chapter of curriculumStore.readCourses().chapters) {
+				const inChapter = chapter.nodeIds.some((rawId) =>
+					resolvedIds.includes(resolveTombstoneChain(rawId, tombstones)),
+				);
+				if (inChapter) addCourse(chapter.courseId);
+			}
+		} catch {
+			// The curriculum catalog is advisory grounding; an unreadable one
+			// must never block extraction.
+		}
+	}
+
+	return { isCourseBound: courseIds.length > 0, courseIds };
+}
+
+function toIndexedNode(node: ScopedGraphNode): IndexedNodeRecord {
+	return {
+		id: node.id,
+		name: node.name,
+		statement: node.statement,
+		aliases: [...node.aliases, ...node.surfaceTerms.map((s) => s.term)],
+		courseIds: [...node.courseIds],
+		canonicalKey: node.canonicalKey,
+		bearerEntity: node.bearer.entity,
+		regime: [...node.regime],
+		retired: false,
+	};
+}
+
+/** Push the nodes this merge touched into the derived index (the search /
+ *  BM25 view). Rows appended by the merge cover both new nodes and
+ *  link-appends, so `beforeNodes.length` is the exact boundary. */
+async function syncTouchedNodesToDerivedIndex(
+	deps: Pick<ExtractionPipelineDeps, "derivedIndex" | "graphStore">,
+	beforeNodes: ReadonlyArray<GraphNode>,
+	jobKey: string,
+): Promise<void> {
+	const { derivedIndex, graphStore } = deps;
+	if (!derivedIndex) return;
+	const touchedIds = [...new Set(graphStore.readNodes().slice(beforeNodes.length).map((node) => node.id))];
+	if (touchedIds.length === 0) return;
+	const store = graphStore as Partial<HypergraphStore>;
+	const scoped =
+		typeof store.readScopedNodes === "function"
+			? store.readScopedNodes()
+			: graphStore.readNodes().map((node) => upgradeLegacyGraphNode(node));
+	const firstRowById = new Map<string, ScopedGraphNode>();
+	for (const node of scoped) {
+		if (!firstRowById.has(node.id)) firstRowById.set(node.id, node);
+	}
+	const touchedNodes = touchedIds
+		.map((id) => firstRowById.get(id))
+		.filter((node): node is ScopedGraphNode => node !== undefined);
+	if (touchedNodes.length === 0) return;
+	try {
+		await derivedIndex.syncIncremental({ nodes: touchedNodes.map(toIndexedNode) });
+	} catch (err) {
+		console.warn(`[extraction ${jobKey}] derivedIndex sync failed:`, err);
+	}
+}
+
 /** (chains-primary, owner 2026-09-30) the wire IS the pipeline shape
  *  now: propositions + chains, no translation — the stores keep the
  *  chains and the derived edge view is recomputed on read. The fill
@@ -592,7 +784,7 @@ const asSessionFindings = (
 	raw: {
 		propositions: Array<
 			{ id: string; name: string; statement: string; aliases?: string[]; messageId?: string } & Partial<
-				Pick<ExtractedStructuredProposition, "canonicalKey" | "bearerEntity" | "regime" | "surfaceTerms" | "kliType">
+				Pick<ExtractedStructuredProposition, "canonicalKey" | "bearerEntity" | "regime" | "corePolarity" | "surfaceTerms" | "kliType">
 			>
 		>;
 		chains: Array<{ premises: string[]; conclusion: string }>;
@@ -678,9 +870,14 @@ export const EXTRACTOR_INSTRUCTIONS = `${composeExtractionInstructions(
 	`THE GOAL: uncover the source's CORE IDEAS and show how everything derives from the foundations. The
 source teaches by arguing — ideas worked out from other ideas, down to a foundation the rest stands on.
 Your deliverable is twofold: the core ideas themselves, and the chains of reasoning that derive them.`,
-	`Extract the load-bearing ideas of the subject — what a reference on it would teach — not the full run
-of the discourse. An idea earns its place only when the source's arguments run through it — examples,
-notation glosses, and restatements that no argument needs are not core ideas.`,
+	`Extract the load-bearing ideas of the subject — what a reference on it would teach. Stay tight: at most 3 to 5
+enduring, textbook-grade core propositions per batch. An idea earns its place only when the source's arguments run
+through it — examples, notation glosses, and restatements that no argument needs are not core ideas. When THE GRAPH
+SO FAR already holds an idea, reference its n_… id in chains and keep deriving from it instead of minting another
+node. Never submit as a standalone proposition: a teaching metaphor or analogy (a "shadow", "spoke", "clock",
+"ledger" or "ladder" figure), a transitional sentence or derivation scaffold, a reworded restatement of a concept
+the graph already holds, the numeric result of a single worked example, or an applicability condition that belongs
+in the parent concept's regime.`,
 )}\n\n${SESSION_MESSAGE_ID_RULE}`;
 
 export const NOTES_EXTRACTOR_INSTRUCTIONS = composeExtractionInstructions(
@@ -1088,6 +1285,12 @@ export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
 	/** Optional async preflight hook (e.g., refreshing subscription model
 	 *  catalogs) run before readiness validation. */
 	prepareStages?: () => Promise<void> | undefined;
+	/** The derived search/BM25 index — synced incrementally after each merge
+	 *  so freshly extracted nodes are searchable without a full rebuild. */
+	derivedIndex?: DerivedIndexPort;
+	/** The curriculum catalog — resolves a session's graph-context picks
+	 *  back to their course for extraction scoping. */
+	curriculumStore?: CurriculumStore;
 }
 
 export type StartChatExtractionResult =
@@ -1530,6 +1733,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			// Per-source batches stay serial so each extractor sees the digest
 			// of earlier merges. Cross-source runs remain parallel. Isolated
 			// failures leave only their own batch uncovered.
+			const scopeRecord = chatStore.getChat(chatId);
+			const sessionScope = scopeRecord
+				? resolveSessionExtractionScope(scopeRecord, graphStore, deps.curriculumStore)
+				: { isCourseBound: false, courseIds: [] };
 			const settled: PromiseSettledResult<EmissionStats>[] = [];
 			for (const [batchIndex, batch] of batches.entries()) {
 				const part = batches.length > 1 ? { i: batchIndex + 1, n: batches.length } : undefined;
@@ -1567,8 +1774,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 										.filter((slot) => slot.tokens > 0)
 										.map((slot) => ({ chatId, fp: slot.fp, tokens: slot.tokens, foldedAt })),
 								});
-								persistStructuredPropositionMetadata(graphStore, findings, beforeNodes);
+								persistStructuredPropositionMetadata(graphStore, findings, beforeNodes, sessionScope);
 								settleGraphLayout(graphStore);
+								await syncTouchedNodesToDerivedIndex(deps, beforeNodes, jobKey);
 								console.info(
 									`[extraction ${jobKey}] merged: ${batchStats.nodes} nodes, ${batchStats.chains ?? 0} chains`,
 								);
@@ -1835,6 +2043,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								// The layout ledger evolves with each merge — the next
 								// snapshot fetch reflects every finished chunk.
 								settleGraphLayout(graphStore);
+								await syncTouchedNodesToDerivedIndex(deps, beforeNodes, jobKey);
 								console.info(`[extraction ${jobKey}] merged: ${merged.nodes} nodes, ${merged.chains ?? 0} chains`);
 								return merged;
 							});

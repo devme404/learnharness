@@ -21,6 +21,7 @@ process.env.LH_AUTH_FILE = path.join(TMP_DATA, "auth.json");
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 
 const { composeInstructions } = await import("../src/agent/teacher-agent.ts");
+const { newGraphContextMessage } = await import("../src/core/native-messages.ts");
 const { createExtractionPipeline } = await import("../src/agent/subagents/extraction.ts");
 const { getGraph } = await import("../src/core/graph.ts");
 const { projectHypergraphView } = await import("../src/core/hypergraph/projection.ts");
@@ -315,6 +316,7 @@ describe("extraction pipeline: legacy and English-first structured propositions"
 		const p2Node = scopedNodes.find((n) => n.name === "Small-Signal Transconductance")!;
 		assert.ok(p2Node);
 		assert.equal(p2Node.enrichmentStatus, "pending_enrichment");
+		assert.equal(p2Node.nodeRole, "concept");
 
 		// getGraph preserves the derived reasoning chain and canonical metadata.
 		const derived = getGraph(stores.graphStore);
@@ -383,5 +385,227 @@ describe("extraction pipeline: legacy and English-first structured propositions"
 		assert.ok(merged.aliases.includes("互斥锁"));
 		assert.ok(merged.aliases.includes("POSIX 互斥锁"));
 		assert.equal(merged.provenance.length, 2);
+	});
+});
+
+describe("extraction scoping: course-bound sessions and identity-preserving links", () => {
+	const scoped = (overrides: {
+		id: string;
+		name: string;
+		statement: string;
+		courseIds?: string[];
+		nodeRole?: "concept" | "language_semantic_rule" | "supporting";
+		corePolarity?: string;
+		aliases?: string[];
+	}) => ({
+		canonicalKey: overrides.id,
+		name: overrides.name,
+		statement: overrides.statement,
+		courseIds: overrides.courseIds ?? [],
+		nodeRole: overrides.nodeRole ?? "concept",
+		bearer: { kind: "abstract_formal" as const, entity: "test_entity" },
+		regime: [],
+		corePolarity: overrides.corePolarity ?? "positive",
+		kliType: "principle" as const,
+		repTags: [],
+		surfaceTerms: [],
+		aliases: overrides.aliases ?? [],
+		provenance: [],
+		createdAt: "2026-12-01T00:00:00.000Z",
+		enrichmentStatus: "complete" as const,
+		id: overrides.id,
+	});
+
+	async function courseBoundChat(pickedId: string, title: string): Promise<string> {
+		const chatId = teacherChat(title, [{ id: "a1", text: "A body pulled back toward equilibrium oscillates." }]);
+		const record = stores.chatStore.getChat(chatId)!;
+		const picked = stores.graphStore.readScopedNodes().find((n) => n.id === pickedId)!;
+		stores.chatStore.saveMessages(chatId, [
+			newGraphContextMessage(
+				[{ id: picked.id, name: picked.name, statement: picked.statement }],
+				[],
+			),
+			...record.messages,
+		]);
+		return chatId;
+	}
+
+	it("gives a new node the session's course, the supporting role and a polarity token", async () => {
+		stores.graphStore.appendScopedNode(
+			scoped({
+				id: "n_outline_shm",
+				name: "Simple Harmonic Motion",
+				statement: "A harmonic oscillator's restoring force is proportional to displacement.",
+				courseIds: ["PHY1262"],
+			}),
+		);
+		const chatId = await courseBoundChat("n_outline_shm", "SHM teaching");
+
+		const pipeline = createExtractionPipeline({
+			chatStore: stores.chatStore,
+			graphStore: stores.graphStore,
+			extractor: submitModel("submit_findings", {
+				propositions: [
+					{
+						id: "p1",
+						name: "Oscillation Phase",
+						statement: "The phase of a harmonic oscillation fixes its state within a period.",
+						aliases: [],
+						messageId: "a1",
+					},
+				],
+				chains: [],
+			}),
+			auditor: submitModel("submit_review", { links: [] }),
+		});
+
+		const stats = await pipeline.runExtraction(chatId);
+		assert.deepEqual(stats, { nodes: 1, chains: 0 });
+
+		const created = stores.graphStore.readScopedNodes().find((n) => n.name === "Oscillation Phase");
+		assert.ok(created);
+		assert.deepEqual(created.courseIds, ["PHY1262"]);
+		assert.equal(created.nodeRole, "supporting");
+		assert.equal(created.corePolarity, "positive");
+		assert.notEqual(created.corePolarity, created.statement);
+	});
+
+	it("keeps the linked node's identity and joins the session's phrasing as aliases", async () => {
+		stores.graphStore.appendScopedNode(
+			scoped({
+				id: "n_shm",
+				name: "Simple Harmonic Motion",
+				statement: "A harmonic oscillator's restoring force is proportional to displacement.",
+				courseIds: ["PHY1262"],
+				nodeRole: "concept",
+				corePolarity: "positive",
+				aliases: ["SHM"],
+			}),
+		);
+		const chatId = await courseBoundChat("n_shm", "SHM identity");
+
+		const pipeline = createExtractionPipeline({
+			chatStore: stores.chatStore,
+			graphStore: stores.graphStore,
+			extractor: submitModel("submit_findings", {
+				propositions: [
+					{
+						id: "p1",
+						name: "Oscillatory Motion",
+						statement: "A body oscillates when a restoring force pulls it back toward equilibrium.",
+						aliases: ["周期运动"],
+						messageId: "a1",
+					},
+				],
+				chains: [],
+			}),
+			auditor: submitModel("submit_review", { links: [{ id: "p1", linkTo: "n_shm" }] }),
+		});
+
+		await pipeline.runExtraction(chatId);
+
+		const rows = stores.graphStore.readScopedNodes().filter((n) => n.id === "n_shm");
+		assert.equal(rows.length, 2, "the link appends a second line for the same node");
+		const linkedRow = rows[1]!;
+		assert.equal(linkedRow.name, "Simple Harmonic Motion");
+		assert.equal(
+			linkedRow.statement,
+			"A harmonic oscillator's restoring force is proportional to displacement.",
+		);
+		assert.equal(linkedRow.nodeRole, "concept");
+		assert.equal(linkedRow.corePolarity, "positive");
+		assert.ok(linkedRow.aliases.includes("SHM"));
+		assert.ok(linkedRow.aliases.includes("周期运动"));
+		assert.ok(linkedRow.aliases.includes("Oscillatory Motion"));
+		assert.ok(
+			linkedRow.aliases.includes(
+				"A body oscillates when a restoring force pulls it back toward equilibrium.",
+			),
+		);
+		// The canonical first-line view is untouched.
+		const canonical = getGraph(stores.graphStore).nodes.find((n) => n.id === "n_shm")!;
+		assert.equal(canonical.name, "Simple Harmonic Motion");
+		assert.equal(
+			canonical.statement,
+			"A harmonic oscillator's restoring force is proportional to displacement.",
+		);
+	});
+
+	it("syncs the merged nodes into the derived index", async () => {
+		const syncCalls: Array<{ nodes?: Array<{ id: string; name: string; courseIds: string[] }> }> = [];
+		const mockDerivedIndex = {
+			syncIncremental: async (input: { nodes?: Array<{ id: string; name: string; courseIds: string[] }> }) => {
+				syncCalls.push(input);
+				return {
+					nodesIndexed: input.nodes?.length ?? 0,
+					passagesIndexed: 0,
+					statesUpdated: 0,
+				};
+			},
+		} as never;
+
+		const chatId = teacherChat("Derived index sync", [{ id: "a1", text: "Momentum is conserved absent external force." }]);
+		const pipeline = createExtractionPipeline({
+			chatStore: stores.chatStore,
+			graphStore: stores.graphStore,
+			derivedIndex: mockDerivedIndex,
+			extractor: submitModel("submit_findings", {
+				propositions: [
+					{
+						id: "p1",
+						name: "Momentum Conservation",
+						statement: "Absent external forces, total momentum of a closed system is conserved.",
+						aliases: [],
+						messageId: "a1",
+					},
+				],
+				chains: [],
+			}),
+			auditor: submitModel("submit_review", { links: [] }),
+		});
+
+		await pipeline.runExtraction(chatId);
+		assert.equal(syncCalls.length, 1);
+		const indexed = syncCalls[0]!.nodes ?? [];
+		assert.equal(indexed.length, 1);
+		assert.equal(indexed[0]!.name, "Momentum Conservation");
+
+		// A plain session (no graph-context) stays concept-scoped.
+		const created = stores.graphStore.readScopedNodes().find((n) => n.name === "Momentum Conservation")!;
+		assert.equal(created.nodeRole, "concept");
+		assert.deepEqual(created.courseIds, []);
+	});
+
+	it("keeps notes-imported nodes concept-scoped with a polarity token", async () => {
+		const pipeline = createExtractionPipeline({
+			chatStore: stores.chatStore,
+			graphStore: stores.graphStore,
+			extractor: submitModel("submit_findings", {
+				propositions: [
+					{
+						id: "p1",
+						name: "Entropy Increase",
+						statement: "The entropy of an isolated system never decreases.",
+						aliases: [],
+						messageId: "ignored-in-notes",
+					},
+				],
+				chains: [],
+			}),
+			auditor: submitModel("submit_review", { links: [] }),
+		});
+
+		await pipeline.importNotes({
+			filePath: "/notes/thermo.md",
+			text: "Entropy of an isolated system never decreases.",
+		});
+
+		const created = stores.graphStore.readScopedNodes().find((n) => n.name === "Entropy Increase")!;
+		assert.equal(created.nodeRole, "concept");
+		assert.deepEqual(created.courseIds, []);
+		// Legacy (no structured fields) keeps the raw node line untouched.
+		const rawNode = stores.graphStore.readNodes().find((n) => n.name === "Entropy Increase")! as unknown as Record<string, unknown>;
+		assert.equal("bearer" in rawNode, false);
+		assert.equal("canonicalKey" in rawNode, false);
 	});
 });

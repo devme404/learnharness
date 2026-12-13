@@ -425,8 +425,19 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		];
 		const existing = nodeById.get(id);
 		if (existing) {
+			// Any row that is not explicitly `supporting` (including a row with
+			// no role at all) keeps the node schedulable — mirroring
+			// computeOuterFringe's aggregation rule.
+			const mergedRole =
+				[existing.nodeRole, n.nodeRole].find(
+					(role) => role !== undefined && role !== "supporting",
+				) ??
+				(existing.nodeRole === "supporting" && n.nodeRole === "supporting"
+					? "supporting"
+					: undefined);
 			nodeById.set(id, {
 				...existing,
+				...(mergedRole ? { nodeRole: mergedRole } : {}),
 				courseIds: [...new Set([...(existing.courseIds ?? []), ...mergedCourseIds])],
 			});
 		} else {
@@ -652,6 +663,8 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	// 2. Candidate bundles for already-grounded due / at-risk / misconception nodes.
 	for (const node of [...nodeById.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
 		if (fringeNodeIds.has(node.id)) continue;
+		// Supporting nodes assist a concept's derivation; they never own a queue slot.
+		if (node.nodeRole === "supporting") continue;
 		const state = lookupNodeState(input.states, node.id);
 		if (!state) continue;
 		if (

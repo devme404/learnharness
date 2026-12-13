@@ -24,6 +24,17 @@ const MS_PER_DAY = 86_400_000;
 const FLUENCY_ALPHA = 0.3;
 const HINT_ALPHA = 0.3;
 
+/** Generic error-KIND tags (no named misconception behind them). A clean
+ *  unassisted demonstration retires these: the failure class was real but
+ *  is now disproven. Named misconceptions and `confusable:*` tags survive
+ *  until their own evidence clears them. */
+const GENERIC_ERROR_KIND_TAGS: ReadonlySet<string> = new Set([
+	"structural",
+	"cue_miss",
+	"execution_slip",
+	"careless",
+]);
+
 export function createInitialDerivedNodeState(nodeId: string): DerivedNodeState {
 	return {
 		nodeId,
@@ -194,6 +205,12 @@ export function reduceNodeStateWithEvent(
 				if (regimeVerified) {
 					const rbIdx = activeMisconceptions.indexOf("regime_bypassed");
 					if (rbIdx >= 0) activeMisconceptions.splice(rbIdx, 1);
+				}
+				// A generic error-class tag must not pin the node in micro_repair forever.
+				for (let i = activeMisconceptions.length - 1; i >= 0; i--) {
+					if (GENERIC_ERROR_KIND_TAGS.has(activeMisconceptions[i]!)) {
+						activeMisconceptions.splice(i, 1);
+					}
 				}
 			}
 		}

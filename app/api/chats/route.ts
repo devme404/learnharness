@@ -1,4 +1,5 @@
 import { chainsForSelection, formatChainLine, resolveTombstoneChain } from "@/src/core";
+import { getGraph } from "@/src/server";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
 import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
 import type { ChatKind, ChatListItem } from "@/src/core";
@@ -54,6 +55,13 @@ export async function POST(req: Request) {
 	// message), carrying the picks plus the reasoning chains among them.
 	// The picks carry their own name/statement (what the learner saw at
 	// pick time); the chains derive from the CURRENT graph snapshot.
+	// SERVER-SIDE HYDRATION (owner, 2026-12-13): the client may send only a
+	// title (statement === name). The canonical first-line graph view —
+	// the SAME view the teacher and the queue read — supplies the real
+	// statement, so graph-context never persists a title repeat.
+	const canonicalGraph = getGraph(stores.graphStore);
+	const canonicalById = new Map(canonicalGraph.nodes.map((n) => [n.id, n]));
+	const tombstones = stores.graphStore.readTombstones();
 	const rawPicks = (body.graphContext as { propositions?: unknown } | undefined)?.propositions;
 	const picks: GraphContextPick[] = Array.isArray(rawPicks)
 		? rawPicks
@@ -66,6 +74,15 @@ export async function POST(req: Request) {
 							typeof (p as GraphContextPick).statement === "string",
 					)
 					.slice(0, 64)
+					.map((pick) => {
+						const canonical = canonicalById.get(resolveTombstoneChain(pick.id, tombstones));
+						if (!canonical) return pick;
+						const statement = pick.statement.trim();
+						if (statement.length === 0 || statement === pick.name.trim()) {
+							return { id: canonical.id, name: canonical.name, statement: canonical.statement };
+						}
+						return { ...pick, id: canonical.id };
+					})
 			: [];
 	// COURSES → STUDY (data-loop repair): a chapter-started session names its
 	// chapter instead of pre-picked propositions. The server resolves the
@@ -76,14 +93,12 @@ export async function POST(req: Request) {
 		const chapterId = body.chapterId.trim();
 		const chapter = stores.curriculumStore.readCourses().chapters.find((c) => c.chapterId === chapterId);
 		if (chapter) {
-			const tombstones = stores.graphStore.readTombstones();
-			const nodeById = new Map(stores.graphStore.readNodes().map((n) => [n.id, n]));
 			const seen = new Set<string>();
 			for (const rawId of chapter.nodeIds) {
 				const nodeId = resolveTombstoneChain(rawId, tombstones);
 				if (seen.has(nodeId)) continue;
 				seen.add(nodeId);
-				const node = nodeById.get(nodeId);
+				const node = canonicalById.get(nodeId);
 				if (!node) continue;
 				picks.push({ id: node.id, name: node.name, statement: node.statement });
 				if (picks.length >= 64) break;
@@ -91,10 +106,11 @@ export async function POST(req: Request) {
 		}
 	}
 	if (picks.length > 0) {
-		const byId = new Map(stores.graphStore.readNodes().map((n) => [n.id, n]));
-		const pickedNodes = picks.map((p) => byId.get(p.id)).filter((n) => n !== undefined);
+		const pickedNodes = picks
+			.map((pick) => canonicalById.get(resolveTombstoneChain(pick.id, tombstones)))
+			.filter((node) => node !== undefined);
 		const chainLines = chainsForSelection(pickedNodes, stores.graphStore.readChains()).map((c) =>
-			formatChainLine(c, Object.fromEntries(byId)),
+			formatChainLine(c, Object.fromEntries(canonicalById)),
 		);
 		stores.chatStore.saveMessages(chat.id, [newGraphContextMessage(picks, chainLines)]);
 	}

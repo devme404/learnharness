@@ -473,7 +473,7 @@ function toSnakeCase(raw: string, fallback: string): string {
 	return cleaned || fallback;
 }
 
-function buildDeterministicChapterExtractor(chapter: NaturalChapter): ChapterExtractFn {
+export function buildDeterministicChapterExtractor(chapter: NaturalChapter): ChapterExtractFn {
 	return (input: ChapterExtractionPromptInput): ChapterExtractionProposal => {
 		const existingByKey = new Map<string, string>();
 		const existingByName = new Map<string, string>();
@@ -524,7 +524,7 @@ function buildDeterministicChapterExtractor(chapter: NaturalChapter): ChapterExt
 				nodeRole: "concept",
 				bearer: { kind: "other", entity: bearerEntity },
 				regime: [],
-				corePolarity: segment,
+				corePolarity: "positive",
 				kliType: "principle",
 				surfaceTerms: [{ term: name, lang: "en", courseId: chapter.courseId }],
 			});
@@ -540,6 +540,44 @@ function stripJsonCodeFences(raw: string): string {
 	return match && match[1] !== undefined ? match[1].trim() : trimmed;
 }
 
+/** The chapter-materialization contract (owner decision, 2026-12-13): a
+ *  chapter is 4–7 teachable concept units wired by real prerequisite
+ *  chains — never one node per symbol line, never a chainless pile. */
+export const CHAPTER_EXTRACTOR_SYSTEM_PROMPT = [
+	"You extract canonical English knowledge-graph propositions as strict JSON only. No markdown commentary outside JSON.",
+	"Granularity: emit 4 to 7 cohesive core concept nodes for the whole chapter, aligned with its key points. Merge tightly related definitions, parameters, and formulas into ONE teachable unit (amplitude, angular frequency, period, and phase belong to one node, not four).",
+	"Dependencies: fill `chains` with the prerequisite/derivation relations among this chapter's nodes and, where real, toward existing candidate nodes. Use localId values or existing node ids, form an acyclic DAG (never a self-loop or cycle), and return `\"chains\": []` only when the chapter really teaches a single isolated idea.",
+	"corePolarity must be a short English polarity token (\"positive\", \"negative\", \"neutral\", or a short snake_case label) — never a full statement.",
+	"When the source text carries Chinese titles or key points, copy the matching Chinese terms into surfaceTerms with lang \"zh\".",
+].join("\n");
+
+export function buildChapterExtractionPrompt(input: ChapterExtractionPromptInput): string {
+	const existingSummary = input.existingCandidates
+		.filter((c) => c.node)
+		.map((c) => ({
+			id: c.node!.id,
+			canonicalKey: c.node!.canonicalKey,
+			name: c.node!.name,
+			statement: c.node!.statement,
+			bearer: c.node!.bearer,
+		}));
+
+	return [
+		`Chapter: ${input.chapter.title} (courseId=${input.chapter.courseId})`,
+		...(input.chapter.keyPoints && input.chapter.keyPoints.length > 0
+			? [`Key points:`, ...input.chapter.keyPoints.map((point) => `- ${point}`)]
+			: []),
+		`Existing candidate nodes (reuse via linkToNodeId when identical):`,
+		JSON.stringify(existingSummary, null, 2),
+		"",
+		"Source text:",
+		input.sourceText,
+		"",
+		"Return strict JSON matching:",
+		'{"nodes":[{"localId":"p1","linkToNodeId":"optional_existing_n_id","canonicalKey":"snake_case_key","name":"Short English Title","statement":"Self-contained English proposition.","bearer":{"kind":"other","entity":"snake_case_entity"},"regime":["applicability_condition"],"corePolarity":"positive","kliType":"principle","surfaceTerms":[{"term":"中文术语","lang":"zh"}]}],"chains":[{"premises":["p1"],"conclusion":"p2"}]}',
+	].join("\n");
+}
+
 function buildStrongModelChapterExtractor(): ChapterExtractFn {
 	const strongSpec = effectiveSettings().models.strong;
 	if (!strongSpec) {
@@ -552,31 +590,11 @@ function buildStrongModelChapterExtractor(): ChapterExtractFn {
 	const engine = piEngineForSpec(strongSpec, true);
 
 	return async (input: ChapterExtractionPromptInput): Promise<ChapterExtractionProposal> => {
-		const existingSummary = input.existingCandidates
-			.filter((c) => c.node)
-			.map((c) => ({
-				id: c.node!.id,
-				canonicalKey: c.node!.canonicalKey,
-				name: c.node!.name,
-				statement: c.node!.statement,
-				bearer: c.node!.bearer,
-			}));
-
-		const prompt = [
-			`Chapter: ${input.chapter.title} (courseId=${input.chapter.courseId})`,
-			`Existing candidate nodes (reuse via linkToNodeId when identical):`,
-			JSON.stringify(existingSummary, null, 2),
-			"",
-			"Source text:",
-			input.sourceText,
-			"",
-			'Return JSON matching {"nodes":[{"localId","linkToNodeId?","canonicalKey","name","statement","bearer":{"kind","entity"},"regime":[],"corePolarity","kliType"}],"chains":[]}',
-		].join("\n");
+		const prompt = buildChapterExtractionPrompt(input);
 
 		const res = await runSubagent([], {
 			engine,
-			systemPrompt:
-				"You extract canonical English knowledge-graph propositions as strict JSON only. No markdown commentary outside JSON.",
+			systemPrompt: CHAPTER_EXTRACTOR_SYSTEM_PROMPT,
 			prompt,
 			maxTurns: 1,
 		});

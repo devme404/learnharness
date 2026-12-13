@@ -176,6 +176,93 @@ describe("epistemic replay conservative projection, incremental update, calibrat
 		assert.ok(merged.activeMisconceptions.includes("confusable:n_other"));
 	});
 
+	it("clears generic error-kind tags after a clean unassisted demonstration, keeping named misconceptions", () => {
+		const crossEdges: CrossScopeEdge[] = [
+			{
+				id: "ce_confusable",
+				kind: "confusable_with",
+				fromNodeId: "n_1",
+				toNodeId: "n_other",
+				separatingFeature: "carrier_type",
+				createdAt: "2026-01-01T00:00:00Z",
+			},
+		];
+		const baseEvents: EpistemicEvent[] = [
+			ev({
+				eventId: "f_structural",
+				nodeId: "n_1",
+				timestamp: "2026-01-01T10:00:00Z",
+				status: "failed",
+				errorKind: "structural",
+				tierEvaluated: 1,
+			}),
+			ev({
+				eventId: "f_cue",
+				nodeId: "n_1",
+				timestamp: "2026-01-02T10:00:00Z",
+				status: "failed",
+				errorKind: "cue_miss",
+				tierEvaluated: 1,
+			}),
+			ev({
+				eventId: "f_named",
+				nodeId: "n_1",
+				timestamp: "2026-01-03T10:00:00Z",
+				status: "failed",
+				errorKind: "discrimination_error",
+				misconceptionTag: "confused_with_mosfet",
+				tierEvaluated: 1,
+			}),
+		];
+
+		const failed = replayEpistemicState(baseEvents, [], crossEdges).get("n_1")!;
+		assert.ok(failed.activeMisconceptions.includes("structural"));
+		assert.ok(failed.activeMisconceptions.includes("cue_miss"));
+		assert.ok(failed.activeMisconceptions.includes("confused_with_mosfet"));
+		assert.ok(failed.activeMisconceptions.includes("confusable:n_other"));
+
+		// A hinted success does not clear anything — only a clean direct attempt does.
+		const hinted = replayEpistemicState(
+			[
+				...baseEvents,
+				ev({
+					eventId: "hinted",
+					nodeId: "n_1",
+					timestamp: "2026-01-04T10:00:00Z",
+					status: "demonstrated",
+					tierEvaluated: 2,
+					hintRung: 1,
+				}),
+			],
+			[],
+			crossEdges,
+		).get("n_1")!;
+		assert.ok(hinted.activeMisconceptions.includes("structural"));
+		assert.ok(hinted.activeMisconceptions.includes("cue_miss"));
+
+		const demonstrated = replayEpistemicState(
+			[
+				...baseEvents,
+				ev({
+					eventId: "clean",
+					nodeId: "n_1",
+					timestamp: "2026-01-05T10:00:00Z",
+					status: "demonstrated",
+					tierEvaluated: 2,
+					directAttempt: true,
+					hintRung: 0,
+				}),
+			],
+			[],
+			crossEdges,
+		).get("n_1")!;
+		assert.equal(demonstrated.activeMisconceptions.includes("structural"), false);
+		assert.equal(demonstrated.activeMisconceptions.includes("cue_miss"), false);
+		// Named misconception and confusable tags survive generic success.
+		assert.ok(demonstrated.activeMisconceptions.includes("confused_with_mosfet"));
+		assert.ok(demonstrated.activeMisconceptions.includes("confusable:n_other"));
+	});
+
 	it("O(1) incremental refresh matches single-turn replay and propagates FIRe credit", () => {
 		const e1 = ev({ eventId: "e1", nodeId: "n_anc", timestamp: "2026-01-01T10:00:00Z", status: "demonstrated", tierEvaluated: 2 });
 		const e2 = ev({ eventId: "e2", nodeId: "n_target", timestamp: "2026-01-02T10:00:00Z", status: "demonstrated", tierEvaluated: 2 });

@@ -447,3 +447,94 @@ describe("MPC Scheduler — Horizon Triage & Patch Preview", () => {
 		assert.ok(preview.milestoneDiffs[0]!.deltaReadiness > 0);
 	});
 });
+
+describe("MPC Scheduler — supporting nodes", () => {
+	const supporting = (id: string, name: string): ScopedGraphNode => ({
+		...makeNode(id, name),
+		nodeRole: "supporting",
+	});
+
+	it("keeps supporting nodes out of the outer fringe and the daily queue in every state", () => {
+		const fringe = computeOuterFringe({
+			nodes: [supporting("s1", "Metaphor Node"), makeNode("c1", "Concept Node")],
+			chains: [],
+			nowMs: NOW_MS,
+		});
+		assert.deepEqual(
+			fringe.fringeNodes.map((f) => f.nodeId),
+			["c1"],
+		);
+
+		// Unseen supporting node: never encoded.
+		const unseen = solveDailyQueue({
+			nodes: [supporting("s2", "Supporting Unseen")],
+			chains: [],
+			nowMs: NOW_MS,
+		});
+		assert.equal(unseen.items.length, 0);
+
+		// Grounded, overdue, misconception-bearing supporting node: never
+		// repaired or probed either.
+		const states = new Map<string, DerivedNodeState>([
+			[
+				"s3",
+				{
+					...makeGroundedState("s3", {
+						stability: 2,
+						elapsedDays: 4,
+						dueOffsetDays: -2,
+						reps: 2,
+					}),
+					activeMisconceptions: ["structural"],
+				},
+			],
+		]);
+		const grounded = solveDailyQueue({
+			nodes: [supporting("s3", "Supporting Grounded")],
+			chains: [],
+			states,
+			nowMs: NOW_MS,
+		});
+		assert.equal(grounded.items.length, 0);
+	});
+
+	it("never blocks a concept whose premise is supporting, and triggers no warmup for it", () => {
+		const nodes = [supporting("s", "Analogy"), makeNode("concept", "Real Concept")];
+		const chains: GraphChain[] = [
+			{ id: "ch", premises: ["s"], conclusion: "concept", provenance: [], createdAt: "" },
+		];
+		// The supporting premise is decayed — the old code would have inserted a
+		// 5-minute warmup review for a node that never enters the queue.
+		const states = new Map<string, DerivedNodeState>([
+			["s", makeGroundedState("s", { stability: 1, elapsedDays: 10, dueOffsetDays: 5 })],
+		]);
+
+		const fringe = computeOuterFringe({ nodes, chains, states, nowMs: NOW_MS });
+		assert.deepEqual(fringe.blockedNodeIds, []);
+		const concept = fringe.fringeNodes.find((f) => f.nodeId === "concept");
+		assert.ok(concept);
+		assert.equal(concept.isRoot, true);
+		assert.deepEqual(concept.weakPremiseIds, []);
+
+		const queue = solveDailyQueue({ nodes, chains, states, nowMs: NOW_MS });
+		assert.deepEqual(
+			queue.items.map((item) => item.actionKind),
+			["new_encode"],
+		);
+		assert.equal(queue.items[0]!.nodeId, "concept");
+	});
+
+	it("treats a node as schedulable when any row for its id is not supporting", () => {
+		const nodes = [
+			supporting("both", "Merged Supporting Row"),
+			makeNode("both", "Merged Concept Row"),
+		];
+		const fringe = computeOuterFringe({ nodes, chains: [], nowMs: NOW_MS });
+		assert.deepEqual(
+			fringe.fringeNodes.map((f) => f.nodeId),
+			["both"],
+		);
+		const queue = solveDailyQueue({ nodes, chains: [], nowMs: NOW_MS });
+		assert.equal(queue.items[0]?.actionKind, "new_encode");
+	});
+});
