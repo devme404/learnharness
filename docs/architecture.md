@@ -327,6 +327,26 @@ The explicit daily budget lives in `data/learning-budget.json` and applies to
 every queue read for that local day — `0` is a real budget. Reads never write
 it; only a deliberate learner action (a deep link or Today) does.
 
+### Course sources and material
+
+Dtudy reads Personal System's course sources through four fixed GET endpoints on
+`http://127.0.0.1:$PERSONAL_SYSTEM_PORT` (default `3456`): the catalogue, one
+course, its lecture insights and the course-file catalogue. The adapter in
+`src/server/personal-system.ts` is server-only, has a 2s timeout, copies no
+token, proxies no arbitrary URL and projects the minimum a course page needs. An
+unreachable or failing service reports `status: "unavailable"` — never an empty
+list pretending there are no courses — and saved bindings plus manual study keep
+working.
+
+Binding is explicit. The learner searches the catalogue, selects a course, sees
+its exact name, code and numeric id, and confirms; only then is `canvasCourseId`
+saved. Nothing is matched by name or code, so `EE2303` and `EST2303` stay
+distinct. Unlinking only clears Dtudy's field. The Materials tab groups the
+bound course's file metadata (verified local copy versus source index only), its
+already-extracted lecture summaries and the learner's local directory. These are
+read-only lists: Dtudy does not copy a directory, parse on its own or upload
+source files, and a lecture summary is never written back over progress.
+
 ## Storage and notifications
 
 [`config.ts`](../config.ts) anchors immutable prompt assets to the application root and mutable state to `LH_DATA_DIR` (default repo `data/`). Storage ports are semantic interfaces in [`ports.ts`](../src/core/ports.ts).

@@ -21,6 +21,19 @@ const DATA_ROOT = process.env.LH_DATA_DIR
 	? path.resolve(/* turbopackIgnore: true */ process.env.LH_DATA_DIR)
 	: path.join(/* turbopackIgnore: true */ ROOT, "data");
 
+/**
+ * Personal System's loopback service, read-only (B2). A local port, defaulting
+ * to the one the owner's service already serves; nothing else about that host
+ * is configurable here — never a remote URL and never credentials.
+ */
+export const PS_SOURCE_PORT = (() => {
+	const raw = process.env.PERSONAL_SYSTEM_PORT?.trim();
+	if (!raw) return 3456;
+	const port = Number(raw);
+	return Number.isInteger(port) && port > 0 && port < 65536 ? port : 3456;
+})();
+export const PS_SOURCE_TIMEOUT_MS = 2000;
+
 export const PATHS = {
 	root: ROOT,
 	/** Teacher system prompt — the agent's instructions (src/agent/). */

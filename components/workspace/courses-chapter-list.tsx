@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
 	ArrowDownIcon,
@@ -47,30 +47,114 @@ const DETAIL_TABS = [
 	{ id: "knowledge", label: "Knowledge", icon: NetworkIcon },
 ] as const;
 
-function SourceMaterials({ course }: { course: CourseScope }) {
+interface SourceCourseOption {
+	id: string;
+	name: string;
+	code?: string;
+	term?: string;
+}
+interface SourceFileItem {
+	id: string;
+	name: string;
+	courseId: string;
+	localPath?: string;
+	verified?: boolean;
+}
+interface SourceInsightItem {
+	stem: string;
+	courseId: string;
+	chapter?: string;
+	lectureDate?: string;
+	lectureType?: string;
+}
+
+type SourceState<T> = { status: "ready" | "unavailable"; items: T[]; reason?: string };
+
+function sourceUnavailable(state: SourceState<unknown> | null): boolean {
+	return state?.status === "unavailable";
+}
+
+function SourceMaterials({
+	course,
+	onSave,
+}: {
+	course: CourseScope;
+	onSave: (patch: Record<string, unknown>) => Promise<boolean>;
+}) {
 	const [directory, setDirectory] = useState(course.materialDirectory ?? "");
-	const [canvasId, setCanvasId] = useState(course.canvasCourseId ?? "");
+	const [query, setQuery] = useState("");
+	const [catalog, setCatalog] = useState<SourceState<SourceCourseOption> | null>(null);
+	const [candidate, setCandidate] = useState<SourceCourseOption | null>(null);
+	const [boundCourse, setBoundCourse] = useState<SourceCourseOption | null>(null);
+	const [files, setFiles] = useState<SourceState<SourceFileItem> | null>(null);
+	const [insights, setInsights] = useState<SourceState<SourceInsightItem> | null>(null);
+	const [loading, setLoading] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [saved, setSaved] = useState(false);
+
+	const loadSource = useCallback(async () => {
+		if (!course.canvasCourseId) {
+			setBoundCourse(null);
+			setFiles(null);
+			setInsights(null);
+			return;
+		}
+		setLoading(true);
+		try {
+			const [courseRes, filesRes, insightsRes] = await Promise.all([
+				fetch(`/api/sources/courses/${encodeURIComponent(course.canvasCourseId)}`, {
+					cache: "no-store",
+				}),
+				fetch("/api/sources/course-files?q=", { cache: "no-store" }),
+				fetch(
+					`/api/sources/courses/${encodeURIComponent(course.canvasCourseId)}/insights`,
+					{ cache: "no-store" },
+				),
+			]);
+			const courseData = (await courseRes.json()) as { course?: SourceCourseOption };
+			if (courseRes.ok && courseData.course) setBoundCourse(courseData.course);
+			const fileData = (await filesRes.json()) as SourceState<SourceFileItem>;
+			setFiles({
+				...fileData,
+				items: (fileData.items ?? []).filter(
+					(item) => item.courseId === course.canvasCourseId,
+				),
+			});
+			setInsights((await insightsRes.json()) as SourceState<SourceInsightItem>);
+		} catch {
+			setFiles({ status: "unavailable", items: [], reason: "来源暂时不可用" });
+			setInsights({ status: "unavailable", items: [], reason: "来源暂时不可用" });
+		} finally {
+			setLoading(false);
+		}
+	}, [course.canvasCourseId]);
+
+	useEffect(() => {
+		void loadSource();
+	}, [loadSource]);
+
+	const search = async () => {
+		setError(null);
+		setCatalog(null);
+		try {
+			const res = await fetch(
+				`/api/sources/courses?q=${encodeURIComponent(query.trim())}`,
+				{ cache: "no-store" },
+			);
+			setCatalog((await res.json()) as SourceState<SourceCourseOption>);
+		} catch {
+			setCatalog({ status: "unavailable", items: [], reason: "来源暂时不可用" });
+		}
+	};
 
 	const save = async (patch: Record<string, unknown>) => {
 		setSaving(true);
 		setError(null);
 		setSaved(false);
 		try {
-			const res = await fetch("/api/curriculum", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					action: "updateCourse",
-					courseId: course.courseId,
-					...patch,
-				}),
-			});
-			const data = (await res.json().catch(() => ({}))) as { error?: string };
-			if (!res.ok) throw new Error(data.error || `Save failed (${res.status})`);
-			setSaved(true);
+			const ok = await onSave(patch);
+			if (ok) setSaved(true);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Could not save the source");
 		} finally {
@@ -78,10 +162,147 @@ function SourceMaterials({ course }: { course: CourseScope }) {
 		}
 	};
 
+	const confirmBinding = async () => {
+		if (!candidate) return;
+		await save({ canvasCourseId: candidate.id });
+		setCandidate(null);
+		setBoundCourse(null);
+		await loadSource();
+	};
+
 	return (
 		<div className="flex flex-col gap-4" data-testid="course-materials-tab">
+			{sourceUnavailable(files) || sourceUnavailable(insights) ? (
+				<p
+					role="status"
+					data-testid="course-source-unavailable"
+					className="rounded-card border border-warning-border bg-warning-subtle px-3 py-2 text-xs text-foreground"
+				>
+					Personal System 来源暂时不可用：已保存的绑定和手动学习仍可继续；这不代表课程没有资料。
+				</p>
+			) : null}
+
 			<section className="rounded-card border border-border-subtle bg-surface-elevated p-4">
-				<h3 className="text-sm font-medium text-ink-primary">Local material directory</h3>
+				<h3 className="text-sm font-medium text-ink-primary">Canvas source</h3>
+				<p className="mt-1 text-xs text-muted-foreground">
+					Binding is an explicit choice: search Personal System&apos;s courses and confirm the
+					exact name, code and id. Nothing is matched by name or code automatically.
+				</p>
+				{course.canvasCourseId ? (
+					<div className="mt-3 flex flex-wrap items-center gap-3" data-testid="course-canvas-bound">
+						<div className="min-w-0">
+							<p className="truncate text-sm text-ink-primary">
+								{boundCourse?.name ?? course.canvasCourseId}
+							</p>
+							<p className="text-xs text-ink-secondary">
+								{boundCourse?.code ? `${boundCourse.code} · ` : ""}
+								<span className="tabular-nums">{course.canvasCourseId}</span>
+							</p>
+						</div>
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							data-testid="course-canvas-unbind"
+							disabled={saving}
+							onClick={() => void save({ canvasCourseId: null })}
+						>
+							Unlink
+						</Button>
+					</div>
+				) : (
+					<div className="mt-3 flex flex-col gap-2">
+						<div className="flex flex-col gap-2 sm:flex-row">
+							<input
+								type="text"
+								data-testid="course-source-search"
+								value={query}
+								onChange={(event) => setQuery(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key === "Enter") {
+										event.preventDefault();
+										void search();
+									}
+								}}
+								placeholder="Course name or code"
+								className="min-w-0 flex-1 rounded-card border border-border-subtle bg-surface-canvas px-3 py-1.5 text-sm outline-none focus:border-[var(--lh-accent)]"
+							/>
+							<Button type="button" size="sm" onClick={() => void search()}>
+								Search
+							</Button>
+						</div>
+						{catalog && (
+							<div data-testid="course-source-catalog" className="flex flex-col gap-1">
+								{catalog.status === "unavailable" ? (
+									<p className="text-xs text-ink-secondary">
+										{catalog.reason ?? "来源暂时不可用。"}
+									</p>
+								) : catalog.items.length === 0 ? (
+									<p className="text-xs text-ink-secondary">没有匹配的课程来源。</p>
+								) : (
+									catalog.items.map((item) => (
+										<button
+											key={item.id}
+											type="button"
+											data-testid={`course-source-option-${item.id}`}
+											onClick={() => setCandidate(item)}
+											className={cn(
+												"flex w-full items-center justify-between gap-2 rounded-control border px-2.5 py-1.5 text-left text-sm",
+												candidate?.id === item.id
+													? "border-accent-border bg-surface-subtle"
+													: "border-border-subtle hover:bg-surface-hover",
+											)}
+										>
+											<span className="min-w-0 truncate">{item.name}</span>
+											<span className="shrink-0 text-xs text-ink-tertiary">
+												{item.code ? `${item.code} · ` : ""}
+												<span className="tabular-nums">{item.id}</span>
+											</span>
+										</button>
+									))
+								)}
+							</div>
+						)}
+						{candidate && (
+							<div
+								data-testid="course-source-confirm"
+								className="rounded-card border border-accent-border bg-surface-subtle p-3"
+							>
+								<p className="text-sm text-ink-primary">
+									{candidate.name}
+									{candidate.code ? ` · ${candidate.code}` : ""}
+								</p>
+								<p className="text-xs text-ink-secondary">
+									Canvas course <span className="tabular-nums">{candidate.id}</span>
+									{candidate.term ? ` · ${candidate.term}` : ""}
+								</p>
+								<div className="mt-2 flex gap-2">
+									<Button
+										type="button"
+										size="sm"
+										data-testid="course-source-bind"
+										disabled={saving}
+										onClick={() => void confirmBinding()}
+									>
+										Bind this course
+									</Button>
+									<Button
+										type="button"
+										size="sm"
+										variant="ghost"
+										onClick={() => setCandidate(null)}
+									>
+										Cancel
+									</Button>
+								</div>
+							</div>
+						)}
+					</div>
+				)}
+			</section>
+
+			<section className="rounded-card border border-border-subtle bg-surface-elevated p-4">
+				<h3 className="text-sm font-medium text-ink-primary">本地资料目录</h3>
 				<p className="mt-1 text-xs text-muted-foreground">
 					Point this course at a folder you already own. Files are read from there on demand;
 					nothing is copied or parsed automatically.
@@ -121,46 +342,63 @@ function SourceMaterials({ course }: { course: CourseScope }) {
 				</div>
 			</section>
 
-			<section className="rounded-card border border-border-subtle bg-surface-elevated p-4">
-				<h3 className="text-sm font-medium text-ink-primary">Canvas source</h3>
-				<p className="mt-1 text-xs text-muted-foreground">
-					The numeric Canvas course id links this course to lecture downloads and slides.
-					Binding is an explicit choice; nothing is matched by name or code.
-				</p>
-				<div className="mt-3 flex flex-col gap-2 sm:flex-row">
-					<input
-						type="text"
-						inputMode="numeric"
-						data-testid="course-canvas-id"
-						value={canvasId}
-						onChange={(event) => setCanvasId(event.target.value)}
-						placeholder="93085"
-						className="min-w-0 flex-1 rounded-card border border-border-subtle bg-surface-canvas px-3 py-1.5 text-sm outline-none focus:border-[var(--lh-accent)]"
-					/>
-					<div className="flex gap-2">
-						<Button
-							type="button"
-							size="sm"
-							disabled={saving}
-							onClick={() => void save({ canvasCourseId: canvasId.trim() || null })}
-						>
-							Save
-						</Button>
-						<Button
-							type="button"
-							size="sm"
-							variant="ghost"
-							disabled={saving || !course.canvasCourseId}
-							onClick={() => {
-								setCanvasId("");
-								void save({ canvasCourseId: null });
-							}}
-						>
-							Unlink
-						</Button>
-					</div>
-				</div>
-			</section>
+			{course.canvasCourseId && (
+				<section
+					data-testid="course-source-files"
+					className="rounded-card border border-border-subtle bg-surface-elevated p-4"
+				>
+					<h3 className="text-sm font-medium text-ink-primary">课程资料</h3>
+					{loading ? (
+						<p className="mt-2 text-xs text-ink-secondary">读取来源…</p>
+					) : files && files.status === "ready" && files.items.length > 0 ? (
+						<ul className="mt-2 flex flex-col divide-y divide-border-subtle">
+							{files.items.slice(0, 20).map((file) => (
+								<li
+									key={file.id}
+									className="flex items-center justify-between gap-2 py-1.5 text-xs"
+								>
+									<span className="min-w-0 truncate text-ink-primary">{file.name}</span>
+									<span className="shrink-0 text-ink-tertiary">
+										{file.verified ? "已核验本地副本" : "仅来源索引"}
+									</span>
+								</li>
+							))}
+						</ul>
+					) : (
+						<p className="mt-2 text-xs text-ink-secondary">来源没有列出资料。</p>
+					)}
+					<p className="mt-2 text-xs text-ink-tertiary">
+						只读列表；不会复制目录、自动解析或上传来源文件。
+					</p>
+				</section>
+			)}
+
+			{course.canvasCourseId && insights && insights.status === "ready" && insights.items.length > 0 && (
+				<section
+					data-testid="course-source-insights"
+					className="rounded-card border border-border-subtle bg-surface-elevated p-4"
+				>
+					<h3 className="text-sm font-medium text-ink-primary">课堂摘要</h3>
+					<ul className="mt-2 flex flex-col divide-y divide-border-subtle">
+						{insights.items.slice(0, 10).map((insight) => (
+							<li
+								key={insight.stem}
+								className="flex items-center justify-between gap-2 py-1.5 text-xs"
+							>
+								<span className="min-w-0 truncate text-ink-primary">
+									{insight.chapter ?? insight.stem}
+								</span>
+								<span className="shrink-0 text-ink-tertiary">
+									{insight.lectureDate ?? insight.lectureType ?? ""}
+								</span>
+							</li>
+						))}
+					</ul>
+					<p className="mt-2 text-xs text-ink-tertiary">
+						摘要只作为确认依据，不会自动写入覆盖进度。
+					</p>
+				</section>
+			)}
 
 			{error && (
 				<p role="alert" className="text-xs text-danger-fg">
@@ -246,6 +484,7 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 		materializeFeedback,
 		handleMaterialize,
 		openReviseOutline,
+		updateCourseFields,
 	} = model;
 
 	const [deleteArmed, setDeleteArmed] = useState(false);
@@ -1037,7 +1276,12 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 					</div>
 				)}
 
-				{detailTab === "materials" && <SourceMaterials course={selectedCourse} />}
+				{detailTab === "materials" && (
+					<SourceMaterials
+						course={selectedCourse}
+						onSave={(patch) => updateCourseFields(selectedCourse.courseId, patch)}
+					/>
+				)}
 
 				{detailTab === "sessions" && (
 					<div data-testid="course-sessions-tab" className="flex flex-col gap-2">

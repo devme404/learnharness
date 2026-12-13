@@ -69,6 +69,7 @@ export { customProviderGet, customProviderMutation } from "./custom-provider-htt
 export * from "./curriculum-service.ts";
 export * from "./daily-budget.ts";
 export * from "./learning-summary.ts";
+export * from "./personal-system.ts";
 export * from "./queue-service.ts";
 export * from "./session-lifecycle.ts";
 export * from "./local-project-service.ts";

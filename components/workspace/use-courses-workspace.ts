@@ -843,6 +843,19 @@ export function useCoursesWorkspace({
 		[],
 	);
 
+	/** Course fields the detail page edits in place (sources, directory). */
+	const updateCourseFields = useCallback(
+		async (courseId: string, patch: Record<string, unknown>) => {
+			const value = await runAction("course-update:" + courseId, {
+				action: "updateCourse",
+				courseId,
+				...patch,
+			});
+			return value !== null;
+		},
+		[runAction],
+	);
+
 	const toggleChapterGroup = useCallback((key: string) => {
 		setCollapsedChapterGroups((prev) => {
 			const next = new Set(prev);
@@ -1584,6 +1597,7 @@ export function useCoursesWorkspace({
 		handleContinueSession,
 		handlePracticeChapter,
 		selectCourse,
+		updateCourseFields,
 		// chapter editing
 		editingChapterId,
 		editDraft,

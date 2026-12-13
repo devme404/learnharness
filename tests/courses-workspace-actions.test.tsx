@@ -201,6 +201,10 @@ function installRouteFetch() {
 				},
 			});
 		}
+		if (url.startsWith("/api/sources/courses")) return Response.json(sourceRoutes(url));
+		if (url.startsWith("/api/sources/course-files")) {
+			return Response.json({ status: "ready", items: [] });
+		}
 		if (url.startsWith("/api/plugins")) return Response.json({ plugins: [] });
 		if (url.startsWith("/api/chats")) {
 			return method === "POST" ? chatsRoute.POST(toRequest(url, init)) : chatsRoute.GET();
@@ -208,6 +212,45 @@ function installRouteFetch() {
 		return Response.json({});
 	}) as typeof fetch;
 }
+
+/** Personal System course sources for the Materials tab. */
+function sourceRoutes(url: string): unknown {
+	const path = new URL(url, "http://localhost").pathname;
+	const detail = /^\/api\/sources\/courses\/([^/]+)$/.exec(path);
+	if (detail) {
+		const id = decodeURIComponent(detail[1]!);
+		const course = SOURCE_COURSES.find((item) => item.id === id);
+		return course
+			? { status: "ready", course }
+			: { status: "unavailable", reason: "Course not found" };
+	}
+	if (path.endsWith("/insights")) {
+		return { status: "ready", items: [] };
+	}
+	const query = new URL(url, "http://localhost").searchParams.get("q") ?? "";
+	const needle = query.trim().toLowerCase();
+	return {
+		status: "ready",
+		items: SOURCE_COURSES.filter(
+			(course) =>
+				!needle ||
+				course.name.toLowerCase().includes(needle) ||
+				(course.code ?? "").toLowerCase().includes(needle) ||
+				course.id.toLowerCase().includes(needle),
+		),
+	};
+}
+
+const SOURCE_COURSES = [
+	{
+		id: "93085",
+		name: "Probability Theory",
+		code: "MATH1207",
+		term: "Fall 2026",
+	},
+	{ id: "93086", name: "Signals", code: "EE2303" },
+	{ id: "93087", name: "Signals Lab", code: "EST2303" },
+];
 
 async function mountNode(node: React.ReactNode) {
 	host = document.createElement("div");
@@ -894,6 +937,61 @@ describe("Courses workspace — deep-linked chapter", () => {
 			stores.curriculumStore.readCourses().chapters.length,
 			chapterIds.length,
 			"nothing was created",
+		);
+	});
+});
+
+describe("Courses workspace — Canvas source binding", () => {
+	it("binds only the exact course the learner confirms, keeping lookalike codes apart", async () => {
+		resetCurriculum();
+		seedCourse({ chapters: 2 });
+		installRouteFetch();
+		await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+		await flush();
+
+		await clickEl('[data-testid="course-tab-materials"]');
+		await flush();
+		await setFieldValue('[data-testid="course-source-search"]', "Signals");
+		await flush();
+		const searchButton = Array.from(document.querySelectorAll("button")).find(
+			(button) => button.textContent?.trim() === "Search",
+		);
+		assert.ok(searchButton, "expected the source search button");
+		await act(async () => {
+			searchButton.dispatchEvent(
+				new dom.window.Event("click", { bubbles: true, cancelable: true }),
+			);
+		});
+		await flush();
+		assert.ok(document.querySelector('[data-testid="course-source-option-93086"]'));
+		assert.ok(document.querySelector('[data-testid="course-source-option-93087"]'));
+
+		// Selecting shows the exact name, code and id before anything is saved.
+		await clickEl('[data-testid="course-source-option-93086"]');
+		const confirm = document.querySelector('[data-testid="course-source-confirm"]');
+		assert.ok(confirm);
+		assert.ok(confirm.textContent?.includes("Signals"));
+		assert.ok(confirm.textContent?.includes("EE2303"));
+		assert.ok(confirm.textContent?.includes("93086"));
+		assert.equal(
+			stores.curriculumStore.readCourses().courses[0]!.canvasCourseId,
+			undefined,
+			"selecting did not bind yet",
+		);
+
+		await clickEl('[data-testid="course-source-bind"]');
+		await flush();
+		assert.equal(
+			stores.curriculumStore.readCourses().courses[0]!.canvasCourseId,
+			"93086",
+		);
+		assert.ok(document.querySelector('[data-testid="course-canvas-bound"]'));
+
+		await clickEl('[data-testid="course-canvas-unbind"]');
+		await flush();
+		assert.equal(
+			stores.curriculumStore.readCourses().courses[0]!.canvasCourseId,
+			undefined,
 		);
 	});
 });
