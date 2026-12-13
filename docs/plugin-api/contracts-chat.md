@@ -13,6 +13,7 @@
 - [ExtractionRunUsage](#extractionrunusage) — supporting declaration
 - [ExtractionStageUsage](#extractionstageusage) — supporting declaration
 - [ImageSnapshot](#imagesnapshot) — supporting declaration
+- [LearningContext](#learningcontext) — supporting declaration
 - [SideChatAnchor](#sidechatanchor) — supporting declaration
 - [SideChatMessage](#sidechatmessage) — supporting declaration
 - [SideChatThread](#sidechatthread) — supporting declaration
@@ -166,11 +167,12 @@ export interface ChatRecord {
     settings?: ChatSettings;
     completedAt?: string;
     sideChats?: SideChatThread[];
+    learningContext?: LearningContext;
     version?: number;
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LearningContext](contracts-chat.md#learningcontext), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -187,6 +189,7 @@ export interface ChatRecord {
 - [settings](#chatrecord-settings)
 - [completedAt](#chatrecord-completedat)
 - [sideChats](#chatrecord-sidechats)
+- [learningContext](#chatrecord-learningcontext)
 - [version](#chatrecord-version)
 
 ### ChatRecord id
@@ -289,6 +292,16 @@ all threads; already-recorded teacher history is never rewritten.
 
 ```ts
 sideChats?: SideChatThread[];
+```
+
+### ChatRecord learningContext
+
+The course/chapter this session belongs to, saved at creation. Absence
+means a free conversation; old records stay usable and are never guessed
+from their title.
+
+```ts
+learningContext?: LearningContext;
 ```
 
 ### ChatRecord version
@@ -395,10 +408,11 @@ export interface ChatSummary {
     pendingProblem: boolean;
     settings?: ChatSettings;
     completedAt?: string;
+    learningContext?: LearningContext;
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [Phase3](phases.md#phase3).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [LearningContext](contracts-chat.md#learningcontext), [Phase3](phases.md#phase3).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -413,6 +427,7 @@ export interface ChatSummary {
 - [pendingProblem](#chatsummary-pendingproblem)
 - [settings](#chatsummary-settings)
 - [completedAt](#chatsummary-completedat)
+- [learningContext](#chatsummary-learningcontext)
 
 ### ChatSummary id
 
@@ -491,6 +506,14 @@ ISO timestamp when the learner finished this session; absent while active.
 
 ```ts
 completedAt?: string;
+```
+
+### ChatSummary learningContext
+
+The course/chapter this session belongs to, when it was started from one.
+
+```ts
+learningContext?: LearningContext;
 ```
 
 ## ExtractionRunUsage
@@ -660,6 +683,39 @@ width: number;
 
 ```ts
 height: number;
+```
+
+## LearningContext
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+What a session is studying. Set once when the session is created; a session
+without it is a free conversation and is never attributed by title.
+
+```ts
+export interface LearningContext {
+    courseId: string;
+    chapterId?: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [courseId](#learningcontext-courseid)
+- [chapterId](#learningcontext-chapterid)
+
+### LearningContext courseId
+
+```ts
+courseId: string;
+```
+
+### LearningContext chapterId
+
+The chapter this session was started for, when it was started from one.
+
+```ts
+chapterId?: string;
 ```
 
 ## SideChatAnchor

@@ -15,10 +15,12 @@
  * still works as a plain record.
  */
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { SessionStarter } from "@/components/start-session";
 
 export interface FinishSessionDialogProps {
 	open: boolean;
@@ -29,6 +31,8 @@ export interface FinishSessionDialogProps {
 	targetNodes: ReadonlyArray<{ id: string; name: string }>;
 	/** Pending sidecar promotion candidates (code_defense / free_explore). */
 	sidecarCandidateCount: number;
+	/** The course/chapter this session belongs to, when it has one. */
+	learningContext?: { courseId: string; chapterId?: string };
 	onOpenPromote?: () => void;
 	onCompleted: (result: {
 		completedAt: string;
@@ -46,13 +50,25 @@ export function FinishSessionDialog({
 	kind,
 	targetNodes,
 	sidecarCandidateCount,
+	learningContext,
 	onOpenPromote,
 	onCompleted,
 }: FinishSessionDialogProps) {
+	const router = useRouter();
 	const [summaryText, setSummaryText] = useState("");
 	const [confidenceLevel, setConfidenceLevel] = useState<number | null>(null);
 	const [submitting, setSubmitting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	// After a chapter session settles, the dialog offers the next step instead
+	// of closing: practice again, advance the outline, or leave it for later.
+	const [nextStep, setNextStep] = useState<{
+		chapterTitle: string;
+		canAdvance: boolean;
+		nextChapterTitle: string | null;
+	} | null>(null);
+	const [advancing, setAdvancing] = useState(false);
+	const [settled, setSettled] = useState(false);
+	const starterRef = useState(() => new SessionStarter())[0];
 
 	// A fresh open is a fresh form (no stale draft from a cancelled finish).
 	useEffect(() => {
@@ -61,7 +77,59 @@ export function FinishSessionDialog({
 		setConfidenceLevel(null);
 		setError(null);
 		setSubmitting(false);
+		setNextStep(null);
+		setAdvancing(false);
+		setSettled(false);
 	}, [open]);
+
+	// The chapter context the next-step panel needs: its title, whether the
+	// course pointer still names it (only then may advancing run), and the
+	// chapter that would follow.
+	useEffect(() => {
+		if (!open || !learningContext?.chapterId) return;
+		let cancelled = false;
+		fetch("/api/curriculum", { cache: "no-store" })
+			.then((res) => (res.ok ? res.json() : null))
+			.then(
+				(data: {
+					courses?: Array<{ courseId: string; currentChapterId?: string }>;
+					chapters?: Array<{
+						chapterId: string;
+						courseId: string;
+						title: string;
+						order: number;
+						completedAt?: string;
+					}>;
+				} | null) => {
+					if (cancelled || !data?.chapters) return;
+					const course = data.courses?.find((c) => c.courseId === learningContext.courseId);
+					const chapter = data.chapters.find(
+						(c) => c.chapterId === learningContext.chapterId,
+					);
+					if (!chapter) return;
+					const next =
+						[...data.chapters]
+							.filter(
+								(c) =>
+									c.courseId === chapter.courseId &&
+									c.order > chapter.order &&
+									!c.completedAt,
+							)
+							.sort((a, b) => a.order - b.order)[0] ?? null;
+					setNextStep({
+						chapterTitle: chapter.title,
+						canAdvance: course?.currentChapterId === chapter.chapterId,
+						nextChapterTitle: next?.title ?? null,
+					});
+				},
+			)
+			.catch(() => {
+				/* the plain finish path still works */
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [open, learningContext?.chapterId, learningContext?.courseId]);
 
 	const recallKind = kind === "teach" || kind === "practice";
 	// The summary is evaluated against the session's graph-bound targets. A
@@ -99,6 +167,11 @@ export function FinishSessionDialog({
 				settledNodeIds: payload.settledNodeIds ?? [],
 				extractionStarted: payload.extractionStarted === true,
 			});
+			if (learningContext?.chapterId && nextStep && recallKind) {
+				// Keep the dialog open for the explicit next step.
+				setSettled(true);
+				return;
+			}
 			onClose();
 		} catch {
 			setError("Could not reach the server — try again.");
@@ -106,6 +179,60 @@ export function FinishSessionDialog({
 			setSubmitting(false);
 		}
 	}
+
+	const continuePractice = useCallback(async () => {
+		if (!learningContext?.chapterId || advancing) return;
+		setAdvancing(true);
+		setError(null);
+		try {
+			const target = await starterRef.start(
+				{
+					title: `Practice: ${nextStep?.chapterTitle ?? "this chapter"}`,
+					kind: "practice",
+					learningContext: {
+						courseId: learningContext.courseId,
+						chapterId: learningContext.chapterId,
+					},
+				},
+				fetch,
+			);
+			onClose();
+			router.push(target);
+		} catch (err) {
+			setError(err instanceof Error ? err.message : "Could not start practice");
+			setAdvancing(false);
+		}
+	}, [advancing, learningContext, nextStep?.chapterTitle, onClose, router, starterRef]);
+
+	const completeAndAdvance = useCallback(async () => {
+		if (!learningContext?.chapterId || advancing) return;
+		setAdvancing(true);
+		setError(null);
+		try {
+			const res = await fetch("/api/curriculum", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					action: "completeAndAdvance",
+					courseId: learningContext.courseId,
+					chapterId: learningContext.chapterId,
+				}),
+			});
+			const data = (await res.json().catch(() => ({}))) as { error?: string };
+			if (!res.ok) {
+				// The pointer moved (or the chapter is gone): the course page is the
+				// honest place to sort it out.
+				setError(data.error ?? "The chapter could not be advanced from here.");
+				setAdvancing(false);
+				return;
+			}
+			onClose();
+			router.push(`/courses?course=${encodeURIComponent(learningContext.courseId)}`);
+		} catch {
+			setError("Could not reach the server — try again.");
+			setAdvancing(false);
+		}
+	}, [advancing, learningContext, onClose, router]);
 
 	return (
 		<Dialog
@@ -116,22 +243,80 @@ export function FinishSessionDialog({
 			testid="finish-session-dialog"
 			width={520}
 			footer={
-				<>
-					<Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
-						Cancel
-					</Button>
-					<Button
-						type="button"
-						data-testid="finish-session-confirm"
-						onClick={() => void finish()}
-						disabled={submitting}
-					>
-						{submitting ? "Finishing…" : "Finish session"}
-					</Button>
-				</>
+				settled && nextStep ? (
+					<>
+						<Button
+							type="button"
+							variant="outline"
+							data-testid="finish-next-practice"
+							disabled={advancing}
+							onClick={() => void continuePractice()}
+						>
+							Continue practicing
+						</Button>
+						{nextStep.canAdvance ? (
+							<Button
+								type="button"
+								data-testid="finish-next-advance"
+								disabled={advancing}
+								onClick={() => void completeAndAdvance()}
+							>
+								{advancing
+									? "Advancing…"
+									: nextStep.nextChapterTitle
+										? `Complete and open “${nextStep.nextChapterTitle}”`
+										: "Complete the outline"}
+							</Button>
+						) : (
+							<Button type="button" data-testid="finish-next-later" onClick={onClose}>
+								Later
+							</Button>
+						)}
+						{nextStep.canAdvance && (
+							<Button
+								type="button"
+								variant="ghost"
+								data-testid="finish-next-later"
+								onClick={onClose}
+							>
+								Later
+							</Button>
+						)}
+					</>
+				) : (
+					<>
+						<Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
+							Cancel
+						</Button>
+						<Button
+							type="button"
+							data-testid="finish-session-confirm"
+							onClick={() => void finish()}
+							disabled={submitting}
+						>
+							{submitting ? "Finishing…" : "Finish session"}
+						</Button>
+					</>
+				)
 			}
 		>
 			<div className="flex flex-col gap-4">
+				{settled && nextStep && (
+					<section
+						data-testid="finish-next-steps"
+						className="rounded-control border border-border-subtle bg-surface-subtle p-3 text-sm text-ink-secondary"
+					>
+						<p>Session finished. “{nextStep.chapterTitle}” was not marked complete.</p>
+						<p className="mt-1 text-xs text-ink-tertiary">
+							{nextStep.canAdvance
+								? nextStep.nextChapterTitle
+									? `Advancing completes it and makes “${nextStep.nextChapterTitle}” current.`
+									: "Advancing completes the outline; the course stays active."
+								: "The course pointer moved, so advance it from the course page."}
+						</p>
+					</section>
+				)}
+
 				{targetNodes.length > 0 && (
 					<section data-testid="finish-target-nodes" className="flex flex-col gap-1.5">
 						<h3 className="font-ui text-xs font-medium text-ink-tertiary">

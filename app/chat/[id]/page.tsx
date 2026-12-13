@@ -86,6 +86,7 @@ export default async function ChatPage({
 			initiallyInFlight={isTurnRunning(chat.id)}
 			initiallyCompacting={compactionInFlight(chat.id)}
 			codeDefenseContext={codeDefenseContext}
+			learningContext={chat.learningContext}
 		/>
 	);
 }

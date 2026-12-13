@@ -21,6 +21,14 @@ import type { EmissionStats } from "./graph.ts";
  * require a record migration. */
 export type ChatKind = "teach" | "practice" | "code_defense" | "free_explore";
 
+/** What a session is studying. Set once when the session is created; a session
+ * without it is a free conversation and is never attributed by title. */
+export interface LearningContext {
+	courseId: string;
+	/** The chapter this session was started for, when it was started from one. */
+	chapterId?: string;
+}
+
 /** One persisted native session under data/chats/<id>.json. Messages retain
  * native agent history; transcript rendering groups them into a separate view.
  * Usage, images, plan state and side conversations are session-owned records. */
@@ -54,6 +62,10 @@ export interface ChatRecord {
 	 * shares one thread. Every main request appends new raw exchanges across
 	 * all threads; already-recorded teacher history is never rewritten. */
 	sideChats?: SideChatThread[];
+	/** The course/chapter this session belongs to, saved at creation. Absence
+	 * means a free conversation; old records stay usable and are never guessed
+	 * from their title. */
+	learningContext?: LearningContext;
 	/** Schema version. Absence denotes version 1; writes stamp the current
 	 * supported version. Reads refuse records stamped newer than this build
 	 * so a downgraded app cannot rewrite an unsupported record. */
@@ -321,6 +333,8 @@ export interface ChatSummary {
 	settings?: ChatSettings;
 	/** ISO timestamp when the learner finished this session; absent while active. */
 	completedAt?: string;
+	/** The course/chapter this session belongs to, when it was started from one. */
+	learningContext?: LearningContext;
 }
 
 /** Session-list row combining a saved summary with live server state.

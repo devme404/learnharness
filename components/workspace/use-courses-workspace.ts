@@ -15,6 +15,7 @@ import { SessionStarter } from "@/components/start-session";
 import { useSidebar } from "@/components/sidebar-context";
 import { groupChapters, parseSyllabusOutline } from "@/src/core";
 import type {
+	ChatListItem,
 	CourseScope,
 	MaterializationStatus,
 	Milestone,
@@ -272,6 +273,34 @@ export function nextIncompleteAfter(
 	);
 }
 
+/**
+ * The session "Continue" resumes for one chapter: unfinished, teaching kind,
+ * newest activity first and then the lowest id, so the choice is stable across
+ * renders. A session only counts when it was saved with that chapter.
+ */
+export function findResumableSession(
+	chats: readonly ChatListItem[],
+	chapterId: string | undefined,
+): ChatListItem | null {
+	const candidates = chats
+		.filter(
+			(chat) =>
+				!chat.completedAt &&
+				chat.kind === "teach" &&
+				(chat.learningContext?.chapterId ?? undefined) === chapterId,
+		)
+		.sort((a, b) =>
+			b.updatedAt !== a.updatedAt
+				? b.updatedAt.localeCompare(a.updatedAt)
+				: a.id < b.id
+					? -1
+					: a.id > b.id
+						? 1
+						: 0,
+		);
+	return candidates[0] ?? null;
+}
+
 export function chapterReferences(
 	curriculum: CurriculumOverviewData | null | undefined,
 	course: CourseScope | null | undefined,
@@ -415,6 +444,7 @@ export function useCoursesWorkspace({
 
 	const [curriculum, setCurriculum] = useState<CurriculumOverviewData | null>(initialCurriculum);
 	const [forecasts, setForecasts] = useState<MilestoneForecast[]>([]);
+	const [chats, setChats] = useState<ChatListItem[]>([]);
 	const [activeTab, setActiveTabState] = useState<"courses" | "new">(initialTab);
 	const [explicitCourseId, setExplicitCourseId] = useState<string | null>(initialCourseId);
 	const [detailTab, setDetailTab] = useState<CourseDetailTab>("outline");
@@ -557,6 +587,28 @@ export function useCoursesWorkspace({
 		[chapters, selectedCourse],
 	);
 
+	const courseSessions = useMemo(() => {
+		if (!selectedCourse) return [];
+		return chats
+			.filter((chat) => chat.learningContext?.courseId === selectedCourse.courseId)
+			.sort((a, b) =>
+				b.updatedAt !== a.updatedAt
+					? b.updatedAt.localeCompare(a.updatedAt)
+					: a.id < b.id
+						? -1
+						: a.id > b.id
+							? 1
+							: 0,
+			);
+	}, [chats, selectedCourse]);
+
+	/** The one session "Continue" resumes: same course and chapter, unfinished,
+	 *  teaching kind; newest activity, then lowest id for a stable choice. */
+	const resumableSession = useCallback(
+		(chapterId: string | undefined) => findResumableSession(courseSessions, chapterId),
+		[courseSessions],
+	);
+
 	const railItems = useMemo<CourseRailItem[]>(
 		() =>
 			courses.map((course) => {
@@ -646,9 +698,10 @@ export function useCoursesWorkspace({
 		setLoading(true);
 		if (!preserveError) setError(null);
 		try {
-			const [currRes, queueRes] = await Promise.all([
+			const [currRes, queueRes, chatsRes] = await Promise.all([
 				fetch("/api/curriculum", { cache: "no-store" }),
 				fetch("/api/queue", { cache: "no-store" }).catch(() => null),
+				fetch("/api/chats", { cache: "no-store" }).catch(() => null),
 			]);
 			const currData = (await currRes.json().catch(() => ({}))) as CurriculumOverviewData & {
 				error?: string;
@@ -657,6 +710,12 @@ export function useCoursesWorkspace({
 				throw new Error(currData.error || `Failed to load courses (${currRes.status})`);
 			}
 			setCurriculum(currData);
+			if (chatsRes?.ok) {
+				const chatsData = (await chatsRes.json().catch(() => null)) as {
+					chats?: ChatListItem[];
+				} | null;
+				if (Array.isArray(chatsData?.chats)) setChats(chatsData.chats);
+			}
 			if (queueRes?.ok) {
 				const queueData = (await queueRes.json().catch(() => null)) as {
 					milestoneForecasts?: MilestoneForecast[];
@@ -684,6 +743,12 @@ export function useCoursesWorkspace({
 					}
 				})
 				.catch(() => {});
+			void fetch("/api/chats", { cache: "no-store" })
+				.then((res) => (res.ok ? res.json() : null))
+				.then((data: { chats?: ChatListItem[] } | null) => {
+					if (Array.isArray(data?.chats)) setChats(data.chats);
+				})
+				.catch(() => {});
 		}
 	}, [initialCurriculum, refreshWorkspace]);
 
@@ -692,6 +757,7 @@ export function useCoursesWorkspace({
 		const offs = [
 			notifyHub.subscribe("curriculum-changed", () => void refreshWorkspace()),
 			notifyHub.subscribe("queue-changed", () => void refreshWorkspace()),
+			notifyHub.subscribe("chats-changed", () => void refreshWorkspace(true)),
 		];
 		return () => {
 			for (const off of offs) off();
@@ -907,9 +973,22 @@ export function useCoursesWorkspace({
 
 	// ─── Study + materialize ──────────────────────────────────────────────────
 
+	const handleContinueSession = useCallback(
+		(chatId: string) => {
+			router.push(`/chat/${chatId}`);
+		},
+		[router],
+	);
+
 	const handleStudyChapter = useCallback(
 		async (course: CourseScope, chapter: NaturalChapter) => {
 			if (startingChapterId) return;
+			const existing = resumableSession(chapter.chapterId);
+			if (existing) {
+				// Continue reads the saved session; it never posts a new message.
+				router.push(`/chat/${existing.id}`);
+				return;
+			}
 			if (catalog && (!configured || zeroKeys)) {
 				setSetupOpen(true);
 				return;
@@ -926,13 +1005,57 @@ export function useCoursesWorkspace({
 			const promptTitle = `Study ${courseLabel}: ${chapter.title}`;
 			try {
 				const target = await starterRef.current.start(
-					{ title: promptTitle, chapterId: chapter.chapterId },
+					{
+						title: promptTitle,
+						learningContext: {
+							courseId: course.courseId,
+							chapterId: chapter.chapterId,
+						},
+					},
 					fetch,
 					JSON.stringify(catalog?.slots.strong),
 				);
 				router.push(target);
 			} catch (err) {
 				setError(err instanceof Error ? err.message : "Could not start a session");
+			} finally {
+				setStartingChapterId(null);
+			}
+		},
+		[catalog, configured, resumableSession, router, startingChapterId, zeroKeys],
+	);
+
+	const handlePracticeChapter = useCallback(
+		async (course: CourseScope, chapter: NaturalChapter) => {
+			if (startingChapterId) return;
+			if (catalog && (!configured || zeroKeys)) {
+				setSetupOpen(true);
+				return;
+			}
+			const strong = catalog?.slots.strong?.model;
+			if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+				openModelPicker();
+				return;
+			}
+			setStartingChapterId(chapter.chapterId);
+			setError(null);
+			const promptTitle = `Practice: ${chapter.title}`;
+			try {
+				const target = await starterRef.current.start(
+					{
+						title: promptTitle,
+						kind: "practice",
+						learningContext: {
+							courseId: course.courseId,
+							chapterId: chapter.chapterId,
+						},
+					},
+					fetch,
+					JSON.stringify(catalog?.slots.strong),
+				);
+				router.push(target);
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Could not start a practice session");
 			} finally {
 				setStartingChapterId(null);
 			}
@@ -1417,6 +1540,10 @@ export function useCoursesWorkspace({
 		selectedCourseExtracted,
 		selectedCurrentChapter,
 		selectedFirstIncomplete,
+		courseSessions,
+		resumableSession,
+		handleContinueSession,
+		handlePracticeChapter,
 		selectCourse,
 		// chapter editing
 		editingChapterId,

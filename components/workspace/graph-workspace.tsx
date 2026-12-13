@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { KnowledgeTableContent } from "@/components/chain-table";
 import { GraphView, type GraphColorLens } from "@/components/graph-view";
@@ -50,6 +50,76 @@ export function GraphWorkspace({
 	const [folderFilterSlot, setFolderFilterSlot] = useState<HTMLDivElement | null>(null);
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const [launching, setLaunching] = useState(false);
+	// Courses → Knowledge: `/graph?course=<id>` filters the view to the nodes
+	// linked to that course's chapters. The filter is view-only; the graph
+	// itself is never copied or scoped.
+	const [courseFilter, setCourseFilter] = useState<{ courseId: string; title: string } | null>(
+		null,
+	);
+	const [courseNodeIds, setCourseNodeIds] = useState<ReadonlySet<string> | null>(null);
+
+	useEffect(() => {
+		if (typeof window === "undefined" || !window.location) return;
+		const courseId = new URLSearchParams(window.location.search).get("course");
+		if (!courseId) return;
+		let cancelled = false;
+		fetch("/api/curriculum", { cache: "no-store" })
+			.then((res) => (res.ok ? res.json() : null))
+			.then(
+				(data: {
+					courses?: Array<{ courseId: string; title?: string }>;
+					chapters?: Array<{ courseId: string; nodeIds: string[] }>;
+				} | null) => {
+					if (cancelled || !data?.courses) return;
+					const course = data.courses.find((candidate) => candidate.courseId === courseId);
+					const ids = new Set<string>();
+					for (const chapter of data.chapters ?? []) {
+						if (chapter.courseId !== courseId) continue;
+						for (const nodeId of chapter.nodeIds) ids.add(nodeId);
+					}
+					setCourseFilter({
+						courseId,
+						title: course?.title?.trim() || courseId,
+					});
+					setCourseNodeIds(ids);
+				},
+			)
+			.catch(() => {
+				/* an offline read just leaves the unfiltered graph */
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, []);
+
+	const clearCourseFilter = useCallback(() => {
+		setCourseFilter(null);
+		setCourseNodeIds(null);
+		router.replace("/graph");
+	}, [router]);
+
+	const filteredPropositions = useMemo(
+		() =>
+			courseNodeIds
+				? (snapshot?.propositions ?? []).filter((node) => courseNodeIds.has(node.id))
+				: snapshot?.propositions ?? [],
+		[courseNodeIds, snapshot],
+	);
+	const visibleNodeIdSet = useMemo(
+		() => new Set(filteredPropositions.map((node) => node.id)),
+		[filteredPropositions],
+	);
+	const filteredChains = useMemo(
+		() =>
+			courseNodeIds
+				? (snapshot?.chains ?? []).filter(
+						(chain) =>
+							visibleNodeIdSet.has(chain.conclusion) &&
+							chain.premises.every((premise) => visibleNodeIdSet.has(premise)),
+					)
+				: snapshot?.chains ?? [],
+		[courseNodeIds, snapshot, visibleNodeIdSet],
+	);
 
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 	const starterRef = useRef(new SessionStarter());
@@ -159,6 +229,7 @@ export function GraphWorkspace({
 
 					<GraphView
 						colorLens={colorLens}
+						courseNodeIds={courseNodeIds}
 						folderFilterSlot={folderFilterSlot}
 						onSnapshot={setSnapshot}
 						onStartNodeSession={(node, mode) => startNodesSession([node], mode)}
@@ -249,8 +320,8 @@ export function GraphWorkspace({
 						active
 						selectMode
 						leadingBarControls={renderViewModeSwitch(false)}
-						nodes={snapshot?.propositions ?? []}
-						chains={snapshot?.chains ?? []}
+						nodes={filteredPropositions}
+						chains={filteredChains}
 						sessions={snapshot?.sessions ?? {}}
 						fileSources={snapshot?.fileSources ?? {}}
 						nodeTelemetry={snapshot?.nodeTelemetry}

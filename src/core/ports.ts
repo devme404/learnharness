@@ -14,6 +14,7 @@ import type { PluginAgentRecord } from "./plugin-agents.ts";
 import type { PluginTaskRecord } from "./plugin-workers.ts";
 import type {
 	ChatKind,
+	LearningContext,
 	ChatRecord,
 	ImageSnapshot,
 	ChatSettings,
@@ -75,7 +76,7 @@ export interface ChatStore {
 	/** Create a session record (persisted immediately); non-teach kinds
 	 *  ("practice" | "code_defense" | "free_explore") mark record.kind while
 	 *  "teach"/absent stays omitted on disk for backward compatibility. */
-	createChat(title: string, kind?: ChatKind): ChatRecord;
+	createChat(title: string, kind?: ChatKind, learningContext?: LearningContext): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): ChatRecord | null;
 	/** All sessions, newest activity first (the sidebar's list view). */

@@ -96,6 +96,7 @@ export function Home({
 		title: string;
 		kind?: "practice" | "code_defense" | "free_explore";
 		graphContext?: { propositions: { id: string; name: string; statement: string }[] };
+		learningContext?: { courseId: string; chapterId?: string };
 	}) => {
 		const t = opts.title.trim();
 		if (!t || startingRef.current) return;
@@ -117,6 +118,7 @@ export function Home({
 				...(opts.graphContext && opts.graphContext.propositions.length > 0
 					? { graphContext: opts.graphContext }
 					: {}),
+				...(opts.learningContext ? { learningContext: opts.learningContext } : {}),
 			};
 			const target = await starterRef.current.start(
 				payload as Parameters<SessionStarter["start"]>[0],
@@ -143,6 +145,16 @@ export function Home({
 			graphContext: {
 				propositions: [{ id: item.nodeId, name: item.title, statement: item.title }],
 			},
+			// A queue item from a course keeps its course/chapter identity so the
+			// course can list the session later.
+			...(item.courseId
+				? {
+						learningContext: {
+							courseId: item.courseId,
+							...(item.chapterId ? { chapterId: item.chapterId } : {}),
+						},
+					}
+				: {}),
 		});
 	};
 

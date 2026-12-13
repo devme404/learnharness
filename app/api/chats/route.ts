@@ -2,7 +2,8 @@ import { chainsForSelection, formatChainLine, resolveTombstoneChain } from "@/sr
 import { getGraph } from "@/src/server";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
 import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
-import type { ChatKind, ChatListItem } from "@/src/core";
+import { courseDisplayTitle } from "@/src/core";
+import type { ChatKind, ChatListItem, LearningContext } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
  *  question) + live liveness — a running turn marks the session busy
@@ -21,7 +22,12 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown; chapterId?: unknown };
+	const body = (await req.json().catch(() => ({}))) as {
+		title?: unknown;
+		kind?: unknown;
+		graphContext?: unknown;
+		learningContext?: unknown;
+	};
 	const title = typeof body.title === "string" ? body.title : "";
 	// Non-teach sessions (practice, code_defense, free_explore) mark the
 	// record — routed to their dedicated agents from turn 1, no extraction.
@@ -34,7 +40,59 @@ export async function POST(req: Request) {
 		typeof body.kind === "string" && ALLOWED_NON_TEACH_KINDS.has(body.kind as ChatKind)
 			? (body.kind as ChatKind)
 			: undefined;
-	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind);
+	// The session's learning identity, validated BEFORE anything is created so an
+	// invalid course or chapter never produces an empty chat.
+	const curriculum = stores.curriculumStore.readState();
+	let learningContext: LearningContext | undefined;
+	const rawContext = body.learningContext;
+	if (rawContext !== undefined && rawContext !== null) {
+		if (typeof rawContext !== "object" || Array.isArray(rawContext)) {
+			return Response.json({ error: "learningContext must be an object" }, { status: 400 });
+		}
+		const context = rawContext as { courseId?: unknown; chapterId?: unknown };
+		const courseId = typeof context.courseId === "string" ? context.courseId.trim() : "";
+		if (!courseId) {
+			return Response.json(
+				{ error: "learningContext.courseId must be a non-empty string" },
+				{ status: 400 },
+			);
+		}
+		const course = curriculum.courses.find((c) => c.courseId === courseId);
+		if (!course) {
+			return Response.json(
+				{ error: `Course not found: ${courseId}`, code: "course_not_found" },
+				{ status: 400 },
+			);
+		}
+		let chapterId: string | undefined;
+		if (context.chapterId !== undefined) {
+			const requestedChapterId =
+				typeof context.chapterId === "string" ? context.chapterId.trim() : "";
+			if (!requestedChapterId) {
+				return Response.json(
+					{ error: "learningContext.chapterId must be a non-empty string when present" },
+					{ status: 400 },
+				);
+			}
+			const chapter = curriculum.chapters.find((c) => c.chapterId === requestedChapterId);
+			if (!chapter || chapter.courseId !== course.courseId) {
+				return Response.json(
+					{
+						error: `Chapter not found in ${course.courseId}: ${requestedChapterId}`,
+						code: "chapter_not_found",
+					},
+					{ status: 400 },
+				);
+			}
+			chapterId = chapter.chapterId;
+		}
+		learningContext = {
+			courseId: course.courseId,
+			...(chapterId ? { chapterId } : {}),
+		};
+	}
+
+	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind, learningContext);
 	// PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
 	// thinking level from birth — stamped verbatim from the STRONG slot,
 	// the new-session default. From here the strong slot never reaches
@@ -89,10 +147,21 @@ export async function POST(req: Request) {
 	// chapter's graph-bound nodes into the SAME graph-context marker, so the
 	// prober, teacher, recall summary and Finish settlement all see the real
 	// target nodes. Unknown/empty chapters simply create a plain session.
-	if (picks.length === 0 && typeof body.chapterId === "string" && body.chapterId.trim().length > 0) {
-		const chapterId = body.chapterId.trim();
-		const chapter = stores.curriculumStore.readCourses().chapters.find((c) => c.chapterId === chapterId);
-		if (chapter) {
+	let learningSummary: Parameters<typeof newGraphContextMessage>[2];
+	if (learningContext) {
+		const course = curriculum.courses.find((c) => c.courseId === learningContext.courseId);
+		const chapter = learningContext.chapterId
+			? curriculum.chapters.find((c) => c.chapterId === learningContext.chapterId)
+			: undefined;
+		learningSummary = {
+			courseTitle: course ? courseDisplayTitle(course) : undefined,
+			...(course?.goal ? { courseGoal: course.goal } : {}),
+			...(chapter ? { chapterTitle: chapter.title } : {}),
+			...(chapter?.keyPoints?.length ? { chapterKeyPoints: chapter.keyPoints } : {}),
+		};
+		if (chapter && picks.length === 0) {
+			// Explicit nodes win; otherwise the chapter's own nodes seed the marker
+			// with the existing canonical/tombstone de-duplication and 64 cap.
 			const seen = new Set<string>();
 			for (const rawId of chapter.nodeIds) {
 				const nodeId = resolveTombstoneChain(rawId, tombstones);
@@ -105,14 +174,16 @@ export async function POST(req: Request) {
 			}
 		}
 	}
-	if (picks.length > 0) {
+	if (picks.length > 0 || learningSummary) {
 		const pickedNodes = picks
 			.map((pick) => canonicalById.get(resolveTombstoneChain(pick.id, tombstones)))
 			.filter((node) => node !== undefined);
 		const chainLines = chainsForSelection(pickedNodes, stores.graphStore.readChains()).map((c) =>
 			formatChainLine(c, Object.fromEntries(canonicalById)),
 		);
-		stores.chatStore.saveMessages(chat.id, [newGraphContextMessage(picks, chainLines)]);
+		stores.chatStore.saveMessages(chat.id, [
+			newGraphContextMessage(picks, chainLines, learningSummary),
+		]);
 	}
 	return Response.json({ id: chat.id, title: chat.title });
 }

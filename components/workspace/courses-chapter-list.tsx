@@ -196,6 +196,10 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 		selectedCourseExtracted,
 		selectedCurrentChapter,
 		selectedFirstIncomplete,
+		courseSessions,
+		resumableSession,
+		handleContinueSession,
+		handlePracticeChapter,
 		selectCourse,
 		loading,
 		refreshWorkspace,
@@ -327,6 +331,7 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 		const isEditing = editingChapterId === chapter.chapterId;
 		const isExpanded = expandedChapterId === chapter.chapterId;
 		const isStarting = startingChapterId === chapter.chapterId;
+		const resumable = resumableSession(chapter.chapterId);
 		const canExpand = chapter.materializationStatus !== "materialized";
 		const own = selectedCourseChapters;
 		const index = own.findIndex((candidate) => candidate.chapterId === chapter.chapterId);
@@ -476,7 +481,17 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 							onClick={() => void handleStudyChapter(course, chapter)}
 						>
 							<PlayIcon className="size-3" />
-							{isStarting ? "Starting…" : "Study"}
+							{isStarting ? "Starting…" : resumable ? "Continue" : "Study"}
+						</Button>
+						<Button
+							type="button"
+							size="xs"
+							variant="ghost"
+							data-testid={`practice-chapter-${chapter.chapterId}`}
+							disabled={Boolean(startingChapterId)}
+							onClick={() => void handlePracticeChapter(course, chapter)}
+						>
+							Practice
 						</Button>
 						<Button
 							type="button"
@@ -781,6 +796,47 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 								>
 									Locate
 								</Button>
+								{resumableSession(selectedCurrentChapter.chapterId) ? (
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										data-testid="current-chapter-continue"
+										onClick={() => {
+											const session = resumableSession(selectedCurrentChapter.chapterId);
+											if (session) handleContinueSession(session.id);
+										}}
+									>
+										<PlayIcon className="size-3.5" />
+										Continue
+									</Button>
+								) : (
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										data-testid="current-chapter-study"
+										disabled={Boolean(startingChapterId)}
+										onClick={() =>
+											void handleStudyChapter(selectedCourse, selectedCurrentChapter)
+										}
+									>
+										<PlayIcon className="size-3.5" />
+										Study
+									</Button>
+								)}
+								<Button
+									type="button"
+									size="sm"
+									variant="ghost"
+									data-testid="current-chapter-practice"
+									disabled={Boolean(startingChapterId)}
+									onClick={() =>
+										void handlePracticeChapter(selectedCourse, selectedCurrentChapter)
+									}
+								>
+									Practice
+								</Button>
 								<Button
 									type="button"
 									size="sm"
@@ -973,12 +1029,64 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 				{detailTab === "materials" && <SourceMaterials course={selectedCourse} />}
 
 				{detailTab === "sessions" && (
-					<div
-						data-testid="course-sessions-tab"
-						className="rounded-card border border-border-subtle bg-surface-elevated p-6 text-center text-xs text-muted-foreground"
-					>
-						Sessions you start from this course will be listed here. Start one from a chapter
-						in the outline.
+					<div data-testid="course-sessions-tab" className="flex flex-col gap-2">
+						{courseSessions.length === 0 ? (
+							<div className="rounded-card border border-border-subtle bg-surface-elevated p-6 text-center text-xs text-muted-foreground">
+								No sessions belong to this course yet. Start one from a chapter in the
+								outline.
+							</div>
+						) : (
+							<ul className="flex flex-col divide-y divide-border-subtle">
+								{courseSessions.map((session) => {
+									const chapter = session.learningContext?.chapterId
+										? selectedCourseChapters.find(
+												(candidate) =>
+													candidate.chapterId === session.learningContext?.chapterId,
+											)
+										: undefined;
+									const chapterRemoved =
+										Boolean(session.learningContext?.chapterId) && !chapter;
+									return (
+										<li
+											key={session.id}
+											data-testid={`course-session-${session.id}`}
+											className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2"
+										>
+											<div className="min-w-0 flex-1">
+												<p className="truncate text-sm text-ink-primary">{session.title}</p>
+												<p className="truncate text-xs text-ink-tertiary">
+													{session.kind === "practice" ? "Practice" : "Teaching"}
+													{" · "}
+													{chapter
+														? chapter.title
+														: chapterRemoved
+															? "Original chapter removed"
+															: "Whole course"}
+													{" · "}
+													<span className="tabular-nums">
+														{session.updatedAt.slice(0, 10)}
+													</span>
+												</p>
+											</div>
+											{session.completedAt ? (
+												<StatusDot tone="success" label="Finished" />
+											) : (
+												<StatusDot tone="info" label="Open" />
+											)}
+											<Button
+												type="button"
+												size="xs"
+												variant="outline"
+												data-testid={`course-session-open-${session.id}`}
+												onClick={() => handleContinueSession(session.id)}
+											>
+												{session.completedAt ? "Open" : "Continue"}
+											</Button>
+										</li>
+									);
+								})}
+							</ul>
+						)}
 					</div>
 				)}
 

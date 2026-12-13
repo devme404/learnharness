@@ -101,6 +101,7 @@ const { SettingsDialogProvider } = await import("../components/settings/settings
 const { DEFAULT_THEME } = await import("../src/core/themes.ts");
 const { stores } = await import("../src/server/stores.ts");
 const curriculumRoute = await import("../app/api/curriculum/route.ts");
+const chatsRoute = await import("../app/api/chats/route.ts");
 const baselineRoute = await import("../app/api/curriculum/baseline/route.ts");
 const importSyllabusRoute = await import("../app/api/curriculum/import-syllabus/route.ts");
 const { CURRICULUM_FILES } = await import("../config.ts");
@@ -119,22 +120,24 @@ afterEach(async () => {
 	globalThis.fetch = originalFetch;
 });
 
-function stubRouter() {
+function stubRouter(pushed: string[] = []) {
 	return {
 		bfcacheId: "fixture",
 		back() {},
 		forward() {},
 		refresh() {},
 		hmrRefresh() {},
-		push() {},
+		push(path: string) {
+			pushed.push(path);
+		},
 		replace() {},
 		async prefetch() {},
 	};
 }
 
-function wrapApp(node: React.ReactNode) {
+function wrapApp(node: React.ReactNode, pushed: string[] = []) {
 	return (
-		<AppRouterContext.Provider value={stubRouter()}>
+		<AppRouterContext.Provider value={stubRouter(pushed)}>
 			<PathnameContext.Provider value="/courses">
 				<ServerEventsProvider connect={() => ({ close() {}, onOpen() {}, onEvent() {} })}>
 					<PluginsProvider>
@@ -176,14 +179,32 @@ function installRouteFetch() {
 			return Response.json({ milestoneForecasts: [] });
 		}
 		if (url.includes("/api/models")) {
+			// A complete BYOK catalog: Study and Practice are model actions, and
+			// the setup gate must not swallow them in these tests.
+			const slot = (id: string) => ({
+				model: { provider: "openrouter", id },
+				thinkingLevel: "off",
+			});
 			return Response.json({
-				providers: [],
-				models: [],
-				slots: { strong: null, cheap: null, vision: null },
+				providers: [{ id: "openrouter", label: "OpenRouter", keyPresent: true }],
+				models: [
+					{ provider: "openrouter", id: "strong-model", label: "Strong" },
+					{ provider: "openrouter", id: "cheap-model", label: "Cheap" },
+					{ provider: "openrouter", id: "vision-model", label: "Vision" },
+				],
+				defaults: null,
+				rolePins: {},
+				slots: {
+					strong: slot("strong-model"),
+					cheap: slot("cheap-model"),
+					vision: slot("vision-model"),
+				},
 			});
 		}
 		if (url.startsWith("/api/plugins")) return Response.json({ plugins: [] });
-		if (url.startsWith("/api/chats")) return Response.json({ chats: [] });
+		if (url.startsWith("/api/chats")) {
+			return method === "POST" ? chatsRoute.POST(toRequest(url, init)) : chatsRoute.GET();
+		}
 		return Response.json({});
 	}) as typeof fetch;
 }
@@ -738,5 +759,97 @@ describe("Courses workspace — creation", () => {
 			null,
 			"a PDF upload does not also send pasted text",
 		);
+	});
+
+});
+
+describe("Courses workspace — sessions", () => {
+	it("continues the newest open teaching session instead of creating another", async () => {
+		resetCurriculum();
+		seedCourse({ chapters: 3, completed: [1] });
+		const older = stores.chatStore.createChat("Older", undefined, {
+			courseId: "course_ui",
+			chapterId: "ch_ui_2",
+		});
+		const newer = stores.chatStore.createChat("Newer", undefined, {
+			courseId: "course_ui",
+			chapterId: "ch_ui_2",
+		});
+		// The store stamps updatedAt at creation; make the order explicit.
+		const newerRecord = stores.chatStore.getChat(newer.id)!;
+		newerRecord.updatedAt = "2030-01-02T00:00:00.000Z";
+		stores.chatStore.saveMessages(newer.id, []);
+		void older;
+
+		installRouteFetch();
+		const pushed: string[] = [];
+		await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />, pushed));
+		await flush();
+
+		const studyBtn = document.querySelector<HTMLElement>(
+			'[data-testid="study-chapter-ch_ui_2"]',
+		);
+		assert.ok(studyBtn);
+		assert.ok(studyBtn.textContent?.includes("Continue"));
+		await clickEl('[data-testid="study-chapter-ch_ui_2"]');
+		await flush();
+		assert.deepEqual(pushed, [`/chat/${newer.id}`]);
+		assert.equal(
+			stores.chatStore.listChats().filter((chat) => chat.learningContext?.courseId === "course_ui")
+				.length,
+			2,
+			"continuing did not create a session",
+		);
+	});
+
+	it("starts practice with the course and chapter identity", async () => {
+		resetCurriculum();
+		seedCourse({ chapters: 2 });
+		installRouteFetch();
+		const pushed: string[] = [];
+		await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />, pushed));
+		await flush();
+
+		await clickEl('[data-testid="practice-chapter-ch_ui_1"]');
+		await flush();
+		const practice = stores.chatStore
+			.listChats()
+			.find((chat) => chat.kind === "practice");
+		assert.ok(practice, "a practice session was created");
+		assert.deepEqual(practice.learningContext, {
+			courseId: "course_ui",
+			chapterId: "ch_ui_1",
+		});
+		assert.equal(pushed[0], `/chat/${practice.id}`);
+	});
+
+	it("lists the course's sessions and marks a removed chapter", async () => {
+		resetCurriculum();
+		seedCourse({ chapters: 2 });
+		const kept = stores.chatStore.createChat("Kept session", undefined, {
+			courseId: "course_ui",
+			chapterId: "ch_ui_1",
+		});
+		const removed = stores.chatStore.createChat("Removed chapter session", undefined, {
+			courseId: "course_ui",
+			chapterId: "ch_ui_gone",
+		});
+		const otherCourse = stores.chatStore.createChat("Elsewhere", undefined, {
+			courseId: "course_other",
+		});
+		installRouteFetch();
+		await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+		await flush();
+
+		await clickEl('[data-testid="course-tab-sessions"]');
+		await flush();
+		const tab = document.querySelector('[data-testid="course-sessions-tab"]');
+		assert.ok(tab);
+		assert.ok(tab.textContent?.includes("Kept session"));
+		assert.ok(tab.textContent?.includes("Original chapter removed"));
+		assert.equal(tab.textContent?.includes("Elsewhere"), false);
+		assert.ok(document.querySelector(`[data-testid="course-session-open-${kept.id}"]`));
+		void removed;
+		void otherCourse;
 	});
 });

@@ -4,9 +4,10 @@ interface SessionCreation {
 	title: string;
 	kind?: "practice";
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
-	/** Courses → Study: the chapter whose graph nodes seed the session's
-	 *  graph-context marker (the server resolves them). */
-	chapterId?: string;
+	/** The course (and optionally the chapter) this session belongs to. The
+	 *  server validates it before creating the chat and saves it on the record,
+	 *  so the course can find the session again. */
+	learningContext?: { courseId: string; chapterId?: string };
 }
 
 /** Per source-composer instance. Retain a successful creation if storage

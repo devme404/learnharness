@@ -320,23 +320,55 @@ export interface GraphContextPick {
  *  to a user message by toLlmMessages like every marker); `details`
  *  feeds the transcript's collapsible GraphContextCard. No more seed
  *  text glued into the first prompt. */
-export function newGraphContextMessage(picks: readonly GraphContextPick[], chains: readonly string[]): LhMarkerMessage {
+/** Course and chapter context for a session started from the Courses surface.
+ * It survives having no extracted concepts: the teacher still knows what the
+ * learner is studying, without inventing propositions. */
+export interface SessionLearningSummary {
+	courseTitle?: string;
+	courseGoal?: string;
+	chapterTitle?: string;
+	chapterKeyPoints?: readonly string[];
+}
+
+export function newGraphContextMessage(
+	picks: readonly GraphContextPick[],
+	chains: readonly string[],
+	learning?: SessionLearningSummary,
+): LhMarkerMessage {
 	// IDS FIRST (owner round 9, 2026-10-05 — the mastery-trace contract):
 	// each proposition is introduced ONCE with its id, name, and statement;
 	// the problem tool's `target` field takes these ids (names normalize to
 	// ids at the seam). Chains below stay NAMES — they are comprehension
 	// context, not tags; names read, ids reference.
-	const lines = [
+	const lines: string[] = [
 		// PREAMBLE LAW (owner, 2026-10-10): custom markers flatten to
 		// USER-role messages on the wire (toLlmMessages) — this text arrives
 		// in the learner's voice channel, so it must not read like a system
 		// broadcast. The bracket convention (NEXT_PROBLEM_TEXT's kin) marks
 		// it honestly as injected session context, not learner speech.
-		"[Session context] — picked from the learner's knowledge map when starting this session:",
+		picks.length > 0
+			? "[Session context] — picked from the learner's knowledge map when starting this session:"
+			: "[Session context] — the course and chapter this session starts from:",
 		"",
-		"Propositions (id — name: statement; the problem tool's target field uses these ids):",
-		...picks.map((p) => `- [${p.id}] ${p.name}: ${p.statement}`),
 	];
+	const courseLine = [learning?.courseTitle, learning?.chapterTitle]
+		.filter((value): value is string => Boolean(value && value.trim()))
+		.join(" · ");
+	if (courseLine) {
+		lines.push(`Course: ${courseLine}`);
+		if (learning?.courseGoal?.trim()) lines.push(`Goal: ${learning.courseGoal.trim()}`);
+		const keyPoints = (learning?.chapterKeyPoints ?? []).filter((point) => point.trim());
+		if (keyPoints.length > 0) {
+			lines.push("Chapter outline:", ...keyPoints.map((point) => `- ${point.trim()}`));
+		}
+		lines.push("");
+	}
+	if (picks.length > 0) {
+		lines.push(
+			"Propositions (id — name: statement; the problem tool's target field uses these ids):",
+			...picks.map((p) => `- [${p.id}] ${p.name}: ${p.statement}`),
+		);
+	}
 	if (chains.length > 0) {
 		lines.push("", "Reasoning chains among them (premises → conclusion):", ...chains.map((c) => `- ${c}`));
 	}
@@ -344,9 +376,13 @@ export function newGraphContextMessage(picks: readonly GraphContextPick[], chain
 		id: newMessageId(),
 		role: "custom",
 		customType: "graph-context",
-		content: lines.join("\n"),
+		content: lines.join("\n").trimEnd(),
 		display: true,
-		details: { propositions: picks, chains },
+		details: {
+			propositions: picks,
+			chains,
+			...(learning ? { learning } : {}),
+		},
 		timestamp: Date.now(),
 	};
 }

@@ -747,7 +747,7 @@ describe("epistemic settlement of plan-local slugs", () => {
 });
 
 describe("chapter-started sessions", () => {
-	it("POST /api/chats resolves a chapterId into the graph-context marker", async () => {
+	it("POST /api/chats resolves the learning context chapter into the graph-context marker", async () => {
 		const nodeId = "n_chapter_target";
 		stores.graphStore.appendScopedNode(scopedNode(nodeId, "Eigenvalues", ["course_chapter"]));
 		await seedCurriculum("course_chapter", "ch_eigen", [nodeId]);
@@ -756,29 +756,40 @@ describe("chapter-started sessions", () => {
 			new Request("http://test/api/chats", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ title: "Study Eigenvalues", chapterId: "ch_eigen" }),
+				body: JSON.stringify({
+					title: "Study Eigenvalues",
+					learningContext: { courseId: "course_chapter", chapterId: "ch_eigen" },
+				}),
 			}),
 		);
 		assert.equal(res.status, 200);
 		const { id } = (await res.json()) as { id: string };
 		const record = stores.chatStore.getChat(id)!;
+		assert.deepEqual(record.learningContext, {
+			courseId: "course_chapter",
+			chapterId: "ch_eigen",
+		});
 		const marker = record.messages[0] as Extract<LhMessage, { role: "custom" }>;
 		assert.equal(marker.role, "custom");
 		assert.equal(marker.customType, "graph-context");
 		const props = (marker.details as { propositions: Array<{ id: string; name: string }> }).propositions;
 		assert.deepEqual(props.map((p) => p.id), [nodeId]);
 
-		// An unknown chapter creates a plain session (no marker, no crash).
-		const plain = await createChatRoute(
+		// An unknown chapter is refused before a session exists (no empty chat,
+		// no context-free fallback that would lose the chapter).
+		const before = stores.chatStore.listChats().length;
+		const unknown = await createChatRoute(
 			new Request("http://test/api/chats", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ title: "Plain", chapterId: "ch_unknown" }),
+				body: JSON.stringify({
+					title: "Plain",
+					learningContext: { courseId: "course_chapter", chapterId: "ch_unknown" },
+				}),
 			}),
 		);
-		assert.equal(plain.status, 200);
-		const plainId = ((await plain.json()) as { id: string }).id;
-		assert.equal(stores.chatStore.getChat(plainId)!.messages.length, 0);
+		assert.equal(unknown.status, 400);
+		assert.equal(stores.chatStore.listChats().length, before);
 	});
 });
 

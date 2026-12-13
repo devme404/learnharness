@@ -41,13 +41,41 @@ const restoreDom = installModalDom(dom);
 (globalThis as Record<string, unknown>).requestAnimationFrame = (cb: FrameRequestCallback) => setTimeout(() => cb(performance.now()), 0);
 (globalThis as Record<string, unknown>).cancelAnimationFrame = (id: number) => clearTimeout(id);
 
-async function mount(node: React.ReactNode) {
+const { AppRouterContext } = await import(
+	"next/dist/shared/lib/app-router-context.shared-runtime.js"
+);
+const { PathnameContext } = await import(
+	"next/dist/shared/lib/hooks-client-context.shared-runtime.js"
+);
+
+function testRouter(pushed: string[] = []) {
+	return {
+		bfcacheId: "fixture",
+		back() {},
+		forward() {},
+		refresh() {},
+		hmrRefresh() {},
+		push(path: string) {
+			pushed.push(path);
+		},
+		replace() {},
+		async prefetch() {},
+	};
+}
+
+async function mount(node: React.ReactNode, pushed: string[] = []) {
 	const { createRoot } = await import("react-dom/client");
 	const host = document.createElement("div");
 	document.body.append(host);
 	const root = createRoot(host);
 	await act(async () => {
-		root.render(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
+		root.render(
+			<AppRouterContext.Provider value={testRouter(pushed)}>
+				<PathnameContext.Provider value="/chat/c_lifecycle">
+					<InteractionLayersProvider>{node}</InteractionLayersProvider>
+				</PathnameContext.Provider>
+			</AppRouterContext.Provider>,
+		);
 	});
 	return { host, root };
 }
@@ -289,6 +317,150 @@ describe("FinishSessionDialog", () => {
 			assert.ok(document.querySelector('[data-testid="finish-sidecar-hint"]'));
 			assert.match(document.body.textContent ?? "", /Review candidates in Studio/);
 			assert.equal(document.querySelector('[data-testid="finish-recall-textarea"]'), null);
+		} finally {
+			await unmount(handle);
+		}
+	});
+});
+
+describe("FinishSessionDialog — next steps", () => {
+	const curriculum = {
+		courses: [
+			{
+				courseId: "MATH1207",
+				title: "Probability",
+				currentChapterId: "ch_1",
+			},
+		],
+		chapters: [
+			{ chapterId: "ch_1", courseId: "MATH1207", order: 1, title: "Conditioning" },
+			{ chapterId: "ch_2", courseId: "MATH1207", order: 2, title: "Expectation" },
+		],
+	};
+
+	it("offers practice, advance and later after finishing a chapter session", async () => {
+		const posts: Array<Record<string, unknown>> = [];
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url.startsWith("/api/curriculum") && (!init?.method || init.method === "GET")) {
+				return Response.json(curriculum);
+			}
+			if (url.startsWith("/api/chats/") && url.endsWith("/complete")) {
+				return Response.json({
+					completedAt: "2026-12-13T10:00:00.000Z",
+					settledNodeIds: [],
+					extractionStarted: false,
+				});
+			}
+			if (url.startsWith("/api/curriculum") && init?.method === "POST") {
+				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+				posts.push(body);
+				return Response.json({ ok: true, curriculum: { ...curriculum, courses: [] } });
+			}
+			return Response.json({});
+		}) as typeof fetch;
+
+		const pushed: string[] = [];
+		const handle = await mount(
+			<FinishSessionDialog
+				open
+				onClose={() => {}}
+				chatId="c_lifecycle"
+				kind="teach"
+				targetNodes={[{ id: "n1", name: "Conditioning" }]}
+				sidecarCandidateCount={0}
+				learningContext={{ courseId: "MATH1207", chapterId: "ch_1" }}
+				onCompleted={() => {}}
+			/>,
+			pushed,
+		);
+		try {
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			});
+			await act(async () => {
+				document
+					.querySelector('[data-testid="finish-session-confirm"]')!
+					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
+			});
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			});
+			assert.ok(document.querySelector('[data-testid="finish-next-steps"]'));
+			assert.ok(document.querySelector('[data-testid="finish-next-practice"]'));
+			assert.ok(document.querySelector('[data-testid="finish-next-advance"]'));
+			assert.ok(document.querySelector('[data-testid="finish-next-later"]'));
+
+			await act(async () => {
+				document
+					.querySelector('[data-testid="finish-next-advance"]')!
+					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
+			});
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			});
+			assert.deepEqual(posts, [
+				{
+					action: "completeAndAdvance",
+					courseId: "MATH1207",
+					chapterId: "ch_1",
+				},
+			]);
+			assert.deepEqual(pushed, ["/courses?course=MATH1207"]);
+		} finally {
+			await unmount(handle);
+		}
+	});
+
+	it("does not offer advancing once the chapter is no longer current", async () => {
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url.startsWith("/api/curriculum") && (!init?.method || init.method === "GET")) {
+				return Response.json({
+					...curriculum,
+					courses: [{ ...curriculum.courses[0], currentChapterId: "ch_2" }],
+				});
+			}
+			if (url.startsWith("/api/chats/") && url.endsWith("/complete")) {
+				return Response.json({
+					completedAt: "2026-12-13T10:00:00.000Z",
+					settledNodeIds: [],
+					extractionStarted: false,
+				});
+			}
+			return Response.json({});
+		}) as typeof fetch;
+
+		const handle = await mount(
+			<FinishSessionDialog
+				open
+				onClose={() => {}}
+				chatId="c_lifecycle"
+				kind="teach"
+				targetNodes={[{ id: "n1", name: "Conditioning" }]}
+				sidecarCandidateCount={0}
+				learningContext={{ courseId: "MATH1207", chapterId: "ch_1" }}
+				onCompleted={() => {}}
+			/>,
+		);
+		try {
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			});
+			await act(async () => {
+				document
+					.querySelector('[data-testid="finish-session-confirm"]')!
+					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
+			});
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			});
+			assert.equal(document.querySelector('[data-testid="finish-next-advance"]'), null);
+			assert.ok(document.querySelector('[data-testid="finish-next-later"]'));
+			assert.match(
+				document.body.textContent ?? "",
+				/The course pointer moved, so advance it from the course page./,
+			);
 		} finally {
 			await unmount(handle);
 		}

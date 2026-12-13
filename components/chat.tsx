@@ -280,6 +280,7 @@ export function Chat({
 	codeDefenseContext,
 	initialCompletedAt = null,
 	initialSettings,
+	learningContext,
 }: {
 	chatId: string;
 	title: string;
@@ -291,6 +292,8 @@ export function Chat({
 	 *  tag rides the header instead. Cognitive Harness 2.0 adds sidecar
 	 *  `free_explore` and `code_defense` session kinds. */
 	kind?: "teach" | "practice" | "free_explore" | "code_defense";
+	/** The course/chapter saved on this session at creation, if any. */
+	learningContext?: { courseId: string; chapterId?: string };
 	initialPrompt?: string;
 	/** A teacher turn is running server-side but attached to no client
 	 * (navigated away mid-turn, returned while in flight). */
@@ -2655,6 +2658,7 @@ export function Chat({
 					onClose={() => setFinishOpen(false)}
 					chatId={chatId}
 					kind={kind}
+					learningContext={learningContext}
 					targetNodes={targetGraphNodes}
 					sidecarCandidateCount={sidecarCandidates.length}
 					onOpenPromote={() => {

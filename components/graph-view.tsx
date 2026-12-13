@@ -1018,6 +1018,7 @@ export function GraphView({
 	onStartNodeSession,
 	startingSession = false,
 	emptyActions,
+	courseNodeIds = null,
 }: {
 	/** Where the folder filter control portals: the home header's top-left
 	 *  chrome, after the sidebar toggle. Absent → no folder filter control. */
@@ -1041,6 +1042,10 @@ export function GraphView({
 	onStartNodeSession?: (node: GraphNode, mode: "practice" | "teach") => void | Promise<void>;
 	/** Disables node detail quick-start buttons while a session is launching. */
 	startingSession?: boolean;
+	/** Courses → Knowledge: show only the nodes linked to this course's
+	 *  chapters. Shared nodes stay visible because chapter membership is the
+	 *  filter, not node ownership; edges follow the visible set. */
+	courseNodeIds?: ReadonlySet<string> | null;
 }) {
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const interactions = useInteractionLayers();
@@ -1151,11 +1156,15 @@ export function GraphView({
 		nodeSources: snapshot.nodeSessions,
 		impLinks: snapshot.impLinks,
 	}), [organization, snapshot, folderSelection, listedFolders]);
-	const filtering = query.trim() !== "" || folderVisibleIds !== null;
+	const filtering = query.trim() !== "" || folderVisibleIds !== null || courseNodeIds !== null;
 	// The id set that survives the current search AND folder filter —
 	// consumed by the visibility feed and the "no matches" hint.
-	const visibleIds = useMemo(() => snapshot ? graphVisibleIds(snapshot, query, folderVisibleIds) : new Set<string>(),
-		[snapshot, query, folderVisibleIds]);
+	const visibleIds = useMemo(() => {
+		if (!snapshot) return new Set<string>();
+		const base = graphVisibleIds(snapshot, query, folderVisibleIds);
+		if (!courseNodeIds) return base;
+		return new Set([...base].filter((id) => courseNodeIds.has(id)));
+	}, [snapshot, query, folderVisibleIds, courseNodeIds]);
 
 	// Fetch the derived graph. Re-runs when a background pipeline run
 	// finishes (refreshTick) — its merges just landed in the ledger.

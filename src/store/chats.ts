@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
-import type { ChatKind, ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SideChatThread, TurnUsage } from "../core/contracts.ts";
+import type { ChatKind, ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, LearningContext, PlanTree, SideChatThread, TurnUsage } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
@@ -34,7 +34,11 @@ function chatFile(id: string): string {
  *  phase, busy, pendingQuestion) is already announced by turn-started /
  *  turn-settled, which the sidebar refetches on. Silence here is law,
  *  not oversight. */
-function createChat(title: string, kind?: ChatKind): ChatRecord {
+function createChat(
+	title: string,
+	kind?: ChatKind,
+	learningContext?: LearningContext,
+): ChatRecord {
 	const now = new Date().toISOString();
 	const persistedKind = kind && kind !== "teach" ? kind : undefined;
 	const record: ChatRecord = {
@@ -46,6 +50,17 @@ function createChat(title: string, kind?: ChatKind): ChatRecord {
 		// Non-teach sessions carry the marker; teach stays ABSENT (absence
 		// reads as teach — pre-practice records never migrate).
 		...(persistedKind ? { kind: persistedKind } : {}),
+		// The session's learning identity is written once, at birth.
+		...(learningContext
+			? {
+					learningContext: {
+						courseId: learningContext.courseId,
+						...(learningContext.chapterId
+							? { chapterId: learningContext.chapterId }
+							: {}),
+					},
+				}
+			: {}),
 	};
 	fs.mkdirSync(PATHS.chats, { recursive: true });
 	writeChat(record);

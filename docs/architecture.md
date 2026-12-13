@@ -251,6 +251,40 @@ while a PDF is posted as multipart through the existing extraction pipeline.
 Both preview modes of an outline revision share one panel that shows how many
 chapters are kept, added, renamed and removed.
 
+### Courses → sessions
+
+A session started from a course saves `learningContext: {courseId, chapterId?}`
+on its record at creation, and `listChats` returns it, so a course finds its own
+sessions without matching titles. Both fields are validated before the chat is
+created: an unknown course or a chapter from another course returns `400` and
+leaves no empty session. Old records without the field stay usable; nothing
+infers an owner from a title.
+
+`SessionStarter` carries `learningContext` instead of a bare chapter id, and
+the courses surface, the today queue and the graph share it. A queue item from
+a course passes its course and chapter. A chapter's **Study** button first looks
+for the one session Continue may resume: same course and chapter, not finished,
+teaching kind, newest `updatedAt` then lowest id. Continuing opens
+`/chat/<id>` and posts no message; only when none exists is a session created.
+**Practice** always starts a practice session with the same context.
+
+The creation marker gives the teacher the course title, the goal, the chapter
+title and its key points even when no concepts were extracted — it never
+invents propositions. Explicit graph picks win; otherwise the chapter's own
+nodes seed the marker through the existing canonical/tombstone de-duplication
+with the existing 64-node cap. The session's **Sessions** tab lists every
+session saved for the course, including ones whose chapter was removed (they
+are marked as such). **Knowledge** opens `/graph?course=<id>`, a view-only
+filter over the nodes linked to that course's chapters; shared nodes remain
+because membership, not ownership, is the filter.
+
+Finishing a chapter session keeps the original settlement and never completes
+the chapter by itself. When the course pointer still names that chapter the
+dialog offers **Continue practicing** (a new practice session with the same
+context), **Complete and advance** (the `completeAndAdvance` action plus the
+course page), and **Later**; once the pointer moved, advancing is not offered
+and the course page is the place to sort it out.
+
 ## Storage and notifications
 
 [`config.ts`](../config.ts) anchors immutable prompt assets to the application root and mutable state to `LH_DATA_DIR` (default repo `data/`). Storage ports are semantic interfaces in [`ports.ts`](../src/core/ports.ts).
