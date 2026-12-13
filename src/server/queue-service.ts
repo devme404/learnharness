@@ -8,6 +8,7 @@
  */
 
 import {
+	buildExternalCoverageEvents,
 	applySchedulePatch,
 	DEFAULT_DAILY_BUDGET_MINUTES,
 	previewSchedulePatch,
@@ -15,7 +16,6 @@ import {
 	resolveTombstoneChain,
 	simulateHorizonFeasibility,
 	solveDailyQueue,
-	type CourseScope,
 	type CrossScopeEdge,
 	type CurriculumState,
 	type DailyQueueResult,
@@ -89,26 +89,6 @@ export interface QueueServiceDeps {
 	evaluateReadingSummaryFn?: SectionSummaryEvaluateFn;
 }
 
-export interface CurriculumOverview {
-	terms: Term[];
-	courses: CourseScope[];
-	chapters: NaturalChapter[];
-	milestones: Milestone[];
-	constraints: ScheduleConstraint[];
-	patches: SchedulePatch[];
-	deferredNodeIdsByCourse: Record<string, string[]>;
-}
-
-export interface SaveCurriculumInput {
-	terms?: Term[];
-	courses?: CourseScope[];
-	chapters?: NaturalChapter[];
-	milestones?: Milestone[];
-	constraints?: ScheduleConstraint[];
-	patches?: SchedulePatch[];
-	deferredNodeIdsByCourse?: Record<string, string[]>;
-}
-
 export interface GetTodayQueueOptions {
 	budgetMinutes?: number;
 	energyLevel?: EnergyLevel;
@@ -122,7 +102,7 @@ export interface ExternalSyncPrompt {
 		chapterId: string;
 		courseId: string;
 		title: string;
-		targetDate: string;
+		targetDate?: string;
 		nodeCount: number;
 	}>;
 	message: string;
@@ -317,68 +297,6 @@ function resolveStrongEngine(settingsStore: SettingsStore): PiEngine {
 }
 
 /**
- * Reads the complete L0/L1 curriculum skeleton and active schedule constraints/patches.
- */
-export function getCurriculumOverview(deps: QueueServiceDeps = {}): CurriculumOverview {
-	const { curriculumStore } = resolveDeps(deps);
-	const terms = curriculumStore.readTerms();
-	const coursesSnap = curriculumStore.readCourses();
-	const constraintsSnap = curriculumStore.readConstraints();
-	return {
-		terms,
-		courses: coursesSnap.courses,
-		chapters: coursesSnap.chapters,
-		milestones: coursesSnap.milestones,
-		constraints: constraintsSnap.constraints,
-		patches: constraintsSnap.patches,
-		deferredNodeIdsByCourse: coursesSnap.deferredNodeIdsByCourse ?? {},
-	};
-}
-
-/**
- * Atomically updates any provided curriculum slices inside `withLedgerWriteLock`
- * and broadcasts `"curriculum-changed"` and `"queue-changed"`.
- */
-export async function saveCurriculumData(
-	input: SaveCurriculumInput,
-	deps: QueueServiceDeps = {},
-): Promise<CurriculumOverview> {
-	const { curriculumStore, writeLock } = resolveDeps(deps);
-	const overview = await writeLock(() => {
-		if (input.terms !== undefined) {
-			curriculumStore.writeTerms(input.terms);
-		}
-		if (
-			input.courses !== undefined ||
-			input.chapters !== undefined ||
-			input.milestones !== undefined ||
-			input.deferredNodeIdsByCourse !== undefined
-		) {
-			const current = curriculumStore.readCourses();
-			curriculumStore.writeCourses({
-				courses: input.courses ?? current.courses,
-				chapters: input.chapters ?? current.chapters,
-				milestones: input.milestones ?? current.milestones,
-				deferredNodeIdsByCourse:
-					input.deferredNodeIdsByCourse ?? current.deferredNodeIdsByCourse ?? {},
-			});
-		}
-		if (input.constraints !== undefined || input.patches !== undefined) {
-			const current = curriculumStore.readConstraints();
-			curriculumStore.writeConstraints({
-				constraints: input.constraints ?? current.constraints,
-				patches: input.patches ?? current.patches,
-			});
-		}
-		return getCurriculumOverview({ curriculumStore });
-	});
-
-	emit("curriculum-changed", {});
-	emit("queue-changed", {});
-	return overview;
-}
-
-/**
  * Computes Today Queue, MPC feasibility & Triage proposal, external-chapter sync
  * prompt, and Code Defense summary after invoking any pre-read `inbox/` hook.
  */
@@ -441,8 +359,11 @@ export async function getTodayQueue(
 	for (const ch of state.chapters) {
 		if (!activeCourseIds.has(ch.courseId)) continue;
 		if (ch.materializationStatus === "skipped") continue;
-		const targetMs = Date.parse(ch.targetDate);
-		if (Number.isFinite(targetMs) && targetMs > syncCutoffMs) continue;
+		// An undated chapter is not scheduled, so it is never "ready" for external
+		// coverage confirmation; only dated chapters enter the prompt.
+		const targetMs = ch.targetDate ? Date.parse(ch.targetDate) : Number.NaN;
+		if (!Number.isFinite(targetMs)) continue;
+		if (targetMs > syncCutoffMs) continue;
 		if (ch.nodeIds.length === 0) continue;
 		const hasUncovered = ch.nodeIds.some((rawId) => {
 			const id = resolveTombstoneChain(rawId, tombstones);
@@ -454,7 +375,7 @@ export async function getTodayQueue(
 				chapterId: ch.chapterId,
 				courseId: ch.courseId,
 				title: ch.title,
-				targetDate: ch.targetDate,
+				...(ch.targetDate ? { targetDate: ch.targetDate } : {}),
 				nodeCount: ch.nodeIds.length,
 			});
 		}
@@ -500,8 +421,10 @@ export async function getTodayQueue(
 }
 
 /**
- * Optimistically marks a natural chapter's nodes as `externally_covered` via
- * `EpistemicEvent` (`sourceKind: "external_sync"`) and emits change notifications.
+ * Records that a lecture covered a natural chapter: persists the chapter's first
+ * coverage moment and appends the missing `external_sync` events for its
+ * resolved nodes. `skip` retires the prompt without claiming coverage and
+ * `defer` records nothing, so neither is ever counted as learned.
  */
 export async function confirmExternalChapter(
 	input: ConfirmExternalChapterInput,
@@ -513,8 +436,9 @@ export async function confirmExternalChapter(
 	const action = input.action ?? "confirm";
 	const { graphStore, epistemicStore, curriculumStore, writeLock } = resolveDeps(deps);
 
-	const coursesSnap = curriculumStore.readCourses();
-	const chapter = coursesSnap.chapters.find((ch) => ch.chapterId === input.chapterId);
+	const chapter = curriculumStore
+		.readCourses()
+		.chapters.find((ch) => ch.chapterId === input.chapterId);
 	if (!chapter) {
 		throw new QueueServiceError(
 			`Chapter not found: ${input.chapterId}`,
@@ -523,15 +447,23 @@ export async function confirmExternalChapter(
 		);
 	}
 
-	const tombstones =
-		"readTombstones" in graphStore && typeof graphStore.readTombstones === "function"
-			? graphStore.readTombstones()
-			: [];
-
-	const nowIso = input.nowIso ?? new Date().toISOString();
 	const trimmedNote = input.exceptionNote?.trim() || undefined;
 
+	if (action === "defer") {
+		// Defer keeps the prompt open and records nothing: it is not coverage.
+		return {
+			ok: true,
+			chapterId: chapter.chapterId,
+			courseId: chapter.courseId,
+			action,
+			updatedNodeIds: [],
+			appendedEvents: 0,
+			...(trimmedNote ? { exceptionNote: trimmedNote } : {}),
+		};
+	}
+
 	if (action === "skip") {
+		// Skipping retires the prompt without claiming the learner studied it.
 		await writeLock(() => {
 			const fresh = curriculumStore.readCourses();
 			curriculumStore.writeCourses({
@@ -556,30 +488,51 @@ export async function confirmExternalChapter(
 		};
 	}
 
+	const tombstones =
+		"readTombstones" in graphStore && typeof graphStore.readTombstones === "function"
+			? graphStore.readTombstones()
+			: [];
+
+	let coveredAtIso = "";
+	const appendedEvents = await writeLock(() => {
+		const fresh = curriculumStore.readCourses();
+		const freshChapter = fresh.chapters.find((ch) => ch.chapterId === chapter.chapterId);
+		if (!freshChapter) {
+			throw new QueueServiceError(
+				`Chapter not found: ${input.chapterId}`,
+				404,
+				"chapter_not_found",
+			);
+		}
+		// The first confirmation owns the chapter's coverage moment; retries and
+		// later materialization reuse it so the event identities stay stable.
+		coveredAtIso = freshChapter.externallyCoveredAt ?? input.nowIso ?? new Date().toISOString();
+		if (freshChapter.externallyCoveredAt !== coveredAtIso) {
+			curriculumStore.writeCourses({
+				...fresh,
+				chapters: fresh.chapters.map((ch) =>
+					ch.chapterId === freshChapter.chapterId
+						? { ...ch, externallyCoveredAt: coveredAtIso }
+						: ch,
+				),
+			});
+		}
+		const existingEventIds = new Set(epistemicStore.readEvents().map((event) => event.eventId));
+		const events = buildExternalCoverageEvents({
+			chapter: freshChapter,
+			coveredAtIso,
+			existingEventIds,
+			tombstones,
+			...(trimmedNote ? { note: trimmedNote } : {}),
+		});
+		if (events.length === 0) return 0;
+		return epistemicStore.appendEvents(events);
+	});
+
 	const resolvedNodeIds = [
 		...new Set(chapter.nodeIds.map((nid) => resolveTombstoneChain(nid, tombstones))),
 	];
-
-	let appendedEvents = 0;
-	if (action === "confirm" && resolvedNodeIds.length > 0) {
-		const events: EpistemicEvent[] = resolvedNodeIds.map((nodeId) => ({
-			eventId: `external_sync:${chapter.chapterId}:${nodeId}:${nowIso}`,
-			timestamp: nowIso,
-			courseId: chapter.courseId,
-			sourceKind: "external_sync",
-			nodeId,
-			// `slipped` preserves `grounding = "externally_covered"` per replay.ts
-			// without falsely promoting to `derived_once`.
-			status: "slipped",
-			tierEvaluated: 0,
-			directAttempt: false,
-			hintRung: 0,
-			...(trimmedNote ? { misconceptionTag: `external_exception:${trimmedNote}` } : {}),
-		}));
-
-		appendedEvents = await writeLock(() => epistemicStore.appendEvents(events));
-	}
-
+	emit("curriculum-changed", { courseId: chapter.courseId });
 	emit("epistemic-changed", { nodeIds: resolvedNodeIds });
 	emit("queue-changed", { courseId: chapter.courseId });
 

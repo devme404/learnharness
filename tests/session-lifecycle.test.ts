@@ -31,7 +31,7 @@ const { completeChatSession, reopenChatSession, skipProbeToTeaching } = await im
 const { extractEffectiveChatEpistemicRecords, syncChatEpistemicEvents } = await import(
 	"../src/server/epistemic-sync.ts"
 );
-const { getTodayQueue, saveCurriculumData } = await import("../src/server/queue-service.ts");
+const { getTodayQueue } = await import("../src/server/queue-service.ts");
 const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
 const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
@@ -90,7 +90,7 @@ async function seedCurriculum(
 	chapterId: string,
 	nodeIds: string[],
 ): Promise<void> {
-	await saveCurriculumData({
+	stores.curriculumStore.writeState({
 		terms: [
 			{
 				termId: `term_${courseId}`,
@@ -125,6 +125,7 @@ async function seedCurriculum(
 			},
 		],
 		milestones: [],
+		constraints: [],
 	});
 }
 

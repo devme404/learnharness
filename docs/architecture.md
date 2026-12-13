@@ -178,6 +178,56 @@ Prober/practice graph tools require both graph and graph-tool switches; the teac
 
 Extraction is the construction writer, not the only mutation: source/session/node deletion, simplification, and position commits also write graph files. Deleting a proposition removes chains using it; preserving graph on session deletion retains provenance while removing extraction bookkeeping.
 
+## Courses, progress and outline writes
+
+A course is an L0 outline plus its own identity. `courses.json` holds courses,
+natural chapters and milestones; `terms.json` holds terms; `constraints.json`
+holds schedule constraints and applied patches. A missing file is an empty
+curriculum, but a corrupt or unreadable one is an error: no writer replaces it.
+
+Three facts never collapse into one another. **Personal progress** is the
+chapters carrying `completedAt`. **Lecture coverage** is `externallyCoveredAt`,
+written the first time the learner confirms a lecture covered a chapter.
+**Mastery** stays in the epistemic ledger, and `materializationStatus` only says
+whether concepts were extracted. A course keeps one `currentChapterId` pointer,
+which must name an uncompleted chapter of that same course. Chapters may carry
+no `targetDate` at all; undated chapters are never overdue, never enter the lazy
+materialization window on their own and never prompt for external confirmation.
+
+Every browser mutation is one named action (`createTerm`, `createCourse`,
+`updateCourse`, `addChapter`, `editChapter`, `reorderChapters`,
+`setCurrentChapter`, `completeChapter`, `completeAndAdvance`, `deleteChapter`,
+`reviseOutline`) posted to `POST /api/curriculum`. The browser never posts the
+whole curriculum back, so a stale tab cannot overwrite another writer. Each
+action is re-read from disk, reduced by a pure function, validated and written
+inside the ledger write lock; `curriculum-changed` and `queue-changed` are
+emitted after the lock is released. A single-file atomic write is not a
+cross-file transaction: `createTerm` and an import that creates a term write
+`terms.json` before `courses.json`.
+
+`reviseOutline` carries a baseline digest of the target course, its ordered
+chapters and its milestones. The server recomputes it inside the lock and
+returns `409` for a stale preview. Append only adds chapters at the end. Replace
+retains a chapter when the caller names it or when both sides have exactly one
+chapter with the same trimmed title; retained chapters keep progress, target
+date, source range, nodes, and prerequisite relations while order, title, group
+and key points follow the new outline. Removed chapters lose the current pointer,
+milestone membership and cross-course prerequisites, but their graph nodes,
+epistemic events and conversations remain.
+
+Import (`POST /api/curriculum/import-syllabus`) parses outside the lock and
+merges inside it. An explicit existing `termId` is required to reuse a term and
+its dates are never rewritten; `termTitle` creates a new term. With no term and
+no explicit window the course is self-paced and its chapters stay undated.
+Importing an existing `courseId` is `409`; revision is the previewed operation.
+
+Chapter materialization re-reads the chapter inside the write lock and compares
+the extraction basis (course, title, group, key points, source range and source
+text). A chapter edited or deleted during extraction discards the whole result
+and reports `stale` instead of writing nodes or resurrecting the chapter. When a
+chapter was already confirmed as lectured, those extracted nodes receive the
+missing `external_sync` events at the chapter's original coverage timestamp.
+
 ## Storage and notifications
 
 [`config.ts`](../config.ts) anchors immutable prompt assets to the application root and mutable state to `LH_DATA_DIR` (default repo `data/`). Storage ports are semantic interfaces in [`ports.ts`](../src/core/ports.ts).

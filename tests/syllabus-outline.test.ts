@@ -22,6 +22,7 @@ const { parseSyllabusOutline } = await import("../src/core/curriculum/syllabus-o
 const { groupChapters, buildChapterTimeline } = await import("../src/core/curriculum/model.ts");
 const { stores } = await import("../src/server/stores.ts");
 const importSyllabusRoute = await import("../app/api/curriculum/import-syllabus/route.ts");
+const curriculumRoute = await import("../app/api/curriculum/route.ts");
 
 after(async () => {
 	await stores.derivedIndex.close();
@@ -350,17 +351,33 @@ describe("POST /api/curriculum/import-syllabus — module grouping", () => {
 		assert.deepEqual(persisted[1]!.keyPoints, ["相位关系"]);
 	});
 
-	it("applies a supplied window to a reused term so chapters and the term agree", async () => {
-		const importCourse = (dates: { startDate: string; endDate: string }, syllabusText: string) =>
+	it("keeps an existing term's dates and applies the explicit course window to chapters", async () => {
+		const termRes = await curriculumRoute.POST(
+			new Request("http://localhost/api/curriculum", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					action: "createTerm",
+					name: "Reused Term",
+					startDate: "2026-09-01",
+					endDate: "2026-12-30",
+				}),
+			}),
+		);
+		assert.equal(termRes.status, 200);
+		const createdTerm = ((await termRes.json()) as { value: { term: { termId: string } } }).value
+			.term;
+		const termId = createdTerm.termId;
+
+		const importCourse = (courseId: string, dates: { startDate: string; endDate: string }, syllabusText: string) =>
 			importSyllabusRoute.POST(
 				new Request("http://localhost/api/curriculum/import-syllabus", {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({
 						courseTitle: "Reused Term Course",
-						courseId: "course_reused_term",
-						termId: "term_reused_window",
-						termTitle: "Reused Term",
+						courseId,
+						termId,
 						...dates,
 						syllabusText,
 					}),
@@ -368,12 +385,14 @@ describe("POST /api/curriculum/import-syllabus — module grouping", () => {
 			);
 
 		const first = await importCourse(
+			"course_reused_term_a",
 			{ startDate: "2027-01-01", endDate: "2027-01-11" },
 			["# Week 1", "# Week 2"].join("\n"),
 		);
 		assert.equal(first.status, 200);
 
 		const second = await importCourse(
+			"course_reused_term_b",
 			{ startDate: "2027-02-01", endDate: "2027-02-03" },
 			["# Week 1", "# Week 2", "# Week 3"].join("\n"),
 		);
@@ -382,21 +401,84 @@ describe("POST /api/curriculum/import-syllabus — module grouping", () => {
 			term: { termId: string; startDate: string; endDate: string };
 			chapters: Array<{ targetDate: string }>;
 		};
-		assert.equal(body.term.termId, "term_reused_window");
-		assert.equal(body.term.startDate, "2027-02-01");
-		assert.equal(body.term.endDate, "2027-02-03");
+		assert.equal(body.term.termId, termId);
+		// The explicit course window dates the chapters; the term keeps its own range.
 		assert.deepEqual(
 			body.chapters.map((c) => c.targetDate),
 			["2027-02-01", "2027-02-02", "2027-02-03"],
 		);
 
-		// The term is updated in place, never duplicated, and matches the chapters.
 		const persistedTerms = stores.curriculumStore
 			.readTerms()
-			.filter((term) => term.termId === "term_reused_window");
+			.filter((term) => term.termId === termId);
 		assert.equal(persistedTerms.length, 1);
-		assert.equal(persistedTerms[0]!.startDate, "2027-02-01");
-		assert.equal(persistedTerms[0]!.endDate, "2027-02-03");
+		assert.equal(persistedTerms[0]!.startDate, "2026-09-01");
+		assert.equal(persistedTerms[0]!.endDate, "2026-12-30");
+	});
+
+	it("rejects a termId that does not exist instead of guessing a binding", async () => {
+		const res = await importSyllabusRoute.POST(
+			new Request("http://localhost/api/curriculum/import-syllabus", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					courseTitle: "Unknown Term Course",
+					courseId: "course_unknown_term",
+					termId: "term_missing",
+					syllabusText: ["# Week 1"].join("\n"),
+				}),
+			}),
+		);
+		assert.equal(res.status, 404);
+	});
+
+	it("imports a self-paced course with no term and no invented dates", async () => {
+		const res = await importSyllabusRoute.POST(
+			new Request("http://localhost/api/curriculum/import-syllabus", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					courseTitle: "Self Paced Course",
+					courseId: "course_self_paced",
+					syllabusText: ["# Week 1", "# Week 2"].join("\n"),
+				}),
+			}),
+		);
+		assert.equal(res.status, 200);
+		const body = (await res.json()) as {
+			term?: unknown;
+			course: { courseId: string; termId?: string };
+			chapters: Array<{ targetDate?: string }>;
+		};
+		assert.equal(body.term, undefined);
+		assert.equal(body.course.termId, undefined);
+		assert.ok(body.chapters.every((c) => c.targetDate === undefined));
+	});
+
+	it("rejects a second import of the same courseId with 409", async () => {
+		const payload = JSON.stringify({
+			courseTitle: "Duplicate Course",
+			courseId: "course_duplicate",
+			syllabusText: ["# Week 1"].join("\n"),
+		});
+		const first = await importSyllabusRoute.POST(
+			new Request("http://localhost/api/curriculum/import-syllabus", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: payload,
+			}),
+		);
+		assert.equal(first.status, 200);
+		const second = await importSyllabusRoute.POST(
+			new Request("http://localhost/api/curriculum/import-syllabus", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: payload,
+			}),
+		);
+		assert.equal(second.status, 409);
+		const secondBody = (await second.json()) as { code: string };
+		assert.equal(secondBody.code, "course_exists");
 	});
 
 	it("rejects unparseable term dates instead of silently using today", async () => {

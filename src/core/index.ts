@@ -153,12 +153,47 @@ export {
 	computeLazyMaterializationWindow,
 	groupChapters,
 	buildChapterTimeline,
+	DEFAULT_COURSE_MEMORY_POOL_ID,
+	DEFAULT_COURSE_TARGET_RETENTION_BAND,
+	courseDisplayTitle,
+	isChapterCompleted,
+	chaptersForCourse,
+	courseProgress,
+	resolveCurrentChapter,
+	nextIncompleteChapter,
+	firstIncompleteChapter,
+	nextMilestone,
 	type ChapterGroup,
 	type ChapterTimelineEntry,
+	type CourseProgress,
 	type CurriculumState,
 	type LazyWindowInput,
 	type LazyWindowPlan,
 	type PrerequisiteProbeTarget,
+} from "./curriculum/index.ts";
+export {
+	parseCurriculumAction,
+	applyCurriculumAction,
+	assertValidCurriculumState,
+	CurriculumActionError,
+	type CurriculumAction,
+	type CurriculumActionContext,
+	type CurriculumActionFile,
+	type CurriculumActionResult,
+	type OutlineRevisionChapterInput,
+} from "./curriculum/index.ts";
+export {
+	parseDateMs,
+	formatIsoDate,
+	normalizeDateOnly,
+	distributeTargetDates,
+	resolveCourseWindow,
+	defaultWindow,
+} from "./curriculum/index.ts";
+export {
+	externalCoverageEventId,
+	buildExternalCoverageEvents,
+	type ExternalCoverageEventInput,
 } from "./curriculum/index.ts";
 export {
 	parseSyllabusOutline,

@@ -76,6 +76,13 @@ function assessProbeReason(
 	return null;
 }
 
+/** Undated chapters sort after dated ones instead of poisoning the comparison. */
+function dateMsOrInfinity(value: string | undefined): number {
+	if (!value) return Number.POSITIVE_INFINITY;
+	const ms = Date.parse(value);
+	return Number.isFinite(ms) ? ms : Number.POSITIVE_INFINITY;
+}
+
 function reasonBasePriority(reason: PrerequisiteProbeTarget["reason"]): number {
 	switch (reason) {
 		case "unseen":
@@ -132,13 +139,16 @@ export function computeLazyMaterializationWindow(input: LazyWindowInput): LazyWi
 			}
 			if (ch.pinned === true) return true;
 			if (milestoneChapterIds.has(ch.chapterId)) return true;
-			const targetMs = Date.parse(ch.targetDate);
+			// Undated chapters have no schedule of their own: only an explicit
+			// pin or a milestone pulls them into the L1 window.
+			const targetMs = ch.targetDate ? Date.parse(ch.targetDate) : Number.NaN;
 			return Number.isFinite(targetMs) && targetMs <= windowEndMs;
 		})
 		.sort((a, b) => {
 			const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
 			if (pinDiff !== 0) return pinDiff;
-			const dateDiff = Date.parse(a.targetDate) - Date.parse(b.targetDate);
+			const dateDiff =
+				dateMsOrInfinity(a.targetDate) - dateMsOrInfinity(b.targetDate);
 			if (Number.isFinite(dateDiff) && dateDiff !== 0) return dateDiff;
 			if (a.order !== b.order) return a.order - b.order;
 			return a.chapterId < b.chapterId ? -1 : a.chapterId > b.chapterId ? 1 : 0;

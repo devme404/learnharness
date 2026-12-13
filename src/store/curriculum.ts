@@ -31,22 +31,47 @@ export interface CurriculumStorePaths {
 	constraints: string;
 }
 
+/** Raised when a curriculum file exists but cannot be read as valid JSON. */
+export class CurriculumFileError extends Error {
+	readonly file: string;
+
+	constructor(file: string, message: string) {
+		super(message);
+		this.name = "CurriculumFileError";
+		this.file = file;
+	}
+}
+
 function isRecord(v: unknown): v is Record<string, unknown> {
 	return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/**
+ * Reads one curriculum file. A missing file is a new, empty curriculum; a
+ * corrupt or unreadable file is an error, because writing over it would destroy
+ * the owner's data.
+ */
 function readJsonFile(file: string): unknown {
 	let raw: string;
 	try {
 		raw = fs.readFileSync(/* turbopackIgnore: true */ file, "utf-8");
-	} catch {
-		return null;
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		throw new CurriculumFileError(file, `Cannot read curriculum file ${file}`);
 	}
 	try {
 		return JSON.parse(raw);
 	} catch {
-		return null;
+		throw new CurriculumFileError(file, `Curriculum file is not valid JSON: ${file}`);
 	}
+}
+
+function requireArray<T>(file: string, value: unknown, key: string): T[] {
+	if (value === undefined) return [];
+	if (!Array.isArray(value)) {
+		throw new CurriculumFileError(file, `${file} has a non-array ${key}`);
+	}
+	return value as T[];
 }
 
 function writeJsonAtomic(file: string, value: unknown): void {
@@ -81,9 +106,10 @@ export function createCurriculumStore(
 	return {
 		readTerms(): Term[] {
 			const parsed = readJsonFile(paths.terms);
+			if (parsed === null) return [];
 			if (Array.isArray(parsed)) return parsed as Term[];
-			if (isRecord(parsed) && Array.isArray(parsed.terms)) return parsed.terms as Term[];
-			return [];
+			if (isRecord(parsed)) return requireArray<Term>(paths.terms, parsed.terms, "terms");
+			throw new CurriculumFileError(paths.terms, `${paths.terms} is not a term record`);
 		},
 
 		writeTerms(terms: ReadonlyArray<Term>): void {
@@ -92,10 +118,16 @@ export function createCurriculumStore(
 
 		readCourses(): CurriculumCoursesSnapshot {
 			const parsed = readJsonFile(paths.courses);
-			if (!isRecord(parsed)) return emptyCoursesSnapshot();
-			const courses = Array.isArray(parsed.courses) ? (parsed.courses as CourseScope[]) : [];
-			const chapters = Array.isArray(parsed.chapters) ? (parsed.chapters as NaturalChapter[]) : [];
-			const milestones = Array.isArray(parsed.milestones) ? (parsed.milestones as Milestone[]) : [];
+			if (parsed === null) return emptyCoursesSnapshot();
+			if (!isRecord(parsed)) {
+				throw new CurriculumFileError(
+					paths.courses,
+					`${paths.courses} is not a curriculum record`,
+				);
+			}
+			const courses = requireArray<CourseScope>(paths.courses, parsed.courses, "courses");
+			const chapters = requireArray<NaturalChapter>(paths.courses, parsed.chapters, "chapters");
+			const milestones = requireArray<Milestone>(paths.courses, parsed.milestones, "milestones");
 			const deferredNodeIdsByCourse = isRecord(parsed.deferredNodeIdsByCourse)
 				? (parsed.deferredNodeIdsByCourse as Record<string, string[]>)
 				: {};
@@ -118,13 +150,19 @@ export function createCurriculumStore(
 
 		readConstraints(): CurriculumConstraintsSnapshot {
 			const parsed = readJsonFile(paths.constraints);
-			if (!isRecord(parsed)) return emptyConstraintsSnapshot();
-			const constraints = Array.isArray(parsed.constraints)
-				? (parsed.constraints as ScheduleConstraint[])
-				: [];
-			const patches = Array.isArray(parsed.patches)
-				? (parsed.patches as SchedulePatch[])
-				: [];
+			if (parsed === null) return emptyConstraintsSnapshot();
+			if (!isRecord(parsed)) {
+				throw new CurriculumFileError(
+					paths.constraints,
+					`${paths.constraints} is not a constraints record`,
+				);
+			}
+			const constraints = requireArray<ScheduleConstraint>(
+				paths.constraints,
+				parsed.constraints,
+				"constraints",
+			);
+			const patches = requireArray<SchedulePatch>(paths.constraints, parsed.patches, "patches");
 			return { constraints, patches };
 		},
 

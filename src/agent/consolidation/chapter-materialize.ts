@@ -31,9 +31,11 @@ import {
 	type GraphCiViolation,
 } from "../../core/hypergraph/graph-ci.ts";
 import { resolveTombstoneChain } from "../../core/hypergraph/tombstones.ts";
+import { buildExternalCoverageEvents } from "../../core/curriculum/external-coverage.ts";
 import type {
 	CurriculumStore,
 	DerivedIndexPort,
+	EpistemicStore,
 	HypergraphStore,
 	IndexedNodeRecord,
 	NodeCandidateHit,
@@ -100,6 +102,8 @@ export interface ChapterMaterializeDeps {
 	curriculumStore: CurriculumStore;
 	derivedIndex: DerivedIndexPort;
 	extractFn: ChapterExtractFn;
+	/** Optional ledger for covering nodes of a chapter confirmed as lectured. */
+	epistemicStore?: Pick<EpistemicStore, "readEvents" | "appendEvents">;
 	writeLock?: <T>(fn: () => Promise<T> | T) => Promise<T>;
 	nowIso?: () => string;
 	candidateLimit?: number;
@@ -108,6 +112,9 @@ export interface ChapterMaterializeDeps {
 
 export interface ChapterMaterializeResult {
 	materialized: boolean;
+	/** The outline changed while extraction ran; nothing was written. */
+	stale?: true;
+	staleReason?: string;
 	chapterId: string;
 	status: NaturalChapter["materializationStatus"];
 	candidateHitCount: number;
@@ -207,6 +214,21 @@ function toIndexedNode(node: ScopedGraphNode): IndexedNodeRecord {
 }
 
 /**
+ * The extraction basis: what the model was shown. A write only lands if the
+ * chapter still describes the same study unit and the source text is unchanged.
+ */
+function materializationBasis(chapter: NaturalChapter, sourceText: string): string {
+	return JSON.stringify({
+		courseId: chapter.courseId,
+		title: chapter.title,
+		groupTitle: chapter.groupTitle ?? null,
+		keyPoints: chapter.keyPoints ?? [],
+		sourceRange: chapter.sourceRange ?? null,
+		sourceText,
+	});
+}
+
+/**
  * Materializes a natural chapter entering the L1 14-day window:
  * performs English-first Search-Before-Create via `derivedIndex.searchNodeCandidates()`,
  * runs `extractFn`, validates proposals via `validateGraphProposal()`, persists
@@ -283,6 +305,7 @@ export async function materializeNaturalChapter(
 	});
 
 	const timestamp = nowIso();
+	const expectedBasis = materializationBasis(chapter, sourceText);
 	const localRefToNodeId = new Map<string, string>();
 	const nodesToAppend: ScopedGraphNode[] = [];
 	const newlyCreatedNodesById = new Map<string, ScopedGraphNode>();
@@ -439,7 +462,26 @@ export async function materializeNaturalChapter(
 		};
 	}
 
+	let stale = false;
+	let staleReason: string | undefined;
 	await writeLock(() => {
+		// Re-read inside the lock: the outline may have been edited, reordered or
+		// deleted while the extraction ran. A stale result writes nothing.
+		const snapshot = deps.curriculumStore.readCourses();
+		const freshChapter = snapshot.chapters.find(
+			(ch) => ch.chapterId === chapter.chapterId,
+		);
+		if (!freshChapter || freshChapter.courseId !== chapter.courseId) {
+			stale = true;
+			staleReason = "The chapter was removed while it was being materialized.";
+			return;
+		}
+		if (materializationBasis(freshChapter, sourceText) !== expectedBasis) {
+			stale = true;
+			staleReason = "The chapter outline changed while it was being materialized.";
+			return;
+		}
+
 		for (const node of nodesToAppend) {
 			deps.hypergraphStore.appendScopedNode(node);
 		}
@@ -450,30 +492,58 @@ export async function materializeNaturalChapter(
 			deps.hypergraphStore.appendCrossEdge(edge);
 		}
 
-		const snapshot = deps.curriculumStore.readCourses();
-		let found = false;
-		const nextChapters = snapshot.chapters.map((ch) => {
-			if (ch.chapterId !== chapter.chapterId) return ch;
-			found = true;
-			return {
-				...ch,
-				materializationStatus: "materialized" as const,
-				nodeIds: [...new Set([...ch.nodeIds, ...chapterNodeIds])],
-			};
-		});
-		if (!found) {
-			nextChapters.push({
-				...chapter,
-				materializationStatus: "materialized",
-				nodeIds: [...new Set([...chapter.nodeIds, ...chapterNodeIds])],
-			});
-		}
+		// Merge into the latest chapter record so progress, order, target date and
+		// anything else written in the meantime survive.
 		deps.curriculumStore.writeCourses({
 			...snapshot,
-			chapters: nextChapters,
+			chapters: snapshot.chapters.map((ch) =>
+				ch.chapterId === freshChapter.chapterId
+					? {
+							...ch,
+							materializationStatus: "materialized" as const,
+							nodeIds: [...new Set([...ch.nodeIds, ...chapterNodeIds])],
+						}
+					: ch,
+			),
 		});
+
+		// A chapter already confirmed as lectured keeps its coverage moment; nodes
+		// extracted now get the missing `external_sync` events.
+		if (deps.epistemicStore && freshChapter.externallyCoveredAt) {
+			const existingEventIds = new Set(
+				deps.epistemicStore.readEvents().map((event) => event.eventId),
+			);
+			const events = buildExternalCoverageEvents({
+				chapter: {
+					chapterId: freshChapter.chapterId,
+					courseId: freshChapter.courseId,
+					nodeIds: chapterNodeIds,
+				},
+				coveredAtIso: freshChapter.externallyCoveredAt,
+				existingEventIds,
+				tombstones,
+			});
+			if (events.length > 0) {
+				deps.epistemicStore.appendEvents(events);
+			}
+		}
 	});
 
+	if (stale) {
+		return {
+			materialized: false,
+			stale: true,
+			...(staleReason ? { staleReason } : {}),
+			chapterId: chapter.chapterId,
+			status: chapter.materializationStatus,
+			candidateHitCount: existingCandidates.length,
+			addedNodeIds: [],
+			linkedNodeIds: [],
+			addedChainIds: [],
+			addedCrossEdgeIds: [],
+			violations: [],
+		};
+	}
 	const indexedNodes = [...newlyCreatedNodesById.values()].map(toIndexedNode);
 	const passageId = `chapter:${chapter.chapterId}`;
 	await deps.derivedIndex.syncIncremental({

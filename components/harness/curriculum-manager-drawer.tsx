@@ -488,7 +488,7 @@ export function CurriculumManagerDrawer({
 					) : (
 						<div className="flex flex-col gap-4">
 							{courses.map((course) => {
-								const term = termsById.get(course.termId);
+								const term = course.termId ? termsById.get(course.termId) : undefined;
 								const courseChapters = chapters
 									.filter((ch) => ch.courseId === course.courseId)
 									.sort((a, b) => a.order - b.order);
@@ -614,7 +614,7 @@ export function CurriculumManagerDrawer({
 																		)}
 																	</div>
 																	<div className="mt-0.5 font-mono text-xs text-ink-secondary">
-																		Target {ch.targetDate.slice(0, 10)}
+																		{ch.targetDate ? `Target ${ch.targetDate.slice(0, 10)}` : "No date"}
 																		{ch.nodeIds.length > 0
 																			? ` · ${ch.nodeIds.length} concept(s)`
 																			: ""}

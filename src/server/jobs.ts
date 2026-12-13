@@ -1057,6 +1057,7 @@ export async function dispatchMaintenanceJob<K extends MaintenanceJobKind>(
 						hypergraphStore: deps.hypergraphStore ?? stores.graphStore,
 						curriculumStore: deps.curriculumStore ?? stores.curriculumStore,
 						derivedIndex: deps.derivedIndex ?? stores.derivedIndex,
+						epistemicStore: deps.epistemicStore ?? stores.epistemicStore,
 						extractFn: p.extractFn,
 						writeLock: deps.writeLock ?? withLedgerWriteLock,
 						candidateLimit: p.candidateLimit,

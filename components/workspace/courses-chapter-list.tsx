@@ -38,7 +38,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { StatusDot } from "@/components/ui/badge";
 import { ProgressBar } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
-import { groupChapters } from "@/src/core";
+import { courseDisplayTitle, groupChapters } from "@/src/core";
 import type {
 	CourseScope,
 	MaterializationStatus,
@@ -167,6 +167,8 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 		handleImportSubmit,
 	} = model;
 
+	const selectedTerm = selectedCourse?.termId ? termsById.get(selectedCourse.termId) : undefined;
+
 	const renderMilestoneReadiness = (ms: Milestone) => {
 		const forecast = forecastsByMilestoneId.get(ms.milestoneId);
 		if (forecast) {
@@ -292,7 +294,7 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 						)}
 					</div>
 					<span className="hidden w-36 shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-ink-secondary sm:block">
-						Target {ch.targetDate.slice(0, 10)}
+						{ch.targetDate ? `Target ${ch.targetDate.slice(0, 10)}` : "No date"}
 					</span>
 					<span className="w-24 shrink-0 text-right text-xs tabular-nums text-ink-secondary">
 						{ch.nodeIds.length} concept{ch.nodeIds.length === 1 ? "" : "s"}
@@ -516,7 +518,7 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 												<div className="min-w-0">
 													<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
 														<h2 className="text-xl font-semibold tracking-tight text-ink-primary">
-															{selectedCourse.title || humanizeId(selectedCourse.courseId)}
+															{courseDisplayTitle(selectedCourse) || humanizeId(selectedCourse.courseId)}
 														</h2>
 														<StatusDot
 															tone={selectedCourse.lifecycle === "active" ? "success" : "neutral"}
@@ -524,13 +526,13 @@ export function CoursesChapterList({ model }: { model: CoursesWorkspaceModel }) 
 														/>
 													</div>
 													<p className="mt-0.5 text-sm text-ink-secondary">
-														{termsById.get(selectedCourse.termId)?.name ?? "No term"}
-														{termsById.get(selectedCourse.termId) && (
+														{selectedTerm?.name ?? "Self-paced"}
+														{selectedTerm && (
 															<>
 																{" · "}
 																<span className="tabular-nums">
-																	{termsById.get(selectedCourse.termId)!.startDate.slice(0, 10)} →{" "}
-																	{termsById.get(selectedCourse.termId)!.endDate.slice(0, 10)}
+																	{selectedTerm.startDate.slice(0, 10)} →{" "}
+																	{selectedTerm.endDate.slice(0, 10)}
 																</span>
 															</>
 														)}

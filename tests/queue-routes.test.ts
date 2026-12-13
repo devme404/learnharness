@@ -14,7 +14,6 @@ const { stores } = await import("../src/server/stores.ts");
 const {
 	negotiateSchedule,
 	registerQueueReadHook,
-	saveCurriculumData,
 } = await import("../src/server/queue-service.ts");
 const { negotiateSchedulePatch, ScheduleNegotiationError } = await import(
 	"../src/agent/schedule-negotiator.ts"
@@ -154,73 +153,94 @@ describe("Schedule Negotiator & Queue HTTP Routes", () => {
 	it("serves curriculum, queue (with onBeforeQueueRead hook), external-confirm, negotiate, and reading routes", async () => {
 		seedGraphAndCurriculum();
 
-		// 1. POST & GET /api/curriculum
-		const saveRes = await curriculumRoute.POST(
-			new Request("http://localhost/api/curriculum", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					terms: [
-						{
-							termId: "term_1",
-							name: "Fall 2026",
-							startDate: "2026-09-01",
-							endDate: "2026-12-30",
-							dailyBudgetMinutes: 45,
-							active: true,
-						},
-					],
-					courses: [
-						{
-							courseId: "course_alg",
-							termId: "term_1",
-							title: "Algorithms",
-							memoryPoolId: "formal_derivation",
-							lifecycle: "active",
-							prerequisiteCourseIds: [],
-							assessmentProfile: { formats: ["exam"] },
-							targetRetentionBand: [0.8, 0.9],
-						},
-					],
-					chapters: [
-						{
-							chapterId: "ch_ext",
-							courseId: "course_alg",
-							order: 1,
-							title: "Lecture 1",
-							targetDate: "2026-12-08",
+		// 1. POST & GET /api/curriculum — one named action per request.
+		const postAction = (body: Record<string, unknown>) =>
+			curriculumRoute.POST(
+				new Request("http://localhost/api/curriculum", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(body),
+				}),
+			);
+
+		const termRes = await postAction({
+			action: "createTerm",
+			name: "Fall 2026",
+			startDate: "2026-09-01",
+			endDate: "2026-12-30",
+		});
+		assert.equal(termRes.status, 200);
+		const termBody = (await termRes.json()) as { value: { term: { termId: string } } };
+		const termId = termBody.value.term.termId;
+
+		const courseRes = await postAction({
+			action: "createCourse",
+			courseId: "course_alg",
+			title: "Algorithms",
+			termId,
+		});
+		assert.equal(courseRes.status, 200);
+
+		const ch1Res = await postAction({
+			action: "addChapter",
+			courseId: "course_alg",
+			title: "Lecture 1",
+			targetDate: "2026-12-08",
+		});
+		assert.equal(ch1Res.status, 200);
+		const ch1Body = (await ch1Res.json()) as { value: { chapter: { chapterId: string } } };
+		const chExt = ch1Body.value.chapter.chapterId;
+
+		const ch2Res = await postAction({
+			action: "addChapter",
+			courseId: "course_alg",
+			title: "Core",
+			targetDate: "2026-12-09",
+		});
+		assert.equal(ch2Res.status, 200);
+		const ch2Body = (await ch2Res.json()) as { value: { chapter: { chapterId: string } } };
+		const chCore = ch2Body.value.chapter.chapterId;
+
+		// Materialization is the only writer of nodeIds, so the fixture simulates
+		// its effect directly on the ledger.
+		const seeded = stores.curriculumStore.readCourses();
+		stores.curriculumStore.writeCourses({
+			...seeded,
+			chapters: seeded.chapters.map((chapter) =>
+				chapter.chapterId === chExt
+					? {
+							...chapter,
 							materializationStatus: "materialized",
 							nodeIds: ["n_ext1"],
-						},
-						{
-							chapterId: "ch_core",
-							courseId: "course_alg",
-							order: 2,
-							title: "Core",
-							targetDate: "2026-12-09",
-							materializationStatus: "materialized",
-							nodeIds: ["n_core1"],
-						},
-					],
-					milestones: [
-						{
-							milestoneId: "m_final",
-							courseId: "course_alg",
-							title: "Final Exam",
-							kind: "exam",
-							dueDate: "2026-12-20T00:00:00.000Z",
-							chapterIds: ["ch_core"],
-							targetRetention: 0.82,
-						},
-					],
-				}),
-			}),
-		);
-		assert.equal(saveRes.status, 200);
+						}
+					: chapter.chapterId === chCore
+						? {
+								...chapter,
+								materializationStatus: "materialized",
+								nodeIds: ["n_core1"],
+							}
+						: chapter,
+			),
+			milestones: [
+				{
+					milestoneId: "m_final",
+					courseId: "course_alg",
+					title: "Final Exam",
+					kind: "exam",
+					dueDate: "2026-12-20T00:00:00.000Z",
+					chapterIds: [chCore],
+					targetRetention: 0.82,
+				},
+			],
+		});
+
 		const getCurRes = await curriculumRoute.GET();
 		const curBody = (await getCurRes.json()) as { courses: unknown[]; chapters: unknown[] };
 		assert.equal(curBody.courses.length, 1);
 		assert.equal(curBody.chapters.length, 2);
+
+		const unknownActionRes = await postAction({ action: "explode" });
+		assert.equal(unknownActionRes.status, 400);
 
 		// 2. GET /api/queue with onBeforeQueueRead hook
 		let hookCalls = 0;
@@ -261,7 +281,7 @@ describe("Schedule Negotiator & Queue HTTP Routes", () => {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
-					chapterId: "ch_ext",
+					chapterId: chExt,
 					action: "confirm",
 					exceptionNote: "Skipped proof sketch",
 				}),
@@ -302,7 +322,7 @@ describe("Schedule Negotiator & Queue HTTP Routes", () => {
 					patch: {
 						patchId: "patch_preview_1",
 						summary: "Pin Core chapter",
-						operations: [{ op: "pin_chapter", chapterId: "ch_core", pinned: true }],
+						operations: [{ op: "pin_chapter", chapterId: chCore, pinned: true }],
 						createdAt: "2026-12-07T12:00:00.000Z",
 					},
 				}),
@@ -326,7 +346,7 @@ describe("Schedule Negotiator & Queue HTTP Routes", () => {
 					patch: {
 						patchId: "patch_apply_1",
 						summary: "Pin Core chapter",
-						operations: [{ op: "pin_chapter", chapterId: "ch_core", pinned: true }],
+						operations: [{ op: "pin_chapter", chapterId: chCore, pinned: true }],
 						createdAt: "2026-12-07T12:00:00.000Z",
 					},
 				}),
@@ -335,7 +355,7 @@ describe("Schedule Negotiator & Queue HTTP Routes", () => {
 		assert.equal(applyRes.status, 200);
 		assert.equal(stores.curriculumStore.readConstraints().patches.length, 1);
 		assert.equal(
-			stores.curriculumStore.readCourses().chapters.find((c) => c.chapterId === "ch_core")?.pinned,
+			stores.curriculumStore.readCourses().chapters.find((c) => c.chapterId === chCore)?.pinned,
 			true,
 		);
 		assert.ok(eventsSeen.includes("curriculum-changed"));
@@ -396,7 +416,5 @@ describe("Schedule Negotiator & Queue HTTP Routes", () => {
 		assert.equal(readGetBody.summaries[0]!.sourceKind, "section_summary");
 
 		unsub();
-		// Keep saveCurriculumData import exercised
-		await saveCurriculumData({ terms: stores.curriculumStore.readTerms() });
-	});
+			});
 });

@@ -20,8 +20,21 @@ export interface Term {
 
 export interface CourseScope {
 	courseId: string;
-	termId: string;
+	/** Owning term. Absent for a self-paced course with no term window. */
+	termId?: string;
+	/** Legacy records may predate titles; surfaces then show `courseId`. */
 	title?: string;
+	/** Freeform learning goal shown on the course header. */
+	goal?: string;
+	/**
+	 * The one current-chapter pointer. Always names an uncompleted chapter of
+	 * this same course; there is no second copy of "where am I now".
+	 */
+	currentChapterId?: string;
+	/** Canvas numeric course id as a string, paired 1:1 with a PS course. */
+	canvasCourseId?: string;
+	/** A local directory the learner picked; may coexist with a Canvas source. */
+	materialDirectory?: string;
 	/** Used for FSRS parameter fitting pooling only; never blocks graph merges. */
 	memoryPoolId: MemoryPoolId;
 	lifecycle: CourseLifecycle;
@@ -38,7 +51,15 @@ export interface NaturalChapter {
 	courseId: string;
 	order: number;
 	title: string;
-	targetDate: string;
+	/**
+	 * Planned study date. Absent means this chapter has no date: it is never
+	 * overdue, never auto-materialized, and never prompts as imminent.
+	 */
+	targetDate?: string;
+	/** Personal completion (UTC ISO). Never inferred from sessions or nodes. */
+	completedAt?: string;
+	/** The lecture covered it (UTC ISO). Distinct from personal completion. */
+	externallyCoveredAt?: string;
 	estimatedMinutes?: number;
 	pinned?: boolean;
 	materializationStatus: MaterializationStatus;

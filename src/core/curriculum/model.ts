@@ -34,11 +34,124 @@ export interface CurriculumState {
 
 const MS_PER_DAY = 86_400_000;
 
+/** Factory defaults for a newly created course (no milestones yet). */
+export const DEFAULT_COURSE_MEMORY_POOL_ID: CourseScope["memoryPoolId"] = "formal_derivation";
+export const DEFAULT_COURSE_TARGET_RETENTION_BAND: [number, number] = [0.8, 0.9];
+
 /**
  * Only `active` courses schedule daily queue items or trigger L1 lazy materialization.
  */
 export function isCourseSchedulable(course: Pick<CourseScope, "lifecycle">): boolean {
 	return course.lifecycle === "active";
+}
+
+/** Display title, falling back to the id for legacy records without one. */
+export function courseDisplayTitle(
+	course: Pick<CourseScope, "courseId" | "title"> | null | undefined,
+): string {
+	if (!course) return "";
+	const title = course.title?.trim();
+	return title ? title : course.courseId;
+}
+
+/** Personal completion only: a stored `completedAt`, never inferred. */
+export function isChapterCompleted(
+	chapter: Pick<NaturalChapter, "completedAt">,
+): boolean {
+	return typeof chapter.completedAt === "string" && chapter.completedAt.trim().length > 0;
+}
+
+/** A course's chapters in syllabus order. */
+export function chaptersForCourse(
+	chapters: ReadonlyArray<NaturalChapter>,
+	courseId: string,
+): NaturalChapter[] {
+	return chapters
+		.filter((chapter) => chapter.courseId === courseId)
+		.sort((a, b) =>
+			a.order !== b.order
+				? a.order - b.order
+				: a.chapterId < b.chapterId
+					? -1
+					: a.chapterId > b.chapterId
+						? 1
+						: 0,
+		);
+}
+
+export interface CourseProgress {
+	completed: number;
+	total: number;
+}
+
+/** Personal progress: chapters with `completedAt` over all chapters (0/0 when empty). */
+export function courseProgress(
+	chapters: ReadonlyArray<NaturalChapter>,
+	courseId: string,
+): CourseProgress {
+	const own = chapters.filter((chapter) => chapter.courseId === courseId);
+	return {
+		completed: own.filter(isChapterCompleted).length,
+		total: own.length,
+	};
+}
+
+/**
+ * The current-chapter pointer resolved against the outline. A pointer that is
+ * missing, foreign, completed or dangling resolves to null; it is never
+ * silently rewritten by a read.
+ */
+export function resolveCurrentChapter(
+	course: Pick<CourseScope, "courseId" | "currentChapterId">,
+	chapters: ReadonlyArray<NaturalChapter>,
+): NaturalChapter | null {
+	if (!course.currentChapterId) return null;
+	const chapter = chapters.find((ch) => ch.chapterId === course.currentChapterId);
+	if (!chapter || chapter.courseId !== course.courseId) return null;
+	if (isChapterCompleted(chapter)) return null;
+	return chapter;
+}
+
+/** First uncompleted chapter strictly after `afterOrder` (no wrap). */
+export function nextIncompleteChapter(
+	chapters: ReadonlyArray<NaturalChapter>,
+	courseId: string,
+	afterOrder?: number,
+): NaturalChapter | null {
+	for (const chapter of chaptersForCourse(chapters, courseId)) {
+		if (isChapterCompleted(chapter)) continue;
+		if (typeof afterOrder === "number" && chapter.order <= afterOrder) continue;
+		return chapter;
+	}
+	return null;
+}
+
+/** First uncompleted chapter of a course (used to suggest where to start). */
+export function firstIncompleteChapter(
+	chapters: ReadonlyArray<NaturalChapter>,
+	courseId: string,
+): NaturalChapter | null {
+	return nextIncompleteChapter(chapters, courseId);
+}
+
+/** Earliest future milestone due for a course, if any. */
+export function nextMilestone(
+	milestones: ReadonlyArray<Milestone>,
+	courseId: string,
+	nowMs: number = Date.now(),
+): Milestone | null {
+	let best: Milestone | null = null;
+	let bestMs = Number.POSITIVE_INFINITY;
+	for (const milestone of milestones) {
+		if (milestone.courseId !== courseId) continue;
+		const dueMs = Date.parse(milestone.dueDate);
+		if (!Number.isFinite(dueMs) || dueMs < nowMs) continue;
+		if (dueMs < bestMs) {
+			bestMs = dueMs;
+			best = milestone;
+		}
+	}
+	return best;
 }
 
 /**
