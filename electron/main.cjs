@@ -419,8 +419,10 @@ function createWindow(url, beforeLoad) {
 		// auto-closes below 928 = 640 + 288 (sidebar) in the renderer
 		// (components/sidebar.tsx, SIDEBAR_AUTOCLOSE); its "lh:expand-window"
 		// IPC widens the window back to that threshold.
-		minWidth: 640,
-		minHeight: 600,
+		// The course table and its three panes need this width; smaller windows
+		// clipped the current-chapter action and table controls.
+		minWidth: 1280,
+		minHeight: 720,
 	});
 
 	trustedAppWindows.add(win);
