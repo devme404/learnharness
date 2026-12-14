@@ -6,15 +6,15 @@ This reference describes the [repository source](README.md#about-these-docs). Se
 
 ## Code boundaries
 
-| Area | Responsibility / starting points |
-| --- | --- |
-| `app/` | Pages and HTTP transport; `api/chat/route.ts`, `api/chats/` |
-| `components/` | Browser state and presentation; `session-core.ts`, `chat.tsx`, `graph-view.tsx` |
-| `src/server/` | Composition, admission, liveness, HTTP-facing services; `chat-handler.ts`, `jobs.ts`, `stores.ts` |
-| `src/agent/` | Agent construction, tools, provider streams, workers; `teacher-agent.ts`, `models.ts`, `tools.ts`, `subagents/` |
-| `src/core/` | Contracts, record/view projections, domain algorithms; `input-events.ts`, `native-messages.ts`, `view.ts`, `graph.ts` |
-| `src/store/` | Filesystem adapters for chats, jobs, graph, settings, and credentials |
-| `electron/` | Desktop launch, navigation/permission guards, credential transport, browser helper, updater |
+| Area          | Responsibility / starting points                                                                                      |
+| ------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `app/`        | Pages and HTTP transport; `api/chat/route.ts`, `api/chats/`                                                           |
+| `components/` | Browser state and presentation; `session-core.ts`, `chat.tsx`, `graph-view.tsx`                                       |
+| `src/server/` | Composition, admission, liveness, HTTP-facing services; `chat-handler.ts`, `jobs.ts`, `stores.ts`                     |
+| `src/agent/`  | Agent construction, tools, provider streams, workers; `teacher-agent.ts`, `models.ts`, `tools.ts`, `subagents/`       |
+| `src/core/`   | Contracts, record/view projections, domain algorithms; `input-events.ts`, `native-messages.ts`, `view.ts`, `graph.ts` |
+| `src/store/`  | Filesystem adapters for chats, jobs, graph, settings, and credentials                                                 |
+| `electron/`   | Desktop launch, navigation/permission guards, credential transport, browser helper, updater                           |
 
 [`eslint.config.mjs`](../eslint.config.mjs) restricts shell imports into `src/` to the core/server barrels, prevents core imports from IO layers, and prevents agents importing server/store adapters. Dependencies arrive through injected contexts/ports. These rules are not a proof of pure core, one composition root, or one writer per store: some core modules are Node-bound and excluded from the browser barrel; server modules can import adapters. Scripts, Electron, and tests are outside these zones.
 
@@ -71,11 +71,11 @@ A side answer is **not an application turn**. [`server/side-chat.ts`](../src/ser
 
 [`teacher-agent.ts`](../src/agent/teacher-agent.ts) and the [tool registry](../src/agent/tools.ts) compose different agents over the same teaching history:
 
-| Agent | Interaction | Other tools |
-| --- | --- | --- |
-| Prober | `probe` or `recall`, `ask_user_question`, `probe_done` | Read-only files, research/PDF dispatch; gated graph readers |
-| Teacher | `quiz` or `explain`, `ask_user_question`, `plan_init` | Read-only files, research/PDF/demo/visual dispatch; `show_image` |
-| Practitioner | `problem`, `conclude` | Read-only files, research/PDF dispatch; gated graph readers |
+| Agent        | Interaction                                            | Other tools                                                      |
+| ------------ | ------------------------------------------------------ | ---------------------------------------------------------------- |
+| Prober       | `probe` or `recall`, `ask_user_question`, `probe_done` | Read-only files, research/PDF dispatch; gated graph readers      |
+| Teacher      | `quiz` or `explain`, `ask_user_question`, `plan_init`  | Read-only files, research/PDF/demo/visual dispatch; `show_image` |
+| Practitioner | `problem`, `conclude`                                  | Read-only files, research/PDF dispatch; gated graph readers      |
 
 Mechanic choices, settings toggles, and readiness affect availability. Practice side tools are composed separately from teaching toggles. Claude-family agents can receive `send_to_user`. Argument healing precedes semantic validation; invalid calls return errors the model can correct.
 
@@ -338,6 +338,72 @@ unreachable or failing service reports `status: "unavailable"` — never an empt
 list pretending there are no courses — and saved bindings plus manual study keep
 working.
 
+### Materials, MinerU and selected passages (F1)
+
+The Materials tab uses the per-course `GET /api/courses/{canvasId}/local-files`
+route, not the old global catalogue: its `items` map names manifest-verified
+copies, `files` is the remaining local inventory, and `inventory_truncated` is
+shown rather than hidden. Dtudy submits only its own course id; the server reads
+the latest `canvasCourseId` and `materialDirectory` from the curriculum record.
+The local directory is enumerated read-only under the existing file-access
+policy, skipping hidden entries, symlinks and non-regular files; the list is
+paged 20 at a time. An unbound course still lists its local directory.
+
+Personal System owns a derived cache at
+`<database parent>/mineru-cache/v1/`. Only an explicit, successful whole-document
+MinerU parse of a regular file inside the current course binding is written;
+partial pages, `latex_only` runs and failures do not. A record carries the source
+SHA-256, parse tier/time, page count and the full pre-truncation Markdown with
+its own digest. A source that changes before or after the parse discards the
+record. `local-files` exposes only metadata, and
+`GET /api/courses/{courseId}/mineru/{path}` re-hashes the source before returning
+the Markdown; missing is 404, changed/corrupt is 409. Old files without a cache
+stay readable as originals and are never re-parsed automatically.
+
+D reads one source only after the learner selects it. `POST
+/api/materials/<courseId>/read` resolves the opaque id against the current list,
+reads through the fixed loopback adapter or the selected local directory, and
+returns normalized LF text plus a revision (raw-byte hash for files, Markdown or
+insight text hash otherwise). PDF pages are extracted with pdfjs without the
+syllabus page cap; the response carries actual page ranges, and a PDF without a
+text layer says so. HTML and unknown formats never render as text.
+
+A selection is `{kind, sourceId, revision, start, end}` in UTF-16 offsets of that
+normalized text, with the page when it lies inside one page. The server re-reads
+the source, rejects a changed revision with 409, rejects empty selections and
+more than 12000 code points, and recomputes the slice instead of trusting the
+client. Teaching posts the selection as `learningContext.material`; the server
+persists the verified snapshot in the new session's graph-context marker, so the
+teacher sees a quoted reference (not learner instructions) and history keeps the
+passage it started with. Extraction posts the same reference to
+`/api/maintenance`; the server resolves it before dispatch, records provenance
+under the `material:` namespace (never a fabricated chat id), and still uses the
+existing stale-safe chapter materialization basis. Closing, reading, a failed
+request or an empty selection creates no session and writes no progress.
+
+### Learning day, midnight and resume (F3)
+
+`src/server/learning-date.ts` is the single Shanghai-day calculation used by the
+summary and the explicit budget. The export registers one timer for the next
+local midnight (not a fixed 24-hour interval); when it fires, the same coalesced
+export recomputes, and a compute that crossed midnight discards its old date
+before publishing. A renderer returning to the foreground or waking from sleep
+requests the same idempotent export and rereads the queue. `0` remains a real
+budget, `budgetMinutes` accepts only integers from 0 through 1440, and queue
+previews never write the day file. Changing a task's study tag, date or period
+invalidates the suggestion query on both ends.
+
+### Courses layout and window floor (F2)
+
+The Electron window floor is 640×600 again. Courses measures the width left
+after the shell: ≥1200 keeps the course rail beside the detail, 800–1199 uses a
+compact rail that opens as an overlay and closes with Escape, 600–799 is a single
+column with the header selector, and below 600 the surface is compact. The shell
+sidebar temporarily collapses on the same narrow widths; the course rail never
+resizes the window. Chapter action rows wrap instead of clipping, long
+current-chapter buttons wrap, and the switcher/new-course controls shrink within
+the header. Only tables, formulas, code and PDF canvases scroll horizontally.
+
 Binding is explicit. The learner searches the catalogue, selects a course, sees
 its exact name, code and numeric id, and confirms; only then is `canvasCourseId`
 saved. Nothing is matched by name or code, so `EE2303` and `EST2303` stay
@@ -351,16 +417,16 @@ source files, and a lecture summary is never written back over progress.
 
 [`config.ts`](../config.ts) anchors immutable prompt assets to the application root and mutable state to `LH_DATA_DIR` (default repo `data/`). Storage ports are semantic interfaces in [`ports.ts`](../src/core/ports.ts).
 
-| Data | Files |
-| --- | --- |
-| Conversations, plans, usage, image snapshots, side questions | `chats/*.json` |
-| Worker computation and delivery obligations | `jobs/*.json` |
-| Propositions, chains, checkpoints, coverage | `graph/{nodes,chains,sessions,coverage}.jsonl` |
-| Sources, organization, positions, render preferences | JSON maps under `graph/` |
-| Preferences and prompt overrides | `settings.json`, `prompts/` |
-| Core plugin writable records | `core-plugin-data/<id>/` |
-| Community plugin code and writable records | `plugins/<id>/{dist,data}/` |
-| Keys and custom-endpoint binding | Separate `auth.json`, selected by `LH_AUTH_FILE` |
+| Data                                                         | Files                                            |
+| ------------------------------------------------------------ | ------------------------------------------------ |
+| Conversations, plans, usage, image snapshots, side questions | `chats/*.json`                                   |
+| Worker computation and delivery obligations                  | `jobs/*.json`                                    |
+| Propositions, chains, checkpoints, coverage                  | `graph/{nodes,chains,sessions,coverage}.jsonl`   |
+| Sources, organization, positions, render preferences         | JSON maps under `graph/`                         |
+| Preferences and prompt overrides                             | `settings.json`, `prompts/`                      |
+| Core plugin writable records                                 | `core-plugin-data/<id>/`                         |
+| Community plugin code and writable records                   | `plugins/<id>/{dist,data}/`                      |
+| Keys and custom-endpoint binding                             | Separate `auth.json`, selected by `LH_AUTH_FILE` |
 
 Adapters use synchronous filesystem operations. JSONL reads skip corrupt/invalid lines; graph derivation merges repeated assertions. Some replacements use temp-file rename, but ordinary whole-file writes are not database transactions. Same-event-loop serialization is not cross-process locking or crash atomicity. Use **one server owner per data/auth profile**.
 

@@ -696,13 +696,17 @@ without it is a free conversation and is never attributed by title.
 export interface LearningContext {
     courseId: string;
     chapterId?: string;
+    material?: MaterialSelectionSnapshot;
 }
 ```
+
+**Related types:** [MaterialSelectionSnapshot](contracts-materials.md#materialselectionsnapshot).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [courseId](#learningcontext-courseid)
 - [chapterId](#learningcontext-chapterid)
+- [material](#learningcontext-material)
 
 ### LearningContext courseId
 
@@ -716,6 +720,14 @@ The chapter this session was started for, when it was started from one.
 
 ```ts
 chapterId?: string;
+```
+
+### LearningContext material
+
+One explicitly selected passage; older records simply omit it.
+
+```ts
+material?: MaterialSelectionSnapshot;
 ```
 
 ## SideChatAnchor
