@@ -11,6 +11,7 @@ import type { TeachingPace } from "../settings.ts";
 import type { Phase3 } from "../phases.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
+import type { MaterialSelectionSnapshot } from "./materials.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
@@ -27,6 +28,8 @@ export interface LearningContext {
 	courseId: string;
 	/** The chapter this session was started for, when it was started from one. */
 	chapterId?: string;
+	/** One explicitly selected passage; older records simply omit it. */
+	material?: MaterialSelectionSnapshot;
 }
 
 /** One persisted native session under data/chats/<id>.json. Messages retain

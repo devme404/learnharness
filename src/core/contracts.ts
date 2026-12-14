@@ -17,6 +17,8 @@ export * from "./contracts/epistemic.ts";
 export * from "./contracts/curriculum.ts";
 export * from "./contracts/lab.ts";
 export * from "./contracts/chat.ts";
+export * from "./contracts/materials.ts";
+export * from "./session-resume.ts";
 export * from "./contracts/jobs.ts";
 export * from "./contracts/probe.ts";
 export * from "./contracts/models.ts";
