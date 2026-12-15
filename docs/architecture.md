@@ -458,7 +458,10 @@ the app shows, without the inbox hook (an export is a read, never a second
 consumer of inbox work) and without overwriting the explicit budget. Refreshes
 coalesce per event batch (curriculum, queue, epistemic, conversation record and
 chat-list changes, so lesson and practice Finish/reopen both republish results)
-and never emit queue events, so the export cannot loop.
+and never emit queue events, so the export cannot loop. `POST
+/api/chats/:id/complete` flushes and awaits the summary before responding, so a
+completed activity is already published when the learner sees Finish succeed
+and switches back to Personal System for the first time.
 Writes are atomic in the same directory; a failure keeps the last complete file
 and is surfaced by both routes. Readers classify the file as current, stale (an
 earlier day), missing or invalid. Any date mismatch (including a future date

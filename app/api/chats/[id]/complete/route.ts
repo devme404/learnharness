@@ -6,7 +6,11 @@
 // idempotent session_complete demonstration for the bound nodes), stamps
 // `completedAt`, and hands the teaching tail to extraction. Reopening just
 // clears the stamp — the transcript and ledger are untouched.
-import { completeChatSession, reopenChatSession } from "@/src/server";
+import {
+	completeChatSession,
+	flushLearningSummary,
+	reopenChatSession,
+} from "@/src/server";
 
 interface CompleteBody {
 	summaryText?: string;
@@ -49,6 +53,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
 	const result = await completeChatSession(id, parsed.body);
 	if (!result.ok) return Response.json({ error: result.error, code: result.code }, { status: result.status });
+	// The summary must already include this completion before Finish returns;
+	// the owner may switch back to Personal System immediately.
+	await flushLearningSummary();
 	return Response.json({
 		completedAt: result.completedAt,
 		settledNodeIds: result.settledNodeIds,

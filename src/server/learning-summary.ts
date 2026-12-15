@@ -895,6 +895,19 @@ export function scheduleLearningSummary(delayMs = 250): void {
   pendingRefresh.unref?.();
 }
 
+/**
+ * Publish the current summary immediately, cancelling any coalesced timer.
+ * Completion uses this so the summary is already current when Finish returns
+ * (Personal System then sees it on the first tab return, not a later focus).
+ */
+export async function flushLearningSummary(): Promise<void> {
+  if (pendingRefresh) {
+    clearTimeout(pendingRefresh);
+    pendingRefresh = null;
+  }
+  await refreshLearningSummary();
+}
+
 function scheduleMidnightRefresh(): void {
   if (midnightTimer) clearTimeout(midnightTimer);
   midnightTimer = setTimeout(() => {

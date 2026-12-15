@@ -24,7 +24,49 @@ const {
 } = await import("../src/server/learning-summary.ts");
 const { completeChatSession } =
   await import("../src/server/session-lifecycle.ts");
+const { POST: completePost } = await import(
+  "../app/api/chats/[id]/complete/route.ts"
+);
 const { CURRICULUM_FILES } = await import("../config.ts");
+
+function seedCurriculum(): void {
+  fs.mkdirSync(path.dirname(CURRICULUM_FILES.courses), { recursive: true });
+  fs.writeFileSync(
+    CURRICULUM_FILES.terms,
+    JSON.stringify({
+      terms: [
+        {
+          termId: "t1",
+          name: "Term",
+          startDate: "2026-01-01",
+          endDate: "2027-06-01",
+          active: true,
+          dailyBudgetMinutes: 60,
+        },
+      ],
+    }),
+  );
+  fs.writeFileSync(
+    CURRICULUM_FILES.courses,
+    JSON.stringify({
+      courses: [
+        {
+          courseId: "course_a",
+          termId: "t1",
+          title: "Probability",
+          memoryPoolId: "formal_derivation",
+          lifecycle: "active",
+          prerequisiteCourseIds: [],
+          assessmentProfile: { formats: [] },
+          targetRetentionBand: [0.8, 0.9],
+        },
+      ],
+      chapters: [],
+      milestones: [],
+      deferredNodeIdsByCourse: {},
+    }),
+  );
+}
 
 after(async () => {
   stopLearningSummaryExport();
@@ -34,42 +76,7 @@ after(async () => {
 
 describe("learning summary publishes on session lifecycle events", () => {
   it("republishes after completing a practice session without extraction", async () => {
-    fs.mkdirSync(path.dirname(CURRICULUM_FILES.courses), { recursive: true });
-    fs.writeFileSync(
-      CURRICULUM_FILES.terms,
-      JSON.stringify({
-        terms: [
-          {
-            termId: "t1",
-            name: "Term",
-            startDate: "2026-01-01",
-            endDate: "2027-06-01",
-            active: true,
-            dailyBudgetMinutes: 60,
-          },
-        ],
-      }),
-    );
-    fs.writeFileSync(
-      CURRICULUM_FILES.courses,
-      JSON.stringify({
-        courses: [
-          {
-            courseId: "course_a",
-            termId: "t1",
-            title: "Probability",
-            memoryPoolId: "formal_derivation",
-            lifecycle: "active",
-            prerequisiteCourseIds: [],
-            assessmentProfile: { formats: [] },
-            targetRetentionBand: [0.8, 0.9],
-          },
-        ],
-        chapters: [],
-        milestones: [],
-        deferredNodeIdsByCourse: {},
-      }),
-    );
+    seedCurriculum();
     stopLearningSummaryExport();
     await startLearningSummaryExport();
     const chat = stores.chatStore.createChat(
@@ -105,5 +112,33 @@ describe("learning summary publishes on session lifecycle events", () => {
     assert.equal(activity?.durationSource, null);
     assert.equal(read.summary?.durationCalibration?.status, "insufficient_data");
     assert.equal(read.summary?.durationCalibration?.sampleCount, 0);
+  });
+
+  it("publishes a completed activity before the Finish response returns", async () => {
+    seedCurriculum();
+    stopLearningSummaryExport();
+    await startLearningSummaryExport();
+    const chat = stores.chatStore.createChat(
+      "First-return finish",
+      "practice",
+      { courseId: "course_a" },
+    );
+    const response = await completePost(
+      new Request(`http://test/api/chats/${chat.id}/complete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ skipExtraction: true }),
+      }),
+      { params: Promise.resolve({ id: chat.id }) },
+    );
+    assert.equal(response.status, 200);
+    const immediate = readLearningSummary(Date.now());
+    assert.equal(immediate.status, "current");
+    const activity = (immediate.summary?.completedActivities ?? []).find(
+      (item) => item.id === chat.id,
+    );
+    assert.ok(activity, "summary is already current when Finish returns");
+    assert.equal(activity.status, "completed");
+    assert.equal(activity.durationMinutes, null);
   });
 });
