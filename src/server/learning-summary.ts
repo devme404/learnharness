@@ -817,6 +817,7 @@ let pendingRefresh: ReturnType<typeof setTimeout> | null = null;
 let midnightTimer: ReturnType<typeof setTimeout> | null = null;
 let refreshChain: Promise<void> = Promise.resolve();
 let subscribed = false;
+let exportStartup: Promise<void> | null = null;
 let unsubscribeEvents: (() => void) | null = null;
 let nowProvider: () => number = () => Date.now();
 
@@ -908,6 +909,7 @@ export function stopLearningSummaryExport(): void {
   unsubscribeEvents?.();
   unsubscribeEvents = null;
   subscribed = false;
+  exportStartup = null;
 }
 
 /**
@@ -916,21 +918,27 @@ export function stopLearningSummaryExport(): void {
  * epistemic + queue events, a budget change emits queue, and the midnight
  * timer owns the day boundary.
  */
-export function startLearningSummaryExport(): void {
-  if (subscribed) return;
+export function startLearningSummaryExport(): Promise<void> {
+  if (subscribed) return exportStartup ?? Promise.resolve();
   subscribed = true;
   scheduleMidnightRefresh();
-  void import("../core/events.ts").then(({ subscribe }) => {
-    if (!subscribed) return;
-    unsubscribeEvents = subscribe((event) => {
-      if (
-        event.type === "curriculum-changed" ||
-        event.type === "queue-changed" ||
-        event.type === "epistemic-changed"
-      ) {
-        scheduleLearningSummary();
-      }
+  exportStartup = import("../core/events.ts")
+    .then(({ subscribe }) => {
+      if (!subscribed) return;
+      unsubscribeEvents = subscribe((event) => {
+        if (
+          event.type === "curriculum-changed" ||
+          event.type === "queue-changed" ||
+          event.type === "epistemic-changed"
+        ) {
+          scheduleLearningSummary();
+        }
+      });
+      return refreshLearningSummary();
+    })
+    .catch((err) => {
+      lastError = err instanceof Error ? err.message : String(err);
+      console.error("[learning-summary] export failed to start:", err);
     });
-    void refreshLearningSummary();
-  });
+  return exportStartup;
 }

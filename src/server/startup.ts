@@ -16,6 +16,7 @@ import { startLearningSummaryExport } from "./learning-summary.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
 
 const STARTUP_GUARD_KEY = Symbol.for("lh.harness.startup.v1");
+const STARTUP_PROMISE_KEY = Symbol.for("lh.harness.startup.promise.v1");
 
 export interface HarnessStartupDeps {
 	chatStore?: ChatStore;
@@ -87,7 +88,7 @@ export async function runHarnessStartupHooks(
 	// The learning summary is published in every environment (tests isolate
 	// XDG_DATA_HOME), because a running app must keep its reader current.
 	try {
-		startLearningSummaryExport();
+		await startLearningSummaryExport();
 	} catch (err) {
 		console.error("[startup] learning summary export failed to start:", err);
 	}
@@ -101,4 +102,26 @@ export async function runHarnessStartupHooks(
 	}
 
 	return { skipped: false, migrated, reconciled };
+}
+
+/** Starts the boot hooks once per process and exposes their completion. */
+export function startHarnessStartup(): Promise<HarnessStartupResult> {
+	const g = globalThis as Record<PropertyKey, unknown>;
+	const existing = g[STARTUP_PROMISE_KEY] as
+		| Promise<HarnessStartupResult>
+		| undefined;
+	if (existing) return existing;
+	const promise = runHarnessStartupHooks();
+	g[STARTUP_PROMISE_KEY] = promise;
+	return promise;
+}
+
+/** Waits for the boot hooks (including the initial summary publish) to settle. */
+export async function waitForHarnessStartup(): Promise<HarnessStartupResult> {
+	const g = globalThis as Record<PropertyKey, unknown>;
+	const pending = g[STARTUP_PROMISE_KEY] as
+		| Promise<HarnessStartupResult>
+		| undefined;
+	if (!pending) return { skipped: true, migrated: false, reconciled: false };
+	return pending;
 }

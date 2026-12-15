@@ -22,7 +22,7 @@ import { themeStore } from "../store/themes.ts";
 import { resolveSettings, type EffectiveSettings } from "../core/settings-resolution.ts";
 import { syncCustomProvider } from "./custom-provider.ts";
 import { configureWorkerRequestAdmission } from "../agent/worker-request-admission.ts";
-import { runHarnessStartupHooks } from "./startup.ts";
+import { startHarnessStartup } from "./startup.ts";
 
 /** The wired adapters. Satisfies core/graph.ts's GraphDeps structurally. */
 export const stores = {
@@ -162,5 +162,5 @@ configureWorkerRequestAdmission(() => effectiveSettings().agent.workerRequestCon
 syncCustomProvider();
 
 if (process.env.NODE_ENV !== "test") {
-	void runHarnessStartupHooks();
+	void startHarnessStartup();
 }
