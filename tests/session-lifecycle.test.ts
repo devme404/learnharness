@@ -129,8 +129,12 @@ async function seedCurriculum(
 	});
 }
 
-function chatWithContext(propositions: Array<{ id: string; name: string; statement: string }>, extra: LhMessage[] = []) {
-	const chat = stores.chatStore.createChat("Lifecycle test");
+function chatWithContext(
+	propositions: Array<{ id: string; name: string; statement: string }>,
+	extra: LhMessage[] = [],
+	learningContext?: Parameters<typeof stores.chatStore.createChat>[2],
+) {
+	const chat = stores.chatStore.createChat("Lifecycle test", undefined, learningContext);
 	stores.chatStore.saveMessages(chat.id, [
 		newGraphContextMessage(propositions, []) as LhMessage,
 		newUserMessage("Teach me this"),
@@ -268,9 +272,16 @@ describe("completeChatSession", () => {
 		stores.graphStore.appendScopedNode(scopedNode(nodeId, "Chain rule", ["course_lifecycle_summary"]));
 		await seedCurriculum("course_lifecycle_summary", "ch_lifecycle_summary", [nodeId]);
 
-		const chatId = chatWithContext([{ id: nodeId, name: "Chain rule", statement: "Statement of Chain rule" }], [
-			assistantText("The chain rule composes derivatives."),
-		]);
+		const chatId = chatWithContext(
+			[{ id: nodeId, name: "Chain rule", statement: "Statement of Chain rule" }],
+			[assistantText("The chain rule composes derivatives.")],
+			{
+				courseId: "course_lifecycle_summary",
+				source: "nodes",
+				targetNodeIds: [nodeId],
+				goal: "Learn the chain rule",
+			},
+		);
 		const stamp = stores.chatStore.getChat(chatId)!.updatedAt;
 		const before = await getTodayQueue({ nowMs: Date.parse(NOW) });
 		assert.ok(queueHasNode(before.items, nodeId), "the unseen bound node queues as new_encode");

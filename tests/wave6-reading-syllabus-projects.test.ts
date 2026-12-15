@@ -26,6 +26,23 @@ after(async () => {
 
 describe("Wave 6A: Reading Summary Evaluation, Syllabus PDF Upload & Local Projects API", () => {
 	it("POST /api/reading/summarize returns deterministic evaluation and maps missed claims cleanly", async () => {
+		stores.curriculumStore.writeState({
+			terms: [],
+			courses: [
+				{
+					courseId: "ee_101",
+					title: "Circuits",
+					memoryPoolId: "formal_derivation",
+					lifecycle: "active",
+					prerequisiteCourseIds: [],
+					assessmentProfile: { formats: [] },
+					targetRetentionBand: [0.8, 0.9],
+				},
+			],
+			chapters: [],
+			milestones: [],
+			constraints: [],
+		});
 		stores.graphStore.appendScopedNode({
 			id: "n_kvl_w6",
 			canonicalKey: "kirchhoff_voltage_law",
