@@ -25,6 +25,13 @@ import type { GraphChain, GraphNode } from "../contracts/graph.ts";
 import type { ScopedGraphNode, TombstoneEntry } from "../contracts/hypergraph.ts";
 import { isCourseSchedulable } from "../curriculum/model.ts";
 import { resolveTombstoneChain } from "../hypergraph/tombstones.ts";
+import { learningDateIso } from "../learning-date.ts";
+import {
+	DEFAULT_DAILY_BUDGET_MINUTES,
+	resolveDayBudget,
+	type BudgetAssumption,
+	type DayBudgetResolution,
+} from "./budget.ts";
 import {
 	computeOuterFringe,
 	DEFAULT_WARMUP_RETENTION_THRESHOLD,
@@ -36,7 +43,7 @@ import {
 
 const MS_PER_DAY = 86_400_000;
 export const WARMUP_REVIEW_MINUTES = 5;
-export const DEFAULT_DAILY_BUDGET_MINUTES = 60;
+export { DEFAULT_DAILY_BUDGET_MINUTES } from "./budget.ts";
 
 export type EnergyLevel = "low" | "normal" | "high" | number;
 
@@ -86,6 +93,10 @@ export interface DailyQueueInput {
 	tombstones?: ReadonlyArray<TombstoneEntry>;
 	deferredNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
 	budgetMinutes?: number;
+	/** Pre-resolved budget for this business date (avoids reapplying constraints). */
+	dayBudget?: DayBudgetResolution;
+	/** Hard ceiling from confirmed availability windows or authorization bounds. */
+	hardMaxMinutes?: number;
 	energyLevel?: EnergyLevel;
 	nowMs?: number;
 	warmupRetentionThreshold?: number;
@@ -98,6 +109,7 @@ export interface DailyQueueResult {
 	remainingMinutes: number;
 	energyLevel: number;
 	blockedByConstraints: string[];
+	budgetAssumption: BudgetAssumption;
 	outerFringeCount: number;
 	skippedNodeIds: string[];
 }
@@ -120,41 +132,11 @@ export function normalizeEnergyLevel(energy: EnergyLevel | undefined): number {
 	return 0.7;
 }
 
-function toIsoDate(ms: number): string {
-	return new Date(ms).toISOString().slice(0, 10);
-}
-
 function isConstraintActiveOnDate(constraint: ScheduleConstraint, dateIso: string): boolean {
 	if (!constraint.active) return false;
 	if (constraint.startDate && dateIso < constraint.startDate.slice(0, 10)) return false;
 	if (constraint.endDate && dateIso > constraint.endDate.slice(0, 10)) return false;
 	return true;
-}
-
-function resolveEffectiveBudget(
-	requestedBudget: number,
-	constraints: ReadonlyArray<ScheduleConstraint>,
-	dateIso: string,
-): { budgetMinutes: number; blocked: string[] } {
-	let budget = Math.max(0, Math.round(requestedBudget));
-	const blocked: string[] = [];
-
-	for (const c of constraints) {
-		if (!isConstraintActiveOnDate(c, dateIso)) continue;
-		if (c.kind === "blackout_dates" && !c.courseId) {
-			budget = 0;
-			blocked.push(c.id);
-		} else if (c.kind === "daily_budget" && !c.courseId) {
-			if (typeof c.maxMinutesPerDay === "number" && Number.isFinite(c.maxMinutesPerDay)) {
-				budget = Math.min(budget, Math.max(0, Math.round(c.maxMinutesPerDay)));
-			}
-			if (typeof c.minMinutesPerDay === "number" && Number.isFinite(c.minMinutesPerDay)) {
-				budget = Math.max(budget, Math.max(0, Math.round(c.minMinutesPerDay)));
-			}
-		}
-	}
-
-	return { budgetMinutes: budget, blocked };
 }
 
 function buildMilestoneLinkage(
@@ -390,18 +372,24 @@ function groupEncodingBundles(
  */
 export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	const nowMs = input.nowMs ?? Date.now();
-	const dateIso = toIsoDate(nowMs);
+	const dateIso = learningDateIso(nowMs);
 	const energy = normalizeEnergyLevel(input.energyLevel);
 	const isLowEnergy = energy < 0.45;
 	const tombstones = input.tombstones ?? [];
 	const constraints = input.constraints ?? [];
 	const activeConstraints = constraints.filter((c) => isConstraintActiveOnDate(c, dateIso));
 
-	const { budgetMinutes, blocked: blockedByConstraints } = resolveEffectiveBudget(
-		input.budgetMinutes ?? DEFAULT_DAILY_BUDGET_MINUTES,
-		constraints,
-		dateIso,
-	);
+	const resolution =
+		input.dayBudget ??
+		resolveDayBudget({
+			dateIso,
+			todayIso: dateIso,
+			manualTodayMinutes: input.budgetMinutes,
+			hardMaxMinutes: input.hardMaxMinutes,
+			constraints,
+		});
+	const budgetMinutes = resolution.minutes;
+	const blockedByConstraints = [...resolution.blockedByConstraints];
 
 	const courses = input.courses ?? [];
 	const chapters = input.chapters ?? [];
@@ -961,6 +949,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		remainingMinutes: Math.max(0, budgetMinutes - totalMinutes),
 		energyLevel: energy,
 		blockedByConstraints: [...new Set(blockedByConstraints)],
+		budgetAssumption: resolution.assumption,
 		outerFringeCount: fringe.fringeNodes.length,
 		skippedNodeIds: [...new Set(skippedNodeIds)].sort(),
 	};

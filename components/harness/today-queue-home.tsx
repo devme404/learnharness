@@ -899,10 +899,13 @@ export function TodayQueueHome({
               <ul className="flex flex-col gap-3">
                 {milestones.map((m) => {
                   const due = dueState(m.dueDate);
-                  const pct = Math.max(
-                    0,
-                    Math.min(100, Math.round(m.projectedReadiness * 100)),
-                  );
+                  const pct =
+                    m.projectedReadiness === null
+                      ? null
+                      : Math.max(
+                          0,
+                          Math.min(100, Math.round(m.projectedReadiness * 100)),
+                        );
                   const targetPct = Math.round(m.targetRetention * 100);
                   return (
                     <li
@@ -934,8 +937,24 @@ export function TodayQueueHome({
                         ) : (
                           <span className="shrink-0 whitespace-nowrap">
                             <StatusDot
-                              tone={m.feasible ? "success" : "warning"}
-                              label={m.feasible ? "On track" : "At risk"}
+                              tone={
+                                m.status === "feasible"
+                                  ? "success"
+                                  : m.status === "at_risk"
+                                    ? "warning"
+                                    : "neutral"
+                              }
+                              label={
+                                m.status === "feasible"
+                                  ? "On track"
+                                  : m.status === "at_risk"
+                                    ? "At risk"
+                                    : m.status === "overdue"
+                                      ? "Overdue"
+                                      : m.status === "beyond_horizon"
+                                        ? "Beyond horizon"
+                                        : "Unknown"
+                              }
                             />
                           </span>
                         )}
@@ -943,15 +962,17 @@ export function TodayQueueHome({
                       <div className="mt-2 flex items-center gap-2">
                         <ProgressBar
                           label={`${m.title} readiness`}
-                          value={pct}
+                          value={pct ?? 0}
                           tone={
-                            pct >= targetPct
-                              ? "success"
-                              : due.overdue
-                                ? "danger"
-                                : m.feasible
-                                  ? "success"
-                                  : "warning"
+                            pct === null
+                              ? "accent"
+                              : pct >= targetPct
+                                ? "success"
+                                : due.overdue
+                                  ? "danger"
+                                  : m.status === "at_risk"
+                                    ? "warning"
+                                    : "accent"
                           }
                           className="h-1"
                         />
@@ -959,7 +980,7 @@ export function TodayQueueHome({
                           title="Projected readiness / Target"
                           className="w-20 shrink-0 text-right text-xs tabular-nums text-ink-secondary"
                         >
-                          {pct}% / {targetPct}%
+                          {pct === null ? "未知" : `${pct}%`} / {targetPct}%
                         </span>
                       </div>
                       {telemetry && (
@@ -1035,7 +1056,7 @@ export function TodayQueueHome({
                     {triage.preservedHubNodeIds.length === 1 ? "" : "s"}.
                     Projected readiness:{" "}
                     <span className="tabular-nums font-medium">
-                      {Math.round(triage.projectedReadinessAfterTriage * 100)}%
+                      {triage.projectedReadinessAfterTriage === null ? "未知" : `${Math.round(triage.projectedReadinessAfterTriage * 100)}%`}
                     </span>
                     .
                   </p>

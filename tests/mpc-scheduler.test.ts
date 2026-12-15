@@ -444,7 +444,7 @@ describe("MPC Scheduler — Horizon Triage & Patch Preview", () => {
 		assert.ok(preview.deltaAvailableMinutes > 0);
 		assert.ok(preview.deltaForgettingRisk < 0);
 		assert.equal(preview.milestoneDiffs.length, 1);
-		assert.ok(preview.milestoneDiffs[0]!.deltaReadiness > 0);
+		assert.ok((preview.milestoneDiffs[0]!.deltaReadiness ?? 0) > 0);
 	});
 });
 

@@ -15,14 +15,24 @@ import type {
 	ScheduleConstraint,
 	SchedulePatch,
 	SchedulePatchOp,
+	Term,
 } from "../contracts/curriculum.ts";
 import type { DerivedNodeState } from "../contracts/epistemic.ts";
 import type { GraphChain } from "../contracts/graph.ts";
 import type { TombstoneEntry } from "../contracts/hypergraph.ts";
 import { applySchedulePatch, isCourseSchedulable } from "../curriculum/model.ts";
 import { createInitialDerivedNodeState } from "../epistemic/replay.ts";
+import { learningDateIso } from "../learning-date.ts";
 import { foldSccEquivalenceCliques } from "../hypergraph/scc.ts";
 import { collectRetiredNodeIds, resolveTombstoneChain } from "../hypergraph/tombstones.ts";
+import {
+	addBusinessDays,
+	businessDayStartMs,
+	resolveDayBudget,
+	resolveTermBudget,
+	type BudgetAssumption,
+	type DayBudgetResolution,
+} from "./budget.ts";
 import {
 	DEFAULT_DAILY_BUDGET_MINUTES,
 	solveDailyQueue,
@@ -47,17 +57,36 @@ export interface MpcSimulationInput {
 	chains: ReadonlyArray<Pick<GraphChain, "id" | "premises" | "conclusion">>;
 	states?: NodeStateLookup;
 	courseStates?: Readonly<Record<string, NodeStateLookup>>;
+	terms?: ReadonlyArray<Term>;
 	courses?: ReadonlyArray<CourseScope>;
 	chapters?: ReadonlyArray<NaturalChapter>;
 	milestones?: ReadonlyArray<Milestone>;
 	constraints?: ReadonlyArray<ScheduleConstraint>;
 	tombstones?: ReadonlyArray<TombstoneEntry>;
 	deferredNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
+	/** Adopted/caller budget applied to future days when no per-day override exists. */
 	dailyBudgetMinutes?: number;
+	/** The already-resolved budget for today (explicit/caller/term assumption). */
+	todayBudget?: DayBudgetResolution;
+	/** Per-date adopted budgets; missing dates fall through to constraints/term. */
+	dayBudgetMinutes?: Readonly<Record<string, number>>;
+	/** Per-date hard ceilings from confirmed availability windows. */
+	hardMaxMinutesByDate?: Readonly<Record<string, number>>;
 	horizonDays?: number;
 	energyLevel?: EnergyLevel;
 	nowMs?: number;
 }
+
+export type MilestoneForecastStatus =
+	| "feasible"
+	| "at_risk"
+	| "unknown"
+	| "overdue"
+	| "beyond_horizon";
+export type MilestoneRiskStatus = "feasible" | "at_risk" | "unknown" | "overdue";
+export type MilestoneScopeStatus = "confirmed" | "unspecified" | "all_skipped" | "all_deferred";
+export type MilestoneEvidenceStatus = "sufficient" | "insufficient";
+export type MilestoneDeadlineStatus = "upcoming" | "overdue" | "unknown";
 
 export interface MilestoneForecast {
 	milestoneId: string;
@@ -65,11 +94,28 @@ export interface MilestoneForecast {
 	title: string;
 	dueDate: string;
 	targetRetention: number;
-	projectedReadiness: number;
+	/** Internal estimate; null when there are no effective target nodes. */
+	projectedReadiness: number | null;
 	coveredNodeCount: number;
 	totalActiveNodeCount: number;
 	deferredNodeCount: number;
 	feasible: boolean;
+	status: MilestoneForecastStatus;
+	riskStatus: MilestoneRiskStatus;
+	scopeStatus: MilestoneScopeStatus;
+	evidenceStatus: MilestoneEvidenceStatus;
+	deadlineStatus: MilestoneDeadlineStatus;
+	timeAssumption: "confirmed" | "unconfirmed";
+	riskReasons: string[];
+}
+
+export interface DayBudgetPlan {
+	date: string;
+	budgetMinutes: number;
+	plannedMinutes: number;
+	assumption: BudgetAssumption;
+	blockedByConstraints: string[];
+	hardBlocked: boolean;
 }
 
 export interface TriageCandidate {
@@ -93,7 +139,7 @@ export interface TriageProposal {
 	preservedHubNodeIds: string[];
 	recommendedDeferrals: TriageCandidate[];
 	estimatedMinutesSaved: number;
-	projectedReadinessAfterTriage: number;
+	projectedReadinessAfterTriage: number | null;
 	suggestedPatch: SchedulePatch;
 }
 
@@ -106,6 +152,7 @@ export interface MpcSimulationResult {
 	totalScheduledMinutes: number;
 	totalRequiredMinutes: number;
 	deficitMinutes: number;
+	dayBudgets: DayBudgetPlan[];
 	milestoneForecasts: MilestoneForecast[];
 	forgettingRiskNodeIds: string[];
 	triageProposal: TriageProposal | null;
@@ -277,7 +324,6 @@ function runSimulationCore(
 	const chapters = input.chapters ?? [];
 	const milestones = input.milestones ?? [];
 	const constraints = input.constraints ?? [];
-	const dailyBudgetMinutes = input.dailyBudgetMinutes ?? DEFAULT_DAILY_BUDGET_MINUTES;
 
 	const courseById = new Map<string, CourseScope>();
 	for (const c of courses) courseById.set(c.courseId, c);
@@ -400,11 +446,237 @@ function runSimulationCore(
 		simStates.set(id, cloneState(id, state));
 	}
 
+	const todayIso = learningDateIso(nowMs);
+	const simDates = Array.from({ length: horizonDays }, (_, d) =>
+		addBusinessDays(todayIso, d),
+	);
+	const lastSimDateIso = simDates[simDates.length - 1] ?? todayIso;
+
+	interface MilestoneDef {
+		m: Milestone;
+		dueMs: number;
+		dueDayIso: string;
+		course: CourseScope | undefined;
+	}
+	const milestoneDefs: MilestoneDef[] = [];
+	const dueMilestonesByDate = new Map<string, MilestoneDef[]>();
+	for (const m of milestones) {
+		const course = courseById.get(m.courseId);
+		if (course && !isCourseSchedulable(course)) continue;
+		const dueMs = Date.parse(m.dueDate);
+		const dueDayIso = Number.isFinite(dueMs) ? learningDateIso(dueMs) : "";
+		const def: MilestoneDef = { m, dueMs, dueDayIso, course };
+		milestoneDefs.push(def);
+		if (
+			Number.isFinite(dueMs) &&
+			dueDayIso >= todayIso &&
+			dueDayIso <= lastSimDateIso
+		) {
+			const list = dueMilestonesByDate.get(dueDayIso) ?? [];
+			list.push(def);
+			dueMilestonesByDate.set(dueDayIso, list);
+		}
+	}
+
+	const forecastsById = new Map<string, MilestoneForecast>();
+	const dayBudgets: DayBudgetPlan[] = [];
+	const evaluateMilestone = (
+		def: MilestoneDef,
+		stateLookup: (nodeId: string) => DerivedNodeState | undefined,
+		evalMs: number,
+		options: {
+			sameDayUncertain?: boolean;
+			daysConsidered: ReadonlyArray<string>;
+			statusOverride?: MilestoneForecastStatus;
+		},
+	): MilestoneForecast => {
+		const { m, dueMs, course } = def;
+		const targetRetention =
+			m.targetRetention ?? course?.targetRetentionBand[0] ?? 0.8;
+		const rawTargetIds = new Set<string>();
+		let skippedNodeCount = 0;
+		for (const rawId of m.nodeIds ?? []) {
+			rawTargetIds.add(resolveTombstoneChain(rawId, tombstones));
+		}
+		for (const chId of m.chapterIds) {
+			const ch = chapterById.get(chId);
+			if (!ch) continue;
+			if (ch.materializationStatus === "skipped") {
+				skippedNodeCount += ch.nodeIds.length;
+				continue;
+			}
+			for (const rawId of ch.nodeIds) {
+				rawTargetIds.add(resolveTombstoneChain(rawId, tombstones));
+			}
+		}
+		let deferredNodeCount = 0;
+		const activeTargets: string[] = [];
+		for (const nid of rawTargetIds) {
+			const st = stateLookup(nid);
+			if (
+				st?.schedulingPolicy === "shadow_retired" ||
+				st?.schedulingPolicy === "dormant"
+			) {
+				continue;
+			}
+			if (deferredSet.has(nid)) {
+				deferredNodeCount += 1;
+				continue;
+			}
+			activeTargets.push(nid);
+		}
+
+		let scopeStatus: MilestoneScopeStatus = "confirmed";
+		let projectedReadiness: number | null = null;
+		let coveredCount = 0;
+		if (rawTargetIds.size === 0 && skippedNodeCount === 0) {
+			scopeStatus = "unspecified";
+		} else if (activeTargets.length === 0) {
+			if (deferredNodeCount > 0 && skippedNodeCount === 0) {
+				scopeStatus = "all_deferred";
+			} else if (skippedNodeCount > 0 && deferredNodeCount === 0) {
+				scopeStatus = "all_skipped";
+			} else if (deferredNodeCount > 0) {
+				scopeStatus = "all_deferred";
+			} else {
+				scopeStatus = "all_skipped";
+			}
+		} else {
+			let sumR = 0;
+			for (const nid of activeTargets) {
+				const st = stateLookup(nid);
+				if (isStateGrounded(st)) coveredCount += 1;
+				sumR += estimateStateRetrievability(st, evalMs);
+			}
+			projectedReadiness = +(sumR / activeTargets.length).toFixed(4);
+		}
+		const evidenceStatus: MilestoneEvidenceStatus =
+			activeTargets.length > 0 && coveredCount === activeTargets.length
+				? "sufficient"
+				: "insufficient";
+		const relevantBudgets = dayBudgets.filter((plan) =>
+			options.daysConsidered.includes(plan.date),
+		);
+		const budgetsConfirmed = relevantBudgets.every(
+			(plan) =>
+				plan.assumption === "adopted" || plan.assumption === "manual_today",
+		);
+		const sameDayUncertain = options.sameDayUncertain === true;
+		const timeAssumption: "confirmed" | "unconfirmed" =
+			!sameDayUncertain && budgetsConfirmed ? "confirmed" : "unconfirmed";
+
+		const riskReasons: string[] = [];
+		let deadlineStatus: MilestoneDeadlineStatus = "upcoming";
+		let riskStatus: MilestoneRiskStatus = "unknown";
+		let status: MilestoneForecastStatus = "unknown";
+		if (!Number.isFinite(dueMs)) {
+			deadlineStatus = "unknown";
+			riskReasons.push("invalid_due_date");
+		} else if (dueMs <= nowMs) {
+			deadlineStatus = "overdue";
+			riskStatus = "overdue";
+			status = "overdue";
+			riskReasons.push("deadline_overdue");
+		} else if (options.statusOverride === "beyond_horizon") {
+			status = "beyond_horizon";
+			riskReasons.push("beyond_simulation_horizon");
+		} else if (scopeStatus === "unspecified") {
+			riskReasons.push("scope_unspecified");
+		} else if (scopeStatus !== "confirmed") {
+			riskReasons.push(
+				scopeStatus === "all_deferred"
+					? "all_targets_deferred"
+					: "all_targets_skipped",
+			);
+		} else if (timeAssumption === "unconfirmed") {
+			riskReasons.push(
+				sameDayUncertain
+					? "deadline_day_time_unconfirmed"
+					: "budget_assumption_unconfirmed",
+			);
+		} else if (evidenceStatus === "insufficient") {
+			riskReasons.push("evidence_insufficient");
+		} else if (
+			projectedReadiness !== null &&
+			projectedReadiness >= targetRetention
+		) {
+			riskStatus = "feasible";
+			status = "feasible";
+		} else {
+			riskStatus = "at_risk";
+			status = "at_risk";
+			riskReasons.push("below_target_retention");
+		}
+		return {
+			milestoneId: m.milestoneId,
+			courseId: m.courseId,
+			title: m.title,
+			dueDate: m.dueDate,
+			targetRetention,
+			projectedReadiness,
+			coveredNodeCount: coveredCount,
+			totalActiveNodeCount: activeTargets.length,
+			deferredNodeCount,
+			feasible: status === "feasible",
+			status,
+			riskStatus,
+			scopeStatus,
+			evidenceStatus,
+			deadlineStatus,
+			timeAssumption,
+			riskReasons,
+		};
+	};
+
+	const lookupForCourse = (courseId: string) => {
+		const map = simCourseStates[courseId];
+		return (nodeId: string) => (map ? map.get(nodeId) : simStates.get(nodeId));
+	};
+
+	const beyondHorizonDefs: MilestoneDef[] = [];
+	for (const def of milestoneDefs) {
+		if (!Number.isFinite(def.dueMs)) {
+			forecastsById.set(
+				def.m.milestoneId,
+				evaluateMilestone(def, lookupForCourse(def.m.courseId), nowMs, {
+					daysConsidered: [],
+				}),
+			);
+		} else if (def.dueMs <= nowMs) {
+			forecastsById.set(
+				def.m.milestoneId,
+				evaluateMilestone(def, lookupForCourse(def.m.courseId), nowMs, {
+					daysConsidered: [],
+				}),
+			);
+		} else if (def.dueDayIso > lastSimDateIso) {
+			beyondHorizonDefs.push(def);
+		}
+	}
+
 	let totalAvailableMinutes = 0;
 	let totalScheduledMinutes = 0;
 
 	for (let d = 0; d < horizonDays; d++) {
+		const dateIso = simDates[d]!;
 		const dayMs = nowMs + d * MS_PER_DAY;
+		let dayBudget: DayBudgetResolution;
+		if (d === 0 && input.todayBudget) {
+			dayBudget = input.todayBudget;
+		} else {
+			const adopted = input.dayBudgetMinutes?.[dateIso] ?? input.dailyBudgetMinutes;
+			const term = resolveTermBudget(input.terms, dateIso);
+			dayBudget = resolveDayBudget({
+				dateIso,
+				todayIso,
+				manualTodayMinutes: d === 0 ? input.dailyBudgetMinutes : undefined,
+				adoptedMinutes: adopted,
+				termBudgetMinutes: term.minutes,
+				defaultBudgetMinutes: DEFAULT_DAILY_BUDGET_MINUTES,
+				hardMaxMinutes: input.hardMaxMinutesByDate?.[dateIso],
+				constraints,
+			});
+		}
 		const dayResult = solveDailyQueue({
 			nodes: activeNodes,
 			chains: input.chains,
@@ -416,18 +688,58 @@ function runSimulationCore(
 			constraints,
 			tombstones,
 			deferredNodeIdsByCourse: input.deferredNodeIdsByCourse,
-			budgetMinutes: dailyBudgetMinutes,
+			dayBudget,
+			budgetMinutes: dayBudget.minutes,
 			energyLevel: input.energyLevel,
 			nowMs: dayMs,
 		});
 		totalAvailableMinutes += dayResult.budgetMinutes;
 		totalScheduledMinutes += dayResult.totalMinutes;
+		dayBudgets.push({
+			date: dateIso,
+			budgetMinutes: dayResult.budgetMinutes,
+			plannedMinutes: dayResult.totalMinutes,
+			assumption: dayBudget.assumption,
+			blockedByConstraints: dayBudget.blockedByConstraints,
+			hardBlocked: dayBudget.hardBlocked,
+		});
+
+		const dueDefs = dueMilestonesByDate.get(dateIso) ?? [];
+		for (const def of dueDefs) {
+			const dayStartMs = businessDayStartMs(dateIso);
+			const sameDayUncertain =
+				def.dueMs > dayStartMs && dayResult.items.length > 0;
+			forecastsById.set(
+				def.m.milestoneId,
+				evaluateMilestone(def, lookupForCourse(def.m.courseId), def.dueMs, {
+					sameDayUncertain,
+					daysConsidered: simDates.filter((date) => date < def.dueDayIso),
+				}),
+			);
+		}
 		for (const item of dayResult.items) {
 			advanceSimulatedState(simStates, item, dayMs);
 			const courseState = item.courseId ? simCourseStates[item.courseId] : undefined;
 			if (courseState) advanceSimulatedState(courseState, item, dayMs);
 		}
 	}
+
+	for (const def of beyondHorizonDefs) {
+		forecastsById.set(
+			def.m.milestoneId,
+			evaluateMilestone(def, lookupForCourse(def.m.courseId), horizonEndMs, {
+				daysConsidered: simDates,
+				statusOverride: "beyond_horizon",
+			}),
+		);
+	}
+
+	const milestoneForecasts: MilestoneForecast[] = milestoneDefs.map(
+		(def) => forecastsById.get(def.m.milestoneId)!,
+	);
+	const atRiskMilestoneIds = milestoneForecasts
+		.filter((forecast) => forecast.riskStatus === "at_risk")
+		.map((forecast) => forecast.milestoneId);
 
 	// Estimate total minutes required for remaining unlearned or at-risk active nodes.
 	let unscheduledMinutes = 0;
@@ -473,72 +785,10 @@ function runSimulationCore(
 	const totalRequiredMinutes = totalScheduledMinutes + unscheduledMinutes;
 	const deficitMinutes = Math.max(0, totalRequiredMinutes - totalAvailableMinutes);
 
-	const milestoneForecasts: MilestoneForecast[] = [];
-	const atRiskMilestoneIds: string[] = [];
-
-	for (const m of milestones) {
-		const course = courseById.get(m.courseId);
-		if (course && !isCourseSchedulable(course)) continue;
-		const dueMs = Date.parse(m.dueDate);
-		const evalMs = Number.isFinite(dueMs) ? Math.min(horizonEndMs, Math.max(nowMs, dueMs)) : horizonEndMs;
-
-		const rawTargetIds = new Set<string>();
-		for (const rawId of m.nodeIds ?? []) {
-			rawTargetIds.add(resolveTombstoneChain(rawId, tombstones));
-		}
-		for (const chId of m.chapterIds) {
-			const ch = chapterById.get(chId);
-			if (!ch || ch.materializationStatus === "skipped") continue;
-			for (const rawId of ch.nodeIds) {
-				rawTargetIds.add(resolveTombstoneChain(rawId, tombstones));
-			}
-		}
-
-		let deferredNodeCount = 0;
-		const activeTargets: string[] = [];
-		for (const nid of rawTargetIds) {
-			const st = simStates.get(nid);
-			if (st?.schedulingPolicy === "shadow_retired" || st?.schedulingPolicy === "dormant") continue;
-			if (deferredSet.has(nid)) {
-				deferredNodeCount += 1;
-				continue;
-			}
-			activeTargets.push(nid);
-		}
-
-		const targetRetention = m.targetRetention ?? course?.targetRetentionBand[0] ?? 0.8;
-		let sumR = 0;
-		let coveredCount = 0;
-		for (const nid of activeTargets) {
-			const st = simStates.get(nid);
-			if (isStateGrounded(st)) coveredCount += 1;
-			sumR += estimateStateRetrievability(st, evalMs);
-		}
-		const projectedReadiness =
-			activeTargets.length > 0 ? +(sumR / activeTargets.length).toFixed(4) : 1;
-		const milestoneFeasible =
-			activeTargets.length === 0 ||
-			(coveredCount === activeTargets.length && projectedReadiness >= targetRetention);
-
-		if (!milestoneFeasible) {
-			atRiskMilestoneIds.push(m.milestoneId);
-		}
-
-		milestoneForecasts.push({
-			milestoneId: m.milestoneId,
-			courseId: m.courseId,
-			title: m.title,
-			dueDate: m.dueDate,
-			targetRetention,
-			projectedReadiness,
-			coveredNodeCount: coveredCount,
-			totalActiveNodeCount: activeTargets.length,
-			deferredNodeCount,
-			feasible: milestoneFeasible,
-		});
-	}
-
-	const feasible = atRiskMilestoneIds.length === 0 && deficitMinutes === 0;
+	const feasible =
+		atRiskMilestoneIds.length === 0 &&
+		deficitMinutes === 0 &&
+		milestoneForecasts.every((forecast) => forecast.status === "feasible");
 	let triageProposal: TriageProposal | null = null;
 
 	if (!feasible && includeTriage) {
@@ -653,7 +903,7 @@ function runSimulationCore(
 			createdAt: new Date(nowMs).toISOString(),
 		};
 
-		let projectedReadinessAfterTriage = 1;
+		let projectedReadinessAfterTriage: number | null = null;
 		if (operations.length > 0) {
 			const nextCurriculum = applySchedulePatch(
 				{
@@ -681,10 +931,13 @@ function runSimulationCore(
 				},
 				false,
 			);
-			if (afterSim.milestoneForecasts.length > 0) {
+			const readinessValues = afterSim.milestoneForecasts
+				.map((forecast) => forecast.projectedReadiness)
+				.filter((value): value is number => value !== null);
+			if (readinessValues.length > 0) {
 				projectedReadinessAfterTriage = +(
-					afterSim.milestoneForecasts.reduce((s, f) => s + f.projectedReadiness, 0) /
-					afterSim.milestoneForecasts.length
+					readinessValues.reduce((sum, value) => sum + value, 0) /
+					readinessValues.length
 				).toFixed(4);
 			}
 		}
@@ -719,6 +972,7 @@ function runSimulationCore(
 		totalScheduledMinutes,
 		totalRequiredMinutes,
 		deficitMinutes,
+		dayBudgets,
 		milestoneForecasts,
 		forgettingRiskNodeIds: [...new Set(forgettingRiskNodeIds)].sort(),
 		triageProposal,

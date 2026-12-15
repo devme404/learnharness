@@ -11,14 +11,20 @@ import {
 	buildExternalCoverageEvents,
 	applySchedulePatch,
 	DEFAULT_DAILY_BUDGET_MINUTES,
+	learningDateIso,
 	previewSchedulePatch,
 	replayEpistemicState,
+	resolveDayBudget,
+	resolveTermBudget,
 	resolveTombstoneChain,
 	simulateHorizonFeasibility,
 	solveDailyQueue,
+	type BudgetAssumption,
 	type CrossScopeEdge,
 	type CurriculumState,
 	type DailyQueueResult,
+	type DayBudgetPlan,
+	type DayBudgetResolution,
 	type EnergyLevel,
 	type EpistemicEvent,
 	type Milestone,
@@ -128,6 +134,8 @@ export interface TodayQueueResponse {
 	externalSyncPrompt: ExternalSyncPrompt | null;
 	codeDefenseSummary: CodeDefenseSummary;
 	horizonFeasible: boolean;
+	budgetAssumption: BudgetAssumption;
+	dayBudgets: DayBudgetPlan[];
 	milestoneForecasts: MilestoneForecast[];
 	/** courseId → the user's course title, so surfaces never show a slug. */
 	courseTitles: Record<string, string>;
@@ -272,27 +280,38 @@ function readHypergraphData(graphStore: HypergraphStore | GraphStore): {
 	return { nodes, chains, crossEdges, tombstones };
 }
 
-function resolveDailyBudget(
+function resolveTodayBudget(
 	requested: number | undefined,
 	terms: ReadonlyArray<Term>,
+	constraints: ReadonlyArray<ScheduleConstraint>,
 	nowMs: number = Date.now(),
-): number {
+): DayBudgetResolution {
+	const dateIso = learningDateIso(nowMs);
+	let manual: number | undefined;
 	if (typeof requested === "number" && Number.isFinite(requested) && requested >= 0) {
-		return Math.round(requested);
+		manual = Math.round(requested);
+	} else {
+		// A budget the learner set for today wins over the term default; it
+		// expires with the local date and `0` is a real budget. It never copies
+		// into future days.
+		manual = readExplicitBudget(nowMs);
 	}
-	// A budget the learner set for today wins over the term default; it expires
-	// with the local date and `0` is a real budget.
-	const explicit = readExplicitBudget(nowMs);
-	if (explicit !== undefined) return explicit;
-	const activeTerm = terms.find((t) => t.active) ?? terms[0];
-	if (
-		activeTerm &&
-		typeof activeTerm.dailyBudgetMinutes === "number" &&
-		Number.isFinite(activeTerm.dailyBudgetMinutes)
-	) {
-		return Math.max(0, Math.round(activeTerm.dailyBudgetMinutes));
+	if (manual !== undefined) {
+		return resolveDayBudget({
+			dateIso,
+			todayIso: dateIso,
+			manualTodayMinutes: manual,
+			constraints,
+		});
 	}
-	return DEFAULT_DAILY_BUDGET_MINUTES;
+	const term = resolveTermBudget(terms, dateIso);
+	return resolveDayBudget({
+		dateIso,
+		todayIso: dateIso,
+		termBudgetMinutes: term.minutes,
+		defaultBudgetMinutes: DEFAULT_DAILY_BUDGET_MINUTES,
+		constraints,
+	});
 }
 
 function resolveStrongEngine(settingsStore: SettingsStore): PiEngine {
@@ -367,7 +386,13 @@ export async function getTodayQueue(
 		nowMs,
 	);
 
-	const budgetMinutes = resolveDailyBudget(options.budgetMinutes, state.terms, nowMs);
+	const todayBudget = resolveTodayBudget(
+		options.budgetMinutes,
+		state.terms,
+		state.constraints,
+		nowMs,
+	);
+	const budgetMinutes = todayBudget.minutes;
 
 	const queueResult: DailyQueueResult = solveDailyQueue({
 		nodes,
@@ -380,6 +405,7 @@ export async function getTodayQueue(
 		constraints: state.constraints,
 		tombstones,
 		deferredNodeIdsByCourse: state.deferredNodeIdsByCourse,
+		dayBudget: todayBudget,
 		budgetMinutes,
 		energyLevel: options.energyLevel,
 		nowMs,
@@ -390,13 +416,14 @@ export async function getTodayQueue(
 		chains,
 		states,
 		courseStates: courseStatesByCourse,
+		terms: state.terms,
 		courses: state.courses,
 		chapters: state.chapters,
 		milestones: state.milestones,
 		constraints: state.constraints,
 		tombstones,
 		deferredNodeIdsByCourse: state.deferredNodeIdsByCourse,
-		dailyBudgetMinutes: budgetMinutes,
+		todayBudget,
 		horizonDays: options.horizonDays,
 		energyLevel: options.energyLevel,
 		nowMs,
@@ -464,6 +491,8 @@ export async function getTodayQueue(
 		externalSyncPrompt,
 		codeDefenseSummary,
 		horizonFeasible: simulation.feasible,
+		budgetAssumption: todayBudget.assumption,
+		dayBudgets: simulation.dayBudgets,
 		milestoneForecasts: simulation.milestoneForecasts,
 		courseTitles: Object.fromEntries(
 			state.courses.flatMap((course) =>
@@ -622,7 +651,12 @@ export async function negotiateSchedule(
 	const nowMs = input.nowMs ?? Date.now();
 	const nowIso = new Date(nowMs).toISOString();
 	const state = resolved.curriculumStore.readState();
-	const budgetMinutes = resolveDailyBudget(input.dailyBudgetMinutes, state.terms, nowMs);
+	const todayBudget = resolveTodayBudget(
+		input.dailyBudgetMinutes,
+		state.terms,
+		state.constraints,
+		nowMs,
+	);
 
 	let patch: SchedulePatch;
 	if (input.patch) {
@@ -678,7 +712,7 @@ export async function negotiateSchedule(
 			constraints: state.constraints,
 			tombstones,
 			deferredNodeIdsByCourse: state.deferredNodeIdsByCourse,
-			dailyBudgetMinutes: budgetMinutes,
+			todayBudget,
 			horizonDays: input.horizonDays,
 			nowMs,
 		},

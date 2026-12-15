@@ -428,6 +428,27 @@ The explicit daily budget lives in `data/learning-budget.json` and applies to
 every queue read for that local day — `0` is a real budget. Reads never write
 it; only a deliberate learner action (a deep link or Today) does.
 
+### Daily budget and milestone forecast semantics
+
+Each simulated business day (Asia/Shanghai) resolves its own budget from that
+date's adopted override, active constraints, or the term default; today's
+explicit budget (including `0`) never copies into future days. Blackout dates,
+an explicit zero and hard availability-window ceilings are applied after minimum
+floors in an order-independent way, so a minimum constraint can never re-open a
+blocked day. Queue responses expose both the day plan and the assumption used
+(`manual_today`, `adopted`, `term_default`, `fallback_default`).
+
+Milestone forecasts evaluate the simulated state at the deadline, using only
+activities completed on business days before the deadline day. When a deadline
+falls during a simulated day and that day has activities but no confirmed clock
+slots, the result keeps that day out of the before-deadline state and marks the
+time assumption unconfirmed. Past deadlines, zero-target scope, all-skipped or
+all-deferred targets, insufficient evidence, confirmed feasible, confirmed
+at-risk and beyond-horizon forecasts are separate states; an empty target set
+never reports 100% readiness. Course-scoped milestone readiness uses that
+course's own simulated state, so shared nodes never borrow another course's
+evidence.
+
 ### Course sources and material
 
 Dtudy reads Personal System's course sources through four fixed GET endpoints on

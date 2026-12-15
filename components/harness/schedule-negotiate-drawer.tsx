@@ -332,10 +332,14 @@ export function ScheduleNegotiateDrawer({
 						) : (
 							<ul data-testid="negotiate-milestone-diffs" className="flex flex-col gap-2.5">
 								{preview.milestoneDiffs.map((diff) => {
-									const positive = diff.deltaReadiness > 0;
-									const negative = diff.deltaReadiness < 0;
-									const beforeWidth = clampPct(diff.beforeReadiness);
-									const afterWidth = clampPct(diff.afterReadiness);
+									const positive = (diff.deltaReadiness ?? 0) > 0;
+									const negative = (diff.deltaReadiness ?? 0) < 0;
+									const beforeWidth =
+										diff.beforeReadiness === null ? 0 : clampPct(diff.beforeReadiness);
+									const afterWidth =
+										diff.afterReadiness === null ? 0 : clampPct(diff.afterReadiness);
+									const formatReadiness = (value: number | null) =>
+										value === null ? "未知" : formatPct(value);
 									return (
 										<li
 											key={diff.milestoneId}
@@ -347,9 +351,17 @@ export function ScheduleNegotiateDrawer({
 													{diff.title}
 												</span>
 												<StatusBadge
-													text={diff.afterFeasible ? "On Track" : "At Risk"}
+													text={
+														diff.afterStatus === "feasible"
+															? "On Track"
+															: diff.afterStatus === "at_risk"
+																? "At Risk"
+																: diff.afterStatus === "overdue"
+																	? "Overdue"
+																	: "Unknown"
+													}
 													color={
-														diff.afterFeasible
+														diff.afterStatus === "feasible"
 															? "var(--lh-success)"
 															: "var(--lh-warning)"
 													}
@@ -360,10 +372,10 @@ export function ScheduleNegotiateDrawer({
 													{diff.courseId} · Due {diff.dueDate.slice(0, 10)}
 												</span>
 												<span className="inline-flex items-center gap-1.5 font-mono">
-													<span>{formatPct(diff.beforeReadiness)}</span>
+													<span>{formatReadiness(diff.beforeReadiness)}</span>
 													<ArrowRightIcon className="size-3" />
 													<span className="font-semibold text-ink-primary">
-														{formatPct(diff.afterReadiness)}
+														{formatReadiness(diff.afterReadiness)}
 													</span>
 													<span
 														className={cn(
@@ -372,7 +384,7 @@ export function ScheduleNegotiateDrawer({
 															negative && "bg-destructive/15 text-destructive",
 														)}
 													>
-														{formatDeltaPct(diff.deltaReadiness)}
+														{diff.deltaReadiness === null ? "未知" : formatDeltaPct(diff.deltaReadiness)}
 													</span>
 												</span>
 											</div>

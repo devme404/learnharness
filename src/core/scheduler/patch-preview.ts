@@ -17,8 +17,12 @@ import type {
 import type { GraphChain } from "../contracts/graph.ts";
 import type { TombstoneEntry } from "../contracts/hypergraph.ts";
 import { applySchedulePatch, type CurriculumState } from "../curriculum/model.ts";
+import type { DayBudgetResolution } from "./budget.ts";
 import type { EnergyLevel, SchedulableNode } from "./daily-queue.ts";
-import { simulateHorizonFeasibility } from "./mpc-triage.ts";
+import {
+	simulateHorizonFeasibility,
+	type MilestoneForecastStatus,
+} from "./mpc-triage.ts";
 import type { NodeStateLookup } from "./outer-fringe.ts";
 
 export interface SchedulePatchPreviewInput {
@@ -34,6 +38,9 @@ export interface SchedulePatchPreviewInput {
 	tombstones?: ReadonlyArray<TombstoneEntry>;
 	deferredNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
 	dailyBudgetMinutes?: number;
+	todayBudget?: DayBudgetResolution;
+	dayBudgetMinutes?: Readonly<Record<string, number>>;
+	hardMaxMinutesByDate?: Readonly<Record<string, number>>;
 	horizonDays?: number;
 	energyLevel?: EnergyLevel;
 	nowMs?: number;
@@ -45,11 +52,15 @@ export interface MilestoneReadinessDiff {
 	title: string;
 	dueDate: string;
 	targetRetention: number;
-	beforeReadiness: number;
-	afterReadiness: number;
-	deltaReadiness: number;
+	beforeReadiness: number | null;
+	afterReadiness: number | null;
+	deltaReadiness: number | null;
 	beforeFeasible: boolean;
 	afterFeasible: boolean;
+	beforeStatus?: MilestoneForecastStatus;
+	afterStatus?: MilestoneForecastStatus;
+	beforeRiskReasons?: string[];
+	afterRiskReasons?: string[];
 }
 
 export interface SchedulePatchPreview {
@@ -138,6 +149,7 @@ export function previewSchedulePatch(
 		chains: input.chains,
 		states: input.states,
 		courseStates: input.courseStates,
+		terms: input.terms,
 		courses: beforeState.courses,
 		chapters: beforeState.chapters,
 		milestones: beforeState.milestones,
@@ -145,6 +157,9 @@ export function previewSchedulePatch(
 		tombstones: input.tombstones,
 		deferredNodeIdsByCourse: beforeState.deferredNodeIdsByCourse,
 		dailyBudgetMinutes: input.dailyBudgetMinutes,
+		todayBudget: input.todayBudget,
+		dayBudgetMinutes: input.dayBudgetMinutes,
+		hardMaxMinutesByDate: input.hardMaxMinutesByDate,
 		horizonDays: input.horizonDays,
 		energyLevel: input.energyLevel,
 		nowMs: input.nowMs,
@@ -155,6 +170,7 @@ export function previewSchedulePatch(
 		chains: input.chains,
 		states: input.states,
 		courseStates: input.courseStates,
+		terms: input.terms,
 		courses: afterState.courses,
 		chapters: afterState.chapters,
 		milestones: afterState.milestones,
@@ -162,6 +178,9 @@ export function previewSchedulePatch(
 		tombstones: input.tombstones,
 		deferredNodeIdsByCourse: afterState.deferredNodeIdsByCourse,
 		dailyBudgetMinutes: input.dailyBudgetMinutes,
+		todayBudget: input.todayBudget,
+		dayBudgetMinutes: input.dayBudgetMinutes,
+		hardMaxMinutesByDate: input.hardMaxMinutesByDate,
 		horizonDays: input.horizonDays,
 		energyLevel: input.energyLevel,
 		nowMs: input.nowMs,
@@ -181,8 +200,12 @@ export function previewSchedulePatch(
 		const b = beforeByMilestone.get(milestoneId);
 		const a = afterByMilestone.get(milestoneId);
 		const ref = a ?? b!;
-		const beforeReadiness = b?.projectedReadiness ?? 0;
-		const afterReadiness = a?.projectedReadiness ?? 0;
+		const beforeReadiness = b?.projectedReadiness ?? null;
+		const afterReadiness = a?.projectedReadiness ?? null;
+		const deltaReadiness =
+			beforeReadiness !== null && afterReadiness !== null
+				? +(afterReadiness - beforeReadiness).toFixed(4)
+				: null;
 		return {
 			milestoneId,
 			courseId: ref.courseId,
@@ -191,9 +214,13 @@ export function previewSchedulePatch(
 			targetRetention: ref.targetRetention,
 			beforeReadiness,
 			afterReadiness,
-			deltaReadiness: +(afterReadiness - beforeReadiness).toFixed(4),
+			deltaReadiness,
 			beforeFeasible: b?.feasible ?? false,
 			afterFeasible: a?.feasible ?? false,
+			beforeStatus: b?.status ?? "unknown",
+			afterStatus: a?.status ?? "unknown",
+			beforeRiskReasons: b?.riskReasons ?? [],
+			afterRiskReasons: a?.riskReasons ?? [],
 		};
 	});
 
