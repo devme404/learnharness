@@ -30,6 +30,10 @@ import {
   type LhMessage,
 } from "../core/native-messages.ts";
 import { replayEpistemicState } from "../core/epistemic/replay.ts";
+import {
+  courseNodeIdSet,
+  courseScopedCrossEdges,
+} from "../core/epistemic/course-scope.ts";
 import { stores } from "./stores.ts";
 import { MaterialError, resolveMaterialSelection } from "./course-materials.ts";
 
@@ -146,21 +150,6 @@ export function currentTeachingStep(record: Pick<ChatRecord, "messages" | "tree"
   return "teaching the session goal";
 }
 
-function sampleChapterIds(courseId: string, deps?: ChatScopeDeps): Set<string> {
-  const curriculumStore = deps?.curriculumStore ?? stores.curriculumStore;
-  const tombstones = readTombstones(deps?.graphStore ?? stores.graphStore);
-  const out = new Set<string>();
-  try {
-    for (const chapter of curriculumStore.readCourses().chapters) {
-      if (chapter.courseId !== courseId) continue;
-      for (const rawId of chapter.nodeIds) out.add(resolveTombstoneChain(rawId, tombstones));
-    }
-  } catch {
-    // An unreadable curriculum leaves only node.courseIds as evidence.
-  }
-  return out;
-}
-
 /**
  * Select at most one direct, same-course, unmastered, non-supporting
  * prerequisite for the current target. Material/restricted scopes get none.
@@ -173,11 +162,29 @@ export function selectDirectPrerequisite(
   if (scope.status !== "active" || scope.source === "material" || !scope.courseId) return undefined;
   if (!scope.allowedNodeIds || scope.allowedNodeIds.size === 0) return undefined;
   const graphStore = deps?.graphStore ?? stores.graphStore;
+  const curriculumStore = deps?.curriculumStore ?? stores.curriculumStore;
   const tombstones = readTombstones(graphStore);
   const nodes = readScopedNodes(graphStore);
+  const chapters = (() => {
+    try {
+      return curriculumStore.readCourses().chapters;
+    } catch {
+      // An unreadable curriculum leaves node.courseIds as the only evidence.
+      return [];
+    }
+  })();
+  // Replay this course's own ledger slice. Shared nodes never inherit another
+  // course's mastery, and a missing per-course state is "unseen" here rather
+  // than a reason to fall back to the global map.
+  const allowedNodeIds = courseNodeIdSet(
+    scope.courseId,
+    { nodes, chapters },
+    tombstones,
+  );
   const byId = new Map<string, ScopedGraphNode>();
   for (const node of nodes) {
     const id = resolveTombstoneChain(node.id, tombstones);
+    if (!allowedNodeIds.has(id)) continue;
     if (!byId.has(id)) byId.set(id, node.id === id ? node : { ...node, id });
   }
   const currentTargetId =
@@ -191,36 +198,52 @@ export function selectDirectPrerequisite(
               const block = msg.content[j]!;
               if (block.type !== "toolCall" || (block.name !== "quiz" && block.name !== "explain")) continue;
               const raw = (block.arguments as { nodeId?: unknown } | null | undefined)?.nodeId;
-              if (typeof raw === "string" && scope.targetNodes.some((n) => n.id === resolveTombstoneChain(raw, tombstones))) {
-                return resolveTombstoneChain(raw, tombstones);
+              if (typeof raw === "string") {
+                const id = resolveTombstoneChain(raw, tombstones);
+                if (allowedNodeIds.has(id) && scope.targetNodes.some((n) => n.id === id)) {
+                  return id;
+                }
               }
             }
           }
           return scope.targetNodes[0]?.id;
         })();
-  if (!currentTargetId) return undefined;
+  if (!currentTargetId || !allowedNodeIds.has(currentTargetId)) return undefined;
   const chains = graphStore.readChains();
   const incoming: string[] = [];
   for (const chain of chains) {
-    if (resolveTombstoneChain(chain.conclusion, tombstones) !== currentTargetId) continue;
-    for (const premise of chain.premises) {
-      const id = resolveTombstoneChain(premise, tombstones);
+    const conclusion = resolveTombstoneChain(chain.conclusion, tombstones);
+    if (conclusion !== currentTargetId || !allowedNodeIds.has(conclusion)) continue;
+    // The whole reasoning line must stay inside this course. A mixed-course
+    // chain is not a legal one-hop prerequisite.
+    const premises = chain.premises.map((premise) =>
+      resolveTombstoneChain(premise, tombstones),
+    );
+    if (premises.some((id) => !allowedNodeIds.has(id))) continue;
+    for (const id of premises) {
       if (id === currentTargetId || incoming.includes(id)) continue;
       incoming.push(id);
     }
   }
   if (incoming.length === 0) return undefined;
   const events = deps?.epistemicStore?.readEvents() ?? stores.epistemicStore.readEvents();
-  const states = replayEpistemicState(events, tombstones, graphStore.readCrossEdges?.() ?? []);
+  const crossEdges = courseScopedCrossEdges(
+    graphStore.readCrossEdges?.() ?? [],
+    allowedNodeIds,
+    tombstones,
+  );
+  const states = replayEpistemicState(
+    events,
+    tombstones,
+    crossEdges,
+    Date.now(),
+    { courseId: scope.courseId, allowedNodeIds },
+  );
   for (const id of incoming) {
     if (scope.targetNodes.some((target) => target.id === id)) continue;
     const node = byId.get(id);
     if (!node) continue;
     if (node.nodeRole === "supporting") continue;
-    const inCourse =
-      node.courseIds.includes(scope.courseId) ||
-      sampleChapterIds(scope.courseId, deps).has(id);
-    if (!inCourse) continue;
     const state: DerivedNodeState | undefined = states.get(id);
     if (state && (state.grounding === "multiply_grounded" || (state.tier >= 2 && state.fsrs.stability >= 3))) continue;
     return { id, name: node.name, statement: node.statement };

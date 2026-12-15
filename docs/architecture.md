@@ -88,6 +88,31 @@ practice allocator never defaults to `activeNodes[0]`. Continue (`findResumableS
 only resumes the newest unfinished chapter-scoped teach session; material and
 focused-node sessions are not taken over by chapter Continue.
 
+### Reading summaries and course-scoped replay
+
+`POST /api/reading/summarize` accepts either a standalone target or a `chatId`.
+With a `chatId` the service first loads the persisted record and resolves its
+immutable scope: an unknown chat is `404`, a restricted/stale legacy scope or a
+scope changed while the summary was evaluated is `409`, and course/chapter
+parameters can only confirm or narrow the persisted binding. Explicit node ids
+are canonicalized together, resolve tombstones before deduplication, and must
+all exist and remain inside the session/chapter; one invalid id rejects the
+whole batch. A chapter without explicit targets contributes only the
+intersection with the session's targets. Without a chat, a chapter contributes
+its effective nodes, a course requires explicit member nodes, and a bare node
+batch writes course-less evidence.
+
+The evaluator receives only the approved propositions, with other courses
+stripped from shared nodes. Only its per-target events are written, inside the
+ledger lock after re-reading the chat, scope and proposition definitions; a
+missing per-target result writes nothing and emits no success notification.
+Model-supplied course ids are never used.
+
+Today Queue, the direct-prerequisite helper and external-sync coverage replay
+each course's own events through its bound/chapter node set and filtered
+cross-scope edges. A shared node never lends one course's mastery to another;
+a missing per-course state is unseen, never a fallback to the global map.
+
 ### Streaming and recovery
 
 [`pi/ui-stream.ts`](../src/server/pi/ui-stream.ts) emits native agent events. Partial-message updates replace a slot; they are not accumulated text deltas. Replay retains settled events and the latest in-flight updates, with coalesced live fan-out. Tool IDs are uniquified against history so persistence, answer routing, and provider context agree.

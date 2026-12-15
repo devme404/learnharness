@@ -43,6 +43,10 @@ import type {
 	SettingsStore,
 } from "../core/ports.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
+import {
+	courseNodeIdSet,
+	courseScopedCrossEdges,
+} from "../core/epistemic/course-scope.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import {
 	evaluateSectionReadingSummary,
@@ -313,28 +317,21 @@ function buildCourseScopedStates(
 	crossEdges: ReadonlyArray<CrossScopeEdge>,
 	nowMs: number,
 ): Record<string, Map<string, DerivedNodeState>> {
-	const nodesByCourse = new Map<string, Set<string>>();
-	for (const course of courses) nodesByCourse.set(course.courseId, new Set());
-	for (const node of nodes) {
-		const id = resolveTombstoneChain(node.id, tombstones);
-		for (const courseId of node.courseIds ?? []) nodesByCourse.get(courseId)?.add(id);
-	}
-	for (const chapter of chapters) {
-		const set = nodesByCourse.get(chapter.courseId);
-		if (!set) continue;
-		for (const rawId of chapter.nodeIds) set.add(resolveTombstoneChain(rawId, tombstones));
-	}
 	const out: Record<string, Map<string, DerivedNodeState>> = {};
 	for (const course of courses) {
-		const set = nodesByCourse.get(course.courseId) ?? new Set<string>();
-		const edges = crossEdges.filter(
-			(edge) =>
-				set.has(resolveTombstoneChain(edge.fromNodeId, tombstones)) &&
-				set.has(resolveTombstoneChain(edge.toNodeId, tombstones)),
+		const allowedNodeIds = courseNodeIdSet(
+			course.courseId,
+			{ nodes, chapters },
+			tombstones,
 		);
-		out[course.courseId] = replayEpistemicState(events, tombstones, edges, nowMs, {
-			courseId: course.courseId,
-		});
+		const edges = courseScopedCrossEdges(crossEdges, allowedNodeIds, tombstones);
+		out[course.courseId] = replayEpistemicState(
+			events,
+			tombstones,
+			edges,
+			nowMs,
+			{ courseId: course.courseId, allowedNodeIds },
+		);
 	}
 	return out;
 }
@@ -360,7 +357,7 @@ export async function getTodayQueue(
 	const events = resolved.epistemicStore.readEvents();
 	const states = replayEpistemicState(events, tombstones, crossEdges, nowMs);
 	const state = resolved.curriculumStore.readState();
-	const courseStates = buildCourseScopedStates(
+	const courseStatesByCourse = buildCourseScopedStates(
 		nodes,
 		state.chapters,
 		state.courses,
@@ -376,7 +373,7 @@ export async function getTodayQueue(
 		nodes,
 		chains,
 		states,
-		courseStates,
+		courseStates: courseStatesByCourse,
 		courses: state.courses,
 		chapters: state.chapters,
 		milestones: state.milestones,
@@ -392,7 +389,7 @@ export async function getTodayQueue(
 		nodes,
 		chains,
 		states,
-		courseStates,
+		courseStates: courseStatesByCourse,
 		courses: state.courses,
 		chapters: state.chapters,
 		milestones: state.milestones,
@@ -419,9 +416,13 @@ export async function getTodayQueue(
 		if (!Number.isFinite(targetMs)) continue;
 		if (targetMs > syncCutoffMs) continue;
 		if (ch.nodeIds.length === 0) continue;
+		const courseStates = courseStatesByCourse[ch.courseId];
 		const hasUncovered = ch.nodeIds.some((rawId) => {
 			const id = resolveTombstoneChain(rawId, tombstones);
-			const st = states.get(id);
+			// A missing course-scoped state means this course has never seen
+			// the node; never fall back to the global view (another course's
+			// mastery must not close this chapter).
+			const st = courseStates?.get(id);
 			return !st || st.grounding === "unseen" || st.grounding === "imported_only";
 		});
 		if (hasUncovered) {
@@ -654,7 +655,7 @@ export async function negotiateSchedule(
 	const { nodes, chains, crossEdges, tombstones } = readHypergraphData(resolved.graphStore);
 	const events = resolved.epistemicStore.readEvents();
 	const epistemicStates = replayEpistemicState(events, tombstones, crossEdges, nowMs);
-	const courseStates = buildCourseScopedStates(
+	const courseStatesByCourse = buildCourseScopedStates(
 		nodes,
 		state.chapters,
 		state.courses,
@@ -669,7 +670,7 @@ export async function negotiateSchedule(
 			nodes,
 			chains,
 			states: epistemicStates,
-			courseStates,
+			courseStates: courseStatesByCourse,
 			terms: state.terms,
 			courses: state.courses,
 			chapters: state.chapters,
