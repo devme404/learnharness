@@ -914,9 +914,10 @@ export function stopLearningSummaryExport(): void {
 
 /**
  * Wires the export to the events that can change it. Idempotent per process.
- * Only queue/curriculum/epistemic changes are watched: session settlement emits
- * epistemic + queue events, a budget change emits queue, and the midnight
- * timer owns the day boundary.
+ * Queue/curriculum/epistemic/record/chat changes are watched: a budget change
+ * emits queue, lesson and practice completion emits record-changed (and may
+ * emit epistemic/queue), session creation/title changes emit chats-changed,
+ * and the midnight timer owns the day boundary.
  */
 export function startLearningSummaryExport(): Promise<void> {
   if (subscribed) return exportStartup ?? Promise.resolve();
@@ -929,7 +930,9 @@ export function startLearningSummaryExport(): Promise<void> {
         if (
           event.type === "curriculum-changed" ||
           event.type === "queue-changed" ||
-          event.type === "epistemic-changed"
+          event.type === "epistemic-changed" ||
+          event.type === "record-changed" ||
+          event.type === "chats-changed"
         ) {
           scheduleLearningSummary();
         }

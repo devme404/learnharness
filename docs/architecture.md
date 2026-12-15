@@ -455,7 +455,9 @@ solver order — no paths, conversations, answers, graph state or model settings
 `src/server/learning-summary.ts` writes it from the same curriculum and queue
 the app shows, without the inbox hook (an export is a read, never a second
 consumer of inbox work) and without overwriting the explicit budget. Refreshes
-coalesce per event batch and never emit queue events, so the export cannot loop.
+coalesce per event batch (curriculum, queue, epistemic, conversation record and
+chat-list changes, so lesson and practice Finish/reopen both republish results)
+and never emit queue events, so the export cannot loop.
 Writes are atomic in the same directory; a failure keeps the last complete file
 and is surfaced by both routes. Readers classify the file as current, stale (an
 earlier day), missing or invalid. Any date mismatch (including a future date
