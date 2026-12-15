@@ -169,6 +169,7 @@ export interface ChatRecord {
     completedAt?: string;
     sideChats?: SideChatThread[];
     learningContext?: LearningContext;
+    activityRef?: string;
     version?: number;
 }
 ```
@@ -191,6 +192,7 @@ export interface ChatRecord {
 - [completedAt](#chatrecord-completedat)
 - [sideChats](#chatrecord-sidechats)
 - [learningContext](#chatrecord-learningcontext)
+- [activityRef](#chatrecord-activityref)
 - [version](#chatrecord-version)
 
 ### ChatRecord id
@@ -305,6 +307,15 @@ from their title.
 learningContext?: LearningContext;
 ```
 
+### ChatRecord activityRef
+
+Opaque queue-activity reference this session was started from, when
+started from the Today queue or an activity deep link.
+
+```ts
+activityRef?: string;
+```
+
 ### ChatRecord version
 
 Schema version. Absence denotes version 1; writes stamp the current
@@ -410,6 +421,7 @@ export interface ChatSummary {
     settings?: ChatSettings;
     completedAt?: string;
     learningContext?: LearningContext;
+    activityRef?: string;
 }
 ```
 
@@ -429,6 +441,7 @@ export interface ChatSummary {
 - [settings](#chatsummary-settings)
 - [completedAt](#chatsummary-completedat)
 - [learningContext](#chatsummary-learningcontext)
+- [activityRef](#chatsummary-activityref)
 
 ### ChatSummary id
 
@@ -515,6 +528,14 @@ The course/chapter this session belongs to, when it was started from one.
 
 ```ts
 learningContext?: LearningContext;
+```
+
+### ChatSummary activityRef
+
+The queue activity reference this session was started from, if any.
+
+```ts
+activityRef?: string;
 ```
 
 ## ExtractionRunUsage

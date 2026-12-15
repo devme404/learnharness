@@ -18,15 +18,18 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+  calibrateActivityDurations,
   courseDisplayTitle,
   courseProgress,
   resolveCurrentChapter,
+  type DurationCalibrationResult,
   type CourseScope,
   type NaturalChapter,
   type QueueItem,
 } from "../core/index.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { getCurriculumOverview } from "./curriculum-service.ts";
+import { stores } from "./stores.ts";
 import { getTodayQueue } from "./queue-service.ts";
 import { decodeActivityReference } from "../core/learning-activity.ts";
 import { learningDateIso, nextLearningMidnightMs } from "./learning-date.ts";
@@ -46,6 +49,7 @@ export interface LearningSummaryCourse {
   total: number;
   currentChapter?: string;
   canvasCourseId?: string;
+  goal?: string;
 }
 
 export interface LearningSummaryTodayItem {
@@ -55,6 +59,47 @@ export interface LearningSummaryTodayItem {
   minutes: number;
   /** Opaque single-segment reference to this queue activity for deep links. */
   activityRef?: string;
+  /** Reasons carried by the queue item (e.g. outer_fringe_ready, fsrs_due). */
+  reasons?: string[];
+}
+
+export interface LearningSummaryActivity {
+  id: string;
+  title: string;
+  courseId?: string;
+  chapterId?: string;
+  activityRef?: string;
+  status: "in_progress" | "completed";
+  startedAt: string;
+  completedAt?: string;
+  /** Null when no trusted measured activity duration exists; never a span. */
+  durationMinutes: null;
+  durationSource: null;
+}
+
+export interface LearningSummaryGoalRisk {
+  milestoneId: string;
+  courseId: string;
+  title: string;
+  dueDate: string;
+  status: string;
+  riskStatus: string;
+  scopeStatus: string;
+  evidenceStatus: string;
+  deadlineStatus: string;
+  timeAssumption: string;
+  riskReasons: string[];
+  targetRetention: number;
+}
+
+export interface LearningSummaryForecastAssumption {
+  date: string;
+  budgetMinutes: number;
+  plannedMinutes: number;
+  assumption: string;
+  hardBlocked: boolean;
+  blockedByConstraints: string[];
+  slotsConfirmed?: boolean;
 }
 
 export interface LearningSummaryFile {
@@ -65,6 +110,12 @@ export interface LearningSummaryFile {
   courses: LearningSummaryCourse[];
   today: LearningSummaryTodayItem[];
   associations?: LearningSummaryAssociation[];
+  timeSource?: "ps-follow-slots" | "dtudy-autonomous";
+  goalRisks?: LearningSummaryGoalRisk[];
+  forecastAssumptions?: LearningSummaryForecastAssumption[];
+  inProgressActivities?: LearningSummaryActivity[];
+  completedActivities?: LearningSummaryActivity[];
+  durationCalibration?: DurationCalibrationResult;
 }
 
 export type LearningSummaryStatus = "current" | "stale" | "missing" | "invalid";
@@ -141,6 +192,27 @@ function summaryItem(item: QueueItem): LearningSummaryTodayItem {
     action: item.actionKind,
     minutes: Math.max(0, Math.round(item.estimatedMinutes)),
     ...(item.activityRef ? { activityRef: item.activityRef } : {}),
+    ...(item.reasons.length > 0 ? { reasons: [...item.reasons] } : {}),
+  };
+}
+
+function summaryActivity(
+  chat: ReturnType<typeof stores.chatStore.listChats>[number],
+): LearningSummaryActivity | null {
+  const context = chat.learningContext;
+  if (!chat.activityRef && !context?.courseId) return null;
+  return {
+    id: chat.id,
+    title: chat.title,
+    ...(context?.courseId ? { courseId: context.courseId } : {}),
+    ...(context?.chapterId ? { chapterId: context.chapterId } : {}),
+    ...(chat.activityRef ? { activityRef: chat.activityRef } : {}),
+    status: chat.completedAt ? "completed" : "in_progress",
+    startedAt: chat.createdAt,
+    ...(chat.completedAt ? { completedAt: chat.completedAt } : {}),
+    // Session timestamps are not trusted study duration; no other collection.
+    durationMinutes: null,
+    durationSource: null,
   };
 }
 
@@ -156,16 +228,58 @@ export async function computeLearningSummary(
   // A no-op hook for the same reason `GET /api/queue` may take one: the export
   // is a read, not another consumer of the inbox check.
   const queue = await getTodayQueue({ nowMs, onBeforeQueueRead: () => {} });
+  const activities = stores.chatStore
+    .listChats()
+    .map(summaryActivity)
+    .filter((activity): activity is LearningSummaryActivity => activity !== null);
+  const completedActivities = activities
+    .filter((activity) => activity.status === "completed")
+    .sort((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? "") || a.id.localeCompare(b.id))
+    .slice(0, 20);
+  const inProgressActivities = activities
+    .filter((activity) => activity.status === "in_progress")
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .slice(0, 20);
   return {
     version: SUMMARY_VERSION,
     generatedAt: summaryTimestamp(nowMs),
     date: summaryDate(nowMs),
     budgetMinutes: queue.budgetMinutes,
-    courses: curriculum.courses.map((course) =>
-      summaryCourse(course, curriculum.chapters),
-    ),
+    courses: curriculum.courses.map((course) => ({
+      ...summaryCourse(course, curriculum.chapters),
+      ...(course.goal ? { goal: course.goal } : {}),
+    })),
     today: queue.items.map(summaryItem),
     associations: exportAssignmentAssociations(),
+    timeSource: queue.timeSource,
+    goalRisks: queue.milestoneForecasts.map((forecast) => ({
+      milestoneId: forecast.milestoneId,
+      courseId: forecast.courseId,
+      title: forecast.title,
+      dueDate: forecast.dueDate,
+      status: forecast.status,
+      riskStatus: forecast.riskStatus,
+      scopeStatus: forecast.scopeStatus,
+      evidenceStatus: forecast.evidenceStatus,
+      deadlineStatus: forecast.deadlineStatus,
+      timeAssumption: forecast.timeAssumption,
+      riskReasons: [...forecast.riskReasons],
+      targetRetention: forecast.targetRetention,
+    })),
+    forecastAssumptions: queue.dayBudgets.map((day) => ({
+      date: day.date,
+      budgetMinutes: day.budgetMinutes,
+      plannedMinutes: day.plannedMinutes,
+      assumption: day.assumption,
+      hardBlocked: day.hardBlocked,
+      blockedByConstraints: [...day.blockedByConstraints],
+      ...(day.slotsConfirmed ? { slotsConfirmed: true } : {}),
+    })),
+    inProgressActivities,
+    completedActivities,
+    durationCalibration: calibrateActivityDurations([], {
+      missingCount: completedActivities.length,
+    }),
   };
 }
 
@@ -238,6 +352,7 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
       typeof raw.canvasCourseId !== "string"
     )
       return null;
+    if (raw.goal !== undefined && typeof raw.goal !== "string") return null;
     courses.push({
       id,
       title,
@@ -250,6 +365,7 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
       ...(typeof raw.canvasCourseId === "string"
         ? { canvasCourseId: raw.canvasCourseId }
         : {}),
+      ...(typeof raw.goal === "string" ? { goal: raw.goal } : {}),
     });
   }
 
@@ -281,6 +397,13 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
       }
       activityRefs.add(raw.activityRef as string);
     }
+    if (
+      raw.reasons !== undefined &&
+      (!Array.isArray(raw.reasons) ||
+        raw.reasons.some((reason) => typeof reason !== "string" || !reason.trim()))
+    ) {
+      return null;
+    }
     today.push({
       ...(typeof raw.courseId === "string" ? { courseId: raw.courseId } : {}),
       title: raw.title,
@@ -289,6 +412,7 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
       ...(typeof raw.activityRef === "string"
         ? { activityRef: raw.activityRef }
         : {}),
+      ...(Array.isArray(raw.reasons) ? { reasons: [...raw.reasons] as string[] } : {}),
     });
   }
 
@@ -411,6 +535,212 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
     }
   }
 
+  let timeSource: LearningSummaryFile["timeSource"];
+  if (value.timeSource !== undefined) {
+    if (
+      value.timeSource !== "ps-follow-slots" &&
+      value.timeSource !== "dtudy-autonomous"
+    ) {
+      return null;
+    }
+    timeSource = value.timeSource;
+  }
+  let goalRisks: LearningSummaryGoalRisk[] | undefined;
+  if (value.goalRisks !== undefined) {
+    if (!Array.isArray(value.goalRisks)) return null;
+    goalRisks = [];
+    for (const raw of value.goalRisks) {
+      if (!isRecord(raw)) return null;
+      const strings = [
+        "milestoneId",
+        "courseId",
+        "title",
+        "dueDate",
+        "status",
+        "riskStatus",
+        "scopeStatus",
+        "evidenceStatus",
+        "deadlineStatus",
+        "timeAssumption",
+      ] as const;
+      if (strings.some((key) => typeof raw[key] !== "string" || !(raw[key] as string).trim()))
+        return null;
+      if (
+        !Array.isArray(raw.riskReasons) ||
+        raw.riskReasons.some((reason) => typeof reason !== "string") ||
+        typeof raw.targetRetention !== "number" ||
+        !Number.isFinite(raw.targetRetention)
+      ) {
+        return null;
+      }
+      goalRisks.push({
+        milestoneId: raw.milestoneId as string,
+        courseId: raw.courseId as string,
+        title: raw.title as string,
+        dueDate: raw.dueDate as string,
+        status: raw.status as string,
+        riskStatus: raw.riskStatus as string,
+        scopeStatus: raw.scopeStatus as string,
+        evidenceStatus: raw.evidenceStatus as string,
+        deadlineStatus: raw.deadlineStatus as string,
+        timeAssumption: raw.timeAssumption as string,
+        riskReasons: [...(raw.riskReasons as string[])],
+        targetRetention: raw.targetRetention,
+      });
+    }
+  }
+  let forecastAssumptions: LearningSummaryForecastAssumption[] | undefined;
+  if (value.forecastAssumptions !== undefined) {
+    if (!Array.isArray(value.forecastAssumptions)) return null;
+    forecastAssumptions = [];
+    for (const raw of value.forecastAssumptions) {
+      if (!isRecord(raw)) return null;
+      if (
+        typeof raw.date !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(raw.date) ||
+        typeof raw.budgetMinutes !== "number" ||
+        !Number.isInteger(raw.budgetMinutes) ||
+        typeof raw.plannedMinutes !== "number" ||
+        !Number.isInteger(raw.plannedMinutes) ||
+        typeof raw.assumption !== "string" ||
+        !raw.assumption.trim() ||
+        typeof raw.hardBlocked !== "boolean" ||
+        !Array.isArray(raw.blockedByConstraints) ||
+        raw.blockedByConstraints.some((item) => typeof item !== "string")
+      ) {
+        return null;
+      }
+      forecastAssumptions.push({
+        date: raw.date,
+        budgetMinutes: raw.budgetMinutes,
+        plannedMinutes: raw.plannedMinutes,
+        assumption: raw.assumption,
+        hardBlocked: raw.hardBlocked,
+        blockedByConstraints: [...(raw.blockedByConstraints as string[])],
+        ...(raw.slotsConfirmed === true ? { slotsConfirmed: true } : {}),
+      });
+    }
+  }
+  const parseActivities = (
+    key: "inProgressActivities" | "completedActivities",
+  ): LearningSummaryActivity[] | undefined => {
+    const rawList = value[key];
+    if (rawList === undefined) return undefined;
+    if (!Array.isArray(rawList)) return undefined;
+    const parsed: LearningSummaryActivity[] = [];
+    const seen = new Set<string>();
+    for (const raw of rawList) {
+      if (!isRecord(raw)) return undefined;
+      const id = raw.id;
+      const title = raw.title;
+      const startedAt = raw.startedAt;
+      if (
+        typeof id !== "string" ||
+        !id.trim() ||
+        typeof title !== "string" ||
+        !title.trim() ||
+        typeof startedAt !== "string" ||
+        seen.has(id)
+      ) {
+        return undefined;
+      }
+      seen.add(id);
+      if (raw.status !== "in_progress" && raw.status !== "completed") return undefined;
+      if (
+        raw.durationMinutes !== null ||
+        raw.durationSource !== null
+      ) {
+        return undefined;
+      }
+      for (const optional of ["courseId", "chapterId", "activityRef", "completedAt"]) {
+        if (raw[optional] !== undefined && typeof raw[optional] !== "string")
+          return undefined;
+      }
+      parsed.push({
+        id,
+        title,
+        ...(typeof raw.courseId === "string" ? { courseId: raw.courseId } : {}),
+        ...(typeof raw.chapterId === "string" ? { chapterId: raw.chapterId } : {}),
+        ...(typeof raw.activityRef === "string" ? { activityRef: raw.activityRef } : {}),
+        status: raw.status,
+        startedAt,
+        ...(typeof raw.completedAt === "string" ? { completedAt: raw.completedAt } : {}),
+        durationMinutes: null,
+        durationSource: null,
+      });
+    }
+    return parsed;
+  };
+  const inProgressActivities = parseActivities("inProgressActivities");
+  const completedActivities = parseActivities("completedActivities");
+  if (value.inProgressActivities !== undefined && inProgressActivities === undefined)
+    return null;
+  if (value.completedActivities !== undefined && completedActivities === undefined)
+    return null;
+  let durationCalibration: DurationCalibrationResult | undefined;
+  if (value.durationCalibration !== undefined) {
+    const raw = value.durationCalibration;
+    if (!isRecord(raw) || !Array.isArray(raw.groups)) return null;
+    if (
+      (raw.status !== "insufficient_data" && raw.status !== "calibrated") ||
+      typeof raw.minSamples !== "number" ||
+      !Number.isInteger(raw.minSamples) ||
+      raw.minSamples < 1 ||
+      typeof raw.sampleCount !== "number" ||
+      !Number.isInteger(raw.sampleCount) ||
+      raw.sampleCount < 0 ||
+      typeof raw.missingCount !== "number" ||
+      !Number.isInteger(raw.missingCount) ||
+      raw.missingCount < 0
+    ) {
+      return null;
+    }
+    const groups = [];
+    for (const group of raw.groups) {
+      if (!isRecord(group)) return null;
+      if (
+        typeof group.courseId !== "string" ||
+        !group.courseId.trim() ||
+        typeof group.activityType !== "string" ||
+        !group.activityType.trim() ||
+        typeof group.sampleCount !== "number" ||
+        !Number.isInteger(group.sampleCount) ||
+        group.sampleCount < 0 ||
+        typeof group.missingCount !== "number" ||
+        !Number.isInteger(group.missingCount) ||
+        group.missingCount < 0 ||
+        (group.status !== "insufficient_data" && group.status !== "calibrated")
+      ) {
+        return null;
+      }
+      const numeric = ["meanEstimatedMinutes", "meanActualMinutes", "biasMinutes"] as const;
+      const values: Record<string, number | null> = {};
+      for (const key of numeric) {
+        const entry = group[key];
+        if (entry !== null && (typeof entry !== "number" || !Number.isFinite(entry))) {
+          return null;
+        }
+        values[key] = entry as number | null;
+      }
+      groups.push({
+        courseId: group.courseId,
+        activityType: group.activityType,
+        sampleCount: group.sampleCount,
+        missingCount: group.missingCount,
+        status: group.status as "insufficient_data" | "calibrated",
+        meanEstimatedMinutes: values.meanEstimatedMinutes ?? null,
+        meanActualMinutes: values.meanActualMinutes ?? null,
+        biasMinutes: values.biasMinutes ?? null,
+      });
+    }
+    durationCalibration = {
+      status: raw.status,
+      minSamples: raw.minSamples,
+      sampleCount: raw.sampleCount,
+      missingCount: raw.missingCount,
+      groups,
+    };
+  }
   return {
     version: SUMMARY_VERSION,
     generatedAt: value.generatedAt,
@@ -419,6 +749,12 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
     courses,
     today,
     ...(associations !== undefined ? { associations } : {}),
+    ...(timeSource !== undefined ? { timeSource } : {}),
+    ...(goalRisks !== undefined ? { goalRisks } : {}),
+    ...(forecastAssumptions !== undefined ? { forecastAssumptions } : {}),
+    ...(inProgressActivities !== undefined ? { inProgressActivities } : {}),
+    ...(completedActivities !== undefined ? { completedActivities } : {}),
+    ...(durationCalibration !== undefined ? { durationCalibration } : {}),
   };
 }
 
