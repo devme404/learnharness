@@ -739,7 +739,9 @@ function runSimulationCore(
 			});
 		}
 		const assumptionOverride = input.dayBudgetAssumptions?.[dateIso];
-		if (assumptionOverride) {
+		// An actual explicit manual budget file/choice outranks a possibly older
+		// summary source label; other supplied sources keep their provenance.
+		if (assumptionOverride && dayBudget.assumption !== "manual_today") {
 			dayBudget = { ...dayBudget, assumption: assumptionOverride };
 		}
 		const dayResult = solveDailyQueue({

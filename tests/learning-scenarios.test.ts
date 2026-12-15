@@ -236,7 +236,7 @@ describe("C7.1 pure learning scenarios", () => {
     writeExplicitBudget(90, NOW_MS);
     try {
       const days = [
-        { date: "2030-03-05" }, // manual budget file applies today
+        { date: "2030-03-05", budgetAssumption: "term_default" }, // stale summary label vs manual file
         { date: "2030-03-06", budgetMinutes: 60 }, // explicit value equal to term default
         { date: "2030-03-07", budgetMinutes: 0 }, // explicit zero
         { date: "2030-03-08" }, // term default resolved by Dtudy
@@ -311,6 +311,8 @@ describe("C7.1 pure learning scenarios", () => {
       const zeroDelta = dayMap(firstById["zero-delta"]!.summary);
       assert.equal(baseline["2030-03-05"]!.assumption, "manual_today");
       assert.equal(baseline["2030-03-05"]!.budgetMinutes, 90);
+      // A supplied summary source cannot relabel the real manual budget file.
+      assert.equal(plusSixty["2030-03-05"]!.assumption, "manual_today");
       assert.equal(baseline["2030-03-06"]!.assumption, "adopted");
       assert.equal(baseline["2030-03-06"]!.budgetMinutes, 60);
       assert.equal(baseline["2030-03-07"]!.assumption, "adopted");

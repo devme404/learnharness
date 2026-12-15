@@ -589,7 +589,9 @@ blocked day. Queue responses expose both the day plan and the assumption used
 accepts the caller's per-day `budgetAssumption` provenance alongside
 `budgetMinutes`, and scenario simulations keep every unadjusted day's source
 while explicitly marking only adjusted dates `scenario_override` instead of
-backfilling resolved defaults as adopted overrides.
+backfilling resolved defaults as adopted overrides. A real explicit manual
+budget for today still takes precedence over a possibly older supplied summary
+source label.
 
 Milestone forecasts evaluate the simulated state at the deadline, using only
 activities completed on business days before the deadline day. When a deadline
