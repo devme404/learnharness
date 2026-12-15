@@ -69,8 +69,12 @@ export interface MpcSimulationInput {
 	dailyBudgetMinutes?: number;
 	/** The already-resolved budget for today (explicit/caller/term assumption). */
 	todayBudget?: DayBudgetResolution;
+	/** Explicit manual budget for today, kept distinct from future-day overrides. */
+	todayManualMinutes?: number;
 	/** Per-date adopted budgets; missing dates fall through to constraints/term. */
 	dayBudgetMinutes?: Readonly<Record<string, number>>;
+	/** Per-date source labels for supplied budget snapshots (e.g. summary provenance). */
+	dayBudgetAssumptions?: Readonly<Record<string, BudgetAssumption>>;
 	/** Per-date hard ceilings from confirmed availability windows. */
 	hardMaxMinutesByDate?: Readonly<Record<string, number>>;
 	/** Per-date confirmed study slots (segmented scheduling). */
@@ -601,6 +605,7 @@ function runSimulationCore(
 			(plan) =>
 				plan.assumption === "adopted" ||
 				plan.assumption === "manual_today" ||
+				plan.assumption === "scenario_override" ||
 				plan.slotsConfirmed === true,
 		);
 		const sameDayUncertain = options.sameDayUncertain === true;
@@ -722,13 +727,20 @@ function runSimulationCore(
 			dayBudget = resolveDayBudget({
 				dateIso,
 				todayIso,
-				manualTodayMinutes: d === 0 ? input.dailyBudgetMinutes : undefined,
+				manualTodayMinutes:
+					d === 0
+						? (input.todayManualMinutes ?? input.dailyBudgetMinutes)
+						: undefined,
 				adoptedMinutes: adopted,
 				termBudgetMinutes: term.minutes,
 				defaultBudgetMinutes: DEFAULT_DAILY_BUDGET_MINUTES,
 				hardMaxMinutes,
 				constraints,
 			});
+		}
+		const assumptionOverride = input.dayBudgetAssumptions?.[dateIso];
+		if (assumptionOverride) {
+			dayBudget = { ...dayBudget, assumption: assumptionOverride };
 		}
 		const dayResult = solveDailyQueue({
 			nodes: activeNodes,

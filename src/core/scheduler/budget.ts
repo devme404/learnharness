@@ -12,7 +12,12 @@ import type { ScheduleConstraint, Term } from "../contracts/curriculum.ts";
 import { learningDateIso } from "../learning-date.ts";
 export const DEFAULT_DAILY_BUDGET_MINUTES = 60;
 
-export type BudgetAssumption = "manual_today" | "adopted" | "term_default" | "fallback_default";
+export type BudgetAssumption =
+  | "manual_today"
+  | "adopted"
+  | "term_default"
+  | "fallback_default"
+  | "scenario_override";
 
 export interface DayBudgetResolution {
   date: string;

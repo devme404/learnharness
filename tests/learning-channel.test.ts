@@ -32,6 +32,7 @@ const {
   learningChannelPath,
 } = await import("../src/server/learning-channel.ts");
 const { CURRICULUM_FILES } = await import("../config.ts");
+const { waitForHarnessStartup } = await import("../src/server/startup.ts");
 
 const NOW_MS = Date.parse("2030-03-05T02:00:00.000Z");
 
@@ -146,8 +147,10 @@ function requestOverSocket(
   });
 }
 
-before(() => {
+before(async () => {
   seed();
+  await waitForHarnessStartup();
+  await stopLearningChannel();
 });
 
 after(async () => {
@@ -210,6 +213,7 @@ describe("R3 learning channel", () => {
             {
               date: "2030-03-06",
               budgetMinutes: 60,
+              budgetAssumption: "term_default",
               slots: [{ start: "14:00", end: "14:30" }],
             },
           ],
@@ -226,13 +230,17 @@ describe("R3 learning channel", () => {
     const result = compare?.result as {
       goalVersion: string;
       horizonDays: number;
-      baseline: { dayBudgets: Array<{ date: string; budgetMinutes: number }> };
+      baseline: {
+        dayBudgets: Array<{ date: string; budgetMinutes: number; assumption: string }>;
+      };
       candidates: Array<{ id: string; addedMinutes: number; summary: unknown }>;
       demands: unknown[];
     };
     assert.equal(result.goalVersion, versions.goalVersion);
     assert.equal(result.horizonDays, 14);
     assert.equal(result.baseline.dayBudgets[0]!.budgetMinutes, 0);
+    assert.equal(result.baseline.dayBudgets[1]!.budgetMinutes, 30);
+    assert.equal(result.baseline.dayBudgets[1]!.assumption, "term_default");
     assert.equal(result.candidates[0]!.id, "add-1");
     assert.equal(result.candidates[0]!.addedMinutes, 40);
     assert.ok(Array.isArray(result.demands));
@@ -358,6 +366,17 @@ describe("R3 learning channel", () => {
     assert.throws(
       () => compareTimeCandidates({ timezone: "UTC", nowMs: NOW_MS }),
       (err: unknown) => err instanceof LearningChannelError && err.code === "timezone_mismatch",
+    );
+    assert.throws(
+      () =>
+        compareTimeCandidates(
+          {
+            nowMs: NOW_MS,
+            days: [{ date: "2030-03-05", budgetMinutes: 60, budgetAssumption: "scenario_override" }],
+          },
+          { now: () => NOW_MS },
+        ),
+      (err: unknown) => err instanceof LearningChannelError && err.code === "invalid_params",
     );
     const params = {
       nowMs: NOW_MS,

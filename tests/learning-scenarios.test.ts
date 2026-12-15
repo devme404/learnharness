@@ -19,6 +19,9 @@ const {
   LearningChannelError,
 } = await import("../src/server/learning-channel-service.ts");
 const { CURRICULUM_FILES } = await import("../config.ts");
+const { writeExplicitBudget, clearExplicitBudget } = await import(
+  "../src/server/daily-budget.ts"
+);
 
 const NOW_MS = Date.parse("2030-03-05T02:00:00.000Z");
 
@@ -227,6 +230,118 @@ describe("C7.1 pure learning scenarios", () => {
       false,
       "simulations never publish a summary",
     );
+  });
+
+  it("preserves budget sources per day across baseline, unchanged and one-day scenarios", () => {
+    writeExplicitBudget(90, NOW_MS);
+    try {
+      const days = [
+        { date: "2030-03-05" }, // manual budget file applies today
+        { date: "2030-03-06", budgetMinutes: 60 }, // explicit value equal to term default
+        { date: "2030-03-07", budgetMinutes: 0 }, // explicit zero
+        { date: "2030-03-08" }, // term default resolved by Dtudy
+        { date: "2030-03-09" }, // blackout constraint from curriculum
+        { date: "2030-03-10", budgetMinutes: 60, budgetAssumption: "term_default" },
+      ];
+      const state = stores.curriculumStore.readState();
+      stores.curriculumStore.writeState({
+        ...state,
+        constraints: [
+          ...state.constraints,
+          {
+            id: "blackout-march-nine",
+            kind: "blackout_dates",
+            startDate: "2030-03-09",
+            endDate: "2030-03-09",
+            active: true,
+            createdAt: "2030-03-01T00:00:00.000Z",
+          },
+        ],
+      });
+      const params = {
+        nowMs: NOW_MS,
+        timezone: "Asia/Shanghai",
+        horizonDays: 14,
+        days,
+        scenarios: [
+          { id: "unchanged", changes: {} },
+          {
+            id: "plus-sixty",
+            changes: {
+              budgetAdjustments: [{ date: "2030-03-08", deltaMinutes: 60 }],
+            },
+          },
+          {
+            id: "out-of-scope",
+            changes: {
+              budgetAdjustments: [{ date: "2030-04-01", deltaMinutes: 120 }],
+            },
+          },
+          {
+            id: "zero-delta",
+            changes: {
+              budgetAdjustments: [{ date: "2030-03-08", deltaMinutes: 0 }],
+            },
+          },
+        ],
+      };
+      const first = simulateLearningScenarios(params, { now: () => NOW_MS });
+      const reversed = simulateLearningScenarios(
+        { ...params, scenarios: [...params.scenarios].reverse() },
+        { now: () => NOW_MS },
+      );
+      const byId = (result: typeof first) =>
+        Object.fromEntries(result.scenarios.map((scenario) => [scenario.id, scenario]));
+      const firstById = byId(first);
+      const reversedById = byId(reversed);
+      for (const id of Object.keys(firstById)) {
+        assert.deepEqual(firstById[id]!.summary, reversedById[id]!.summary, id);
+      }
+      const dayMap = (summary: { dayBudgets: Array<{ date: string }> }) => {
+        const out: Record<string, Record<string, unknown>> = {};
+        for (const day of summary.dayBudgets) {
+          out[day.date] = day as unknown as Record<string, unknown>;
+        }
+        return out;
+      };
+      const baseline = dayMap(first.baseline);
+      const unchanged = dayMap(firstById["unchanged"]!.summary);
+      const plusSixty = dayMap(firstById["plus-sixty"]!.summary);
+      const outOfScope = dayMap(firstById["out-of-scope"]!.summary);
+      const zeroDelta = dayMap(firstById["zero-delta"]!.summary);
+      assert.equal(baseline["2030-03-05"]!.assumption, "manual_today");
+      assert.equal(baseline["2030-03-05"]!.budgetMinutes, 90);
+      assert.equal(baseline["2030-03-06"]!.assumption, "adopted");
+      assert.equal(baseline["2030-03-06"]!.budgetMinutes, 60);
+      assert.equal(baseline["2030-03-07"]!.assumption, "adopted");
+      assert.equal(baseline["2030-03-07"]!.budgetMinutes, 0);
+      assert.equal(baseline["2030-03-08"]!.assumption, "term_default");
+      assert.equal(baseline["2030-03-08"]!.budgetMinutes, 60);
+      assert.equal(baseline["2030-03-09"]!.assumption, "term_default");
+      assert.equal(baseline["2030-03-09"]!.hardBlocked, true);
+      assert.equal(baseline["2030-03-09"]!.budgetMinutes, 0);
+      assert.equal(baseline["2030-03-10"]!.assumption, "term_default");
+      assert.equal(baseline["2030-03-10"]!.budgetMinutes, 60);
+
+      // No-change, out-of-scope and zero-delta scenarios keep every source.
+      for (const scenario of [unchanged, outOfScope, zeroDelta]) {
+        assert.deepEqual(scenario, baseline);
+      }
+      // Only the adjusted day changes, and it is labelled as a scenario
+      // override rather than user-adopted budget.
+      assert.deepEqual(plusSixty["2030-03-05"], baseline["2030-03-05"]);
+      assert.deepEqual(plusSixty["2030-03-06"], baseline["2030-03-06"]);
+      assert.deepEqual(plusSixty["2030-03-07"], baseline["2030-03-07"]);
+      assert.deepEqual(plusSixty["2030-03-09"], baseline["2030-03-09"]);
+      assert.deepEqual(plusSixty["2030-03-10"], baseline["2030-03-10"]);
+      assert.equal(plusSixty["2030-03-08"]!.budgetMinutes, 120);
+      assert.equal(plusSixty["2030-03-08"]!.assumption, "scenario_override");
+      assert.equal(plusSixty["2030-03-08"]!.hardBlocked, false);
+    } finally {
+      clearExplicitBudget();
+      const state = stores.curriculumStore.readState();
+      stores.curriculumStore.writeState({ ...state, constraints: [] });
+    }
   });
 
   it("rejects version changes, unknown changes and malformed slots without side effects", () => {

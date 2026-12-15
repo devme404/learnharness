@@ -13,6 +13,7 @@ import {
   learningDateIso,
   replayEpistemicState,
   simulateHorizonFeasibility,
+  type BudgetAssumption,
   type CourseScope,
   type DerivedNodeState,
   type GraphChain,
@@ -180,6 +181,7 @@ function validateSlots(value: unknown, label: string): TimeSlot[] {
 interface CompareDay {
   date: string;
   budgetMinutes?: number;
+  budgetAssumption?: Exclude<BudgetAssumption, "scenario_override">;
   hardMaxMinutes?: number;
   slots?: TimeSlot[];
 }
@@ -258,6 +260,20 @@ function parseCompareParams(params: unknown): ParsedCompareParams {
         );
       }
       day.budgetMinutes = raw.budgetMinutes;
+    }
+    if (raw.budgetAssumption !== undefined) {
+      if (
+        raw.budgetAssumption !== "manual_today" &&
+        raw.budgetAssumption !== "adopted" &&
+        raw.budgetAssumption !== "term_default" &&
+        raw.budgetAssumption !== "fallback_default"
+      ) {
+        throw new LearningChannelError(
+          "invalid_params",
+          "budgetAssumption must be a known baseline budget source",
+        );
+      }
+      day.budgetAssumption = raw.budgetAssumption;
     }
     if (raw.hardMaxMinutes !== undefined) {
       if (
@@ -485,11 +501,15 @@ export function compareTimeCandidates(
     nowMs,
   );
   const dayBudgetMinutes: Record<string, number> = {};
+  const dayBudgetAssumptions: Record<string, BudgetAssumption> = {};
   const hardMaxMinutesByDate: Record<string, number> = {};
   const baselineSlots: Record<string, TimeSlot[]> = {};
   const hasSlotsByDate = new Set<string>();
   for (const day of parsed.days) {
     if (day.budgetMinutes !== undefined) dayBudgetMinutes[day.date] = day.budgetMinutes;
+    if (day.budgetAssumption !== undefined) {
+      dayBudgetAssumptions[day.date] = day.budgetAssumption;
+    }
     if (day.hardMaxMinutes !== undefined) {
       hardMaxMinutesByDate[day.date] = day.hardMaxMinutes;
     }
@@ -499,7 +519,6 @@ export function compareTimeCandidates(
     }
   }
   const explicitToday = readExplicitBudget(nowMs);
-  if (explicitToday !== undefined) dayBudgetMinutes[learningDateIso(nowMs)] = explicitToday;
   const baseInput = {
     nodes,
     chains,
@@ -513,6 +532,8 @@ export function compareTimeCandidates(
     tombstones,
     deferredNodeIdsByCourse: state.deferredNodeIdsByCourse,
     dayBudgetMinutes,
+    ...(Object.keys(dayBudgetAssumptions).length > 0 ? { dayBudgetAssumptions } : {}),
+    ...(explicitToday !== undefined ? { todayManualMinutes: explicitToday } : {}),
     hardMaxMinutesByDate,
     horizonDays: parsed.horizonDays,
     nowMs,
@@ -857,11 +878,15 @@ export function simulateLearningScenarios(
     nowMs,
   );
   const baseBudget: Record<string, number> = {};
+  const baseBudgetAssumptions: Record<string, BudgetAssumption> = {};
   const baseHard: Record<string, number> = {};
   const baseSlots: Record<string, TimeSlot[]> = {};
   const baseHasSlots = new Set<string>();
   for (const day of parsed.days) {
     if (day.budgetMinutes !== undefined) baseBudget[day.date] = day.budgetMinutes;
+    if (day.budgetAssumption !== undefined) {
+      baseBudgetAssumptions[day.date] = day.budgetAssumption;
+    }
     if (day.hardMaxMinutes !== undefined) baseHard[day.date] = day.hardMaxMinutes;
     if (day.slots !== undefined) {
       baseSlots[day.date] = day.slots.map((slot) => ({ ...slot }));
@@ -869,7 +894,6 @@ export function simulateLearningScenarios(
     }
   }
   const explicitToday = readExplicitBudget(nowMs);
-  if (explicitToday !== undefined) baseBudget[learningDateIso(nowMs)] = explicitToday;
   const baseInput = {
     nodes,
     chains,
@@ -883,6 +907,10 @@ export function simulateLearningScenarios(
     tombstones,
     deferredNodeIdsByCourse: state.deferredNodeIdsByCourse,
     dayBudgetMinutes: baseBudget,
+    ...(Object.keys(baseBudgetAssumptions).length > 0
+      ? { dayBudgetAssumptions: baseBudgetAssumptions }
+      : {}),
+    ...(explicitToday !== undefined ? { todayManualMinutes: explicitToday } : {}),
     hardMaxMinutesByDate: baseHard,
     horizonDays: parsed.horizonDays,
     nowMs,
@@ -899,15 +927,17 @@ export function simulateLearningScenarios(
   const scenarios = parsed.scenarios.map((scenario) => {
     const changes = scenario.changes;
     const budget: Record<string, number> = { ...baseBudget };
-    for (const [date, budgetMinutes] of budgetMap) {
-      if (budget[date] === undefined) budget[date] = budgetMinutes;
-    }
+    const budgetAssumptions: Record<string, BudgetAssumption> = {
+      ...baseBudgetAssumptions,
+    };
     for (const adjustment of changes.budgetAdjustments ?? []) {
+      if (adjustment.deltaMinutes === 0) continue;
       const current = budgetMap.get(adjustment.date) ?? budget[adjustment.date] ?? 0;
       budget[adjustment.date] = Math.max(
         0,
         Math.min(1440, Math.round(current + adjustment.deltaMinutes)),
       );
+      budgetAssumptions[adjustment.date] = "scenario_override";
     }
     const slots: Record<string, TimeSlot[]> = {};
     for (const [date, list] of Object.entries(baseSlots)) {
@@ -963,6 +993,9 @@ export function simulateLearningScenarios(
       milestones,
       constraints,
       dayBudgetMinutes: budget,
+      ...(Object.keys(budgetAssumptions).length > 0
+        ? { dayBudgetAssumptions: budgetAssumptions }
+        : {}),
       ...(hasSlots.size > 0 ? { slotsByDate: slots } : {}),
     };
     const simulation = simulateHorizonFeasibility(scenarioInput);

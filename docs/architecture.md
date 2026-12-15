@@ -581,7 +581,11 @@ explicit budget (including `0`) never copies into future days. Blackout dates,
 an explicit zero and hard availability-window ceilings are applied after minimum
 floors in an order-independent way, so a minimum constraint can never re-open a
 blocked day. Queue responses expose both the day plan and the assumption used
-(`manual_today`, `adopted`, `term_default`, `fallback_default`).
+(`manual_today`, `adopted`, `term_default`, `fallback_default`); the channel
+accepts the caller's per-day `budgetAssumption` provenance alongside
+`budgetMinutes`, and scenario simulations keep every unadjusted day's source
+while explicitly marking only adjusted dates `scenario_override` instead of
+backfilling resolved defaults as adopted overrides.
 
 Milestone forecasts evaluate the simulated state at the deadline, using only
 activities completed on business days before the deadline day. When a deadline
