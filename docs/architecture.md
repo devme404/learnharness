@@ -502,6 +502,38 @@ The explicit daily budget lives in `data/learning-budget.json` and applies to
 every queue read for that local day — `0` is a real budget. Reads never write
 it; only a deliberate learner action (a deep link or Today) does.
 
+### Results, risks, time source and activity settlement (B5/C8)
+
+The read-only summary also carries optional `timeSource` (`ps-follow-slots` or
+`dtudy-autonomous`), `goalRisks` (status/risk status, evidence/scope/time
+assumptions, reasons and target retention — never displayed as a mastery score
+by Personal System), `forecastAssumptions` (each date's budget resolution and
+hard-block state), `durationCalibration`, and `inProgressActivities` /
+`completedActivities`. Activities come from real session records with their
+exact course/chapter/activity reference; when no trusted measured duration
+exists, `durationMinutes` and `durationSource` stay null and neither the
+session timestamps nor model wait time are converted into study minutes. No
+keyboard/mouse or new timing collection exists. Replaying a refresh never
+duplicates an activity. The Calibration helper (`src/core/scheduler/calibration.ts`)
+compares estimated and actual minutes only for trusted samples, grouped by
+course and activity type; too few samples stay `insufficient_data` with sample
+and missing counts rather than inventing a bias.
+
+### L3 move candidates, scenarios and consultation boundaries (M6/M7/C8)
+
+`compare` accepts optional candidate `removedSlots` alongside `addedSlots`, so
+a moved confirmed slot is simulated as removing the old slot and adding the new
+one over the same snapshot. `scenarios` is a pure read-only operation over the
+same curriculum, clocks and time input: it applies explicit budget adjustments,
+added/removed slots, full-day blackouts, course weights and goal-scope
+reductions to isolated in-memory copies only. It never mutates stores, consumes
+inbox work, publishes summaries or changes budgets; repeated fixed-clock calls
+and shuffled scenario order produce identical per-scenario results. Personal
+System owns Agent intent/time selection and L2/L3 write policy; Dtudy only
+returns the deterministic comparison, forecast assumptions and evidence/scope
+gaps for explanation. Duration calibration reports insufficient data for the
+current synthetic/no-trusted-record state without adding capture.
+
 ### Daily budget and milestone forecast semantics
 
 Each simulated business day (Asia/Shanghai) resolves its own budget from that

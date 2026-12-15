@@ -147,6 +147,7 @@ interface CompareDay {
 interface CompareCandidate {
   id: string;
   addedSlots: Array<{ date: string; start: string; end: string }>;
+  removedSlots: Array<{ date: string; start: string; end: string }>;
 }
 
 interface ParsedCompareParams {
@@ -257,30 +258,40 @@ function parseCompareParams(params: unknown): ParsedCompareParams {
       throw new LearningChannelError("invalid_params", "each candidate needs a unique id");
     }
     seenIds.add(raw.id);
-    const added = raw.addedSlots === undefined ? [] : raw.addedSlots;
-    if (!Array.isArray(added) || added.length > 8) {
-      throw new LearningChannelError(
-        "invalid_params",
-        "candidate addedSlots must be an array of at most 8 slots",
-      );
-    }
-    const addedSlots: CompareCandidate["addedSlots"] = [];
-    for (const slot of added) {
-      if (!isRecord(slot) || typeof slot.date !== "string" || !DATE_RE.test(slot.date)) {
-        throw new LearningChannelError("invalid_params", "candidate slot date is invalid");
+    const parseCandidateSlots = (
+      value: unknown,
+      label: string,
+    ): CompareCandidate["addedSlots"] => {
+      if (value === undefined) return [];
+      if (!Array.isArray(value) || value.length > 8) {
+        throw new LearningChannelError(
+          "invalid_params",
+          `candidate ${label} must be an array of at most 8 slots`,
+        );
       }
-      const start = clockMinutes(slot.start);
-      const end = clockMinutes(slot.end);
-      if (start === null || end === null || start >= end) {
-        throw new LearningChannelError("invalid_params", "candidate slot time is invalid");
+      const parsedSlots: CompareCandidate["addedSlots"] = [];
+      for (const slot of value) {
+        if (!isRecord(slot) || typeof slot.date !== "string" || !DATE_RE.test(slot.date)) {
+          throw new LearningChannelError("invalid_params", "candidate slot date is invalid");
+        }
+        const start = clockMinutes(slot.start);
+        const end = clockMinutes(slot.end);
+        if (start === null || end === null || start >= end) {
+          throw new LearningChannelError("invalid_params", "candidate slot time is invalid");
+        }
+        parsedSlots.push({
+          date: slot.date,
+          start: slot.start as string,
+          end: slot.end as string,
+        });
       }
-      addedSlots.push({
-        date: slot.date,
-        start: slot.start as string,
-        end: slot.end as string,
-      });
-    }
-    candidates.push({ id: raw.id.trim(), addedSlots });
+      return parsedSlots;
+    };
+    candidates.push({
+      id: raw.id.trim(),
+      addedSlots: parseCandidateSlots(raw.addedSlots, "addedSlots"),
+      removedSlots: parseCandidateSlots(raw.removedSlots, "removedSlots"),
+    });
   }
   return { nowMs, horizonDays, days, candidates };
 }
@@ -357,10 +368,16 @@ function summarizeSimulation(nowMs: number, simulation: ReturnType<typeof simula
 function mergeCandidateSlots(
   baseSlots: Readonly<Record<string, ReadonlyArray<TimeSlot>>>,
   added: ReadonlyArray<{ date: string; start: string; end: string }>,
+  removed: ReadonlyArray<{ date: string; start: string; end: string }> = [],
 ): Record<string, TimeSlot[]> {
   const merged: Record<string, TimeSlot[]> = {};
   for (const [date, slots] of Object.entries(baseSlots)) {
     merged[date] = slots.map((slot) => ({ ...slot }));
+  }
+  for (const slot of removed) {
+    merged[slot.date] = (merged[slot.date] ?? []).filter(
+      (existing) => !(existing.start === slot.start && existing.end === slot.end),
+    );
   }
   for (const slot of added) {
     const list = merged[slot.date] ?? [];
@@ -381,6 +398,7 @@ export interface CompareTimeCandidatesResult {
   candidates: Array<{
     id: string;
     addedMinutes: number;
+    removedMinutes: number;
     summary: ReturnType<typeof summarizeSimulation>;
     milestoneChanges: Array<Record<string, unknown>>;
   }>;
@@ -440,6 +458,8 @@ export function compareTimeCandidates(
       hasSlotsByDate.add(day.date);
     }
   }
+  const explicitToday = readExplicitBudget(nowMs);
+  if (explicitToday !== undefined) dayBudgetMinutes[learningDateIso(nowMs)] = explicitToday;
   const baseInput = {
     nodes,
     chains,
@@ -481,7 +501,11 @@ export function compareTimeCandidates(
       riskReasons: forecast.riskReasons,
     }));
   const candidates = parsed.candidates.map((candidate) => {
-    const addedSlots = mergeCandidateSlots(baselineSlots, candidate.addedSlots);
+    const addedSlots = mergeCandidateSlots(
+      baselineSlots,
+      candidate.addedSlots,
+      candidate.removedSlots,
+    );
     const candidateInput = {
       ...baseInput,
       ...(Object.keys(addedSlots).length > 0 ? { slotsByDate: addedSlots } : {}),
@@ -516,14 +540,20 @@ export function compareTimeCandidates(
           before?.projectedReadiness !== after?.projectedReadiness
         );
       });
-    const addedMinutes = candidate.addedSlots.reduce((sum, slot) => {
-      const start = clockMinutes(slot.start)!;
-      const end = clockMinutes(slot.end)!;
-      return sum + (end - start);
-    }, 0);
+    const durationOf = (slot: { start: string; end: string }) =>
+      clockMinutes(slot.end)! - clockMinutes(slot.start)!;
+    const addedMinutes = candidate.addedSlots.reduce(
+      (sum, slot) => sum + durationOf(slot),
+      0,
+    );
+    const removedMinutes = candidate.removedSlots.reduce(
+      (sum, slot) => sum + durationOf(slot),
+      0,
+    );
     return {
       id: candidate.id,
       addedMinutes,
+      removedMinutes,
       summary,
       milestoneChanges,
     };
@@ -540,6 +570,400 @@ export function compareTimeCandidates(
   };
 }
 
+interface ScenarioDayAdjustment {
+  date: string;
+  deltaMinutes: number;
+}
+
+interface ScenarioChange {
+  budgetAdjustments?: ScenarioDayAdjustment[];
+  addSlots?: Array<{ date: string; start: string; end: string }>;
+  removeSlots?: Array<{ date: string; start: string; end: string }>;
+  blackoutDates?: string[];
+  coursePriority?: Array<{ courseId: string; dailyWeight: number }>;
+  reduceScope?: { excludeMilestoneIds?: string[]; excludeChapterIds?: string[] };
+}
+
+interface ParsedScenario {
+  id: string;
+  changes: ScenarioChange;
+}
+
+interface ParsedScenarioParams {
+  nowMs: number;
+  horizonDays: number;
+  days: CompareDay[];
+  scenarios: ParsedScenario[];
+}
+
+function parseScenarioSlots(value: unknown, label: string): Array<{ date: string; start: string; end: string }> {
+  if (!Array.isArray(value) || value.length > 8) {
+    throw new LearningChannelError("invalid_params", `${label} must be an array of at most 8 slots`);
+  }
+  const out: Array<{ date: string; start: string; end: string }> = [];
+  for (const raw of value) {
+    if (!isRecord(raw) || typeof raw.date !== "string" || !DATE_RE.test(raw.date)) {
+      throw new LearningChannelError("invalid_params", `${label} slot date is invalid`);
+    }
+    const start = clockMinutes(raw.start);
+    const end = clockMinutes(raw.end);
+    if (start === null || end === null || start >= end) {
+      throw new LearningChannelError("invalid_params", `${label} slot time is invalid`);
+    }
+    out.push({ date: raw.date, start: raw.start as string, end: raw.end as string });
+  }
+  return out;
+}
+
+function parseScenarioChange(raw: unknown): ScenarioChange {
+  if (raw === undefined) return {};
+  if (!isRecord(raw)) {
+    throw new LearningChannelError("invalid_params", "scenario changes must be an object");
+  }
+  const allowed = new Set([
+    "budgetAdjustments",
+    "addSlots",
+    "removeSlots",
+    "blackoutDates",
+    "coursePriority",
+    "reduceScope",
+  ]);
+  for (const key of Object.keys(raw)) {
+    if (!allowed.has(key)) {
+      throw new LearningChannelError("invalid_params", `Unknown scenario change: ${key}`);
+    }
+  }
+  const changes: ScenarioChange = {};
+  if (raw.budgetAdjustments !== undefined) {
+    if (!Array.isArray(raw.budgetAdjustments) || raw.budgetAdjustments.length > 28) {
+      throw new LearningChannelError("invalid_params", "budgetAdjustments must be an array");
+    }
+    const seen = new Set<string>();
+    changes.budgetAdjustments = [];
+    for (const item of raw.budgetAdjustments) {
+      if (
+        !isRecord(item) ||
+        typeof item.date !== "string" ||
+        !DATE_RE.test(item.date) ||
+        typeof item.deltaMinutes !== "number" ||
+        !Number.isInteger(item.deltaMinutes) ||
+        item.deltaMinutes < -1440 ||
+        item.deltaMinutes > 1440 ||
+        seen.has(item.date)
+      ) {
+        throw new LearningChannelError("invalid_params", "budgetAdjustments entry is invalid");
+      }
+      seen.add(item.date);
+      changes.budgetAdjustments.push({ date: item.date, deltaMinutes: item.deltaMinutes });
+    }
+  }
+  if (raw.addSlots !== undefined) {
+    changes.addSlots = parseScenarioSlots(raw.addSlots, "addSlots");
+  }
+  if (raw.removeSlots !== undefined) {
+    changes.removeSlots = parseScenarioSlots(raw.removeSlots, "removeSlots");
+  }
+  if (raw.blackoutDates !== undefined) {
+    if (!Array.isArray(raw.blackoutDates) || raw.blackoutDates.length > 28) {
+      throw new LearningChannelError("invalid_params", "blackoutDates must be an array");
+    }
+    const dates: string[] = [];
+    for (const date of raw.blackoutDates) {
+      if (typeof date !== "string" || !DATE_RE.test(date) || dates.includes(date)) {
+        throw new LearningChannelError("invalid_params", "blackoutDates contains an invalid date");
+      }
+      dates.push(date);
+    }
+    changes.blackoutDates = dates;
+  }
+  if (raw.coursePriority !== undefined) {
+    if (!Array.isArray(raw.coursePriority) || raw.coursePriority.length > 20) {
+      throw new LearningChannelError("invalid_params", "coursePriority must be an array");
+    }
+    const seen = new Set<string>();
+    changes.coursePriority = [];
+    for (const item of raw.coursePriority) {
+      if (
+        !isRecord(item) ||
+        typeof item.courseId !== "string" ||
+        !item.courseId.trim() ||
+        seen.has(item.courseId) ||
+        typeof item.dailyWeight !== "number" ||
+        !Number.isFinite(item.dailyWeight) ||
+        item.dailyWeight < 0 ||
+        item.dailyWeight > 10
+      ) {
+        throw new LearningChannelError("invalid_params", "coursePriority entry is invalid");
+      }
+      seen.add(item.courseId);
+      changes.coursePriority.push({
+        courseId: item.courseId,
+        dailyWeight: item.dailyWeight,
+      });
+    }
+  }
+  if (raw.reduceScope !== undefined) {
+    if (!isRecord(raw.reduceScope)) {
+      throw new LearningChannelError("invalid_params", "reduceScope must be an object");
+    }
+    for (const key of Object.keys(raw.reduceScope)) {
+      if (key !== "excludeMilestoneIds" && key !== "excludeChapterIds") {
+        throw new LearningChannelError("invalid_params", `Unknown reduceScope field: ${key}`);
+      }
+    }
+    const reduceScope: NonNullable<ScenarioChange["reduceScope"]> = {};
+    for (const key of ["excludeMilestoneIds", "excludeChapterIds"] as const) {
+      const value = raw.reduceScope[key];
+      if (value === undefined) continue;
+      if (
+        !Array.isArray(value) ||
+        value.length > 50 ||
+        value.some((item) => typeof item !== "string" || !item.trim())
+      ) {
+        throw new LearningChannelError("invalid_params", `${key} must be an array of ids`);
+      }
+      reduceScope[key] = [...new Set(value as string[])];
+    }
+    changes.reduceScope = reduceScope;
+  }
+  return changes;
+}
+
+function parseScenarioParams(params: unknown): ParsedScenarioParams {
+  if (!isRecord(params)) {
+    throw new LearningChannelError("invalid_params", "params must be an object");
+  }
+  const base = parseCompareParams({ ...params, candidates: [] });
+  const rawScenarios = params.scenarios;
+  if (!Array.isArray(rawScenarios) || rawScenarios.length > 8) {
+    throw new LearningChannelError("invalid_params", "scenarios must be an array of at most 8 options");
+  }
+  const seen = new Set<string>();
+  const scenarios: ParsedScenario[] = [];
+  for (const raw of rawScenarios) {
+    if (
+      !isRecord(raw) ||
+      typeof raw.id !== "string" ||
+      !raw.id.trim() ||
+      raw.id.length > 100 ||
+      seen.has(raw.id)
+    ) {
+      throw new LearningChannelError("invalid_params", "each scenario needs a unique id");
+    }
+    seen.add(raw.id);
+    scenarios.push({ id: raw.id.trim(), changes: parseScenarioChange(raw.changes) });
+  }
+  return {
+    nowMs: base.nowMs,
+    horizonDays: base.horizonDays,
+    days: base.days,
+    scenarios,
+  };
+}
+
+export interface LearningScenarioResult {
+  protocol: number;
+  learningDate: string;
+  goalVersion: string;
+  planVersion: string;
+  horizonDays: number;
+  baseline: ReturnType<typeof summarizeSimulation>;
+  scenarios: Array<{
+    id: string;
+    changes: ScenarioChange;
+    summary: ReturnType<typeof summarizeSimulation>;
+    milestoneImpacts: Array<Record<string, unknown>>;
+  }>;
+}
+
+export function simulateLearningScenarios(
+  rawParams: unknown,
+  options: { now?: () => number } = {},
+): LearningScenarioResult {
+  const parsed = parseScenarioParams(rawParams);
+  const nowMs = options.now ? options.now() : parsed.nowMs;
+  const versions = channelVersions(nowMs);
+  if (
+    isRecord(rawParams) &&
+    typeof rawParams.expectedGoalVersion === "string" &&
+    rawParams.expectedGoalVersion !== versions.goalVersion
+  ) {
+    throw new LearningChannelError(
+      "version_changed",
+      "Dtudy goal version changed; re-read current goals before simulating",
+    );
+  }
+  if (
+    isRecord(rawParams) &&
+    typeof rawParams.expectedPlanVersion === "string" &&
+    rawParams.expectedPlanVersion !== versions.planVersion
+  ) {
+    throw new LearningChannelError(
+      "version_changed",
+      "Dtudy plan version changed; re-read current plan before simulating",
+    );
+  }
+  const state = stores.curriculumStore.readState();
+  const { nodes, chains, crossEdges, tombstones } = readHypergraph();
+  const events = stores.epistemicStore.readEvents();
+  const states = replayEpistemicState(events, tombstones, crossEdges, nowMs);
+  const courseStates = buildCourseStates(
+    nodes,
+    state.chapters,
+    state.courses,
+    events,
+    tombstones,
+    crossEdges,
+    nowMs,
+  );
+  const baseBudget: Record<string, number> = {};
+  const baseHard: Record<string, number> = {};
+  const baseSlots: Record<string, TimeSlot[]> = {};
+  const hasSlots = new Set<string>();
+  for (const day of parsed.days) {
+    if (day.budgetMinutes !== undefined) baseBudget[day.date] = day.budgetMinutes;
+    if (day.hardMaxMinutes !== undefined) baseHard[day.date] = day.hardMaxMinutes;
+    if (day.slots !== undefined) {
+      baseSlots[day.date] = day.slots.map((slot) => ({ ...slot }));
+      hasSlots.add(day.date);
+    }
+  }
+  const explicitToday = readExplicitBudget(nowMs);
+  if (explicitToday !== undefined) baseBudget[learningDateIso(nowMs)] = explicitToday;
+  const baseInput = {
+    nodes,
+    chains,
+    states,
+    courseStates,
+    terms: state.terms,
+    courses: state.courses,
+    chapters: state.chapters,
+    milestones: state.milestones,
+    constraints: state.constraints,
+    tombstones,
+    deferredNodeIdsByCourse: state.deferredNodeIdsByCourse,
+    dayBudgetMinutes: baseBudget,
+    hardMaxMinutesByDate: baseHard,
+    horizonDays: parsed.horizonDays,
+    nowMs,
+    ...(hasSlots.size > 0 ? { slotsByDate: baseSlots } : {}),
+  };
+  const baselineSim = simulateHorizonFeasibility(baseInput);
+  const baseline = summarizeSimulation(nowMs, baselineSim);
+  const baselineByMilestone = new Map(
+    baselineSim.milestoneForecasts.map((forecast) => [forecast.milestoneId, forecast]),
+  );
+  const budgetMap = new Map(
+    baselineSim.dayBudgets.map((day) => [day.date, day.budgetMinutes]),
+  );
+  const scenarios = parsed.scenarios.map((scenario) => {
+    const changes = scenario.changes;
+    const budget: Record<string, number> = { ...baseBudget };
+    for (const [date, budgetMinutes] of budgetMap) {
+      if (budget[date] === undefined) budget[date] = budgetMinutes;
+    }
+    for (const adjustment of changes.budgetAdjustments ?? []) {
+      const current = budgetMap.get(adjustment.date) ?? budget[adjustment.date] ?? 0;
+      budget[adjustment.date] = Math.max(
+        0,
+        Math.min(1440, Math.round(current + adjustment.deltaMinutes)),
+      );
+    }
+    const slots: Record<string, TimeSlot[]> = {};
+    for (const [date, list] of Object.entries(baseSlots)) {
+      slots[date] = list.map((slot) => ({ ...slot }));
+    }
+    for (const remove of changes.removeSlots ?? []) {
+      slots[remove.date] = (slots[remove.date] ?? []).filter(
+        (slot) => !(slot.start === remove.start && slot.end === remove.end),
+      );
+      hasSlots.add(remove.date);
+    }
+    for (const add of changes.addSlots ?? []) {
+      const list = slots[add.date] ?? [];
+      list.push({ start: add.start, end: add.end });
+      slots[add.date] = list;
+      hasSlots.add(add.date);
+    }
+    const constraints = [...state.constraints];
+    const blackouts = changes.blackoutDates ?? [];
+    for (const date of blackouts) {
+      constraints.push({
+        id: `scenario_blackout_${date}`,
+        kind: "blackout_dates",
+        startDate: date,
+        endDate: date,
+        active: true,
+        createdAt: new Date(nowMs).toISOString(),
+      });
+    }
+    const courseWeights = new Map(
+      (changes.coursePriority ?? []).map((item) => [item.courseId, item.dailyWeight]),
+    );
+    const courses = state.courses.map((course) =>
+      courseWeights.has(course.courseId)
+        ? { ...course, dailyWeight: courseWeights.get(course.courseId) }
+        : course,
+    );
+    const excludeMilestones = new Set(changes.reduceScope?.excludeMilestoneIds ?? []);
+    const excludeChapters = new Set(changes.reduceScope?.excludeChapterIds ?? []);
+    const milestones = state.milestones.filter(
+      (milestone) => !excludeMilestones.has(milestone.milestoneId),
+    );
+    const chapters = state.chapters.map((chapter) =>
+      excludeChapters.has(chapter.chapterId)
+        ? { ...chapter, materializationStatus: "skipped" as const }
+        : chapter,
+    );
+    const scenarioInput = {
+      ...baseInput,
+      courses,
+      chapters,
+      milestones,
+      constraints,
+      dayBudgetMinutes: budget,
+      ...(hasSlots.size > 0 ? { slotsByDate: slots } : {}),
+    };
+    const simulation = simulateHorizonFeasibility(scenarioInput);
+    const summary = summarizeSimulation(nowMs, simulation);
+    const milestoneImpacts = simulation.milestoneForecasts
+      .map((after) => {
+        const before = baselineByMilestone.get(after.milestoneId);
+        return {
+          milestoneId: after.milestoneId,
+          courseId: after.courseId,
+          title: after.title,
+          dueDate: after.dueDate,
+          beforeStatus: before?.status ?? null,
+          afterStatus: after.status,
+          beforeRiskStatus: before?.riskStatus ?? null,
+          afterRiskStatus: after.riskStatus,
+          targetRetention: after.targetRetention,
+          riskReasons: after.riskReasons,
+          evidenceStatus: after.evidenceStatus,
+          scopeStatus: after.scopeStatus,
+          timeAssumption: after.timeAssumption,
+          deferredNodeCount: after.deferredNodeCount,
+          changed:
+            before?.status !== after.status ||
+            before?.riskStatus !== after.riskStatus ||
+            before?.projectedReadiness !== after.projectedReadiness,
+        };
+      })
+      .filter((impact) => impact.changed);
+    return { id: scenario.id, changes, summary, milestoneImpacts };
+  });
+  return {
+    protocol: LEARNING_CHANNEL_PROTOCOL,
+    learningDate: versions.learningDate,
+    goalVersion: versions.goalVersion,
+    planVersion: versions.planVersion,
+    horizonDays: parsed.horizonDays,
+    baseline,
+    scenarios,
+  };
+}
+
 export function handleLearningChannelRequest(
   op: string,
   params: unknown,
@@ -551,6 +975,9 @@ export function handleLearningChannelRequest(
   }
   if (op === "compare") {
     return compareTimeCandidates(params, options);
+  }
+  if (op === "scenarios") {
+    return simulateLearningScenarios(params, options);
   }
   throw new LearningChannelError("unsupported_operation", `Unsupported operation: ${op}`);
 }
