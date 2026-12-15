@@ -364,7 +364,8 @@ case-sensitive and are decoded exactly once.
 The URI arrives from a cold start's argv, a second instance's argv or macOS
 `open-url`, waits for the window to load, and is delivered as one parsed object
 to the renderer. Opening `today` with a budget stores it as the explicit budget
-for the local day; `/courses?course=…` selects the course; `…/resume` opens the
+for the local day; `/courses?course=…` selects the course, including a warm
+link while the Courses workspace is already mounted; `…/resume` opens the
 newest unfinished teaching session for the current chapter when one exists and
 otherwise just opens the course; `…/chapter/…` opens and locates the chapter,
 and a chapter from another course says so. No top-level link starts a session,

@@ -772,6 +772,14 @@ export function useCoursesWorkspace({
     [syncUrl],
   );
 
+  // A warm deep link or route change can re-render this page with new query
+  // props without remounting it (e.g. another course from the desktop link).
+  useEffect(() => {
+    setActiveTabState(initialTab);
+    setExplicitCourseId(initialCourseId);
+    setExplicitChapterId(initialChapterId);
+  }, [initialTab, initialCourseId, initialChapterId]);
+
   // Back/forward keeps the visible course in step with the address bar.
   useEffect(() => {
     if (typeof window === "undefined") return;

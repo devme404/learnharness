@@ -965,8 +965,14 @@ describe("Courses workspace — sessions", () => {
     });
     // The store stamps updatedAt at creation; make the persisted order explicit.
     stores.chatStore.saveMessages(newer.id, [], { preserveUpdatedAt: true });
-    const newerFile = path.join(process.env.LH_DATA_DIR!, "chats", `${newer.id}.json`);
-    const newerRecord = JSON.parse(fs.readFileSync(newerFile, "utf8")) as { updatedAt: string };
+    const newerFile = path.join(
+      process.env.LH_DATA_DIR!,
+      "chats",
+      `${newer.id}.json`,
+    );
+    const newerRecord = JSON.parse(fs.readFileSync(newerFile, "utf8")) as {
+      updatedAt: string;
+    };
     newerRecord.updatedAt = "2030-01-02T00:00:00.000Z";
     fs.writeFileSync(newerFile, JSON.stringify(newerRecord));
     void older;
@@ -1081,6 +1087,65 @@ describe("Courses workspace — deep-linked chapter", () => {
       document.querySelector('[data-testid="course-chapter-not-found"]'),
       null,
     );
+  });
+
+  it("follows a warm course link when route props change without remounting", async () => {
+    resetCurriculum();
+    const { courseId } = seedCourse({ chapters: 1 });
+    const state = stores.curriculumStore.readState();
+    stores.curriculumStore.writeState({
+      ...state,
+      courses: [
+        ...state.courses,
+        {
+          ...state.courses[0]!,
+          courseId: "course_second",
+          title: "Second Course",
+        },
+      ],
+      chapters: [
+        ...state.chapters,
+        {
+          ...state.chapters[0]!,
+          chapterId: "ch_second_1",
+          courseId: "course_second",
+          title: "Second Chapter",
+        },
+      ],
+    });
+    installRouteFetch();
+    await mountNode(
+      wrapApp(
+        <CoursesWorkspace
+          initialCurriculum={null}
+          initialCourseId={courseId}
+        />,
+      ),
+    );
+    await flush();
+    assert.ok(
+      document.querySelector(
+        `[data-testid="course-overview-band-${courseId}"]`,
+      ),
+    );
+    await act(async () => {
+      root!.render(
+        wrapApp(
+          <CoursesWorkspace
+            initialCurriculum={null}
+            initialCourseId="course_second"
+          />,
+        ),
+      );
+    });
+    await flush();
+    assert.ok(
+      document.querySelector(
+        '[data-testid="course-overview-band-course_second"]',
+      ),
+      "warm course link selects the new course",
+    );
+    assert.ok(document.body.textContent?.includes("Second Chapter"));
   });
 
   it("says a foreign chapter is not part of the course and creates nothing", async () => {
