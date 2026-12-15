@@ -6,6 +6,7 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   BookOpenIcon,
+  ClipboardListIcon,
   CalendarClockIcon,
   CheckCircle2Icon,
   ChevronDownIcon,
@@ -39,10 +40,12 @@ import {
   type CoursesWorkspaceModel,
 } from "@/components/workspace/use-courses-workspace";
 import { CoursesOutlineRevise } from "@/components/workspace/courses-outline-revise";
+import { CourseAssignments } from "@/components/workspace/course-assignments";
 import { CourseMaterials } from "@/components/workspace/course-materials";
 
 const DETAIL_TABS = [
   { id: "outline", label: "Outline", icon: ListChecksIcon },
+  { id: "assignments", label: "Assignments", icon: ClipboardListIcon },
   { id: "materials", label: "Materials", icon: FolderOpenIcon },
   { id: "sessions", label: "Sessions", icon: CornerDownRightIcon },
   { id: "knowledge", label: "Knowledge", icon: NetworkIcon },
@@ -1001,6 +1004,15 @@ export function CoursesChapterList({
               </div>
             )}
           </div>
+        )}
+
+        {detailTab === "assignments" && (
+          <CourseAssignments
+            course={selectedCourse}
+            chapters={selectedCourseChapters}
+            onChanged={() => refreshWorkspace(true)}
+            onOpenMaterials={() => setDetailTab("materials")}
+          />
         )}
 
         {detailTab === "materials" && (

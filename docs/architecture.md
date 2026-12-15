@@ -414,12 +414,23 @@ exports an optional minimal `associations` array with both dates and source
 version/state for Personal System's assignment detail; an absent summary is
 unknown, never "unlinked".
 
+The Courses workspace exposes these operations in its Assignments tab, which
+follows the discovery page's `nextOffset` so later assignments remain reachable.
+It separates unbound, empty, incomplete and unavailable sources, shows both
+linked goals and pending source changes (old/new dates and submission state),
+and offers explicit keep/align/unlink decisions using the pending source version.
+Confirmation requires choosing an existing goal or a new goal's title, kind,
+course chapter(s) and date; unlinking keeps the milestone and its history.
+
 R6 scope recommendation only runs on an explicit request using the configured
 model and input limited to the learner's selected materials and existing
 course chapters. Returned candidates are validated against course membership
 (chapter/node ids); cross-course or malformed candidates are reported and
 discarded, nothing is persisted until the same explicit confirmation creates the
-milestone, and missing/failed/invalid models fall back to manual selection.
+milestone, and missing/failed/invalid models fall back to manual selection. The
+Assignments form only loads/reads selected course materials when the learner
+opens that section and clicks the recommendation action; a candidate fills the
+editable form and can be cancelled without creating anything.
 
 ## Learning summary export
 

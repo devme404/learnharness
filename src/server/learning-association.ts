@@ -78,6 +78,7 @@ export interface AssignmentCandidate {
   assignment: SourceAssignment;
   linkedMilestoneId?: string;
   linkState?: "active" | "paused";
+  sourceLink?: MilestoneSourceLink;
 }
 
 export interface DiscoveryResult {
@@ -90,6 +91,7 @@ export interface DiscoveryResult {
   error?: string | null;
   reason?: string;
   nextOffset?: number | null;
+  total?: number;
   candidates: AssignmentCandidate[];
   milestones: MilestoneCandidateChoice[];
 }
@@ -350,12 +352,17 @@ export async function discoverAssignmentAssociations(
     complete: source.complete === true,
     error: source.error ?? null,
     nextOffset: source.nextOffset ?? null,
+    total: source.total ?? source.items.length,
     candidates: source.items.map((assignment) => {
       const link = linksByAssignment.get(assignment.assignmentId);
       return {
         assignment,
         ...(link
-          ? { linkedMilestoneId: findLinkedMilestoneId(snapshot.milestones, link), linkState: link.state }
+          ? {
+              linkedMilestoneId: findLinkedMilestoneId(snapshot.milestones, link),
+              linkState: link.state,
+              sourceLink: link,
+            }
           : {}),
       };
     }),

@@ -37,7 +37,7 @@ export interface CoursesWorkspaceProps {
 }
 
 export type CourseDetailTab =
-  "outline" | "materials" | "sessions" | "knowledge";
+  "outline" | "assignments" | "materials" | "sessions" | "knowledge";
 export type CourseCreateSource = "blank" | "text" | "file";
 
 interface DraftMilestone {
