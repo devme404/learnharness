@@ -78,7 +78,7 @@ export function learningSummaryPath(
 }
 
 /** The local calendar day the summary describes (Asia/Shanghai). */
-export function summaryDate(nowMs: number = Date.now()): string {
+export function summaryDate(nowMs: number = nowProvider()): string {
   return learningDateIso(nowMs);
 }
 
@@ -281,7 +281,7 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
  * as today's.
  */
 export function readLearningSummary(
-  nowMs: number = Date.now(),
+  nowMs: number = nowProvider(),
 ): LearningSummaryReadResult {
   let raw: string;
   try {

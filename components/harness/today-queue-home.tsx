@@ -31,6 +31,8 @@ import type {
   QueueItem,
   TriageProposal,
 } from "@/src/core";
+import { learningDateIso } from "@/src/core";
+import { useLearningRollover } from "@/components/use-learning-rollover";
 import { cn } from "@/lib/utils";
 
 /** A readable course label. The queue carries ids; the page never shows a
@@ -228,6 +230,10 @@ export interface TodayQueueHomeProps {
   configured?: boolean;
   /** Opens the setup dialog — the empty-state checklist's one primary CTA. */
   onOpenSetup?: () => void;
+  /** Cross-day Home rollover state owned by the real Home. */
+  rolloverState?: "idle" | "refreshing" | "error";
+  rolloverError?: string;
+  onRetryRollover?: () => void;
 }
 
 /**
@@ -250,6 +256,9 @@ export function TodayQueueHome({
   hasCourses = false,
   configured = false,
   onOpenSetup,
+  rolloverState = "idle",
+  rolloverError,
+  onRetryRollover,
 }: TodayQueueHomeProps) {
   const notifyHub = useNotifyHub();
   const { appearance } = useAppearance();
@@ -275,23 +284,37 @@ export function TodayQueueHome({
     controlledQueue !== undefined ? controlledQueue : fetchedQueue;
 
   const refreshQueue = useCallback(
-    async (energy: EnergyLevel = energyChoice) => {
+    async (energy: EnergyLevel = energyChoice, expectedDay?: string): Promise<boolean> => {
       try {
         const params = new URLSearchParams();
         params.set("energyLevel", String(energy));
         const res = await fetch(`/api/queue?${params.toString()}`);
-        if (!res.ok) return;
+        if (!res.ok) return false;
         const data = (await res.json()) as TodayQueueData;
+        if (expectedDay && learningDateIso() !== expectedDay) return true;
         setFetchedQueue(data);
         onQueueUpdated?.(data);
+        return true;
       } catch {
         /* Keep existing view on transient network failure */
+        return false;
       } finally {
         setLoading(false);
       }
     },
     [energyChoice, onQueueUpdated],
   );
+  const rolloverFetchQueue = useCallback(
+    async (expectedDay: string) => {
+      const ok = await refreshQueue(energyChoice, expectedDay);
+      if (!ok) throw new Error("Could not load today's learning plan");
+    },
+    [energyChoice, refreshQueue],
+  );
+  const localRollover = useLearningRollover({
+    enabled: controlledQueue === undefined,
+    fetchQueue: rolloverFetchQueue,
+  });
 
   useEffect(() => {
     if (controlledQueue !== undefined) {
@@ -300,22 +323,6 @@ export function TodayQueueHome({
     }
     void refreshQueue(energyChoice);
   }, [controlledQueue, energyChoice, refreshQueue]);
-
-  useEffect(() => {
-    if (controlledQueue !== undefined) return;
-    const onResume = () => {
-      if (document.visibilityState !== "visible") return;
-      void fetch("/api/learning/summary", { method: "POST" }).catch(() => {});
-      void refreshQueue();
-    };
-    document.addEventListener("visibilitychange", onResume);
-    window.addEventListener("focus", onResume);
-    return () => {
-      document.removeEventListener("visibilitychange", onResume);
-      window.removeEventListener("focus", onResume);
-    };
-  }, [controlledQueue, refreshQueue]);
-
   useEffect(() => {
     if (!notifyHub || controlledQueue !== undefined) return;
     const offs = [
@@ -407,6 +414,11 @@ export function TodayQueueHome({
     }
   };
 
+  const effectiveRolloverState =
+    controlledQueue !== undefined ? rolloverState : localRollover.stale ? localRollover.status : "idle";
+  const effectiveRolloverError =
+    controlledQueue !== undefined ? rolloverError : localRollover.error;
+  const retryRollover = controlledQueue !== undefined ? onRetryRollover : localRollover.retry;
   const items = activeQueue?.items ?? [];
   const hero = items[0] ?? null;
   const rest = items.slice(1);
@@ -445,6 +457,49 @@ export function TodayQueueHome({
     Object.keys(activeQueue?.courseTitles ?? {}).length > 0 ||
     (activeQueue?.milestoneForecasts ?? []).length > 0,
   );
+
+  if (effectiveRolloverState !== "idle") {
+    return (
+      <div
+        data-testid="today-queue-home"
+        className="mx-auto w-full max-w-[1120px] px-8 py-7"
+      >
+        <div
+          data-testid="today-queue-rollover"
+          data-state={effectiveRolloverState}
+          role={effectiveRolloverState === "error" ? "alert" : "status"}
+          className={
+            effectiveRolloverState === "error"
+              ? "rounded-card border border-danger-border bg-danger-subtle px-4 py-3 text-sm text-danger-fg"
+              : "rounded-card border border-border-subtle bg-surface-elevated px-4 py-3 text-sm text-ink-secondary"
+          }
+        >
+          {effectiveRolloverState === "refreshing" ? (
+            "Refreshing today's focus brief…"
+          ) : (
+            <>
+              <p className="m-0">
+                Could not refresh today&apos;s learning plan
+                {effectiveRolloverError ? `: ${effectiveRolloverError}` : "."}
+              </p>
+              {retryRollover && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid="today-queue-rollover-retry"
+                  className="mt-2"
+                  onClick={() => retryRollover()}
+                >
+                  Retry
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

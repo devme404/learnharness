@@ -23,6 +23,8 @@ import { SessionStarter } from "@/components/start-session";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import type { QueueItem } from "@/src/core";
+import { learningDateIso } from "@/src/core";
+import { useLearningRollover } from "./use-learning-rollover";
 
 /**
  * Home (`/`) — strictly the Today Focus Brief: renders the editorial TopBar,
@@ -61,31 +63,35 @@ export function Home({
 	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
 
-	const fetchQueue = useCallback(async () => {
-		if (initialQueue !== undefined) return;
-		try {
-			const res = await fetch("/api/queue");
-			if (!res.ok) return;
-			const data = (await res.json()) as TodayQueueData;
-			if (data && Array.isArray(data.items)) {
-				setQueueSnapshot(data);
-			}
-		} catch {
-			/* Test / offline fallback: keep existing brief state */
+	const queueRequestSeq = useRef(0);
+	const fetchQueue = useCallback(async (expectedDay?: string) => {
+		if (initialQueue !== undefined && !expectedDay) return;
+		const seq = ++queueRequestSeq.current;
+		const res = await fetch("/api/queue");
+		if (!res.ok) throw new Error(`Queue request failed (${res.status})`);
+		const data = (await res.json()) as TodayQueueData;
+		if (seq !== queueRequestSeq.current) return;
+		if (expectedDay && learningDateIso() !== expectedDay) return;
+		if (data && Array.isArray(data.items)) {
+			setQueueSnapshot(data);
 		}
 	}, [initialQueue]);
+	const rollover = useLearningRollover({
+		enabled: true,
+		fetchQueue,
+	});
 
 	useEffect(() => {
-		void fetchQueue();
+		void fetchQueue().catch(() => {});
 	}, [fetchQueue]);
 
 	useEffect(() => {
 		if (!notifyHub || initialQueue !== undefined) return;
 		const offs = [
-			notifyHub.subscribe("queue-changed", () => void fetchQueue()),
-			notifyHub.subscribe("curriculum-changed", () => void fetchQueue()),
-			notifyHub.subscribe("epistemic-changed", () => void fetchQueue()),
-			notifyHub.subscribe("code-defense-changed", () => void fetchQueue()),
+			notifyHub.subscribe("queue-changed", () => void fetchQueue().catch(() => {})),
+			notifyHub.subscribe("curriculum-changed", () => void fetchQueue().catch(() => {})),
+			notifyHub.subscribe("epistemic-changed", () => void fetchQueue().catch(() => {})),
+			notifyHub.subscribe("code-defense-changed", () => void fetchQueue().catch(() => {})),
 		];
 		return () => {
 			for (const off of offs) off();
@@ -96,7 +102,7 @@ export function Home({
 		title: string;
 		kind?: "practice" | "code_defense" | "free_explore";
 		graphContext?: { propositions: { id: string; name: string; statement: string }[] };
-		learningContext?: { courseId: string; chapterId?: string };
+		learningContext?: { courseId: string; chapterId?: string; goal?: string };
 	}) => {
 		const t = opts.title.trim();
 		if (!t || startingRef.current) return;
@@ -278,6 +284,9 @@ export function Home({
 						hasCourses={Object.keys(queueSnapshot?.courseTitles ?? {}).length > 0}
 						showScheduleAction={false}
 						showQuickAskAction={false}
+						rolloverState={rollover.stale ? rollover.status : "idle"}
+						rolloverError={rollover.error}
+						onRetryRollover={rollover.retry}
 					/>
 				</main>
 				<SurfaceRegion target={surfaceTarget} />
