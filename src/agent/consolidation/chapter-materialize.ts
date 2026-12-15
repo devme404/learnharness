@@ -15,6 +15,7 @@
 
 import { randomBytes } from "node:crypto";
 import type { NaturalChapter } from "../../core/contracts/curriculum.ts";
+import type { MaterialExtractionSource } from "../../core/contracts/materials.ts";
 import type { GraphChain } from "../../core/contracts/graph.ts";
 import type {
   BearerKind,
@@ -97,11 +98,26 @@ export type ChapterExtractFn = (
   input: ChapterExtractionPromptInput,
 ) => Promise<ChapterExtractionProposal> | ChapterExtractionProposal;
 
+export interface MaterialRevalidationResult {
+  status: "ok" | "changed" | "unavailable";
+  reason?: string;
+  source?: MaterialExtractionSource;
+  text?: string;
+}
+
+export type MaterialRevalidateFn = (
+  ref: MaterialExtractionSource,
+) => Promise<MaterialRevalidationResult> | MaterialRevalidationResult;
+
 export interface ChapterMaterializeDeps {
   hypergraphStore: HypergraphStore;
   curriculumStore: CurriculumStore;
   derivedIndex: DerivedIndexPort;
   extractFn: ChapterExtractFn;
+  /** Immutable verified source reference for material-backed extraction. */
+  materialSource?: MaterialExtractionSource;
+  /** Same controlled resolver as preview; called again inside the write lock. */
+  revalidateMaterial?: MaterialRevalidateFn;
   /** Optional ledger for covering nodes of a chapter confirmed as lectured. */
   epistemicStore?: Pick<EpistemicStore, "readEvents" | "appendEvents">;
   writeLock?: <T>(fn: () => Promise<T> | T) => Promise<T>;
@@ -113,9 +129,10 @@ export interface ChapterMaterializeDeps {
 
 export interface ChapterMaterializeResult {
   materialized: boolean;
-  /** The outline changed while extraction ran; nothing was written. */
+  /** The outline/source changed while extraction ran; nothing was written. */
   stale?: true;
   staleReason?: string;
+  staleCode?: "chapter_changed" | "material_changed" | "material_unavailable";
   chapterId: string;
   status: NaturalChapter["materializationStatus"];
   candidateHitCount: number;
@@ -225,6 +242,7 @@ function toIndexedNode(node: ScopedGraphNode): IndexedNodeRecord {
 function materializationBasis(
   chapter: NaturalChapter,
   sourceText: string,
+  materialSource?: MaterialExtractionSource,
 ): string {
   return JSON.stringify({
     courseId: chapter.courseId,
@@ -233,6 +251,7 @@ function materializationBasis(
     keyPoints: chapter.keyPoints ?? [],
     sourceRange: chapter.sourceRange ?? null,
     sourceText,
+    materialSource: materialSource ?? null,
   });
 }
 
@@ -276,10 +295,20 @@ export async function materializeNaturalChapter(
         }
       : node;
     activeNodeById.set(node.id, merged);
-    activeNodeByCanonicalKey.set(merged.canonicalKey, merged);
+  }
+  const chapterExistingIds = new Set(
+    (chapter.nodeIds ?? []).map((id) => resolveTombstoneChain(id, tombstones)),
+  );
+  const sameCourseNodeIds = new Set<string>();
+  for (const node of activeNodeById.values()) {
+    if (node.courseIds.includes(chapter.courseId) || chapterExistingIds.has(node.id)) {
+      sameCourseNodeIds.add(node.id);
+      activeNodeByCanonicalKey.set(node.canonicalKey, node);
+    }
   }
 
-  // English-First Search-Before-Create across both course scope and global graph.
+  // English-First Search-Before-Create within THIS course scope only: never
+  // mix global top-K candidates into the model's list.
   const searchQueries = buildSearchQueries(chapter, sourceText);
   const hitById = new Map<string, NodeCandidateHit>();
   for (const query of searchQueries) {
@@ -288,12 +317,9 @@ export async function materializeNaturalChapter(
       courseId: chapter.courseId,
       limit: candidateLimit,
     });
-    const globalHits = await deps.derivedIndex.searchNodeCandidates({
-      query,
-      limit: candidateLimit,
-    });
-    for (const hit of [...scopedHits, ...globalHits]) {
+    for (const hit of scopedHits) {
       const resolvedId = resolveTombstoneChain(hit.id, tombstones);
+      if (!sameCourseNodeIds.has(resolvedId)) continue;
       const existing = hitById.get(resolvedId);
       if (!existing || hit.score > existing.score) {
         hitById.set(resolvedId, { ...hit, id: resolvedId });
@@ -317,7 +343,7 @@ export async function materializeNaturalChapter(
   });
 
   const timestamp = nowIso();
-  const expectedBasis = materializationBasis(chapter, sourceText);
+  const expectedBasis = materializationBasis(chapter, sourceText, deps.materialSource);
   const localRefToNodeId = new Map<string, string>();
   const nodesToAppend: ScopedGraphNode[] = [];
   const newlyCreatedNodesById = new Map<string, ScopedGraphNode>();
@@ -345,7 +371,9 @@ export async function materializeNaturalChapter(
         rawNode.linkToNodeId,
         tombstones,
       );
-      matchedExisting = activeNodeById.get(resolvedLink);
+      if (sameCourseNodeIds.has(resolvedLink)) {
+        matchedExisting = activeNodeById.get(resolvedLink);
+      }
     }
     if (!matchedExisting) {
       const byKey = activeNodeByCanonicalKey.get(canonicalKey);
@@ -428,6 +456,7 @@ export async function materializeNaturalChapter(
       newlyCreatedNodesById.set(finalNodeId, createdNode);
       activeNodeById.set(finalNodeId, createdNode);
       activeNodeByCanonicalKey.set(canonicalKey, createdNode);
+      sameCourseNodeIds.add(finalNodeId);
       addedNodeIds.push(finalNodeId);
     }
 
@@ -443,16 +472,25 @@ export async function materializeNaturalChapter(
     return resolveTombstoneChain(ref, tombstones);
   };
 
-  const chainsToAppend: GraphChain[] = (proposal.chains ?? []).map((ch) => ({
-    id: ch.id?.trim() || newId("arg"),
-    premises: ch.premises.map(resolveNodeRef),
-    conclusion: resolveNodeRef(ch.conclusion),
-    provenance: [{ chatId: provenanceChatId, messageId: provenanceMessageId }],
-    createdAt: timestamp,
-  }));
+  const scopedEndpoint = (id: string): boolean =>
+    sameCourseNodeIds.has(id) || chapterNodeIds.includes(id);
+  const chainsToAppend: GraphChain[] = (proposal.chains ?? [])
+    .map((ch) => ({
+      id: ch.id?.trim() || newId("arg"),
+      premises: ch.premises.map(resolveNodeRef),
+      conclusion: resolveNodeRef(ch.conclusion),
+      provenance: [{ chatId: provenanceChatId, messageId: provenanceMessageId }],
+      createdAt: timestamp,
+    }))
+    .filter(
+      (chain) =>
+        chain.premises.length > 0 &&
+        chain.premises.every(scopedEndpoint) &&
+        scopedEndpoint(chain.conclusion),
+    );
 
-  const crossEdgesToAppend: CrossScopeEdge[] = (proposal.crossEdges ?? []).map(
-    (edge) => ({
+  const crossEdgesToAppend: CrossScopeEdge[] = (proposal.crossEdges ?? [])
+    .map((edge) => ({
       id: edge.id?.trim() || newId("ce"),
       kind: edge.kind,
       fromNodeId: resolveNodeRef(edge.fromNodeId),
@@ -462,8 +500,11 @@ export async function materializeNaturalChapter(
         : {}),
       ...(edge.mappingSpec ? { mappingSpec: edge.mappingSpec } : {}),
       createdAt: timestamp,
-    }),
-  );
+    }))
+    .filter(
+      (edge) =>
+        scopedEndpoint(edge.fromNodeId) && scopedEndpoint(edge.toNodeId),
+    );
 
   const ciContextNodes = [...activeNodeById.values()];
   const ciResult = validateGraphProposal(
@@ -501,7 +542,8 @@ export async function materializeNaturalChapter(
 
   let stale = false;
   let staleReason: string | undefined;
-  await writeLock(() => {
+  let staleCode: ChapterMaterializeResult["staleCode"];
+  await writeLock(async () => {
     // Re-read inside the lock: the outline may have been edited, reordered or
     // deleted while the extraction ran. A stale result writes nothing.
     const snapshot = deps.curriculumStore.readCourses();
@@ -510,14 +552,74 @@ export async function materializeNaturalChapter(
     );
     if (!freshChapter || freshChapter.courseId !== chapter.courseId) {
       stale = true;
+      staleCode = "chapter_changed";
       staleReason = "The chapter was removed while it was being materialized.";
       return;
     }
-    if (materializationBasis(freshChapter, sourceText) !== expectedBasis) {
+    if (materializationBasis(freshChapter, sourceText, deps.materialSource) !== expectedBasis) {
       stale = true;
+      staleCode = "chapter_changed";
       staleReason =
         "The chapter outline changed while it was being materialized.";
       return;
+    }
+    if (deps.materialSource) {
+      if (
+        deps.materialSource.courseId !== freshChapter.courseId ||
+        deps.materialSource.chapterId !== freshChapter.chapterId
+      ) {
+        stale = true;
+        staleCode = "material_changed";
+        staleReason =
+          "The material source no longer belongs to this chapter; select the passage again.";
+        return;
+      }
+      if (!deps.revalidateMaterial) {
+        stale = true;
+        staleCode = "material_changed";
+        staleReason =
+          "This old material extraction lacks a verifiable source version; select the passage again.";
+        return;
+      }
+      let check: MaterialRevalidationResult;
+      try {
+        check = await deps.revalidateMaterial(deps.materialSource);
+      } catch {
+        check = {
+          status: "unavailable",
+          reason: "The material source could not be re-verified.",
+        };
+      }
+      if (check.status !== "ok") {
+        stale = true;
+        staleCode =
+          check.status === "unavailable"
+            ? "material_unavailable"
+            : "material_changed";
+        staleReason =
+          check.reason ??
+          (check.status === "unavailable"
+            ? "The material source is unavailable; select the passage again."
+            : "The material source changed while it was being extracted; select the passage again.");
+        return;
+      }
+      if (
+        check.source &&
+        JSON.stringify(check.source) !== JSON.stringify(deps.materialSource)
+      ) {
+        stale = true;
+        staleCode = "material_changed";
+        staleReason =
+          "The material source binding changed while it was being extracted; select the passage again.";
+        return;
+      }
+      if (check.text !== undefined && check.text !== sourceText) {
+        stale = true;
+        staleCode = "material_changed";
+        staleReason =
+          "The selected passage text changed while it was being extracted; select the passage again.";
+        return;
+      }
     }
 
     for (const node of nodesToAppend) {
@@ -571,6 +673,7 @@ export async function materializeNaturalChapter(
     return {
       materialized: false,
       stale: true,
+      ...(staleCode ? { staleCode } : {}),
       ...(staleReason ? { staleReason } : {}),
       chapterId: chapter.chapterId,
       status: chapter.materializationStatus,

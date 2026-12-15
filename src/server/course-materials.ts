@@ -16,6 +16,7 @@ import * as path from "node:path";
 import type {
   MaterialCourse,
   MaterialItem,
+  MaterialExtractionSource,
   MaterialKind,
   MaterialList,
   MaterialSelectionRef,
@@ -59,6 +60,12 @@ export interface ReadMaterial {
   title: string;
   sourceLabel: string;
   revision: string;
+  /** Stable binding identity: course + Canvas binding or configured local directory. */
+  bindingKey: string;
+  /** Digest of the raw source bytes (or source text for lecture insights). */
+  sourceSha256: string;
+  /** Raw MinerU Markdown digest when kind === "mineru". */
+  markdownSha256?: string;
   text: string;
   mimeType?: string;
   pages?: PdfPageText[];
@@ -100,6 +107,17 @@ function courseScope(courseId: string): CourseScope | undefined {
   return stores.curriculumStore
     .readCourses()
     .courses.find((course) => course.courseId === courseId);
+}
+
+function bindingKeyFor(
+  course: MaterialCourse,
+  kind: MaterialKind,
+  localDirectory?: string,
+): string {
+  if (kind === "local_file") {
+    return `local:${course.id}:${localDirectory ?? course.materialDirectory ?? ""}`;
+  }
+  return `ps:${course.id}:${course.canvasCourseId ?? ""}`;
 }
 
 export function materialCourse(courseId: string): MaterialCourse {
@@ -334,7 +352,7 @@ async function listLocalFiles(
 async function resolveLocalPath(
   course: MaterialCourse,
   relative: string,
-): Promise<string> {
+): Promise<{ absolute: string; directory: string }> {
   if (!course.materialDirectory) {
     throw new MaterialError(
       "This course has no local material directory",
@@ -369,7 +387,7 @@ async function resolveLocalPath(
   const stat = await fs.stat(real).catch(() => null);
   if (!stat?.isFile())
     throw new MaterialError("Unknown local material", 404, "invalid_material");
-  return real;
+  return { absolute: real, directory: allowed.directory };
 }
 
 async function ensureCourseFile(
@@ -582,12 +600,16 @@ export async function readMaterial(
         );
       }
       const text = normaliseText(cached.markdown);
+      const sourceSha256 = cached.sourceSha256 ?? "";
       return {
         kind,
         sourceId,
         title: file.name,
         sourceLabel: `MinerU · ${file.path}`,
         revision: sha256(text),
+        bindingKey: bindingKeyFor(course, kind),
+        sourceSha256,
+        ...(cached.markdownSha256 ? { markdownSha256: cached.markdownSha256 } : {}),
         text,
         mimeType: "text/markdown",
         pageCount: cached.pageCount ?? null,
@@ -607,11 +629,13 @@ export async function readMaterial(
       file.name,
       `Canvas 原件 · ${file.path}`,
       bytes.bytes,
+      bindingKeyFor(course, kind),
       bytes.contentType,
     );
   }
   if (kind === "local_file") {
-    const absolute = await resolveLocalPath(course, relative);
+    const resolved = await resolveLocalPath(course, relative);
+    const absolute = resolved.absolute;
     const stat = await fs.stat(absolute);
     if (stat.size > MAX_TEXT_BYTES && presentationFor(absolute) !== "pdf") {
       throw new MaterialError(
@@ -627,6 +651,7 @@ export async function readMaterial(
       path.basename(absolute),
       `本地目录 · ${relative}`,
       bytes,
+      bindingKeyFor(course, kind, resolved.directory),
     );
   }
   if (kind === "insight") {
@@ -638,6 +663,8 @@ export async function readMaterial(
       title: insight.chapter ?? insight.stem,
       sourceLabel: `课堂摘要 · ${insight.stem}`,
       revision: sha256(text),
+      bindingKey: bindingKeyFor(course, kind),
+      sourceSha256: sha256(text),
       text,
       mimeType: "text/plain",
     };
@@ -651,6 +678,7 @@ async function readBytes(
   title: string,
   sourceLabel: string,
   bytes: Uint8Array,
+  bindingKey: string,
   mimeType?: string,
 ): Promise<ReadMaterial> {
   const presentation = presentationFor(title);
@@ -675,6 +703,8 @@ async function readBytes(
       title,
       sourceLabel,
       revision: sha256(bytes),
+      bindingKey,
+      sourceSha256: sha256(bytes),
       text,
       mimeType: "application/pdf",
       pages: result.pages,
@@ -689,6 +719,8 @@ async function readBytes(
       title,
       sourceLabel,
       revision: sha256(bytes),
+      bindingKey,
+      sourceSha256: sha256(bytes),
       text,
       mimeType: mimeType ?? "text/plain",
     };
@@ -742,6 +774,9 @@ export async function resolveMaterialSelection(
     kind: material.kind,
     sourceId: material.sourceId,
     revision: material.revision,
+    bindingKey: material.bindingKey,
+    sourceSha256: material.sourceSha256,
+    ...(material.markdownSha256 ? { markdownSha256: material.markdownSha256 } : {}),
     start,
     end,
     page,
@@ -766,4 +801,367 @@ export function materialChapter(
     );
   }
   return chapter.chapterId;
+}
+
+export interface ReadMaterialOriginal {
+  bytes: Uint8Array;
+  mimeType: "application/pdf";
+  revision: string;
+  sourceSha256: string;
+  bindingKey: string;
+  markdownSha256?: string;
+  title: string;
+}
+
+const MAX_ORIGINAL_BYTES = 50 * 1024 * 1024;
+
+/** Controlled PDF original bytes for one selected material. Reuses the same
+ *  course binding, source id decoding, MinerU cache validation and version
+ *  rules as readMaterial; clients never send a path or URL. */
+export async function readMaterialOriginal(
+  courseId: string,
+  kind: MaterialKind,
+  sourceId: string,
+  expected?: { revision?: string; bindingKey?: string },
+): Promise<ReadMaterialOriginal> {
+  const course = materialCourse(courseId);
+  if (kind === "insight") {
+    throw new MaterialError(
+      "Lecture insights have no PDF original",
+      415,
+      "unsupported_preview",
+    );
+  }
+  const relative = decodeId(kind, sourceId);
+  if (kind === "mineru") {
+    // Re-read through the cache verifier so both the original bytes digest and
+    // the Markdown digest are verified before serving the original.
+    const material = await readMaterial(courseId, kind, sourceId);
+    if (expected?.revision && expected.revision !== material.revision) {
+      throw new MaterialError(
+        "The source changed after the passage was selected",
+        409,
+        "material_changed",
+      );
+    }
+    if (expected?.bindingKey && expected.bindingKey !== material.bindingKey) {
+      throw new MaterialError(
+        "The source binding changed after the passage was selected",
+        409,
+        "material_changed",
+      );
+    }
+    const file = await ensureCourseFile(course, relative);
+    if (presentationFor(file.name) !== "pdf") {
+      throw new MaterialError(
+        "Only PDF material has an original view",
+        415,
+        "unsupported_preview",
+      );
+    }
+    if (!course.canvasCourseId) {
+      throw new MaterialError(
+        "This course has no Canvas source",
+        404,
+        "unbound",
+      );
+    }
+    const bytesResult = await readCourseFileBytes(course.canvasCourseId, relative);
+    if (bytesResult.status !== "ready" || !bytesResult.bytes) {
+      throw new MaterialError(
+        bytesResult.reason ?? "Course file is unavailable",
+        bytesResult.status === "missing" ? 404 : 503,
+        "material_unavailable",
+      );
+    }
+    if (bytesResult.bytes.byteLength > MAX_ORIGINAL_BYTES) {
+      throw new MaterialError(
+        "This PDF is too large to preview",
+        413,
+        "material_too_large",
+      );
+    }
+    const sourceSha256 = sha256(bytesResult.bytes);
+    if (material.sourceSha256 && material.sourceSha256 !== sourceSha256) {
+      throw new MaterialError(
+        "The original file changed after the cached parse",
+        409,
+        "material_changed",
+      );
+    }
+    return {
+      bytes: bytesResult.bytes,
+      mimeType: "application/pdf",
+      revision: material.revision,
+      sourceSha256,
+      bindingKey: material.bindingKey,
+      ...(material.markdownSha256 ? { markdownSha256: material.markdownSha256 } : {}),
+      title: material.title,
+    };
+  }
+  if (kind === "course_file") {
+    if (!course.canvasCourseId) {
+      throw new MaterialError(
+        "This course has no Canvas source",
+        404,
+        "unbound",
+      );
+    }
+    const file = await ensureCourseFile(course, relative);
+    if (presentationFor(file.name) !== "pdf") {
+      throw new MaterialError(
+        "Only PDF material has an original view",
+        415,
+        "unsupported_preview",
+      );
+    }
+    const bytesResult = await readCourseFileBytes(course.canvasCourseId, relative);
+    if (bytesResult.status !== "ready" || !bytesResult.bytes) {
+      throw new MaterialError(
+        bytesResult.reason ?? "Course file is unavailable",
+        bytesResult.status === "missing" ? 404 : 503,
+        "material_unavailable",
+      );
+    }
+    if (bytesResult.bytes.byteLength > MAX_ORIGINAL_BYTES) {
+      throw new MaterialError(
+        "This PDF is too large to preview",
+        413,
+        "material_too_large",
+      );
+    }
+    const revision = sha256(bytesResult.bytes);
+    const bindingKey = bindingKeyFor(course, kind);
+    if (expected?.revision && expected.revision !== revision) {
+      throw new MaterialError(
+        "The source changed after the passage was selected",
+        409,
+        "material_changed",
+      );
+    }
+    if (expected?.bindingKey && expected.bindingKey !== bindingKey) {
+      throw new MaterialError(
+        "The source binding changed after the passage was selected",
+        409,
+        "material_changed",
+      );
+    }
+    return {
+      bytes: bytesResult.bytes,
+      mimeType: "application/pdf",
+      revision,
+      sourceSha256: revision,
+      bindingKey,
+      title: file.name,
+    };
+  }
+  // local_file
+  const resolved = await resolveLocalPath(course, relative);
+  if (presentationFor(resolved.absolute) !== "pdf") {
+    throw new MaterialError(
+      "Only PDF material has an original view",
+      415,
+      "unsupported_preview",
+    );
+  }
+  const stat = await fs.stat(resolved.absolute);
+  if (stat.size > MAX_ORIGINAL_BYTES) {
+    throw new MaterialError(
+      "This PDF is too large to preview",
+      413,
+      "material_too_large",
+    );
+  }
+  const bytes = new Uint8Array(await fs.readFile(resolved.absolute));
+  const revision = sha256(bytes);
+  const bindingKey = bindingKeyFor(course, kind, resolved.directory);
+  if (expected?.revision && expected.revision !== revision) {
+    throw new MaterialError(
+      "The source changed after the passage was selected",
+      409,
+      "material_changed",
+    );
+  }
+  if (expected?.bindingKey && expected.bindingKey !== bindingKey) {
+    throw new MaterialError(
+      "The source binding changed after the passage was selected",
+      409,
+      "material_changed",
+    );
+  }
+  return {
+    bytes,
+    mimeType: "application/pdf",
+    revision,
+    sourceSha256: revision,
+    bindingKey,
+    title: path.basename(resolved.absolute),
+  };
+}
+
+export function buildMaterialExtractionSource(
+  courseId: string,
+  chapterId: string,
+  snapshot: MaterialSelectionSnapshot,
+): MaterialExtractionSource {
+  if (!snapshot.bindingKey || !snapshot.sourceSha256) {
+    throw new MaterialError(
+      "The selected material has no immutable source identity",
+      409,
+      "material_changed",
+    );
+  }
+  return {
+    version: 1,
+    courseId,
+    chapterId,
+    kind: snapshot.kind,
+    sourceId: snapshot.sourceId,
+    bindingKey: snapshot.bindingKey,
+    sourceSha256: snapshot.sourceSha256,
+    revision: snapshot.revision,
+    ...(snapshot.markdownSha256
+      ? { markdownSha256: snapshot.markdownSha256 }
+      : {}),
+    start: snapshot.start,
+    end: snapshot.end,
+    ...(snapshot.page !== undefined ? { page: snapshot.page } : {}),
+    selectionSha256: sha256(snapshot.text),
+  };
+}
+
+export type MaterialRevalidation =
+  | {
+      status: "ok";
+      source: MaterialExtractionSource;
+      snapshot: MaterialSelectionSnapshot;
+      text: string;
+    }
+  | {
+      status: "changed" | "unavailable";
+      code: "material_changed" | "material_unavailable";
+      reason: string;
+    };
+
+/** Re-read one material source through the same controlled resolver used by
+ *  preview/selection and compare every immutable identity/version/selection
+ *  field. Called both before and INSIDE the chapter-materialize write lock. */
+export async function revalidateMaterialExtractionSource(
+  ref: MaterialExtractionSource,
+): Promise<MaterialRevalidation> {
+  const unavailability = (err: unknown): MaterialRevalidation => {
+    if (err instanceof MaterialError) {
+      if (err.status === 503 || err.code === "source_unavailable") {
+        return {
+          status: "unavailable",
+          code: "material_unavailable",
+          reason: "来源暂时不可用，无法重验所选资料。",
+        };
+      }
+      return {
+        status: "changed",
+        code: "material_changed",
+        reason:
+          err.code === "material_changed"
+            ? "资料在提取期间发生变化，请重新选择。"
+            : err.message,
+      };
+    }
+    return {
+      status: "unavailable",
+      code: "material_unavailable",
+      reason: "无法重验所选资料，请重试。",
+    };
+  };
+  try {
+    const courses = stores.curriculumStore.readCourses();
+    const course = courses.courses.find((item) => item.courseId === ref.courseId);
+    if (!course) {
+      return {
+        status: "changed",
+        code: "material_changed",
+        reason: "课程已被删除，请重新选择资料。",
+      };
+    }
+    const chapter = courses.chapters.find(
+      (item) => item.chapterId === ref.chapterId,
+    );
+    if (!chapter || chapter.courseId !== ref.courseId) {
+      return {
+        status: "changed",
+        code: "material_changed",
+        reason: "目标章节已变更或删除，请重新选择。",
+      };
+    }
+    const material = await readMaterial(ref.courseId, ref.kind, ref.sourceId);
+    if (
+      material.bindingKey !== ref.bindingKey ||
+      material.sourceSha256 !== ref.sourceSha256 ||
+      material.revision !== ref.revision ||
+      (ref.markdownSha256 !== undefined &&
+        material.markdownSha256 !== ref.markdownSha256) ||
+      material.kind !== ref.kind ||
+      material.sourceId !== ref.sourceId
+    ) {
+      return {
+        status: "changed",
+        code: "material_changed",
+        reason: "资料来源、绑定或版本已变化，请重新选择。",
+      };
+    }
+    if (
+      !Number.isInteger(ref.start) ||
+      !Number.isInteger(ref.end) ||
+      ref.start < 0 ||
+      ref.end <= ref.start ||
+      ref.end > material.text.length
+    ) {
+      return {
+        status: "changed",
+        code: "material_changed",
+        reason: "选段范围已失效，请重新选择。",
+      };
+    }
+    const text = material.text.slice(ref.start, ref.end);
+    if (sha256(text) !== ref.selectionSha256) {
+      return {
+        status: "changed",
+        code: "material_changed",
+        reason: "选段内容已变化，请重新选择。",
+      };
+    }
+    const currentPage = material.pages?.find(
+      (item) => ref.start >= item.start && ref.end <= item.end,
+    )?.page;
+    if (ref.page !== undefined && currentPage !== ref.page) {
+      return {
+        status: "changed",
+        code: "material_changed",
+        reason: "选段页码已变化，请重新选择。",
+      };
+    }
+    return {
+      status: "ok",
+      source: ref,
+      text,
+      snapshot: {
+        kind: material.kind,
+        sourceId: material.sourceId,
+        revision: material.revision,
+        bindingKey: material.bindingKey,
+        sourceSha256: material.sourceSha256,
+        ...(material.markdownSha256
+          ? { markdownSha256: material.markdownSha256 }
+          : {}),
+        start: ref.start,
+        end: ref.end,
+        ...(currentPage !== undefined ? { page: currentPage } : {}),
+        text,
+        title: material.title,
+        sourceLabel: material.sourceLabel,
+      },
+    };
+  } catch (err) {
+    return unavailability(err);
+  }
 }

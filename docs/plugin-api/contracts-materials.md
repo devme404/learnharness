@@ -104,6 +104,9 @@ The immutable excerpt carried by a new session's learning context.
 export interface MaterialSelectionSnapshot extends MaterialSelectionRef {
     title: string;
     sourceLabel: string;
+    bindingKey?: string;
+    sourceSha256?: string;
+    markdownSha256?: string;
 }
 ```
 
@@ -113,6 +116,9 @@ export interface MaterialSelectionSnapshot extends MaterialSelectionRef {
 
 - [title](#materialselectionsnapshot-title)
 - [sourceLabel](#materialselectionsnapshot-sourcelabel)
+- [bindingKey](#materialselectionsnapshot-bindingkey)
+- [sourceSha256](#materialselectionsnapshot-sourcesha256)
+- [markdownSha256](#materialselectionsnapshot-markdownsha256)
 
 ### MaterialSelectionSnapshot title
 
@@ -124,4 +130,28 @@ title: string;
 
 ```ts
 sourceLabel: string;
+```
+
+### MaterialSelectionSnapshot bindingKey
+
+Stable course binding identity at selection time.
+
+```ts
+bindingKey?: string;
+```
+
+### MaterialSelectionSnapshot sourceSha256
+
+Digest of the raw source bytes (or source text for insights).
+
+```ts
+sourceSha256?: string;
+```
+
+### MaterialSelectionSnapshot markdownSha256
+
+MinerU Markdown digest when kind === "mineru".
+
+```ts
+markdownSha256?: string;
 ```

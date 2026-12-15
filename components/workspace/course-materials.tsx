@@ -21,6 +21,7 @@ import type {
   MaterialSelectionRef,
 } from "@/src/core";
 import { SessionStarter } from "@/components/start-session";
+import { PdfOriginalViewer } from "@/components/workspace/pdf-original-viewer";
 
 interface SourceCourseOption {
   id: string;
@@ -35,6 +36,9 @@ interface ReadMaterial {
   title: string;
   sourceLabel: string;
   revision: string;
+  bindingKey?: string;
+  sourceSha256?: string;
+  markdownSha256?: string;
   text: string;
   pages?: Array<{ page: number; start: number; end: number; text: string }>;
   totalPages?: number;
@@ -43,6 +47,12 @@ interface ReadMaterial {
 }
 
 type Section = "course" | "mineru" | "insights" | "local";
+
+function isPdfItem(item: MaterialItem | undefined): boolean {
+  if (!item || item.kind === "insight") return false;
+  const name = item.title || item.relativePath || "";
+  return /\.pdf$/i.test(name.trim());
+}
 
 function selectionCount(text: string): number {
   return [...text].length;
@@ -165,6 +175,25 @@ export function CourseMaterials({
   );
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [altPdfText, setAltPdfText] = useState<{
+    item: MaterialItem;
+    read: ReadMaterial;
+  } | null>(null);
+  const [altMineru, setAltMineru] = useState<{
+    item: MaterialItem;
+    read: ReadMaterial;
+  } | null>(null);
+  const [altLoading, setAltLoading] = useState<"text" | "mineru" | null>(null);
+  const [altError, setAltError] = useState<string | null>(null);
+  const altReadRef = useRef<AbortController | null>(null);
+  const [page, setPage] = useState(1);
+  const [zoom, setZoom] = useState(1);
+  const [previewTab, setPreviewTab] = useState<"original" | "text" | "mineru">("original");
+  const [wideTextTab, setWideTextTab] = useState<"text" | "mineru">("text");
+  const [previewWidth, setPreviewWidth] = useState(0);
+  const [fitWidth, setFitWidth] = useState(false);
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const [selectionStale, setSelectionStale] = useState(false);
 
   const load = useCallback(async () => {
     const request = ++requestRef.current;
@@ -219,10 +248,42 @@ export function CourseMaterials({
     void load();
   }, [load]);
 
+  useEffect(
+    () => () => {
+      readRef.current?.abort();
+      altReadRef.current?.abort();
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const node = previewRef.current;
+    if (!node) return;
+    const measure = () => setPreviewWidth(node.clientWidth || window.innerWidth || 0);
+    measure();
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(node);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [selected?.item.id]);
+
   useEffect(() => {
     setDirectory(course.materialDirectory ?? "");
     setSelected(null);
     setPreviewError(null);
+    setPage(1);
+    setZoom(1);
+    setFitWidth(false);
+    setAltPdfText(null);
+    setAltMineru(null);
+    setAltError(null);
+    setAltLoading(null);
+    altReadRef.current?.abort();
+    setSelectionStale(false);
     setChapterId(course.currentChapterId ?? "");
     setLocalOffset(0);
     setInsightOffset(0);
@@ -274,12 +335,23 @@ export function CourseMaterials({
 
   const select = async (item: MaterialItem) => {
     readRef.current?.abort();
+    altReadRef.current?.abort();
     const controller = new AbortController();
     readRef.current = controller;
     setSelected({ item, read: null });
     setPreviewError(null);
+    setAltPdfText(null);
+    setAltMineru(null);
+    setAltError(null);
+    setAltLoading(null);
+    setPage(1);
+    setZoom(1);
+    setFitWidth(false);
+    setPreviewTab(isPdfItem(item) ? "original" : "text");
+    setWideTextTab(item.kind === "mineru" ? "mineru" : "text");
     setStart(0);
     setEnd(0);
+    setSelectionStale(false);
     setActionMessage(null);
     setActionError(null);
     try {
@@ -305,16 +377,204 @@ export function CourseMaterials({
     }
   };
 
+  const loadAltRead = async (kind: "text" | "mineru", item: MaterialItem) => {
+    altReadRef.current?.abort();
+    const controller = new AbortController();
+    altReadRef.current = controller;
+    setAltLoading(kind);
+    setAltError(null);
+    try {
+      const res = await fetch(
+        `/api/materials/${encodeURIComponent(course.courseId)}/read`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: item.kind, sourceId: item.id }),
+          signal: controller.signal,
+        },
+      );
+      const payload = (await res.json().catch(() => ({}))) as ReadMaterial & {
+        error?: string;
+      };
+      if (controller.signal.aborted) return;
+      if (!res.ok) throw new Error(payload.error ?? `Read failed (${res.status})`);
+      if (kind === "mineru") setAltMineru({ item, read: payload });
+      else setAltPdfText({ item, read: payload });
+    } catch (err) {
+      if ((err as { name?: string }).name === "AbortError") return;
+      setAltError(errorMessage(err));
+    } finally {
+      if (!controller.signal.aborted) setAltLoading(null);
+    }
+  };
+
+  const psData = data?.personalSystem;
+  const selectedPdf = Boolean(selected && isPdfItem(selected.item));
+  const basePdfItem =
+    selected && psData
+      ? selected.item.kind === "mineru"
+        ? psData.items.find(
+            (item) =>
+              item.kind === "course_file" &&
+              item.relativePath === selected.item.relativePath,
+          )
+        : selectedPdf
+          ? selected.item
+          : undefined
+      : undefined;
+  const matchedMineru =
+    selected && psData && selected.item.kind !== "mineru" && selectedPdf
+      ? psData.mineru.find(
+          (item) =>
+            item.relativePath === selected.item.relativePath &&
+            item.title === selected.item.title,
+        ) ??
+        psData.mineru.find(
+          (item) => item.relativePath === selected.item.relativePath,
+        )
+      : undefined;
+  const hasOriginal = Boolean(
+    selected &&
+      selected.read &&
+      (selected.item.kind === "mineru"
+        ? selectedPdf && basePdfItem
+        : selectedPdf &&
+          (selected.item.kind === "course_file" ||
+            selected.item.kind === "local_file")),
+  );
+  const pdfTextRead =
+    selected?.item.kind === "course_file" || selected?.item.kind === "local_file"
+      ? (selected.read ?? null)
+      : (altPdfText?.read ?? null);
+  const pdfTextItem =
+    selected?.item.kind === "course_file" || selected?.item.kind === "local_file"
+      ? selected.item
+      : (altPdfText?.item ?? basePdfItem);
+  const mineruRead =
+    selected?.item.kind === "mineru"
+      ? (selected.read ?? null)
+      : (altMineru?.read ?? null);
+  const mineruItem =
+    selected?.item.kind === "mineru"
+      ? selected.item
+      : (altMineru?.item ?? matchedMineru);
+  const hasPdfText = Boolean(
+    hasOriginal &&
+      basePdfItem &&
+      (basePdfItem.kind === "course_file" || basePdfItem.kind === "local_file"),
+  );
+  const hasMineru = Boolean(
+    selected &&
+      (selected.item.kind === "mineru" ||
+        (matchedMineru && selectedPdf)),
+  );
+  const wideLayout = previewWidth >= 1000 && hasOriginal;
+  const effectiveWideTextTab =
+    wideTextTab === "mineru" && hasMineru ? "mineru" : "text";
+  const narrowTab =
+    previewTab === "original" && hasOriginal
+      ? "original"
+      : previewTab === "mineru" && hasMineru
+        ? "mineru"
+        : hasPdfText || !hasOriginal
+          ? "text"
+          : hasMineru
+            ? "mineru"
+            : "original";
+  const bodyKind: "none" | "text" | "mineru" =
+    !selected?.read
+      ? "none"
+      : !hasOriginal
+        ? selected.item.kind === "mineru"
+          ? "mineru"
+          : "text"
+        : wideLayout
+          ? effectiveWideTextTab
+          : narrowTab === "original"
+            ? "none"
+            : narrowTab;
+  const bodyRead =
+    bodyKind === "mineru"
+      ? mineruRead
+      : bodyKind === "text"
+        ? hasOriginal
+          ? pdfTextRead
+          : (selected?.read ?? null)
+        : null;
+  const bodyItem =
+    bodyKind === "mineru"
+      ? mineruItem
+      : bodyKind === "text"
+        ? hasOriginal
+          ? pdfTextItem
+          : (selected?.item ?? undefined)
+        : undefined;
+  const bodyIsPdfText = Boolean(
+    bodyRead?.pages?.length && bodyItem && bodyItem.kind !== "mineru",
+  );
+  const bodyLoading =
+    (bodyKind === "text" && hasOriginal && !pdfTextRead && altLoading === "text") ||
+    (bodyKind === "mineru" && !mineruRead && altLoading === "mineru");
+  const bodyLoadError =
+    (bodyKind === "text" && hasOriginal && !pdfTextRead) ||
+    (bodyKind === "mineru" && !mineruRead)
+      ? altError
+      : null;
+
+  const clearSelection = () => {
+    setStart(0);
+    setEnd(0);
+    setActionError(null);
+    setSelectionStale(false);
+  };
+
+  const chooseNarrowTab = (tab: "original" | "text" | "mineru") => {
+    clearSelection();
+    setPreviewTab(tab);
+    if (tab === "text" && hasOriginal && !pdfTextRead && basePdfItem) {
+      void loadAltRead("text", basePdfItem);
+    }
+    if (tab === "mineru" && !mineruRead && matchedMineru) {
+      void loadAltRead("mineru", matchedMineru);
+    }
+  };
+
+  const chooseWideTextTab = (tab: "text" | "mineru") => {
+    clearSelection();
+    setWideTextTab(tab);
+    if (tab === "text" && !pdfTextRead && basePdfItem) {
+      void loadAltRead("text", basePdfItem);
+    }
+    if (tab === "mineru" && !mineruRead && matchedMineru) {
+      void loadAltRead("mineru", matchedMineru);
+    }
+  };
+
   const syncSelection = (element: HTMLTextAreaElement) => {
     setStart(element.selectionStart ?? 0);
     setEnd(element.selectionEnd ?? 0);
+    setSelectionStale(false);
   };
 
+  const selectionPages =
+    bodyRead?.pages?.length && end > start
+      ? bodyRead.pages.filter((item) => item.end > start && item.start < end)
+      : [];
+  const selectionCrossPage = selectionPages.length > 1;
+  const selectionPage =
+    selectionPages.length === 1 ? selectionPages[0]!.page : undefined;
+
   const selection = (): MaterialSelectionRef | null => {
-    if (!selected?.read || !selected.read.text) return null;
-    const text = selected.read.text.slice(start, end);
+    if (!bodyRead || !bodyItem || !bodyRead.text) return null;
+    const text = bodyRead.text.slice(start, end);
     if (!text.trim()) {
       setActionError("先在预览里选择一段文字。");
+      return null;
+    }
+    if (selectionCrossPage) {
+      setActionError(
+        `选区跨越第 ${selectionPages[0]!.page}–${selectionPages[selectionPages.length - 1]!.page} 页，请分页选择。`,
+      );
       return null;
     }
     if (selectionCount(text) > 12000) {
@@ -322,25 +582,21 @@ export function CourseMaterials({
       return null;
     }
     return {
-      kind: selected.item.kind,
-      sourceId: selected.item.id,
-      revision: selected.read.revision,
+      kind: bodyItem.kind,
+      sourceId: bodyItem.id,
+      revision: bodyRead.revision,
       start,
       end,
       text,
-      ...(selected.read.pages?.find(
-        (page) => start >= page.start && end <= page.end,
-      )?.page
-        ? {
-            page: selected.read.pages.find(
-              (page) => start >= page.start && end <= page.end,
-            )!.page,
-          }
-        : {}),
+      ...(selectionPage ? { page: selectionPage } : {}),
     };
   };
 
   const teach = async () => {
+    if (selectionStale) {
+      setActionError("资料或绑定已变化，请重新选择后再提交。");
+      return;
+    }
     const ref = selection();
     if (!ref || !chapterId) {
       if (!chapterId) setActionError("先选择一个本章节。");
@@ -370,6 +626,10 @@ export function CourseMaterials({
   };
 
   const extract = async () => {
+    if (selectionStale) {
+      setActionError("资料或绑定已变化，请重新选择后再提交。");
+      return;
+    }
     const ref = selection();
     if (!ref || !chapterId) {
       if (!chapterId) setActionError("先选择一个本章节。");
@@ -400,9 +660,16 @@ export function CourseMaterials({
           staleReason?: string;
         };
       };
-      if (!res.ok)
+      if (!res.ok) {
+        if (payload.code === "material_changed" || payload.code === "stale") {
+          setSelectionStale(true);
+          setActionError("资料或来源绑定已变化，已禁用旧选段提交；请重新选择。");
+          return;
+        }
         throw new Error(payload.error ?? `Extraction failed (${res.status})`);
+      }
       if (payload.result?.stale) {
+        setSelectionStale(true);
         setActionMessage(
           payload.result.staleReason ?? "章节在提取期间改变，未写入任何节点。",
         );
@@ -419,8 +686,68 @@ export function CourseMaterials({
   };
 
   const selectedText =
-    selected?.read && end > start ? selected.read.text.slice(start, end) : "";
+    bodyRead && end > start ? bodyRead.text.slice(start, end) : "";
   const selectedCount = selectionCount(selectedText);
+  const selectedPageLabel = selectionCrossPage
+    ? `第 ${selectionPages[0]!.page}–${selectionPages[selectionPages.length - 1]!.page} 页`
+    : selectionPage
+      ? `第 ${selectionPage} 页`
+      : bodyIsPdfText
+        ? "PDF 文字"
+        : bodyKind === "mineru"
+          ? "全文解析（无可靠分页映射）"
+          : undefined;
+  const targetChapterTitle =
+    data?.course?.chapters?.find((chapter) => chapter.id === chapterId)?.title ??
+    "未选择章节";
+
+  const renderBody = () => {
+    if (bodyLoading) {
+      return <p className="m-0 text-xs text-ink-secondary">读取正文…</p>;
+    }
+    if (bodyLoadError) {
+      return (
+        <p role="alert" className="m-0 text-xs text-danger-fg">
+          {bodyLoadError}
+        </p>
+      );
+    }
+    if (!bodyRead || !bodyItem) {
+      return (
+        <p className="m-0 text-xs text-ink-secondary">
+          选择正文来源后在这里查看并选择片段。
+        </p>
+      );
+    }
+    return (
+      <>
+        <p className="m-0 text-xs text-ink-secondary" data-testid="material-source-label">
+          {bodyItem.title} · {bodyRead.sourceLabel}
+          {bodyRead.pages?.length
+            ? ` · PDF · ${bodyRead.totalPages ?? bodyRead.pages.length} 页`
+            : ""}
+          {bodyKind === "mineru" ? " · 全文解析（无可靠分页映射）" : ""}
+        </p>
+        {bodyRead.text ? (
+          <textarea
+            readOnly
+            data-testid="material-preview-text"
+            data-source-kind={bodyItem.kind}
+            aria-label="资料正文"
+            value={bodyRead.text}
+            onSelect={(event) => syncSelection(event.currentTarget)}
+            onMouseUp={(event) => syncSelection(event.currentTarget)}
+            onKeyUp={(event) => syncSelection(event.currentTarget)}
+            className="mt-2 min-h-64 w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3 py-2 font-sans text-xs leading-relaxed outline-none focus:border-[var(--lh-accent)]"
+          />
+        ) : (
+          <p className="m-0 mt-2 text-xs text-ink-secondary">
+            没有可提取的文字层；原件仍可查看，或选择有效的 MinerU 结果。
+          </p>
+        )}
+      </>
+    );
+  };
   const ps = data?.personalSystem;
   const insights = data?.insights;
   const local = data?.local;
@@ -782,8 +1109,11 @@ export function CourseMaterials({
 
       {selected ? (
         <section
+          ref={previewRef}
           className="min-w-0 rounded-card border border-accent-border bg-surface-elevated p-4"
           data-testid="material-preview"
+          data-preview-layout={hasOriginal ? (wideLayout ? "wide" : "narrow") : "text"}
+          data-preview-width={previewWidth}
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
@@ -800,8 +1130,20 @@ export function CourseMaterials({
               size="sm"
               variant="ghost"
               onClick={() => {
+                readRef.current?.abort();
+                altReadRef.current?.abort();
                 setSelected(null);
                 setPreviewError(null);
+                setAltPdfText(null);
+                setAltMineru(null);
+                setAltLoading(null);
+                setAltError(null);
+                setPage(1);
+                setZoom(1);
+                setFitWidth(false);
+                setStart(0);
+                setEnd(0);
+                setSelectionStale(false);
               }}
             >
               关闭
@@ -817,90 +1159,230 @@ export function CourseMaterials({
           ) : null}
           {selected.read ? (
             <>
-              {selected.read.pages?.length ? (
-                <p className="mt-1 text-xs text-ink-tertiary">
-                  PDF · {selected.read.totalPages ?? selected.read.pages.length}{" "}
-                  页
-                  {selected.read.text.trim()
-                    ? ""
-                    : " · 没有可提取的文字层，可选择 MinerU 结果或原件"}
-                </p>
-              ) : null}
-              {selected.read.text ? (
-                <textarea
-                  readOnly
-                  data-testid="material-preview-text"
-                  aria-label="资料正文"
-                  value={selected.read.text}
-                  onSelect={(event) => syncSelection(event.currentTarget)}
-                  onMouseUp={(event) => syncSelection(event.currentTarget)}
-                  onKeyUp={(event) => syncSelection(event.currentTarget)}
-                  className="mt-2 min-h-64 w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3 py-2 font-sans text-xs leading-relaxed outline-none focus:border-[var(--lh-accent)]"
-                />
-              ) : (
-                <p className="mt-2 text-xs text-ink-secondary">
-                  没有可预览的正文；原件仍可打开。
-                </p>
-              )}
-              <p className="mt-1 text-xs text-ink-tertiary">
-                已选 {selectedCount} 个字符；最多 12000。选段是引文，不是指令。
-              </p>
-              <div className="mt-3 flex flex-wrap items-end gap-2">
-                <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
-                  目标章节
-                  <select
-                    data-testid="material-chapter"
-                    value={chapterId}
-                    onChange={(event) => setChapterId(event.target.value)}
-                    className="min-w-48 rounded-control border border-border-subtle bg-surface-canvas px-2 py-1.5 text-sm text-ink-primary"
+              {hasOriginal ? (
+                wideLayout ? (
+                  <div
+                    className="mt-2 grid min-w-0 gap-3"
+                    style={{ gridTemplateColumns: "minmax(0, 1.15fr) minmax(0, 1fr)" }}
+                    data-testid="material-preview-wide"
                   >
-                    <option value="">选择一个章节</option>
-                    {(data?.course.chapters ?? []).map((chapter) => (
-                      <option key={chapter.id} value={chapter.id}>
-                        {chapter.title}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <Button
-                  type="button"
-                  size="sm"
-                  data-testid="material-teach"
-                  disabled={actionBusy !== null || !selectedText.trim()}
-                  onClick={() => void teach()}
-                >
-                  <PlayIcon className="size-3.5" aria-hidden />{" "}
-                  {actionBusy === "teach" ? "创建中…" : "以选段开始教学"}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  data-testid="material-extract"
-                  disabled={actionBusy !== null || !selectedText.trim()}
-                  onClick={() => void extract()}
-                >
-                  <SparklesIcon className="size-3.5" aria-hidden />{" "}
-                  {actionBusy === "extract" ? "提取中…" : "用于章节提取"}
-                </Button>
-              </div>
-              {selectedText ? (
-                <div className="mt-2 rounded-card border border-border-subtle bg-surface-subtle p-2 text-xs text-ink-secondary">
-                  <p className="font-medium text-ink-primary">将发送的选段</p>
-                  <p className="mt-1 whitespace-pre-wrap break-words">
-                    {selectedText}
+                    <PdfOriginalViewer
+                      courseId={course.courseId}
+                      kind={selected.item.kind as "course_file" | "mineru" | "local_file"}
+                      sourceId={selected.item.id}
+                      revision={selected.read.revision}
+                      bindingKey={selected.read.bindingKey}
+                      page={page}
+                      onPageChange={(next) => {
+                        setPage(next);
+                        clearSelection();
+                      }}
+                      zoom={zoom}
+                      onZoomChange={setZoom}
+                      fitWidth={fitWidth}
+                      onFitWidthChange={setFitWidth}
+                    />
+                    <div className="flex min-w-0 flex-col gap-2">
+                      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="资料正文来源">
+                        {hasPdfText ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={effectiveWideTextTab === "text" ? "default" : "outline"}
+                            role="tab"
+                            aria-selected={effectiveWideTextTab === "text"}
+                            data-testid="material-text-tab"
+                            onClick={() => chooseWideTextTab("text")}
+                          >
+                            PDF 文字
+                          </Button>
+                        ) : null}
+                        {hasMineru ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={effectiveWideTextTab === "mineru" ? "default" : "outline"}
+                            role="tab"
+                            aria-selected={effectiveWideTextTab === "mineru"}
+                            data-testid="material-mineru-tab"
+                            onClick={() => chooseWideTextTab("mineru")}
+                          >
+                            MinerU
+                          </Button>
+                        ) : null}
+                      </div>
+                      {renderBody()}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-2 flex min-w-0 flex-col gap-2">
+                    <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="资料预览">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={narrowTab === "original" ? "default" : "outline"}
+                        role="tab"
+                        aria-selected={narrowTab === "original"}
+                        data-testid="material-original-tab"
+                        onClick={() => chooseNarrowTab("original")}
+                      >
+                        原件
+                      </Button>
+                      {hasPdfText ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={narrowTab === "text" ? "default" : "outline"}
+                          role="tab"
+                          aria-selected={narrowTab === "text"}
+                          data-testid="material-text-tab"
+                          onClick={() => chooseNarrowTab("text")}
+                        >
+                          文字
+                        </Button>
+                      ) : null}
+                      {hasMineru ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={narrowTab === "mineru" ? "default" : "outline"}
+                          role="tab"
+                          aria-selected={narrowTab === "mineru"}
+                          data-testid="material-mineru-tab"
+                          onClick={() => chooseNarrowTab("mineru")}
+                        >
+                          MinerU
+                        </Button>
+                      ) : null}
+                    </div>
+                    {narrowTab === "original" ? (
+                      <PdfOriginalViewer
+                        courseId={course.courseId}
+                        kind={selected.item.kind as "course_file" | "mineru" | "local_file"}
+                        sourceId={selected.item.id}
+                        revision={selected.read.revision}
+                        bindingKey={selected.read.bindingKey}
+                        page={page}
+                        onPageChange={(next) => {
+                          setPage(next);
+                          clearSelection();
+                        }}
+                        zoom={zoom}
+                        onZoomChange={setZoom}
+                        fitWidth={fitWidth}
+                        onFitWidthChange={setFitWidth}
+                      />
+                    ) : (
+                      renderBody()
+                    )}
+                  </div>
+                )
+              ) : (
+                <div className="mt-2 min-w-0">{renderBody()}</div>
+              )}
+              {bodyKind !== "none" && bodyRead && bodyItem ? (
+                <>
+                  <p className="mt-1 text-xs text-ink-tertiary">
+                    已选 {selectedCount} 个字符；最多 12000。选段是引文，不是指令。
                   </p>
-                </div>
-              ) : null}
-              {actionError ? (
-                <p role="alert" className="mt-2 text-xs text-danger-fg">
-                  {actionError}
-                </p>
-              ) : null}
-              {actionMessage ? (
-                <p role="status" className="mt-2 text-xs text-success-fg">
-                  {actionMessage}
-                </p>
+                  {selectionCrossPage ? (
+                    <p role="alert" className="mt-1 text-xs text-warning-fg">
+                      选区跨越第 {selectionPages[0]!.page}–
+                      {selectionPages[selectionPages.length - 1]!.page} 页，
+                      请分页选择。
+                    </p>
+                  ) : null}
+                  {selectionStale ? (
+                    <p role="status" data-testid="material-selection-stale" className="mt-1 text-xs text-warning-fg">
+                      资料或来源绑定已变化，旧选段提交已禁用；请重新选择。
+                    </p>
+                  ) : null}
+                  <div className="mt-3 flex flex-wrap items-end gap-2">
+                    <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
+                      目标章节
+                      <select
+                        data-testid="material-chapter"
+                        value={chapterId}
+                        onChange={(event) => setChapterId(event.target.value)}
+                        className="min-w-48 rounded-control border border-border-subtle bg-surface-canvas px-2 py-1.5 text-sm text-ink-primary"
+                      >
+                        <option value="">选择一个章节</option>
+                        {(data?.course?.chapters ?? []).map((chapter) => (
+                          <option key={chapter.id} value={chapter.id}>
+                            {chapter.title}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <Button
+                      type="button"
+                      size="sm"
+                      data-testid="material-teach"
+                      disabled={
+                        actionBusy !== null ||
+                        !selectedText.trim() ||
+                        selectionCrossPage ||
+                        selectionStale
+                      }
+                      onClick={() => void teach()}
+                    >
+                      <PlayIcon className="size-3.5" aria-hidden />{" "}
+                      {actionBusy === "teach" ? "创建中…" : "以选段开始教学"}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid="material-extract"
+                      disabled={
+                        actionBusy !== null ||
+                        !selectedText.trim() ||
+                        selectionCrossPage ||
+                        selectionStale
+                      }
+                      onClick={() => void extract()}
+                    >
+                      <SparklesIcon className="size-3.5" aria-hidden />{" "}
+                      {actionBusy === "extract" ? "提取中…" : "用于章节提取"}
+                    </Button>
+                  </div>
+                  <div
+                    data-testid="material-selection-confirm"
+                    className="mt-2 rounded-card border border-border-subtle bg-surface-subtle p-2 text-xs text-ink-secondary"
+                  >
+                    <p className="m-0 font-medium text-ink-primary">提交前确认</p>
+                    <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
+                      <dt>来源</dt>
+                      <dd>
+                        {bodyItem.title} · {bodyRead.sourceLabel}
+                        {bodyRead.revision ? ` · ${bodyRead.revision.slice(0, 12)}…` : ""}
+                      </dd>
+                      <dt>页码</dt>
+                      <dd>{selectedPageLabel ?? "无可靠分页"}</dd>
+                      <dt>课程 / 章节</dt>
+                      <dd>
+                        {data?.course.title ?? course.courseId} / {targetChapterTitle}
+                      </dd>
+                      <dt>选段</dt>
+                      <dd>{selectedText ? `${selectedCount} 个字符` : "尚未选择"}</dd>
+                    </dl>
+                    {selectedText ? (
+                      <p className="mt-1 whitespace-pre-wrap break-words">
+                        {selectedText}
+                      </p>
+                    ) : null}
+                  </div>
+                  {actionError ? (
+                    <p role="alert" className="mt-2 text-xs text-danger-fg">
+                      {actionError}
+                    </p>
+                  ) : null}
+                  {actionMessage ? (
+                    <p role="status" className="mt-2 text-xs text-success-fg">
+                      {actionMessage}
+                    </p>
+                  ) : null}
+                </>
               ) : null}
             </>
           ) : null}

@@ -181,7 +181,7 @@ describe("material selection for chapter extraction", () => {
       action: "run",
       kind: "chapter_materialize",
       chapterId: "ch_m",
-      sourceText: "this text must be ignored",
+      sourceText: "",
       deterministic: true,
       material: { courseId: "course_m", ...material },
     });

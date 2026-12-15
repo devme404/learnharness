@@ -330,6 +330,8 @@ export async function readCourseMineru(
   pageCount?: number | null;
   parsedAt?: string;
   sourceSha256?: string;
+  markdownSha256?: string;
+  tier?: string;
   reason?: string;
 }> {
   const encoded = relativePath.split("/").map(encodeURIComponent).join("/");
@@ -360,6 +362,8 @@ export async function readCourseMineru(
         typeof payload.pageCount === "number" ? payload.pageCount : null,
       parsedAt: text(payload.parsedAt),
       sourceSha256: text(payload.sourceSha256),
+      ...(text(payload.markdownSha256) ? { markdownSha256: text(payload.markdownSha256)! } : {}),
+      ...(text(payload.tier) ? { tier: text(payload.tier)! } : {}),
     };
   } catch {
     return { status: "conflict", reason: "Cached MinerU result is invalid" };

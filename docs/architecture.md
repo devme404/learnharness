@@ -51,6 +51,43 @@ Pi seeds the system prompt/tools at construction; that synthetic system message 
 
 Settlement persists new native messages, plan snapshots, and usage, including partial output on abort. Failed input writes refuse inference; failed reply writes are surfaced before the terminal and do not masquerade as successful empty turns. Cleanup releases liveness. A memory-only failure notice can inform reattaching views without fabricating saved transcript content.
 
+### Session scope
+
+Every scoped conversation has one immutable upper bound derived by the pure
+[`core/session-scope.ts`](../src/core/session-scope.ts) module and composed by
+[`server/session-scope.ts`](../src/server/session-scope.ts). New records persist
+`learningContext.source` (`material` | `chapter` | `nodes` | `course`),
+canonical tombstone-resolved `targetNodeIds`, a short `goal`, and the verified
+material snapshot when applicable. Client names/statements are never trusted:
+the creation route canonicalizes from the live graph, rejects unknown,
+out-of-range, oversized or mutually incompatible material + node picks before
+creating a record, and seeds chapter sessions from chapter nodes while material
+sessions carry only the selected passage (never chapter key points).
+
+The per-turn dynamic prompt states the goal, allowed material/nodes, current
+step and return condition; compaction receives the same scope block. The
+binding cannot be edited by model output. A direct same-course, one-hop,
+unmastered, non-supporting prerequisite may appear as a read-only aid (at most
+one; never for material sessions), and cross-subject comparison is limited to
+content the learner supplied in that turn with a visible **另开会话** entry.
+Legacy records recover only from their explicit course/chapter binding or the
+original `graph-context` marker; a legacy course-only record without either is
+readable but graph reads/writes are closed and it asks the learner to restart
+from the current course. A deleted course/chapter or a changed/unavailable
+material snapshot keeps the old transcript and passage readable without
+attaching the session to a new range or writing new graph evidence.
+
+Graph tools, practice targets/chains, file reads, job/subagent dispatch and
+plugin tools all receive the same server-assembled scope. Material and
+restricted sessions lose generic file/search/subagent/plugin/graph tools
+entirely; bound sessions filter prober/teacher candidates, anchors,
+misconception history, pagination and page output before model serialization.
+Practice `target` and `targetChainId` outside the scoped node/chain set are
+rejected; the DAG-CAT hint has no pickless whole-graph fallback, and the
+practice allocator never defaults to `activeNodes[0]`. Continue (`findResumableSession`)
+only resumes the newest unfinished chapter-scoped teach session; material and
+focused-node sessions are not taken over by chapter Continue.
+
 ### Streaming and recovery
 
 [`pi/ui-stream.ts`](../src/server/pi/ui-stream.ts) emits native agent events. Partial-message updates replace a slot; they are not accumulated text deltas. Replay retains settled events and the latest in-flight updates, with coalesced live fan-out. Tool IDs are uniquified against history so persistence, answer routing, and provider context agree.
@@ -65,7 +102,7 @@ Each explanation and its associated question share one durable side conversation
 
 A side answer is **not an application turn**. [`server/side-chat.ts`](../src/server/side-chat.ts) owns one tool-less streamed call per conversation on the session's selected model, with model/key readiness checks but no main-turn liveness, so a check, active problem, or running main turn does not block it. The helper receives a text reconstruction of the learner-visible lesson as a quoted document, not internal tool traffic or a compaction summary ([`core/side-chat.ts`](../src/core/side-chat.ts)). Open checks and active problems omit answer keys, explanations and committed solutions; question options use the learner's deterministic shuffled order. The helper receives its own thread once, separately from the lesson. Its fixed side-only brevity fragment follows the shared voice/accuracy/formatting appendix, favoring the smallest useful answer—normally one or two short sentences—rather than a mini-lesson. Closing detaches the view; Stop keeps the partial reply. Accepted usage is recorded in `turns` under the side answer's id. Changes announce on `side-chats-changed`; routes live under `app/api/chats/[id]/side-chats/`.
 
-`ChatRecord.sideChats` holds live UI history. At main-turn start and before each subsequent internal model call, the server gathers new raw exchanges from **all** conversations, including older steps, and appends attributed custom `side-question` entries without changing earlier native history. Internal updates use the SDK's next-turn preparation hook, with normal message lifecycle events after tool results. The first call and admission-recovery calls get fresh cargo through the SDK's initial steering poll. Neither path interrupts an active call or schedules an extra teacher response. They persist with that running turn, using its existing settlement/failure contract. The pre-turn compaction trigger includes prospective side exchanges, but summarizes only already-saved history—not those new exchanges. The final SDK request hook checks the actual context after prepared references and queued steering have joined, on initial and internal calls, against the selected model's input budget (with the output reserve bounded by its maximum output; an unknown window uses the configured budget). Oversized new exchanges stay pending, with no delivery watermark: an actionable local failed response preserves the main input and completed tools for Retry or a larger model. No internal compaction, automatic extra teacher call, silent dropping, or summarization of the new exchanges occurs. A local refusal restores unadmitted automatic input without authorization recovery; its error remains visible. Its settle-time compaction kick is skipped so Retry remains available, and that Retry may cross only compaction performed by its own preflight gate—not earlier compaction or intervening input. Silent idle/parked dismissals record only the dismissal; they cannot pre-publish unchecked side exchanges into compaction history. Live replies contribute only their currently available text; a later request appends the remaining suffix and terminal status, never the already-recorded prefix. Non-prefix corrections are explicitly attributed as updated wording rather than silently replacing earlier text. The main input remains write-ahead; raw side exchanges are already durable in `sideChats`. Tentative reference entries pass final request validation and, for subscriptions, the existing dispatch admission gate. Only admitted entries publish with the running turn's settlement; refusal withdraws only unadmitted transient references, not learner steers, completed tools, earlier admitted entries, or raw history. Those immutable entries hold the delivery watermarks, which survive restart and compaction; unadmitted requests and failed saves cannot consume new exchanges. An interrupted ephemeral run is reported once if its published partial has no surviving reply. Sibling questions defer delivery until all native results are adjacent. Main requests never wait for a helper, and helper settlement never writes main-context entries on its own. Native model projection renders updates as user-role reference, not tutor replies; the shared fragment explains provenance and continuations. Updates are available to teacher/practice context and compaction, but not treated as new learner submissions by extraction or continuation logic. Chat-record version 2 separates this contract from older applications; legacy development snapshot entries remain unchanged and seed the new delivery ledger.
+`ChatRecord.sideChats` holds live UI history. At main-turn start and before each subsequent internal model call, the server gathers new raw exchanges from **all** conversations, including older steps, and appends attributed custom `side-question` entries without changing earlier native history. Internal updates use the SDK's next-turn preparation hook, with normal message lifecycle events after tool results. The first call and admission-recovery calls get fresh cargo through the SDK's initial steering poll. Neither path interrupts an active call or schedules an extra teacher response. They persist with that running turn, using its existing settlement/failure contract. The pre-turn compaction trigger includes prospective side exchanges, but summarizes only already-saved history—not those new exchanges. The final SDK request hook checks the actual context after prepared references and queued steering have joined, on initial and internal calls, against the selected model's input budget (with the output reserve bounded by its maximum output; an unknown window uses the configured budget). Oversized new exchanges stay pending, with no delivery watermark: an actionable local failed response preserves the main input and completed tools for Retry or a larger model. No internal compaction, automatic extra teacher call, silent dropping, or summarization of the new exchanges occurs. A local refusal restores unadmitted automatic input without authorization recovery; its error remains visible. Its settle-time compaction kick is skipped so Retry remains available, and that Retry may cross only compaction performed by its own preflight gate—not earlier compaction or intervening input. Silent idle/parked dismissals record only the dismissal; they cannot pre-publish unchecked side exchanges into compaction history. Live replies contribute only their currently available text; a later request appends the remaining suffix and terminal status, never the already-recorded prefix. Non-prefix corrections are explicitly attributed as updated wording rather than silently replacing earlier text. The main input remains write-ahead; raw side exchanges are already durable in `sideChats`. Tentative reference entries pass final request validation and, for subscriptions, the existing dispatch admission gate. Only admitted entries publish with the running turn's settlement; refusal withdraws only unadmitted transient references, not learner steers, completed tools, earlier admitted entries, or raw history. Those immutable entries hold the delivery watermarks, which survive restart and compaction; unadmitted requests and failed saves cannot consume new exchanges. An interrupted ephemeral run is reported once if its published partial has no surviving reply. Sibling questions defer delivery until all native results are adjacent. Main requests never wait for a helper, and helper settlement never writes main-context entries on its own. Native model projection renders updates as user-role reference, not tutor replies; the shared fragment explains provenance and continuations. Updates are available to teacher/practice context and compaction, but not treated as new learner submissions by extraction or continuation logic. Chat-record version 3 adds persisted session-scope metadata while remaining readable from unstamped/v1/v2 records; legacy development snapshot entries remain unchanged and seed the new delivery ledger.
 
 ## Teaching and practice
 
@@ -87,7 +124,7 @@ Practice uses the same turn/persistence/recovery path, not a separate problem-se
 
 ### Session completion, probing fast lane, and pace
 
-A finished session carries `ChatRecord.completedAt`; absent means in progress. `POST /api/chats/:id/complete` silently settles a dangling question or problem, settles the session's real graph targets, stamps the timestamp without reordering the sidebar, and hands a Teach session's tail to extraction. Graph settlement is an LLM-graded recall summary when the learner supplied one; otherwise it is an idempotent `session_complete` demonstration for targets that have learner evidence and no negative evidence. `DELETE` on the same route reopens by clearing the stamp; the transcript and ledgers stay. A running turn refuses either direction with 409. A new learner submission clears the stamp, and a completed session shows no pending docks.
+A finished session carries `ChatRecord.completedAt`; absent means in progress. `POST /api/chats/:id/complete` silently settles a dangling question or problem, stamps the timestamp without reordering the sidebar, and hands a Teach session's tail to extraction. When the learner supplies a recall summary, the existing evaluator records `section_summary` evidence only for the session's scoped targets; clicking Finish without one writes no synthetic `session_complete` demonstration. Manual chapter completion remains a separate learner action. Evidence writes from questions/practice require an actually evaluated target inside the fixed scope; out-of-scope attributions and chains are skipped, FIRe propagation stays inside scope, and duplicate sync is idempotent by event key. `DELETE` on the same route reopens by clearing the stamp; the transcript and ledgers stay. A running turn refuses either direction with 409. A new learner submission clears the stamp, and a completed session shows no pending docks.
 
 `POST /api/chats/:id/skip-probe` is the learner's lane out of probing. It applies only to Teach sessions and never while a turn runs (400/409), and is idempotent once `probe_done` exists. It silently answers a dangling probe or plugin question, writes the schema-valid synthetic `probe_done` pair, ensures provider history starts from a user turn, clears a completion stamp, and queues the same probe→teach handoff a real `probe_done` fires. The prober budget is one or two questions, with handoff available immediately.
 
@@ -146,15 +183,17 @@ The [extractor](../src/agent/subagents/extraction.ts) reads source text and prop
 
 ### Extraction scope and node roles
 
-A session started from the map carries one `graph-context` marker with proposition ids, names, and statements. Session creation hydrates a title-only pick from the canonical first-line graph view (tombstone-resolved) and expands a `chapterId` to that chapter's node ids; the marker is the target list for probing, teaching, Finish settlement, and extraction scoping.
+Session extraction takes its single course from the persisted, verified `learningContext.courseId` (one course per session); it never infers courses from picked nodes or shared-node bindings. A bound session with no picks is still course-bound and creates only `supporting` nodes for that course. Plain sessions and notes imports keep their independent `concept` scope. Before merging, the pipeline re-resolves the current session scope and material validator; a deleted chat, changed binding/targets or changed material snapshot aborts the write without a checkpoint or graph mutation. Extraction scope filters the auditor's candidate graph and rejects links/chains whose endpoints fall outside the allowed node set; equal names, canonical keys or vectors do not merge across course scopes, and Graph CI rejects `merge_into` across disjoint course sets.
 
-A session is **course-bound** when a picked node belongs to a course, by node `courseIds` or chapter membership. A course-bound session puts those course ids on every node it creates and may create only `nodeRole: "supporting"` nodes; plain sessions and notes imports create `concept` nodes. A link to an existing node enriches it: the first ledger row keeps `name`, `statement`, `nodeRole`, and a valid `corePolarity`, while the session's phrasings and localized terms join `aliases` and `surfaceTerms`. `corePolarity` is a short token, never a pasted statement. Each session batch is asked for at most 3–5 enduring propositions, and not for metaphors, transitions, restatements, single-example numbers, or applicability conditions that belong in `regime`.
+A session started from the map carries one `graph-context` marker with canonical proposition ids, names, and statements rebuilt from the server graph (client text is ignored). Chapter sessions seed the marker from the chapter's current nodes; course-only sessions carry no automatic chapter expansion. The marker plus `learningContext.targetNodeIds`/`source`/`goal` is the target list for probing, teaching, Finish, and extraction scoping.
+
+A course-bound session puts its one course id on every node it creates and may create only `nodeRole: "supporting"` nodes; a link to an existing node enriches it: the first ledger row keeps `name`, `statement`, `nodeRole`, and a valid `corePolarity`, while the session's phrasings and localized terms join `aliases` and `surfaceTerms`. `corePolarity` is a short token, never a pasted statement. Each session batch is asked for at most 3–5 enduring propositions, and not for metaphors, transitions, restatements, single-example numbers, or applicability conditions that belong in `regime`.
 
 `supporting` nodes help a derivation but never own study work: `computeOuterFringe()` drops them and their edges, and `solveDailyQueue()` never schedules them. Any non-supporting row for the same id wins, so a linked concept cannot be downgraded; a dropped supporting premise leaves its conclusion ready instead of blocked, and creates no warmup review. The derived search index receives every touched node's merged ledger rows — aliases, terms, courses, regimes, and an upgraded bearer — not just the first row.
 
 With a strong model, chapter materialization asks for 4–7 cohesive concept nodes aligned with the chapter's key points and a non-empty acyclic prerequisite chain set. The deterministic fallback used without a strong model emits one node per syllabus line with a polarity token.
 
-Epistemic replay clears generic error-kind tags (`structural`, `cue_miss`, `execution_slip`, `careless`) after a clean unassisted demonstration; named misconceptions and `confusable:*` tags remain until their own evidence clears them. The prober's DAG-CAT hint starts from the session's picks and may add only their direct, unmastered (`< 0.75`), non-supporting prerequisites — never downstream nodes or mastered neighbours.
+Epistemic replay clears generic error-kind tags (`structural`, `cue_miss`, `execution_slip`, `careless`) after a clean unassisted demonstration; named misconceptions and `confusable:*` tags remain until their own evidence clears them. The prober's DAG-CAT hint starts from the session's scoped picks/targets and may add only direct unmastered (`< 0.75`), non-supporting same-scope prerequisites — never downstream nodes, external nodes or mastered neighbours; with no legal candidates it emits no hint rather than a whole-graph fallback. Teacher/practice graph tools and the practice allocator apply the same scope before candidate generation, ranking, pagination and serialization.
 
 ### Notes and source organization
 
@@ -371,27 +410,71 @@ text layer says so. HTML and unknown formats never render as text.
 A selection is `{kind, sourceId, revision, start, end}` in UTF-16 offsets of that
 normalized text, with the page when it lies inside one page. The server re-reads
 the source, rejects a changed revision with 409, rejects empty selections and
-more than 12000 code points, and recomputes the slice instead of trusting the
-client. Teaching posts the selection as `learningContext.material`; the server
-persists the verified snapshot in the new session's graph-context marker, so the
-teacher sees a quoted reference (not learner instructions) and history keeps the
-passage it started with. Extraction posts the same reference to
-`/api/maintenance`; the server resolves it before dispatch, records provenance
-under the `material:` namespace (never a fabricated chat id), and still uses the
-existing stale-safe chapter materialization basis. Closing, reading, a failed
-request or an empty selection creates no session and writes no progress.
+more than 12000 code points, rejects cross-page selections (asking the learner
+to select per page), and recomputes the slice instead of trusting the client.
+Teaching posts the selection as `learningContext.material`; the server persists
+the verified snapshot in the new session's graph-context marker, so the teacher
+sees a quoted reference (not learner instructions) and history keeps the
+passage it started with. A material session injects no chapter key points, and
+its model/tool registry has no generic file, search, subagent, plugin or graph
+tools; its target set is empty, so reading the passage never writes mastery.
+
+`POST /api/materials/<courseId>/original` serves controlled PDF bytes for the
+selected opaque source using the same course binding, source id, revision and
+binding-key verification; it rejects stale revisions with 409, content-type
+mismatch with 415 and path/URL injection with 400. The content viewer renders
+one page at a time with the bundled local pdfjs worker, cmaps and standard
+fonts (no CDN), supports page input, prev/next, zoom, fit width and keyboard
+navigation, and destroys the document/canvas on page/material/close/unmount.
+At pane widths ≥1000px the original and a text sidebar (PDF text / valid MinerU)
+sit side by side; narrower panes use Original / Text / MinerU tabs. Scanned
+PDFs still show the page image; corrupt or encrypted files show an explicit
+error. MinerU is shown only when the valid cache matches the original source
+digest, is labelled full-document parsing (no guessed page mapping), and a
+changed/invalid cache leaves the original available. Page/source switches clear
+the old selection so stale ranges cannot be submitted. The pre-submit summary
+shows source, page/page range, target course/chapter, selected text and code
+point count.
+
+Extraction posts the same reference to `/api/maintenance`; the server resolves
+it before dispatch, rejects manual source text combined with a material
+selection with 400, builds an immutable source reference (`version`, course/
+chapter ids, binding key, source SHA-256, body revision, MinerU Markdown digest
+when relevant, selection offsets/digest/page) and records provenance under the
+`material:` namespace (never a fabricated chat id). Before any graph, chapter,
+epistemic or index write, `materializeNaturalChapter` runs inside the write lock:
+it re-reads the latest chapter/source through the same controlled resolver,
+compares binding/version/digests/selection/page, and rejects changed, deleted,
+revoked or unavailable sources with a `material_changed` / `material_unavailable`
+stale result (no partial write); the UI keeps the draft and disables the old
+submit until reselected. Old in-flight material jobs without an immutable
+reference are refused with a reselect hint. Ordinary manual extraction adds no
+remote dependency, and unchanged/reordered chapters merge with the latest
+chapter record. Closing, reading, a failed request or an empty selection creates
+no session and writes no progress.
 
 ### Learning day, midnight and resume (F3)
 
-`src/server/learning-date.ts` is the single Shanghai-day calculation used by the
-summary and the explicit budget. The export registers one timer for the next
-local midnight (not a fixed 24-hour interval); when it fires, the same coalesced
-export recomputes, and a compute that crossed midnight discards its old date
-before publishing. A renderer returning to the foreground or waking from sleep
-requests the same idempotent export and rereads the queue. `0` remains a real
-budget, `budgetMinutes` accepts only integers from 0 through 1440, and queue
-previews never write the day file. Changing a task's study tag, date or period
-invalidates the suggestion query on both ends.
+`src/server/learning-date.ts` (shared pure `core/learning-date.ts`) is the single
+Shanghai-day calculation used by the summary, explicit budget and Home rollover.
+The export registers one timer for the next local midnight (not a fixed 24-hour
+interval); when it fires, the same coalesced export recomputes, and a compute
+that crossed midnight discards its old date before publishing. `0` remains a
+real budget, `budgetMinutes` accepts only integers from 0 through 1440, and
+queue previews never write the day file. Changing a task's study tag, date or
+period invalidates the suggestion query on both ends.
+
+The real `Home` owns the queue and mounts one `useLearningRollover` hook (the
+uncontrolled standalone `TodayQueueHome` reuses the same hook, never both on one
+page). It watches the visible midnight boundary and visibility/focus/desktop
+wake through one coalesced path: read `/api/learning/summary`; if the summary is
+already today fetch the queue, otherwise request one coalesced export and then
+fetch the queue. Concurrent events share the in-flight run; a late response for
+an older day is discarded and triggers one fresh run for the new day. While a
+crossed day is recomputing, or after failure, the old queue is hidden and the
+page shows refreshing/error with a manual Retry instead of yesterday's
+suggestions. Unmount clears timers/listeners and aborts in-flight requests; no
+teaching messages are resent or pending questions dropped.
 
 ### Courses layout and window floor (F2)
 

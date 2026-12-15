@@ -31,6 +31,7 @@ import type {
   ChapterExtractionPromptInput,
   ChapterExtractionProposal,
   ChapterExtractFn,
+  MaterialRevalidateFn,
   ProposedScopedNodeInput,
 } from "../agent/consolidation/chapter-materialize.ts";
 import type {
@@ -54,8 +55,16 @@ import {
 } from "../store/atomic-write.ts";
 import { reconcilePendingEpistemicSync } from "./epistemic-sync.ts";
 import { dispatchMaintenanceJob } from "./jobs.ts";
-import { MaterialError, resolveMaterialSelection } from "./course-materials.ts";
-import type { MaterialSelectionRef } from "../core/contracts/materials.ts";
+import {
+  buildMaterialExtractionSource,
+  MaterialError,
+  resolveMaterialSelection,
+  revalidateMaterialExtractionSource,
+} from "./course-materials.ts";
+import type {
+  MaterialExtractionSource,
+  MaterialSelectionRef,
+} from "../core/contracts/materials.ts";
 import { migrateLegacyGraphAndFlashcards } from "./migration-v1.ts";
 import {
   activeLockRegistry,
@@ -139,8 +148,14 @@ export type RunMaintenanceTaskInput =
       sourceText: string;
       deterministic?: boolean;
       candidateLimit?: number;
-      /** A server-verified passage; when present it replaces sourceText. */
+      /** A server-verified passage. Mutually exclusive with manual sourceText. */
       material?: MaterialSelectionRef & { courseId: string };
+      /** Immutable verified source reference carried by the task. */
+      materialSource?: MaterialExtractionSource;
+      /** Revalidation callback override (direct test/worker seam). */
+      revalidateMaterial?: MaterialRevalidateFn;
+      /** Extract callback override (direct test seam; HTTP cannot supply it). */
+      extractFn?: ChapterExtractFn;
     }
   | {
       kind: "drill_precompile";
@@ -1121,6 +1136,15 @@ export async function runMaintenanceTask(
         }
         let provenanceChatId: string | undefined;
         let provenanceMessageId: string | undefined;
+        let materialSource = input.materialSource;
+        let revalidateMaterial = input.revalidateMaterial;
+        if (input.material && typeof sourceText === "string" && sourceText.trim().length > 0) {
+          throw new MaintenanceError(
+            "Manual sourceText cannot be combined with a material selection",
+            400,
+            "material_with_source_text",
+          );
+        }
         if (input.material) {
           if (input.material.courseId !== chapter.courseId) {
             throw new MaintenanceError(
@@ -1142,6 +1166,12 @@ export async function runMaintenanceTask(
             throw err;
           }
           sourceText = snapshot.text;
+          materialSource = buildMaterialExtractionSource(
+            input.material.courseId,
+            chapter.chapterId,
+            snapshot,
+          );
+          revalidateMaterial ??= revalidateMaterialExtractionSource;
           provenanceChatId = `material:${snapshot.kind}`;
           provenanceMessageId = `${snapshot.sourceId}@${snapshot.revision}#${snapshot.start}-${snapshot.end}`;
         }
@@ -1153,9 +1183,11 @@ export async function runMaintenanceTask(
           );
         }
 
-        const extractFn = input.deterministic
-          ? buildDeterministicChapterExtractor(chapter)
-          : buildStrongModelChapterExtractor();
+        const extractFn =
+          input.extractFn ??
+          (input.deterministic
+            ? buildDeterministicChapterExtractor(chapter)
+            : buildStrongModelChapterExtractor());
 
         const matResult = await dispatchMaintenanceJob("chapter_materialize", {
           chapter,
@@ -1164,6 +1196,8 @@ export async function runMaintenanceTask(
           candidateLimit: input.candidateLimit,
           ...(provenanceChatId ? { provenanceChatId } : {}),
           ...(provenanceMessageId ? { provenanceMessageId } : {}),
+          ...(materialSource ? { materialSource } : {}),
+          ...(revalidateMaterial ? { revalidateMaterial } : {}),
         });
 
         if (matResult.materialized) {

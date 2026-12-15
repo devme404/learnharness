@@ -354,7 +354,12 @@ export function CoursesWorkspace(props: CoursesWorkspaceProps) {
         ref={contentScrollRef}
         className="min-h-0 flex-1 overflow-y-auto px-5 md:px-8"
       >
-        <div className="relative mx-auto flex w-full max-w-6xl items-start gap-4 py-4">
+        <div
+          className={cn(
+            "relative mx-auto flex w-full items-start gap-4 py-4",
+            model.detailTab === "materials" ? "max-w-[1600px]" : "max-w-6xl",
+          )}
+        >
           {activeTab === "courses" &&
             layout !== "narrow" &&
             layout !== "compact" && (

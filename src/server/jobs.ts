@@ -83,11 +83,16 @@ import {
   runNightLlamaEmbedBatch,
   type ChapterMaterializeDeps,
   type ChapterMaterializeResult,
+  type MaterialRevalidateFn,
   type NightConsolidationDeps,
   type NightConsolidationResult,
   type NightLlamaEmbedResult,
   type NodeLockChecker,
 } from "../agent/consolidation/index.ts";
+import type {
+  MaterialExtractionSource,
+  MaterialSelectionRef,
+} from "../core/contracts/materials.ts";
 import {
   compileMicroDrillsBatch,
   type CompileMicroDrillsBatchInput,
@@ -1195,6 +1200,12 @@ export interface ChapterMaterializeJobPayload {
   provenanceChatId?: string;
   provenanceMessageId?: string;
   nowIso?: () => string;
+  /** Immutable verified source reference; present for material extraction. */
+  materialSource?: MaterialExtractionSource;
+  /** Optional raw selection (direct dispatch/test seam); resolved server-side. */
+  material?: MaterialSelectionRef & { courseId: string };
+  /** Re-verification callback; defaults to the controlled material resolver. */
+  revalidateMaterial?: MaterialRevalidateFn;
 }
 
 export interface ConsolidationBatchJobPayload {
@@ -1264,6 +1275,90 @@ export async function dispatchMaintenanceJob<K extends MaintenanceJobKind>(
     switch (kind) {
       case "chapter_materialize": {
         const p = payload as ChapterMaterializeJobPayload;
+        let sourceText = p.sourceText;
+        let materialSource = p.materialSource;
+        let revalidateMaterial = p.revalidateMaterial;
+        if (p.material) {
+          const materials = await import("./course-materials.ts");
+          const snapshot = await materials.resolveMaterialSelection(
+            p.material.courseId,
+            p.material,
+          );
+          sourceText = snapshot.text;
+          materialSource = materials.buildMaterialExtractionSource(
+            p.material.courseId,
+            p.chapter.chapterId,
+            snapshot,
+          );
+          revalidateMaterial ??= materials.revalidateMaterialExtractionSource;
+        }
+        if (!materialSource && p.provenanceChatId?.startsWith("material:")) {
+          return {
+            materialized: false,
+            stale: true,
+            staleCode: "material_changed",
+            staleReason:
+              "This old material extraction lacks a verifiable source version; select the passage again.",
+            chapterId: p.chapter.chapterId,
+            status: p.chapter.materializationStatus,
+            candidateHitCount: 0,
+            addedNodeIds: [],
+            linkedNodeIds: [],
+            addedChainIds: [],
+            addedCrossEdgeIds: [],
+            violations: [],
+          } as unknown as MaintenanceJobResultMap[K];
+        }
+        if (
+          materialSource &&
+          (materialSource.courseId !== p.chapter.courseId ||
+            materialSource.chapterId !== p.chapter.chapterId)
+        ) {
+          return {
+            materialized: false,
+            stale: true,
+            staleCode: "material_changed",
+            staleReason:
+              "The selected material belongs to a different course/chapter; select the passage again.",
+            chapterId: p.chapter.chapterId,
+            status: p.chapter.materializationStatus,
+            candidateHitCount: 0,
+            addedNodeIds: [],
+            linkedNodeIds: [],
+            addedChainIds: [],
+            addedCrossEdgeIds: [],
+            violations: [],
+          } as unknown as MaintenanceJobResultMap[K];
+        }
+        if (materialSource) {
+          revalidateMaterial ??= async (ref) => {
+            const materials = await import("./course-materials.ts");
+            return materials.revalidateMaterialExtractionSource(ref);
+          };
+          const check = await revalidateMaterial(materialSource);
+          if (check.status !== "ok") {
+            return {
+              materialized: false,
+              stale: true,
+              staleCode:
+                check.status === "unavailable"
+                  ? "material_unavailable"
+                  : "material_changed",
+              ...(check.reason ? { staleReason: check.reason } : {}),
+              chapterId: p.chapter.chapterId,
+              status: p.chapter.materializationStatus,
+              candidateHitCount: 0,
+              addedNodeIds: [],
+              linkedNodeIds: [],
+              addedChainIds: [],
+              addedCrossEdgeIds: [],
+              violations: [],
+            } as unknown as MaintenanceJobResultMap[K];
+          }
+          if (check.text !== undefined && check.text !== sourceText) {
+            sourceText = check.text;
+          }
+        }
         return (await materializeNaturalChapter(
           {
             hypergraphStore: deps.hypergraphStore ?? stores.graphStore,
@@ -1275,9 +1370,11 @@ export async function dispatchMaintenanceJob<K extends MaintenanceJobKind>(
             candidateLimit: p.candidateLimit,
             provenanceChatId: p.provenanceChatId,
             nowIso: p.nowIso,
+            ...(materialSource ? { materialSource } : {}),
+            ...(revalidateMaterial ? { revalidateMaterial } : {}),
           },
           p.chapter,
-          p.sourceText,
+          sourceText,
         )) as MaintenanceJobResultMap[K];
       }
       case "consolidation_batch": {
