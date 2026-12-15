@@ -20,7 +20,11 @@ import type {
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { runSubagent } from "../agent/subagents/pi-run.ts";
 import { emit } from "../core/events.ts";
-import { readCourseAssignmentsSource, type SourceAssignment } from "./personal-system.ts";
+import {
+  readCourseAssignmentsSource,
+  type SourceAssignment,
+  type SourceAssignmentsPage,
+} from "./personal-system.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
 
 export class LearningAssociationError extends Error {
@@ -138,6 +142,70 @@ const MILESTONE_KINDS: ReadonlySet<string> = new Set([
 
 const MAX_MATERIAL_CHARS = 20_000;
 const MAX_MATERIAL_TEXT = 4_000;
+
+const MAX_ASSIGNMENT_SOURCE_PAGES = 20;
+
+async function readAllAssignmentPages(
+  reader: SourceReader,
+  canvasCourseId: string,
+): Promise<SourceAssignmentsPage> {
+  const items: SourceAssignment[] = [];
+  let first: SourceAssignmentsPage | null = null;
+  let offset = 0;
+  for (let pageIndex = 0; pageIndex < MAX_ASSIGNMENT_SOURCE_PAGES; pageIndex += 1) {
+    const page = await reader(canvasCourseId, offset, 100);
+    if (page.status !== "ready") return page;
+    first ??= page;
+    items.push(...page.items);
+    if (!page.complete) {
+      return {
+        ...first,
+        ...page,
+        items,
+        complete: false,
+        nextOffset: page.nextOffset ?? null,
+      };
+    }
+    const next = page.nextOffset;
+    if (next === null || next === undefined) {
+      return {
+        ...first,
+        ...page,
+        items,
+        complete: true,
+        nextOffset: null,
+        total: page.total ?? items.length,
+      };
+    }
+    if (
+      typeof next !== "number" ||
+      !Number.isFinite(next) ||
+      next <= offset ||
+      next >= MAX_ASSIGNMENT_SOURCE_PAGES * 100
+    ) {
+      return {
+        ...first,
+        ...page,
+        items,
+        complete: false,
+        nextOffset: null,
+        error: "Assignment source pagination is invalid or exceeds the local limit",
+      };
+    }
+    offset = next;
+  }
+  return {
+    ...(first ?? {
+      status: "unavailable",
+      items: [],
+      reason: "Assignment source returned no pages",
+    }),
+    items,
+    complete: false,
+    nextOffset: null,
+    error: "Assignment source pagination limit reached",
+  };
+}
 
 function nowIsoOf(deps: AssociationDeps): string {
   return deps.now ? deps.now() : new Date().toISOString();
@@ -373,7 +441,7 @@ export async function confirmAssignmentAssociation(
       "course_unbound",
     );
   }
-  const source = await reader(course.canvasCourseId, 0, 100);
+  const source = await readAllAssignmentPages(reader, course.canvasCourseId);
   if (source.status !== "ready") {
     throw new LearningAssociationError(
       source.reason ?? "Personal System source is unavailable",
@@ -559,6 +627,7 @@ export async function refreshAssignmentAssociations(
   const nowIso = nowIsoOf(deps);
   const errors: string[] = [];
   const updates = new Map<string, MilestoneSourceLink | undefined>();
+  const baselineLinks = new Map<string, string>();
   const courses = options.courseId
     ? snapshot.courses.filter((course) => course.courseId === options.courseId)
     : snapshot.courses;
@@ -568,6 +637,9 @@ export async function refreshAssignmentAssociations(
         milestone.courseId === course.courseId && milestone.sourceLink,
     );
     if (links.length === 0) continue;
+    for (const milestone of links) {
+      baselineLinks.set(milestone.milestoneId, JSON.stringify(milestone.sourceLink ?? null));
+    }
     if (!course.canvasCourseId) {
       errors.push(`${course.courseId}: no bound Canvas source`);
       for (const milestone of links) {
@@ -582,7 +654,7 @@ export async function refreshAssignmentAssociations(
       }
       continue;
     }
-    const source = await reader(course.canvasCourseId, 0, 100);
+    const source = await readAllAssignmentPages(reader, course.canvasCourseId);
     if (source.status !== "ready") {
       errors.push(`${course.courseId}: ${source.reason ?? "source unavailable"}`);
       for (const milestone of links) {
@@ -654,6 +726,14 @@ export async function refreshAssignmentAssociations(
       const live = stores.curriculumStore.readCourses();
       const milestones = live.milestones.map((milestone) => {
         if (!updates.has(milestone.milestoneId)) return milestone;
+        if (
+          baselineLinks.get(milestone.milestoneId) !==
+          JSON.stringify(milestone.sourceLink ?? null)
+        ) {
+          // A concurrent unlink/resolve/confirm changed the live association;
+          // never overwrite that later user or confirmation decision.
+          return milestone;
+        }
         const next = updates.get(milestone.milestoneId);
         if (!next) {
           const { sourceLink: _removed, ...rest } = milestone;

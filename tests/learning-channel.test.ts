@@ -380,4 +380,60 @@ describe("R3 learning channel", () => {
     assert.equal(first.goalVersion, second.goalVersion);
     assert.deepEqual(first.baseline.milestoneForecasts, second.baseline.milestoneForecasts);
   });
+
+  it("covers course goals/weights and evidence in versions and accepts bounded candidate sets", () => {
+    seed();
+    const before = channelVersions(NOW_MS);
+    const state = stores.curriculumStore.readState();
+    stores.curriculumStore.writeState({
+      ...state,
+      courses: state.courses.map((course) => ({
+        ...course,
+        goal: "Master conditioning",
+      })),
+    });
+    const goalChanged = channelVersions(NOW_MS);
+    assert.notEqual(goalChanged.goalVersion, before.goalVersion);
+
+    const weightedState = stores.curriculumStore.readState();
+    stores.curriculumStore.writeState({
+      ...weightedState,
+      courses: weightedState.courses.map((course) => ({ ...course, dailyWeight: 0.5 })),
+    });
+    assert.notEqual(channelVersions(NOW_MS).goalVersion, goalChanged.goalVersion);
+
+    const beforeEvidence = channelVersions(NOW_MS);
+    stores.epistemicStore.appendEvents([
+      {
+        eventId: "channel-test:event-1:n1",
+        timestamp: "2030-03-05T01:00:00.000Z",
+        courseId: "course_a",
+        sourceKind: "practice",
+        nodeId: "n1",
+        status: "demonstrated",
+        tierEvaluated: 1,
+        directAttempt: true,
+        hintRung: 0,
+      },
+    ]);
+    const afterEvidence = channelVersions(NOW_MS);
+    assert.notEqual(afterEvidence.planVersion, beforeEvidence.planVersion);
+
+    const candidates = Array.from({ length: 12 }, (_, index) => ({
+      id: `candidate-${index}`,
+      addedSlots: [{ date: "2030-03-06", start: "10:00", end: "10:30" }],
+    }));
+    const compared = compareTimeCandidates(
+      {
+        nowMs: NOW_MS,
+        timezone: "Asia/Shanghai",
+        horizonDays: 14,
+        days: [{ date: "2030-03-06", budgetMinutes: 60 }],
+        candidates,
+      },
+      { now: () => NOW_MS },
+    );
+    assert.equal(compared.candidates.length, 12);
+    seed();
+  });
 });

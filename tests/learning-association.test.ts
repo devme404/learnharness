@@ -790,3 +790,107 @@ describe("summary export associations", () => {
     assert.deepEqual(read.summary?.associations, raw.associations);
   });
 });
+
+
+describe("association source pagination and refresh concurrency", () => {
+  it("follows nextOffset pages for confirmation and refresh", async () => {
+    seedCourse();
+    const pageOne = Array.from({ length: 100 }, (_, index) =>
+      assignment(`bulk-${index + 1}`),
+    );
+    const pageTwo = [assignment("101", { title: "Second page assignment", version: "v7" })];
+    const pagedReader = async (_courseId: string, offset = 0, limit = 100) => {
+      assert.equal(limit, 100);
+      if (offset === 0) {
+        return sourcePage(pageOne, { nextOffset: 100, total: 101 });
+      }
+      assert.equal(offset, 100);
+      return sourcePage(pageTwo, { total: 101 });
+    };
+    const confirmed = await confirmAssignmentAssociation(
+      {
+        courseId: "course_a",
+        assignmentId: "101",
+        expectedSourceVersion: "v7",
+        target: {
+          mode: "new",
+          title: "Second page scope",
+          dueDate: "2030-03-12T16:00:00.000Z",
+          chapterIds: ["ch_a2"],
+          nodeIds: [],
+        },
+      },
+      { sourceReader: pagedReader },
+    );
+    assert.equal(confirmed.idempotent, false);
+    assert.equal(confirmed.link.assignmentId, "101");
+    const refreshed = await refreshAssignmentAssociations(
+      { courseId: "course_a" },
+      {
+        sourceReader: async (_courseId: string, offset = 0, limit = 100) => {
+          assert.equal(limit, 100);
+          if (offset === 0) {
+            return sourcePage(pageOne, { nextOffset: 100, total: 101 });
+          }
+          return sourcePage(pageTwo, { total: 101 });
+        },
+      },
+    );
+    assert.equal(refreshed.status, "ready");
+    const link = stores.curriculumStore
+      .readCourses()
+      .milestones.find((milestone) => milestone.sourceLink?.assignmentId === "101")
+      ?.sourceLink;
+    assert.equal(link?.state, "active");
+    assert.equal(link?.sourceVersion, "v7");
+  });
+
+  it("does not resurrect an association unlinked while refresh is reading the source", async () => {
+    seedCourse();
+    await confirmAssignmentAssociation(
+      {
+        courseId: "course_a",
+        assignmentId: "1",
+        expectedSourceVersion: "v1",
+        target: { mode: "existing", milestoneId: "m_manual" },
+      },
+      { sourceReader: async () => sourcePage([assignment("1")]) },
+    );
+    let release!: () => void;
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const slowReader = async () => {
+      calls += 1;
+      if (calls === 1) {
+        markStarted();
+        await gate;
+      }
+      return sourcePage([
+        assignment("1", {
+          version: "v2",
+          dueAt: "2030-03-08T15:59:00.000Z",
+          observedAt: "2030-03-05T02:00:00.000Z",
+        }),
+      ]);
+    };
+    const refreshing = refreshAssignmentAssociations(
+      { courseId: "course_a" },
+      { sourceReader: slowReader, now: () => "2030-03-05T02:30:00.000Z" },
+    );
+    await started;
+    await unlinkAssignmentAssociation("course_a", "1");
+    release();
+    const result = await refreshing;
+    assert.equal(result.status, "ready");
+    const milestone = stores.curriculumStore
+      .readCourses()
+      .milestones.find((item) => item.milestoneId === "m_manual")!;
+    assert.equal(milestone.sourceLink, undefined);
+  });
+});

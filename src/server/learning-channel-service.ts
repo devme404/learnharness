@@ -34,6 +34,7 @@ import { stores } from "./stores.ts";
 export const LEARNING_CHANNEL_PROTOCOL = 1;
 export const LEARNING_CHANNEL_TIMEZONE = "Asia/Shanghai";
 export const LEARNING_CHANNEL_MAX_HORIZON_DAYS = 28;
+export const LEARNING_CHANNEL_MAX_CANDIDATES = 128;
 
 export class LearningChannelError extends Error {
   readonly code: string;
@@ -68,6 +69,35 @@ export interface ChannelVersions {
   planVersion: string;
 }
 
+function graphInputDigest(): string {
+  const graphStore = stores.graphStore as typeof stores.graphStore & {
+    readScopedNodes?: () => unknown;
+    readChains?: () => unknown;
+    readCrossEdges?: () => unknown;
+    readTombstones?: () => unknown;
+  };
+  try {
+    return digest({
+      nodes:
+        typeof graphStore.readScopedNodes === "function"
+          ? graphStore.readScopedNodes()
+          : graphStore.readNodes(),
+      chains:
+        typeof graphStore.readChains === "function" ? graphStore.readChains() : [],
+      crossEdges:
+        typeof graphStore.readCrossEdges === "function"
+          ? graphStore.readCrossEdges()
+          : [],
+      tombstones:
+        typeof graphStore.readTombstones === "function"
+          ? graphStore.readTombstones()
+          : [],
+    });
+  } catch {
+    return "graph_unavailable";
+  }
+}
+
 export function channelVersions(nowMs: number = Date.now()): ChannelVersions {
   const state = stores.curriculumStore.readState();
   const snapshot = stores.curriculumStore.readCourses();
@@ -75,16 +105,26 @@ export function channelVersions(nowMs: number = Date.now()): ChannelVersions {
     courses: state.courses.map((course) => ({
       courseId: course.courseId,
       title: course.title,
+      goal: course.goal,
       lifecycle: course.lifecycle,
       currentChapterId: course.currentChapterId,
       canvasCourseId: course.canvasCourseId,
       targetRetentionBand: course.targetRetentionBand,
+      dailyWeight: course.dailyWeight,
     })),
     milestones: state.milestones,
     chapters: state.chapters,
   });
+  let events: unknown = null;
+  try {
+    events = stores.epistemicStore.readEvents();
+  } catch {
+    events = "events_unavailable";
+  }
   const planVersion = digest({
     goalVersion,
+    events,
+    graph: graphInputDigest(),
     constraints: state.constraints,
     deferredNodeIdsByCourse: state.deferredNodeIdsByCourse,
     terms: state.terms,
@@ -239,10 +279,10 @@ function parseCompareParams(params: unknown): ParsedCompareParams {
     days.push(day);
   }
   const rawCandidates = params.candidates === undefined ? [] : params.candidates;
-  if (!Array.isArray(rawCandidates) || rawCandidates.length > 10) {
+  if (!Array.isArray(rawCandidates) || rawCandidates.length > LEARNING_CHANNEL_MAX_CANDIDATES) {
     throw new LearningChannelError(
       "invalid_params",
-      "candidates must be an array of at most 10 options",
+      `candidates must be an array of at most ${LEARNING_CHANNEL_MAX_CANDIDATES} options`,
     );
   }
   const seenIds = new Set<string>();
@@ -819,13 +859,13 @@ export function simulateLearningScenarios(
   const baseBudget: Record<string, number> = {};
   const baseHard: Record<string, number> = {};
   const baseSlots: Record<string, TimeSlot[]> = {};
-  const hasSlots = new Set<string>();
+  const baseHasSlots = new Set<string>();
   for (const day of parsed.days) {
     if (day.budgetMinutes !== undefined) baseBudget[day.date] = day.budgetMinutes;
     if (day.hardMaxMinutes !== undefined) baseHard[day.date] = day.hardMaxMinutes;
     if (day.slots !== undefined) {
       baseSlots[day.date] = day.slots.map((slot) => ({ ...slot }));
-      hasSlots.add(day.date);
+      baseHasSlots.add(day.date);
     }
   }
   const explicitToday = readExplicitBudget(nowMs);
@@ -846,7 +886,7 @@ export function simulateLearningScenarios(
     hardMaxMinutesByDate: baseHard,
     horizonDays: parsed.horizonDays,
     nowMs,
-    ...(hasSlots.size > 0 ? { slotsByDate: baseSlots } : {}),
+    ...(baseHasSlots.size > 0 ? { slotsByDate: baseSlots } : {}),
   };
   const baselineSim = simulateHorizonFeasibility(baseInput);
   const baseline = summarizeSimulation(nowMs, baselineSim);
@@ -873,6 +913,7 @@ export function simulateLearningScenarios(
     for (const [date, list] of Object.entries(baseSlots)) {
       slots[date] = list.map((slot) => ({ ...slot }));
     }
+    const hasSlots = new Set(baseHasSlots);
     for (const remove of changes.removeSlots ?? []) {
       slots[remove.date] = (slots[remove.date] ?? []).filter(
         (slot) => !(slot.start === remove.start && slot.end === remove.end),

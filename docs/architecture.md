@@ -483,9 +483,11 @@ non-private or non-owned paths disable it. Requests are newline-delimited JSON
 with a 1.5s timeout; errors are explicit codes (`invalid_params`,
 `unsupported_protocol`, `timezone_mismatch`, `version_changed`,
 `unsupported_operation`). `hello` exposes current Shanghai learning date and
-goal/plan digests; `compare` requires matching digests and the Asia/Shanghai
-timezone, simulates baseline versus candidate added slots over the same pure M1
-math and writes nothing.
+goal/plan digests; the digests cover course goals and weights, milestones,
+chapters, curriculum constraints/terms, epistemic events, graph inputs and
+today's explicit budget. `compare` requires matching digests and the
+Asia/Shanghai timezone, simulates baseline versus candidate added slots over the
+same pure M1 math (bounded to 128 candidates) and writes nothing.
 
 Segmented scheduling accepts per-day confirmed slots: overlapping/adjacent
 windows are unioned for capacity, the effective budget is capped by slot
@@ -496,7 +498,12 @@ and preview. When Personal System exposes an effective `followConfirmed`
 authorization, Dtudy reads its read-only `/api/learning/planner-input` endpoint
 and uses those clipped confirmed slots and daily cap; a same-day manual budget
 (including zero) still wins and an unavailable PS service falls back to
-autonomous Dtudy scheduling without caching old permission.
+autonomous Dtudy scheduling without caching old permission. In the day input
+contract an omitted `slots` key means no confirmed-slot override (normal budget
+resolution applies); an explicit `slots: []` means confirmed zero slots for
+that day and caps capacity to zero. Personal System's planner baseline omits the
+property on days without study intervals, while follow input keeps explicit
+per-day confirmed slots.
 
 The explicit daily budget lives in `data/learning-budget.json` and applies to
 every queue read for that local day — `0` is a real budget. Reads never write
@@ -531,8 +538,17 @@ inbox work, publishes summaries or changes budgets; repeated fixed-clock calls
 and shuffled scenario order produce identical per-scenario results. Personal
 System owns Agent intent/time selection and L2/L3 write policy; Dtudy only
 returns the deterministic comparison, forecast assumptions and evidence/scope
-gaps for explanation. Duration calibration reports insufficient data for the
-current synthetic/no-trusted-record state without adding capture.
+gaps for explanation. Each scenario keeps its own slot-presence set so one
+scenario's added/removed dates never affect another. Duration calibration reports
+insufficient data for the current synthetic/no-trusted-record state without
+adding capture.
+
+Association discovery and refresh read Personal System assignment pages by
+following `nextOffset` with a bounded local page limit (up to 20 pages), so a
+complete source with more than 100 assignments does not look withdrawn or fail
+confirmation. Refresh builds updates from a network snapshot but re-checks each
+live milestone's baseline `sourceLink` inside the ledger write lock; a concurrent
+unlink, resolution or confirmation is preserved rather than overwritten.
 
 ### Daily budget and milestone forecast semantics
 
