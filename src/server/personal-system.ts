@@ -600,3 +600,108 @@ export async function readCourseAssignmentsSource(
     items,
   };
 }
+
+export interface SourcePlannerDay {
+  date: string;
+  slots: Array<{ start: string; end: string }>;
+  hardMaxMinutes?: number;
+  budgetMinutes?: number;
+}
+
+export interface SourcePlannerInput {
+  status: SourceStatus;
+  followConfirmed: boolean;
+  reason?: string;
+  timezone?: string;
+  date?: string;
+  calendarStatus?: string;
+  days: SourcePlannerDay[];
+}
+
+/**
+ * Read Personal System's current follow authorization and confirmed study
+ * slots (B4.2). An unavailable service is never treated as cached permission:
+ * callers fall back to Dtudy's standalone scheduling.
+ */
+export async function readPsPlannerInput(
+  nowMs: number = Date.now(),
+): Promise<SourcePlannerInput> {
+  const now = new Date(nowMs).toISOString();
+  const result = await readJson(
+    `/api/learning/planner-input?now=${encodeURIComponent(now)}`,
+  );
+  if (!result.ok) {
+    return { status: "unavailable", followConfirmed: false, days: [], reason: result.reason };
+  }
+  const payload = result.data;
+  if (!isRecord(payload) || typeof payload.followConfirmed !== "boolean") {
+    return {
+      status: "unavailable",
+      followConfirmed: false,
+      days: [],
+      reason: "Personal System returned an invalid planner input",
+    };
+  }
+  const rawDays = payload.days === undefined ? [] : payload.days;
+  if (!Array.isArray(rawDays)) {
+    return {
+      status: "unavailable",
+      followConfirmed: false,
+      days: [],
+      reason: "Personal System returned invalid planner days",
+    };
+  }
+  const days: SourcePlannerDay[] = [];
+  for (const raw of rawDays) {
+    if (!isRecord(raw) || typeof raw.date !== "string") {
+      return {
+        status: "unavailable",
+        followConfirmed: false,
+        days: [],
+        reason: "Personal System returned an invalid planner day",
+      };
+    }
+    const rawSlots = Array.isArray(raw.slots) ? raw.slots : null;
+    if (!rawSlots) {
+      return {
+        status: "unavailable",
+        followConfirmed: false,
+        days: [],
+        reason: "Personal System returned invalid planner slots",
+      };
+    }
+    const slots: SourcePlannerDay["slots"] = [];
+    for (const slot of rawSlots) {
+      if (
+        !isRecord(slot) ||
+        typeof slot.start !== "string" ||
+        typeof slot.end !== "string"
+      ) {
+        return {
+          status: "unavailable",
+          followConfirmed: false,
+          days: [],
+          reason: "Personal System returned an invalid planner slot",
+        };
+      }
+      slots.push({ start: slot.start, end: slot.end });
+    }
+    const day: SourcePlannerDay = { date: raw.date, slots };
+    if (typeof raw.hardMaxMinutes === "number" && Number.isFinite(raw.hardMaxMinutes)) {
+      day.hardMaxMinutes = raw.hardMaxMinutes;
+    }
+    if (typeof raw.budgetMinutes === "number" && Number.isFinite(raw.budgetMinutes)) {
+      day.budgetMinutes = raw.budgetMinutes;
+    }
+    days.push(day);
+  }
+  return {
+    status: "ready",
+    followConfirmed: payload.followConfirmed,
+    ...(text(payload.reason) ? { reason: text(payload.reason)! } : {}),
+    ...(text(payload.timezone) ? { timezone: text(payload.timezone)! } : {}),
+    ...(text(payload.date) ? { date: text(payload.date)! } : {}),
+    ...(text(payload.calendarStatus) ? { calendarStatus: text(payload.calendarStatus)! } : {}),
+    days,
+  };
+}

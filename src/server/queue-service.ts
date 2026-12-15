@@ -39,6 +39,7 @@ import {
 	type Term,
 	type TombstoneEntry,
 	type TriageProposal,
+	type TimeSlot,
 	type DerivedNodeState,
 } from "../core/index.ts";
 import { emit } from "../core/events.ts";
@@ -71,6 +72,7 @@ import {
 import { runSubagent } from "../agent/subagents/pi-run.ts";
 export { ScheduleNegotiationError };
 import { readExplicitBudget } from "./daily-budget.ts";
+import { readPsPlannerInput } from "./personal-system.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
 import { resolveChatScope } from "./session-scope.ts";
 
@@ -101,6 +103,16 @@ export interface QueueServiceDeps {
 	engine?: PiEngine;
 	runSubagentFn?: RunSubagentFn;
 	evaluateReadingSummaryFn?: SectionSummaryEvaluateFn;
+	timeInputLoader?: (nowMs: number) => Promise<{
+		status: "ready" | "unavailable";
+		followConfirmed: boolean;
+		timezone?: string;
+		days: Array<{
+			date: string;
+			slots: Array<{ start: string; end: string }>;
+			hardMaxMinutes?: number;
+		}>;
+	} | null>;
 }
 
 export interface GetTodayQueueOptions {
@@ -136,6 +148,7 @@ export interface TodayQueueResponse {
 	codeDefenseSummary: CodeDefenseSummary;
 	horizonFeasible: boolean;
 	budgetAssumption: BudgetAssumption;
+	timeSource: "ps-follow-slots" | "dtudy-autonomous";
 	dayBudgets: DayBudgetPlan[];
 	milestoneForecasts: MilestoneForecast[];
 	/** courseId → the user's course title, so surfaces never show a slug. */
@@ -243,6 +256,7 @@ function resolveDeps(deps: QueueServiceDeps = {}) {
 		engine: deps.engine,
 		runSubagentFn: deps.runSubagentFn,
 		evaluateReadingSummaryFn: deps.evaluateReadingSummaryFn,
+		timeInputLoader: deps.timeInputLoader,
 	};
 }
 
@@ -285,6 +299,7 @@ function resolveTodayBudget(
 	requested: number | undefined,
 	terms: ReadonlyArray<Term>,
 	constraints: ReadonlyArray<ScheduleConstraint>,
+	hardMaxMinutes: number | undefined,
 	nowMs: number = Date.now(),
 ): DayBudgetResolution {
 	const dateIso = learningDateIso(nowMs);
@@ -302,6 +317,7 @@ function resolveTodayBudget(
 			dateIso,
 			todayIso: dateIso,
 			manualTodayMinutes: manual,
+			hardMaxMinutes,
 			constraints,
 		});
 	}
@@ -311,8 +327,55 @@ function resolveTodayBudget(
 		todayIso: dateIso,
 		termBudgetMinutes: term.minutes,
 		defaultBudgetMinutes: DEFAULT_DAILY_BUDGET_MINUTES,
+		hardMaxMinutes,
 		constraints,
 	});
+}
+
+interface FollowTimeInput {
+	active: boolean;
+	slotsByDate?: Record<string, TimeSlot[]>;
+	hardMaxMinutesByDate?: Record<string, number>;
+	todaySlots?: TimeSlot[];
+	todayHardMax?: number;
+}
+
+async function loadFollowTimeInput(
+	resolved: ReturnType<typeof resolveDeps>,
+	nowMs: number,
+	dateIso: string,
+): Promise<FollowTimeInput> {
+	let input: Awaited<ReturnType<NonNullable<QueueServiceDeps["timeInputLoader"]>>>;
+	try {
+		input = resolved.timeInputLoader
+			? await resolved.timeInputLoader(nowMs)
+			: await readPsPlannerInput(nowMs);
+	} catch {
+		input = null;
+	}
+	if (
+		!input ||
+		input.status !== "ready" ||
+		!input.followConfirmed ||
+		input.timezone !== "Asia/Shanghai"
+	) {
+		return { active: false };
+	}
+	const slotsByDate: Record<string, TimeSlot[]> = {};
+	const hardMaxMinutesByDate: Record<string, number> = {};
+	for (const day of input.days) {
+		slotsByDate[day.date] = day.slots.map((slot) => ({ ...slot }));
+		if (typeof day.hardMaxMinutes === "number" && Number.isFinite(day.hardMaxMinutes)) {
+			hardMaxMinutesByDate[day.date] = Math.max(0, Math.round(day.hardMaxMinutes));
+		}
+	}
+	return {
+		active: true,
+		slotsByDate,
+		hardMaxMinutesByDate,
+		todaySlots: slotsByDate[dateIso] ?? [],
+		todayHardMax: hardMaxMinutesByDate[dateIso],
+	};
 }
 
 function resolveStrongEngine(settingsStore: SettingsStore): PiEngine {
@@ -387,10 +450,13 @@ export async function getTodayQueue(
 		nowMs,
 	);
 
+	const todayDateIso = learningDateIso(nowMs);
+	const followInput = await loadFollowTimeInput(resolved, nowMs, todayDateIso);
 	const todayBudget = resolveTodayBudget(
 		options.budgetMinutes,
 		state.terms,
 		state.constraints,
+		followInput.active ? followInput.todayHardMax : undefined,
 		nowMs,
 	);
 	const budgetMinutes = todayBudget.minutes;
@@ -408,6 +474,7 @@ export async function getTodayQueue(
 		deferredNodeIdsByCourse: state.deferredNodeIdsByCourse,
 		dayBudget: todayBudget,
 		budgetMinutes,
+		...(followInput.active ? { slots: followInput.todaySlots ?? [] } : {}),
 		energyLevel: options.energyLevel,
 		nowMs,
 	});
@@ -425,7 +492,13 @@ export async function getTodayQueue(
 		tombstones,
 		deferredNodeIdsByCourse: state.deferredNodeIdsByCourse,
 		todayBudget,
-		horizonDays: options.horizonDays,
+		...(followInput.active
+			? {
+					slotsByDate: followInput.slotsByDate,
+					hardMaxMinutesByDate: followInput.hardMaxMinutesByDate,
+			  }
+			: {}),
+		horizonDays: options.horizonDays ?? (followInput.active ? 14 : undefined),
 		energyLevel: options.energyLevel,
 		nowMs,
 	});
@@ -497,6 +570,7 @@ export async function getTodayQueue(
 		codeDefenseSummary,
 		horizonFeasible: simulation.feasible,
 		budgetAssumption: todayBudget.assumption,
+		timeSource: followInput.active ? "ps-follow-slots" : "dtudy-autonomous",
 		dayBudgets: simulation.dayBudgets,
 		milestoneForecasts: simulation.milestoneForecasts,
 		courseTitles: Object.fromEntries(
@@ -656,10 +730,13 @@ export async function negotiateSchedule(
 	const nowMs = input.nowMs ?? Date.now();
 	const nowIso = new Date(nowMs).toISOString();
 	const state = resolved.curriculumStore.readState();
+	const todayDateIso = learningDateIso(nowMs);
+	const followInput = await loadFollowTimeInput(resolved, nowMs, todayDateIso);
 	const todayBudget = resolveTodayBudget(
 		input.dailyBudgetMinutes,
 		state.terms,
 		state.constraints,
+		followInput.active ? followInput.todayHardMax : undefined,
 		nowMs,
 	);
 
@@ -718,6 +795,12 @@ export async function negotiateSchedule(
 			tombstones,
 			deferredNodeIdsByCourse: state.deferredNodeIdsByCourse,
 			todayBudget,
+			...(followInput.active
+				? {
+						slotsByDate: followInput.slotsByDate,
+						hardMaxMinutesByDate: followInput.hardMaxMinutesByDate,
+				  }
+				: {}),
 			horizonDays: input.horizonDays,
 			nowMs,
 		},

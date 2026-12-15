@@ -47,6 +47,19 @@ export { DEFAULT_DAILY_BUDGET_MINUTES } from "./budget.ts";
 
 export type EnergyLevel = "low" | "normal" | "high" | number;
 
+export interface TimeSlot {
+	start: string;
+	end: string;
+}
+
+export interface UnplacedQueueItem {
+	itemId: string;
+	title: string;
+	actionKind: QueueActionKind;
+	estimatedMinutes: number;
+	reason: string;
+}
+
 export type QueueActionKind =
 	| "warmup_review"
 	| "new_encode"
@@ -74,6 +87,8 @@ export interface QueueItem {
 	milestoneIds: string[];
 	reasons: string[];
 	deferredByEnergy?: boolean;
+	/** Confirmed slot placement when segmented scheduling is active. */
+	slot?: { start: string; end: string };
 	/** Opaque ref attached by the server queue response for exact starts. */
 	activityRef?: string;
 }
@@ -97,6 +112,8 @@ export interface DailyQueueInput {
 	budgetMinutes?: number;
 	/** Pre-resolved budget for this business date (avoids reapplying constraints). */
 	dayBudget?: DayBudgetResolution;
+	/** Confirmed study slots for this business date (segmented scheduling). */
+	slots?: ReadonlyArray<TimeSlot>;
 	/** Hard ceiling from confirmed availability windows or authorization bounds. */
 	hardMaxMinutes?: number;
 	energyLevel?: EnergyLevel;
@@ -112,6 +129,8 @@ export interface DailyQueueResult {
 	energyLevel: number;
 	blockedByConstraints: string[];
 	budgetAssumption: BudgetAssumption;
+	slotMinutes: number;
+	unplacedItems: UnplacedQueueItem[];
 	outerFringeCount: number;
 	skippedNodeIds: string[];
 }
@@ -139,6 +158,47 @@ function isConstraintActiveOnDate(constraint: ScheduleConstraint, dateIso: strin
 	if (constraint.startDate && dateIso < constraint.startDate.slice(0, 10)) return false;
 	if (constraint.endDate && dateIso > constraint.endDate.slice(0, 10)) return false;
 	return true;
+}
+
+function parseClockMinutes(value: string): number | null {
+	const match = /^(\d{2}):(\d{2})$/.exec(value);
+	if (!match) return null;
+	const hour = Number(match[1]);
+	const minute = Number(match[2]);
+	if (hour < 0 || hour > 24 || minute < 0 || minute > 59) return null;
+	if (hour === 24 && minute !== 0) return null;
+	return hour * 60 + minute;
+}
+
+function formatClockMinutes(total: number): string {
+	const clamped = Math.max(0, Math.min(1440, Math.round(total)));
+	return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
+}
+
+interface SlotWindow {
+	start: number;
+	end: number;
+}
+
+function normalizeSlots(slots: ReadonlyArray<TimeSlot>): SlotWindow[] {
+	const parsed: SlotWindow[] = [];
+	for (const slot of slots) {
+		const start = parseClockMinutes(slot.start);
+		const end = parseClockMinutes(slot.end);
+		if (start === null || end === null || start >= end) continue;
+		parsed.push({ start, end });
+	}
+	parsed.sort((a, b) => a.start - b.start || a.end - b.end);
+	const merged: SlotWindow[] = [];
+	for (const window of parsed) {
+		const last = merged[merged.length - 1];
+		if (last && window.start <= last.end) {
+			last.end = Math.max(last.end, window.end);
+		} else {
+			merged.push({ ...window });
+		}
+	}
+	return merged;
 }
 
 function buildMilestoneLinkage(
@@ -390,7 +450,12 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			hardMaxMinutes: input.hardMaxMinutes,
 			constraints,
 		});
-	const budgetMinutes = resolution.minutes;
+	const slotWindows = normalizeSlots(input.slots ?? []);
+	const hasSlots = input.slots !== undefined;
+	const slotMinutes = slotWindows.reduce((sum, slot) => sum + slot.end - slot.start, 0);
+	const budgetMinutes = hasSlots
+		? Math.min(resolution.minutes, slotMinutes)
+		: resolution.minutes;
 	const blockedByConstraints = [...resolution.blockedByConstraints];
 
 	const courses = input.courses ?? [];
@@ -843,6 +908,35 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	const scheduledWarmupNodeIds = new Set<string>();
 	const encodeUnits: Array<{ courseKey: string; priority: number; items: QueueItem[] }> = [];
 	const practiceItems: QueueItem[] = [];
+	const slotCursors = slotWindows.map((slot) => ({ start: slot.start, end: slot.end, cursor: slot.start }));
+	const maxSlotLength = slotWindows.reduce(
+		(max, slot) => Math.max(max, slot.end - slot.start),
+		0,
+	);
+	const unplacedItems: UnplacedQueueItem[] = [];
+	const findSlotFit = (
+		items: QueueItem[],
+		totalMinutes: number,
+	): { place: boolean; slotIndex?: number; start?: number; reason?: string } => {
+		if (!hasSlots) return { place: true };
+		if (maxSlotLength === 0) {
+			return { place: false, reason: "no_confirmed_slots" };
+		}
+		const index = slotCursors.findIndex(
+			(slot) => slot.end - slot.cursor >= totalMinutes,
+		);
+		if (index !== -1) {
+			return { place: true, slotIndex: index, start: slotCursors[index]!.cursor };
+		}
+		const primary = items[items.length - 1];
+		if (primary?.actionKind === "new_encode" && maxSlotLength < 15) {
+			return { place: false, reason: "short_slot_favors_review" };
+		}
+		if (slotMinutes < totalMinutes) {
+			return { place: false, reason: "no_confirmed_slot_capacity" };
+		}
+		return { place: false, reason: "no_slot_fits_activity" };
+	};
 
 	for (const bundle of bundles) {
 		if (remainingMinutes <= 0 && practiceItems.length === 0) break;
@@ -877,7 +971,31 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			neededWarmups.reduce((s, w) => s + w.estimatedMinutes, 0) -
 			refundedMinutes;
 
-		if (netCost > remainingMinutes) continue;
+		const bundleItems = [...neededWarmups, bundle.primary];
+		const placement = findSlotFit(bundleItems, netCost);
+		if (!placement.place) {
+			unplacedItems.push({
+				itemId: bundle.primary.itemId,
+				title: bundle.primary.title,
+				actionKind: bundle.primary.actionKind,
+				estimatedMinutes: bundle.primary.estimatedMinutes,
+				reason: placement.reason ?? "no_slot_fits_activity",
+			});
+			continue;
+		}
+
+		if (netCost > remainingMinutes) {
+			if (remainingMinutes > 0) {
+				unplacedItems.push({
+					itemId: bundle.primary.itemId,
+					title: bundle.primary.title,
+					actionKind: bundle.primary.actionKind,
+					estimatedMinutes: bundle.primary.estimatedMinutes,
+					reason: "budget_exhausted",
+				});
+			}
+			continue;
+		}
 
 		// Respect per-course daily cap constraints.
 		const cid = bundle.primary.courseId;
@@ -891,6 +1009,21 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			if (used - sameCourseRefund + bundle.primary.estimatedMinutes + neededWarmups.filter((w) => w.courseId === cid).reduce((s, w) => s + w.estimatedMinutes, 0) > cap) {
 				continue;
 			}
+		}
+
+		if (hasSlots && placement.slotIndex !== undefined) {
+			const slot = slotCursors[placement.slotIndex]!;
+			let itemSlotStart = placement.start ?? slot.cursor;
+			for (const item of bundleItems) {
+				const start = itemSlotStart;
+				const end = start + item.estimatedMinutes;
+				item.slot = {
+					start: formatClockMinutes(start),
+					end: formatClockMinutes(end),
+				};
+				itemSlotStart = end;
+			}
+			slot.cursor += netCost;
 		}
 
 		for (const removed of promotedFromPractice) {
@@ -952,6 +1085,8 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		energyLevel: energy,
 		blockedByConstraints: [...new Set(blockedByConstraints)],
 		budgetAssumption: resolution.assumption,
+		slotMinutes,
+		unplacedItems,
 		outerFringeCount: fringe.fringeNodes.length,
 		skippedNodeIds: [...new Set(skippedNodeIds)].sort(),
 	};

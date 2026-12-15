@@ -120,6 +120,8 @@ export * from "./session-scope.ts";
 export * from "./queue-service.ts";
 export * from "./learning-activity.ts";
 export * from "./learning-association.ts";
+export * from "./learning-channel-service.ts";
+export { learningChannelPath, learningChannelStatus, startLearningChannel, stopLearningChannel, LEARNING_CHANNEL_MAX_REQUEST_BYTES, LEARNING_CHANNEL_MAX_RESPONSE_BYTES, LEARNING_CHANNEL_TIMEOUT_MS } from "./learning-channel.ts";
 export * from "./session-lifecycle.ts";
 export * from "./local-project-service.ts";
 export * from "./maintenance-scheduler.ts";

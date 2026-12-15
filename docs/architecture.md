@@ -476,6 +476,28 @@ processes, stores and offline behavior.
   granting ownership to existing study-tagged tasks; the realtime channel is
   verified read-only before L2 writes and extended for L3 only after M6.
 
+Implementation status (M4): the channel listens on `$XDG_RUNTIME_DIR/dtudy/learning.sock`
+(or `/run/user/<uid>` when unset) with a 0700 directory and 0600 socket; non-Linux,
+non-private or non-owned paths disable it. Requests are newline-delimited JSON
+(`protocol: 1`, `hello` and `compare`) bounded at 256 KiB request / 1 MiB response
+with a 1.5s timeout; errors are explicit codes (`invalid_params`,
+`unsupported_protocol`, `timezone_mismatch`, `version_changed`,
+`unsupported_operation`). `hello` exposes current Shanghai learning date and
+goal/plan digests; `compare` requires matching digests and the Asia/Shanghai
+timezone, simulates baseline versus candidate added slots over the same pure M1
+math and writes nothing.
+
+Segmented scheduling accepts per-day confirmed slots: overlapping/adjacent
+windows are unioned for capacity, the effective budget is capped by slot
+minutes, and each continuous activity must fit whole inside one slot (warmups
+stay contiguous before encoding, short slots favor review, unplaced items keep
+their reason). The same slot input feeds today's queue, the horizon simulation
+and preview. When Personal System exposes an effective `followConfirmed`
+authorization, Dtudy reads its read-only `/api/learning/planner-input` endpoint
+and uses those clipped confirmed slots and daily cap; a same-day manual budget
+(including zero) still wins and an unavailable PS service falls back to
+autonomous Dtudy scheduling without caching old permission.
+
 The explicit daily budget lives in `data/learning-budget.json` and applies to
 every queue read for that local day — `0` is a real budget. Reads never write
 it; only a deliberate learner action (a deep link or Today) does.

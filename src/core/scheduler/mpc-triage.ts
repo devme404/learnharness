@@ -39,6 +39,7 @@ import {
 	type EnergyLevel,
 	type QueueItem,
 	type SchedulableNode,
+	type TimeSlot,
 } from "./daily-queue.ts";
 import {
 	estimateStateRetrievability,
@@ -72,6 +73,8 @@ export interface MpcSimulationInput {
 	dayBudgetMinutes?: Readonly<Record<string, number>>;
 	/** Per-date hard ceilings from confirmed availability windows. */
 	hardMaxMinutesByDate?: Readonly<Record<string, number>>;
+	/** Per-date confirmed study slots (segmented scheduling). */
+	slotsByDate?: Readonly<Record<string, ReadonlyArray<TimeSlot>>>;
 	horizonDays?: number;
 	energyLevel?: EnergyLevel;
 	nowMs?: number;
@@ -116,6 +119,8 @@ export interface DayBudgetPlan {
 	assumption: BudgetAssumption;
 	blockedByConstraints: string[];
 	hardBlocked: boolean;
+	slotMinutes?: number;
+	slotsConfirmed?: boolean;
 }
 
 export interface TriageCandidate {
@@ -242,6 +247,41 @@ function advanceSimulatedState(
 		fluencyEma: Math.max(prev.fluencyEma, 0.85),
 		activeMisconceptions: [],
 	});
+}
+
+function slotClock(value: string): number | null {
+	const match = /^(\d{2}):(\d{2})$/.exec(value);
+	if (!match) return null;
+	const hour = Number(match[1]);
+	const minute = Number(match[2]);
+	if (hour < 0 || hour > 24 || minute < 0 || minute > 59) return null;
+	if (hour === 24 && minute !== 0) return null;
+	return hour * 60 + minute;
+}
+
+function sumSlotMinutes(slots: ReadonlyArray<TimeSlot>): number {
+	const windows: Array<{ start: number; end: number }> = [];
+	for (const slot of slots) {
+		const start = slotClock(slot.start);
+		const end = slotClock(slot.end);
+		if (start === null || end === null || start >= end) continue;
+		windows.push({ start, end });
+	}
+	windows.sort((a, b) => a.start - b.start || a.end - b.end);
+	let total = 0;
+	let current: { start: number; end: number } | undefined;
+	for (const window of windows) {
+		if (!current) {
+			current = { ...window };
+		} else if (window.start <= current.end) {
+			current.end = Math.max(current.end, window.end);
+		} else {
+			total += current.end - current.start;
+			current = { ...window };
+		}
+	}
+	if (current) total += current.end - current.start;
+	return total;
 }
 
 function computeDagMetrics(
@@ -559,7 +599,9 @@ function runSimulationCore(
 		);
 		const budgetsConfirmed = relevantBudgets.every(
 			(plan) =>
-				plan.assumption === "adopted" || plan.assumption === "manual_today",
+				plan.assumption === "adopted" ||
+				plan.assumption === "manual_today" ||
+				plan.slotsConfirmed === true,
 		);
 		const sameDayUncertain = options.sameDayUncertain === true;
 		const timeAssumption: "confirmed" | "unconfirmed" =
@@ -666,6 +708,17 @@ function runSimulationCore(
 		} else {
 			const adopted = input.dayBudgetMinutes?.[dateIso] ?? input.dailyBudgetMinutes;
 			const term = resolveTermBudget(input.terms, dateIso);
+			const slots = input.slotsByDate?.[dateIso] ?? [];
+			const slotHardCap = slots.length
+				? sumSlotMinutes(slots)
+				: undefined;
+			const configuredHardMax = input.hardMaxMinutesByDate?.[dateIso];
+			const hardMaxMinutes =
+				slotHardCap === undefined
+					? configuredHardMax
+					: configuredHardMax === undefined
+						? slotHardCap
+						: Math.min(configuredHardMax, slotHardCap);
 			dayBudget = resolveDayBudget({
 				dateIso,
 				todayIso,
@@ -673,7 +726,7 @@ function runSimulationCore(
 				adoptedMinutes: adopted,
 				termBudgetMinutes: term.minutes,
 				defaultBudgetMinutes: DEFAULT_DAILY_BUDGET_MINUTES,
-				hardMaxMinutes: input.hardMaxMinutesByDate?.[dateIso],
+				hardMaxMinutes,
 				constraints,
 			});
 		}
@@ -690,6 +743,7 @@ function runSimulationCore(
 			deferredNodeIdsByCourse: input.deferredNodeIdsByCourse,
 			dayBudget,
 			budgetMinutes: dayBudget.minutes,
+			slots: input.slotsByDate?.[dateIso],
 			energyLevel: input.energyLevel,
 			nowMs: dayMs,
 		});
@@ -702,6 +756,12 @@ function runSimulationCore(
 			assumption: dayBudget.assumption,
 			blockedByConstraints: dayBudget.blockedByConstraints,
 			hardBlocked: dayBudget.hardBlocked,
+			...(input.slotsByDate?.[dateIso]
+				? {
+						slotMinutes: dayResult.slotMinutes,
+						slotsConfirmed: true,
+				  }
+				: {}),
 		});
 
 		const dueDefs = dueMilestonesByDate.get(dateIso) ?? [];

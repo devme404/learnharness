@@ -7,5 +7,10 @@ export async function register() {
 		const { initializePlugins } = await import("./src/server/plugins.ts");
 		try { await initializePlugins(); }
 		catch (error) { console.error("[plugins] Initialization failed; plugin management will report the error:", error); }
+		if (process.env.NODE_ENV !== "test") {
+			const { startLearningChannel } = await import("./src/server/learning-channel.ts");
+			try { startLearningChannel(); }
+			catch (error) { console.error("[learning-channel] Startup failed; realtime collaboration stays off:", error); }
+		}
 	}
 }

@@ -18,7 +18,7 @@ import type { GraphChain } from "../contracts/graph.ts";
 import type { TombstoneEntry } from "../contracts/hypergraph.ts";
 import { applySchedulePatch, type CurriculumState } from "../curriculum/model.ts";
 import type { DayBudgetResolution } from "./budget.ts";
-import type { EnergyLevel, SchedulableNode } from "./daily-queue.ts";
+import type { EnergyLevel, SchedulableNode, TimeSlot } from "./daily-queue.ts";
 import {
 	simulateHorizonFeasibility,
 	type MilestoneForecastStatus,
@@ -41,6 +41,7 @@ export interface SchedulePatchPreviewInput {
 	todayBudget?: DayBudgetResolution;
 	dayBudgetMinutes?: Readonly<Record<string, number>>;
 	hardMaxMinutesByDate?: Readonly<Record<string, number>>;
+	slotsByDate?: Readonly<Record<string, ReadonlyArray<TimeSlot>>>;
 	horizonDays?: number;
 	energyLevel?: EnergyLevel;
 	nowMs?: number;
@@ -160,6 +161,7 @@ export function previewSchedulePatch(
 		todayBudget: input.todayBudget,
 		dayBudgetMinutes: input.dayBudgetMinutes,
 		hardMaxMinutesByDate: input.hardMaxMinutesByDate,
+		slotsByDate: input.slotsByDate,
 		horizonDays: input.horizonDays,
 		energyLevel: input.energyLevel,
 		nowMs: input.nowMs,
@@ -181,6 +183,7 @@ export function previewSchedulePatch(
 		todayBudget: input.todayBudget,
 		dayBudgetMinutes: input.dayBudgetMinutes,
 		hardMaxMinutesByDate: input.hardMaxMinutesByDate,
+		slotsByDate: input.slotsByDate,
 		horizonDays: input.horizonDays,
 		energyLevel: input.energyLevel,
 		nowMs: input.nowMs,
