@@ -44,6 +44,8 @@ export const SUMMARY_LANGUAGE = "Asia/Shanghai";
 export interface LearningSummaryCourse {
   id: string;
   title: string;
+  /** Readable term name when the course belongs to a curriculum term. */
+  term?: string;
   lifecycle: CourseScope["lifecycle"];
   completed: number;
   total: number;
@@ -171,12 +173,15 @@ export function summaryTimestamp(nowMs: number = Date.now()): string {
 function summaryCourse(
   course: CourseScope,
   chapters: NaturalChapter[],
+  termsById: ReadonlyMap<string, string>,
 ): LearningSummaryCourse {
   const progress = courseProgress(chapters, course.courseId);
   const current = resolveCurrentChapter(course, chapters);
+  const termName = course.termId ? termsById.get(course.termId)?.trim() : undefined;
   return {
     id: course.courseId,
     title: courseDisplayTitle(course),
+    ...(termName ? { term: termName } : {}),
     lifecycle: course.lifecycle,
     completed: progress.completed,
     total: progress.total,
@@ -240,13 +245,16 @@ export async function computeLearningSummary(
     .filter((activity) => activity.status === "in_progress")
     .sort((a, b) => a.id.localeCompare(b.id))
     .slice(0, 20);
+  const termsById = new Map(
+    curriculum.terms.map((term) => [term.termId, term.name]),
+  );
   return {
     version: SUMMARY_VERSION,
     generatedAt: summaryTimestamp(nowMs),
     date: summaryDate(nowMs),
     budgetMinutes: queue.budgetMinutes,
     courses: curriculum.courses.map((course) => ({
-      ...summaryCourse(course, curriculum.chapters),
+      ...summaryCourse(course, curriculum.chapters, termsById),
       ...(course.goal ? { goal: course.goal } : {}),
     })),
     today: queue.items.map(summaryItem),
@@ -342,6 +350,7 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
     ) {
       return null;
     }
+    if (raw.term !== undefined && typeof raw.term !== "string") return null;
     if (
       raw.currentChapter !== undefined &&
       typeof raw.currentChapter !== "string"
@@ -359,6 +368,7 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
       lifecycle,
       completed,
       total,
+      ...(typeof raw.term === "string" ? { term: raw.term } : {}),
       ...(typeof raw.currentChapter === "string"
         ? { currentChapter: raw.currentChapter }
         : {}),

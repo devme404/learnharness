@@ -255,6 +255,7 @@ describe("learning summary", () => {
     );
     const math = raw.courses[0];
     assert.equal(math.title, "Probability Theory");
+    assert.equal(math.term, "Term");
     assert.equal(math.completed, 1);
     assert.equal(math.total, 2);
     assert.equal(math.currentChapter, "Expectation");
@@ -300,6 +301,22 @@ describe("learning summary", () => {
     );
 
     write({ ...base, version: 2, date: "2030-03-05" });
+    assert.equal(readLearningSummary(nowMs).status, "invalid");
+
+    write({
+      ...base,
+      date: "2030-03-05",
+      courses: [
+        {
+          id: "X",
+          title: "Course",
+          term: 3,
+          lifecycle: "active",
+          completed: 0,
+          total: 1,
+        },
+      ],
+    });
     assert.equal(readLearningSummary(nowMs).status, "invalid");
 
     write({

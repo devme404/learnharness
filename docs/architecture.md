@@ -449,8 +449,9 @@ Dtudy publishes one read-only file, `learning-summary.json`, under
 Personal System reads from this app: it never reads chats, curriculum files,
 Electron's data directory or a random port. The file carries a version, a
 zone-aware timestamp, the local (`Asia/Shanghai`) day, the day's budget, every
-course with its personal completion and current chapter, and today's plan in
-solver order — no paths, conversations, answers, graph state or model settings.
+course with its personal completion, readable term name when bound, and current
+chapter, and today's plan in solver order — no paths, conversations, answers,
+graph state or model settings.
 
 `src/server/learning-summary.ts` writes it from the same curriculum and queue
 the app shows, without the inbox hook (an export is a read, never a second
