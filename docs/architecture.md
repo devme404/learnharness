@@ -389,6 +389,38 @@ started activity produces the same session kind, title, graph context and
 learning context as clicking the item, including the course's chapter identity.
 Legacy `course/…/resume` keeps its existing semantics.
 
+### Assignment associations and change echo (B3)
+
+Personal System exposes a minimal read-only assignment projection at
+`GET /api/courses/<canvasId>/learning-work`: stable assignment id, course id,
+title, official due/submission/availability/action state, source version
+(hash), last successful observation and coverage gap; bodies, links and
+attachments are excluded. Dtudy discovers candidates from that endpoint and
+only links after an explicit confirmation whose request names the Dtudy course
+(with matching bound `canvasCourseId`), assignment id, expected source version,
+target scope (existing milestone or new title/kind/date/chapters/nodes). The
+accepted baseline lives in `Milestone.sourceLink` (optional, old curriculum
+files need no migration). Exact source course + assignment id dedupes repeated
+imports; cross-course scopes, stale versions, incomplete sources and ambiguous
+targets are rejected without writing.
+
+Refresh compares the current source to the accepted baseline and pauses only
+that target with a `pendingChange` (`due_changed`, `submitted`, `resubmitted`,
+`withdrawn`, `source_unavailable`, `source_incomplete`); other goals stay
+independent and the personal milestone date is never auto-edited. The learner
+resolves the change by keeping the plan, aligning it to the official date, or
+unlinking (which keeps the milestone and study history). The learning summary
+exports an optional minimal `associations` array with both dates and source
+version/state for Personal System's assignment detail; an absent summary is
+unknown, never "unlinked".
+
+R6 scope recommendation only runs on an explicit request using the configured
+model and input limited to the learner's selected materials and existing
+course chapters. Returned candidates are validated against course membership
+(chapter/node ids); cross-course or malformed candidates are reported and
+discarded, nothing is persisted until the same explicit confirmation creates the
+milestone, and missing/failed/invalid models fall back to manual selection.
+
 ## Learning summary export
 
 Dtudy publishes one read-only file, `learning-summary.json`, under

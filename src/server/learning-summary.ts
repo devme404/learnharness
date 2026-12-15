@@ -30,6 +30,10 @@ import { getCurriculumOverview } from "./curriculum-service.ts";
 import { getTodayQueue } from "./queue-service.ts";
 import { decodeActivityReference } from "../core/learning-activity.ts";
 import { learningDateIso, nextLearningMidnightMs } from "./learning-date.ts";
+import {
+  exportAssignmentAssociations,
+  type LearningSummaryAssociation,
+} from "./learning-association.ts";
 
 export const SUMMARY_VERSION = 1;
 export const SUMMARY_LANGUAGE = "Asia/Shanghai";
@@ -60,6 +64,7 @@ export interface LearningSummaryFile {
   budgetMinutes: number;
   courses: LearningSummaryCourse[];
   today: LearningSummaryTodayItem[];
+  associations?: LearningSummaryAssociation[];
 }
 
 export type LearningSummaryStatus = "current" | "stale" | "missing" | "invalid";
@@ -160,6 +165,7 @@ export async function computeLearningSummary(
       summaryCourse(course, curriculum.chapters),
     ),
     today: queue.items.map(summaryItem),
+    associations: exportAssignmentAssociations(),
   };
 }
 
@@ -286,6 +292,125 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
     });
   }
 
+  let associations: LearningSummaryAssociation[] | undefined;
+  if (value.associations !== undefined) {
+    if (!Array.isArray(value.associations)) return null;
+    associations = [];
+    const seenAssignments = new Set<string>();
+    const seenMilestones = new Set<string>();
+    for (const raw of value.associations) {
+      if (!isRecord(raw)) return null;
+      const milestoneId = raw.milestoneId;
+      const courseId = raw.courseId;
+      const canvasCourseId = raw.canvasCourseId;
+      const assignmentId = raw.assignmentId;
+      const title = raw.title;
+      const goalDate = raw.goalDate;
+      const sourceVersion = raw.sourceVersion;
+      const state = raw.state;
+      if (
+        typeof milestoneId !== "string" ||
+        !milestoneId.trim() ||
+        typeof courseId !== "string" ||
+        !courseId.trim() ||
+        typeof canvasCourseId !== "string" ||
+        !canvasCourseId.trim() ||
+        typeof assignmentId !== "string" ||
+        !assignmentId.trim() ||
+        typeof title !== "string" ||
+        !title.trim() ||
+        typeof goalDate !== "string" ||
+        !goalDate.trim() ||
+        typeof sourceVersion !== "string" ||
+        !sourceVersion.trim() ||
+        (state !== "active" && state !== "paused")
+      ) {
+        return null;
+      }
+      const nullableText = (key: string): string | null | undefined => {
+        const field = raw[key];
+        if (field === null) return null;
+        if (typeof field === "string") return field;
+        return undefined;
+      };
+      const sourceObservedAt = nullableText("sourceObservedAt");
+      const officialDueAt = nullableText("officialDueAt");
+      const submissionState = nullableText("submissionState");
+      if (
+        sourceObservedAt === undefined ||
+        officialDueAt === undefined ||
+        submissionState === undefined
+      ) {
+        return null;
+      }
+      const assignmentKey = `${canvasCourseId}:${assignmentId}`;
+      if (seenAssignments.has(assignmentKey) || seenMilestones.has(milestoneId)) {
+        return null;
+      }
+      seenAssignments.add(assignmentKey);
+      seenMilestones.add(milestoneId);
+      let pendingChange: LearningSummaryAssociation["pendingChange"];
+      if (raw.pendingChange !== undefined) {
+        if (!isRecord(raw.pendingChange)) return null;
+        const change = raw.pendingChange;
+        const kind = change.kind;
+        if (
+          kind !== "due_changed" &&
+          kind !== "submitted" &&
+          kind !== "resubmitted" &&
+          kind !== "withdrawn" &&
+          kind !== "source_unavailable" &&
+          kind !== "source_incomplete"
+        ) {
+          return null;
+        }
+        if (typeof change.detectedAt !== "string" || !change.detectedAt.trim()) {
+          return null;
+        }
+        const changeNullable = (key: string): string | null | undefined => {
+          const field = change[key];
+          if (field === null) return null;
+          if (typeof field === "string") return field;
+          return undefined;
+        };
+        const changeVersion = changeNullable("sourceVersion");
+        const changeDue = changeNullable("officialDueAt");
+        const changeSubmission = changeNullable("submissionState");
+        const changeObserved = changeNullable("observedAt");
+        if (
+          changeVersion === undefined ||
+          changeDue === undefined ||
+          changeSubmission === undefined ||
+          changeObserved === undefined
+        ) {
+          return null;
+        }
+        pendingChange = {
+          kind,
+          sourceVersion: changeVersion,
+          officialDueAt: changeDue,
+          submissionState: changeSubmission,
+          observedAt: changeObserved,
+          detectedAt: change.detectedAt,
+        };
+      }
+      associations.push({
+        milestoneId,
+        courseId,
+        canvasCourseId,
+        assignmentId,
+        title,
+        goalDate,
+        sourceVersion,
+        sourceObservedAt,
+        officialDueAt,
+        submissionState,
+        state,
+        ...(pendingChange ? { pendingChange } : {}),
+      });
+    }
+  }
+
   return {
     version: SUMMARY_VERSION,
     generatedAt: value.generatedAt,
@@ -293,6 +418,7 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
     budgetMinutes: value.budgetMinutes,
     courses,
     today,
+    ...(associations !== undefined ? { associations } : {}),
   };
 }
 

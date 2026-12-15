@@ -85,6 +85,40 @@ export interface NaturalChapter {
 	};
 }
 
+export type MilestoneSourceChangeKind =
+	| "due_changed"
+	| "submitted"
+	| "resubmitted"
+	| "withdrawn"
+	| "source_unavailable"
+	| "source_incomplete";
+
+export interface MilestoneSourceChange {
+	kind: MilestoneSourceChangeKind;
+	sourceVersion: string | null;
+	officialDueAt: string | null;
+	submissionState: string | null;
+	observedAt: string | null;
+	detectedAt: string;
+}
+
+/** Explicit association to one Personal System course assignment. Never
+ * inferred from a title; sourceVersion is the accepted observation baseline and
+ * pendingChange preserves a newer observation until the learner decides. */
+export interface MilestoneSourceLink {
+	authority: "personal-system";
+	/** Canvas course id owned by Personal System. */
+	sourceCourseId: string;
+	assignmentId: string;
+	sourceVersion: string;
+	sourceObservedAt: string | null;
+	officialDueAt: string | null;
+	submissionState: string | null;
+	confirmedAt: string;
+	state: "active" | "paused";
+	pendingChange?: MilestoneSourceChange;
+}
+
 export interface Milestone {
 	milestoneId: string;
 	courseId: string;
@@ -95,6 +129,7 @@ export interface Milestone {
 	nodeIds?: string[];
 	targetRetention?: number;
 	closedBookRecommended?: boolean;
+	sourceLink?: MilestoneSourceLink;
 }
 
 export interface ScheduleConstraint {

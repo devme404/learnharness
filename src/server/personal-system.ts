@@ -480,3 +480,123 @@ export async function readPsStudyBudget(
   }
   return { status: "ready", date: day, minutes, intervals, taskIds };
 }
+
+export interface SourceAssignment {
+  assignmentId: string;
+  courseId: string;
+  title: string;
+  dueAt: string | null;
+  submitted: boolean | null;
+  submissionState: string | null;
+  submittedAt: string | null;
+  availability: "available" | "not_open" | "locked";
+  actionState: string;
+  version: string;
+  observedAt: string | null;
+  missing: boolean;
+  late: boolean;
+  redoRequested: boolean;
+}
+
+export interface SourceAssignmentsPage {
+  status: SourceStatus;
+  courseId?: string;
+  courseName?: string;
+  observedAt?: string | null;
+  attemptedAt?: string | null;
+  complete?: boolean;
+  error?: string | null;
+  nextOffset?: number | null;
+  total?: number;
+  items: SourceAssignment[];
+  reason?: string;
+}
+
+/**
+ * Minimal assignment source for milestone association (B3.1).
+ * Projects only identity/status/version/observation facts from the existing
+ * Personal System academic observation; bodies and attachments stay behind the
+ * explicit source reader and are never fetched by association discovery.
+ */
+export async function readCourseAssignmentsSource(
+  courseId: string,
+  offset = 0,
+  limit = 50,
+): Promise<SourceAssignmentsPage> {
+  const params = new URLSearchParams({
+    offset: String(Math.max(0, Math.round(offset))),
+    limit: String(Math.min(100, Math.max(1, Math.round(limit)))),
+  });
+  const result = await readJson(
+    `/api/courses/${encodeURIComponent(courseId)}/learning-work?${params.toString()}`,
+  );
+  if (!result.ok) {
+    return { status: "unavailable", items: [], reason: result.reason };
+  }
+  const payload = result.data;
+  if (!isRecord(payload)) {
+    return { status: "unavailable", items: [], reason: "Personal System returned invalid JSON" };
+  }
+  const rawItems = Array.isArray(payload.items) ? payload.items : null;
+  if (!rawItems) {
+    return { status: "unavailable", items: [], reason: "Personal System returned an invalid assignment list" };
+  }
+  const seen = new Set<string>();
+  const items: SourceAssignment[] = [];
+  for (const raw of rawItems) {
+    if (!isRecord(raw)) {
+      return { status: "unavailable", items: [], reason: "Personal System returned an invalid assignment" };
+    }
+    const assignmentId = text(raw.assignmentId);
+    const title = text(raw.title);
+    const version = text(raw.version);
+    const actionState = text(raw.actionState);
+    const availability = raw.availability;
+    if (
+      !assignmentId ||
+      !title ||
+      !version ||
+      !actionState ||
+      (availability !== "available" && availability !== "not_open" && availability !== "locked") ||
+      seen.has(assignmentId)
+    ) {
+      return { status: "unavailable", items: [], reason: "Personal System returned an invalid assignment" };
+    }
+    seen.add(assignmentId);
+    const dueAt = text(raw.dueAt) ?? null;
+    const submittedAt = text(raw.submittedAt) ?? null;
+    const observedAt = text(raw.observedAt) ?? null;
+    const submissionState = text(raw.submissionState) ?? null;
+    if (raw.submitted !== null && typeof raw.submitted !== "boolean") {
+      return { status: "unavailable", items: [], reason: "Personal System returned an invalid assignment" };
+    }
+    items.push({
+      assignmentId,
+      courseId: text(raw.courseId) ?? courseId,
+      title,
+      dueAt,
+      submitted: typeof raw.submitted === "boolean" ? raw.submitted : null,
+      submissionState,
+      submittedAt,
+      availability,
+      actionState,
+      version,
+      observedAt,
+      missing: raw.missing === true,
+      late: raw.late === true,
+      redoRequested: raw.redoRequested === true,
+    });
+  }
+  return {
+    status: "ready",
+    courseId: text(payload.courseId) ?? courseId,
+    ...(text(payload.courseName) ? { courseName: text(payload.courseName)! } : {}),
+    observedAt: text(payload.observedAt) ?? null,
+    attemptedAt: text(payload.attemptedAt) ?? null,
+    complete: payload.complete === true,
+    error: text(payload.error) ?? null,
+    nextOffset: typeof payload.nextOffset === "number" ? payload.nextOffset : null,
+    total: typeof payload.total === "number" ? payload.total : items.length,
+    items,
+  };
+}

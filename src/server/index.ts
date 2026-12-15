@@ -119,6 +119,7 @@ export * from "./course-materials.ts";
 export * from "./session-scope.ts";
 export * from "./queue-service.ts";
 export * from "./learning-activity.ts";
+export * from "./learning-association.ts";
 export * from "./session-lifecycle.ts";
 export * from "./local-project-service.ts";
 export * from "./maintenance-scheduler.ts";
