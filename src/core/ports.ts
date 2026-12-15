@@ -519,8 +519,8 @@ export interface DerivedIndexPort {
 	syncIncremental(input: DerivedIndexSyncInput): Promise<DerivedIndexSyncResult>;
 	searchNodeCandidates(query: NodeCandidateQuery): Promise<NodeCandidateHit[]>;
 	searchPassageCandidates(query: PassageCandidateQuery): Promise<PassageCandidateHit[]>;
-	getCachedNodeStates(nodeIds?: ReadonlyArray<string>): Promise<Record<string, DerivedNodeState>>;
-	upsertNodeStateDelta(states: ReadonlyArray<DerivedNodeState>): Promise<number>;
+	getCachedNodeStates(nodeIds?: ReadonlyArray<string>, courseId?: string): Promise<Record<string, DerivedNodeState>>;
+	upsertNodeStateDelta(states: ReadonlyArray<DerivedNodeState>, courseId?: string): Promise<number>;
 	upsertVectors(entries: ReadonlyArray<VectorUpsertEntry>): Promise<number>;
 	getMissingVectorTargets(model: string, targetKind?: "node" | "passage", limit?: number): Promise<VectorTargetRecord[]>;
 	rebuildAll(input: DerivedIndexRebuildInput): Promise<DerivedIndexStatus>;

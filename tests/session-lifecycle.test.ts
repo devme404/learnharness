@@ -301,7 +301,7 @@ describe("completeChatSession", () => {
 		assert.equal(queueHasNode(afterQueue.items, nodeId), false, "a completed node leaves Today Queue");
 	});
 
-	it("finishing without a summary writes one idempotent session_complete demonstration", async () => {
+	it("finishing without a summary writes no session_complete demonstration", async () => {
 		const nodeId = "n_lifecycle_nosummary";
 		stores.graphStore.appendScopedNode(scopedNode(nodeId, "Product rule", ["course_lifecycle_nosummary"]));
 		await seedCurriculum("course_lifecycle_nosummary", "ch_lifecycle_nosummary", [nodeId]);
@@ -314,32 +314,23 @@ describe("completeChatSession", () => {
 		const first = await completeChatSession(chatId, { nowIso: NOW });
 		assert.equal(first.ok, true);
 		if (!first.ok) return;
-		assert.deepEqual(first.settledNodeIds, [nodeId]);
-		assert.equal(first.summaryRecordedEvents, 1);
+		assert.deepEqual(first.settledNodeIds, [], "Finish alone never marks targets demonstrated");
+		assert.equal(first.summaryRecordedEvents, 0);
 
 		const eventId = `session_complete:${chatId}:${nodeId}`;
-		const event = stores.epistemicStore.readEvents().find((ev) => ev.eventId === eventId);
-		assert.ok(event, "the session_complete event is in the ledger");
-		assert.equal(event!.sourceKind, "session_complete");
-		assert.equal(event!.status, "demonstrated");
-		assert.equal(event!.tierEvaluated, 1);
-		assert.equal(event!.directAttempt, true);
-		assert.equal(event!.hintRung, 0);
-		assert.equal(event!.confidence, undefined, "no confidence means no field");
+		assert.equal(
+			stores.epistemicStore.readEvents().find((ev) => ev.eventId === eventId),
+			undefined,
+			"no synthetic session_complete event is written",
+		);
 
-		// Idempotent: the same session re-completed writes nothing new.
+		// Idempotent: re-completing still writes nothing.
 		const second = await completeChatSession(chatId, { nowIso: "2026-12-12T11:00:00.000Z" });
 		assert.equal(second.ok, true);
 		if (!second.ok) return;
 		assert.equal(second.summaryRecordedEvents, 0);
 		assert.deepEqual(second.settledNodeIds, []);
-		const copies = stores.epistemicStore.readEvents().filter((ev) => ev.eventId === eventId);
-		assert.equal(copies.length, 1, "exactly one session_complete event");
-
-		const queue = await getTodayQueue({ nowMs: Date.parse(NOW) });
-		assert.equal(queueHasNode(queue.items, nodeId), false, "the completed node left Today Queue");
 	});
-
 	it("a plan-only session writes no completion demonstration", async () => {
 		const nodeId = "n_lifecycle_planonly";
 		stores.graphStore.appendScopedNode(scopedNode(nodeId, "Plan only", ["course_lifecycle_planonly"]));
@@ -386,7 +377,7 @@ describe("completeChatSession", () => {
 		);
 	});
 
-	it("practice traces count as learner evidence (no ask/quiz required)", async () => {
+	it("practice traces without an evaluated conclude write no completion demonstration", async () => {
 		const nodeId = "n_lifecycle_practice_trace";
 		stores.graphStore.appendScopedNode(scopedNode(nodeId, "Practice trace", ["course_lifecycle_practice_trace"]));
 		const chat = stores.chatStore.createChat("Practice trace finish", "practice");
@@ -398,7 +389,7 @@ describe("completeChatSession", () => {
 		const result = await completeChatSession(chat.id, { nowIso: NOW });
 		assert.equal(result.ok, true);
 		if (!result.ok) return;
-		assert.deepEqual(result.settledNodeIds, [nodeId]);
+		assert.deepEqual(result.settledNodeIds, []);
 	});
 
 	it("silently settles a dangling question so the session never reads 'Waiting for input'", async () => {
@@ -768,6 +759,9 @@ describe("chapter-started sessions", () => {
 		assert.deepEqual(record.learningContext, {
 			courseId: "course_chapter",
 			chapterId: "ch_eigen",
+			source: "chapter",
+			targetNodeIds: [nodeId],
+			goal: "学习章节：Chapter ch_eigen",
 		});
 		const marker = record.messages[0] as Extract<LhMessage, { role: "custom" }>;
 		assert.equal(marker.role, "custom");

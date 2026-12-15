@@ -366,15 +366,29 @@ type TimelineItem =
 /**
  * Deterministically replays epistemic events across tombstones and cross-scope edges.
  */
+export interface ReplayEpistemicOptions {
+	/** Restrict replay to events explicitly attributed to this course. Legacy
+	 *  events without courseId stay in the global view only. */
+	courseId?: string;
+	/** Optional additional allow-list of tombstone-resolved node ids. */
+	allowedNodeIds?: ReadonlySet<string>;
+}
+
 export function replayEpistemicState(
 	events: ReadonlyArray<EpistemicEvent>,
 	tombstones: ReadonlyArray<TombstoneEntry> = [],
 	crossEdges: ReadonlyArray<CrossScopeEdge> = [],
 	nowMs: number = Date.now(),
+	options: ReplayEpistemicOptions = {},
 ): Map<string, DerivedNodeState> {
 	const dedupedEvents: EpistemicEvent[] = [];
 	const seenEventIds = new Set<string>();
 	for (const event of events) {
+		if (options.courseId !== undefined && event.courseId !== options.courseId) continue;
+		if (
+			options.allowedNodeIds !== undefined &&
+			!options.allowedNodeIds.has(resolveTombstoneChain(event.nodeId, tombstones))
+		) continue;
 		if (seenEventIds.has(event.eventId)) continue;
 		seenEventIds.add(event.eventId);
 		dedupedEvents.push(event);

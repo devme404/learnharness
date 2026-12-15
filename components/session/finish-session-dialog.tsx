@@ -21,6 +21,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { SessionStarter } from "@/components/start-session";
+import type { LearningContext } from "@/src/core";
 
 export interface FinishSessionDialogProps {
 	open: boolean;
@@ -32,7 +33,7 @@ export interface FinishSessionDialogProps {
 	/** Pending sidecar promotion candidates (code_defense / free_explore). */
 	sidecarCandidateCount: number;
 	/** The course/chapter this session belongs to, when it has one. */
-	learningContext?: { courseId: string; chapterId?: string };
+	learningContext?: LearningContext;
 	onOpenPromote?: () => void;
 	onCompleted: (result: {
 		completedAt: string;
@@ -190,7 +191,7 @@ export function FinishSessionDialog({
 					title: `Practice: ${nextStep?.chapterTitle ?? "this chapter"}`,
 					kind: "practice",
 					learningContext: {
-						courseId: learningContext.courseId,
+						courseId: learningContext.courseId!,
 						chapterId: learningContext.chapterId,
 					},
 				},
@@ -227,7 +228,7 @@ export function FinishSessionDialog({
 				return;
 			}
 			onClose();
-			router.push(`/courses?course=${encodeURIComponent(learningContext.courseId)}`);
+			router.push(`/courses?course=${encodeURIComponent(learningContext.courseId ?? "")}`);
 		} catch {
 			setError("Could not reach the server — try again.");
 			setAdvancing(false);

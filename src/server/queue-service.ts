@@ -32,6 +32,7 @@ import {
 	type Term,
 	type TombstoneEntry,
 	type TriageProposal,
+	type DerivedNodeState,
 } from "../core/index.ts";
 import { emit } from "../core/events.ts";
 import type {
@@ -60,6 +61,7 @@ import { runSubagent } from "../agent/subagents/pi-run.ts";
 export { ScheduleNegotiationError };
 import { readExplicitBudget } from "./daily-budget.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
+import { resolveChatScope } from "./session-scope.ts";
 
 export interface CodeDefenseSummary {
 	pendingHotspots: number;
@@ -302,6 +304,41 @@ function resolveStrongEngine(settingsStore: SettingsStore): PiEngine {
 	return piEngineForSpec(strong, true);
 }
 
+function buildCourseScopedStates(
+	nodes: ReadonlyArray<ScopedGraphNode>,
+	chapters: ReadonlyArray<NaturalChapter>,
+	courses: ReadonlyArray<{ courseId: string }>,
+	events: ReadonlyArray<EpistemicEvent>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+	crossEdges: ReadonlyArray<CrossScopeEdge>,
+	nowMs: number,
+): Record<string, Map<string, DerivedNodeState>> {
+	const nodesByCourse = new Map<string, Set<string>>();
+	for (const course of courses) nodesByCourse.set(course.courseId, new Set());
+	for (const node of nodes) {
+		const id = resolveTombstoneChain(node.id, tombstones);
+		for (const courseId of node.courseIds ?? []) nodesByCourse.get(courseId)?.add(id);
+	}
+	for (const chapter of chapters) {
+		const set = nodesByCourse.get(chapter.courseId);
+		if (!set) continue;
+		for (const rawId of chapter.nodeIds) set.add(resolveTombstoneChain(rawId, tombstones));
+	}
+	const out: Record<string, Map<string, DerivedNodeState>> = {};
+	for (const course of courses) {
+		const set = nodesByCourse.get(course.courseId) ?? new Set<string>();
+		const edges = crossEdges.filter(
+			(edge) =>
+				set.has(resolveTombstoneChain(edge.fromNodeId, tombstones)) &&
+				set.has(resolveTombstoneChain(edge.toNodeId, tombstones)),
+		);
+		out[course.courseId] = replayEpistemicState(events, tombstones, edges, nowMs, {
+			courseId: course.courseId,
+		});
+	}
+	return out;
+}
+
 /**
  * Computes Today Queue, MPC feasibility & Triage proposal, external-chapter sync
  * prompt, and Code Defense summary after invoking any pre-read `inbox/` hook.
@@ -323,6 +360,15 @@ export async function getTodayQueue(
 	const events = resolved.epistemicStore.readEvents();
 	const states = replayEpistemicState(events, tombstones, crossEdges, nowMs);
 	const state = resolved.curriculumStore.readState();
+	const courseStates = buildCourseScopedStates(
+		nodes,
+		state.chapters,
+		state.courses,
+		events,
+		tombstones,
+		crossEdges,
+		nowMs,
+	);
 
 	const budgetMinutes = resolveDailyBudget(options.budgetMinutes, state.terms, nowMs);
 
@@ -330,6 +376,7 @@ export async function getTodayQueue(
 		nodes,
 		chains,
 		states,
+		courseStates,
 		courses: state.courses,
 		chapters: state.chapters,
 		milestones: state.milestones,
@@ -345,6 +392,7 @@ export async function getTodayQueue(
 		nodes,
 		chains,
 		states,
+		courseStates,
 		courses: state.courses,
 		chapters: state.chapters,
 		milestones: state.milestones,
@@ -606,12 +654,22 @@ export async function negotiateSchedule(
 	const { nodes, chains, crossEdges, tombstones } = readHypergraphData(resolved.graphStore);
 	const events = resolved.epistemicStore.readEvents();
 	const epistemicStates = replayEpistemicState(events, tombstones, crossEdges, nowMs);
+	const courseStates = buildCourseScopedStates(
+		nodes,
+		state.chapters,
+		state.courses,
+		events,
+		tombstones,
+		crossEdges,
+		nowMs,
+	);
 
 	const preview = previewSchedulePatch(
 		{
 			nodes,
 			chains,
 			states: epistemicStates,
+			courseStates,
 			terms: state.terms,
 			courses: state.courses,
 			chapters: state.chapters,
@@ -739,6 +797,22 @@ export async function submitSectionReadingSummary(
 
 	let resolvedCourseId = input.courseId?.trim() || undefined;
 	let sectionTitle = "Section Reading Summary";
+	let scopeAllowedIds: ReadonlySet<string> | null = null;
+	if (input.chatId) {
+		const chat = stores.chatStore.getChat(input.chatId);
+		if (chat) {
+			const scope = resolveChatScope(chat);
+			if (scope.status === "restricted" || !scope.graphWritable) {
+				throw new QueueServiceError(
+					"This session's learning scope is no longer available; reopen it from the current course.",
+					409,
+					"scope_unavailable",
+				);
+			}
+			if (scope.courseId) resolvedCourseId ??= scope.courseId;
+			scopeAllowedIds = scope.allowedNodeIds;
+		}
+	}
 	if (input.chapterId) {
 		const ch = curriculumStore
 			.readCourses()
@@ -757,9 +831,19 @@ export async function submitSectionReadingSummary(
 		}
 	}
 
-	const targetNodeIds = [
+	let targetNodeIds = [
 		...new Set(rawTargetIds.map((id) => resolveTombstoneChain(id, tombstones))),
 	];
+	if (scopeAllowedIds !== null) {
+		targetNodeIds = targetNodeIds.filter((id) => scopeAllowedIds!.has(id));
+		if (targetNodeIds.length === 0) {
+			throw new QueueServiceError(
+				"No reading-summary target belongs to this session's scope",
+				400,
+				"scope_target_mismatch",
+			);
+		}
+	}
 	if (targetNodeIds.length === 0) {
 		throw new QueueServiceError(
 			"At least one nodeId, nodeIds, or populated chapterId is required",

@@ -13,7 +13,13 @@ export interface ResumableCandidate {
   kind?: string;
   completedAt?: string;
   updatedAt: string;
-  learningContext?: { courseId: string; chapterId?: string };
+  learningContext?: {
+    courseId?: string;
+    chapterId?: string;
+    source?: "material" | "chapter" | "nodes" | "course";
+    material?: unknown;
+    targetNodeIds?: string[];
+  };
 }
 
 export function findResumableSession<T extends ResumableCandidate>(
@@ -28,7 +34,11 @@ export function findResumableSession<T extends ResumableCandidate>(
         !chat.completedAt &&
         (chat.kind ?? "teach") === "teach" &&
         chat.learningContext?.courseId === courseId &&
-        chat.learningContext?.chapterId === chapterId,
+        chat.learningContext?.chapterId === chapterId &&
+        // Chapter Continue never takes over a material selection or a focused
+        // single-node session. Legacy records without source recover as
+        // chapter when they carry no material selection.
+        (chat.learningContext?.source ?? (chat.learningContext?.material ? "material" : "chapter")) === "chapter",
     )
     .sort((a, b) =>
       b.updatedAt !== a.updatedAt

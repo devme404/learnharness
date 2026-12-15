@@ -34,6 +34,7 @@ import { activeProblemOf } from "../../core/native-messages.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { concludeResult, invalidInputResult, problemResult, serverExecute } from "../tool-execute.ts";
 import { healEncodedArguments, healToolRecord } from "./heal.ts";
+import type { ToolScope } from "../../core/session-scope.ts";
 
 
 /** The record-reading context the gates need (the plan-tools idiom). */
@@ -45,6 +46,10 @@ export interface PracticeToolContext {
 	 *  not just the session's picks, so pickless sessions and future
 	 *  graph-tools poses stay valid. Absent (tests) = no validation. */
 	graphNodes?: () => ReadonlyArray<Pick<import("../../core/contracts/graph.ts").GraphNode, "id" | "name">>;
+	/** Scoped chain list; a targetChainId whose endpoints leave the scope is rejected. */
+	graphChains?: () => ReadonlyArray<{ id: string; premises: string[]; conclusion: string }>;
+	/** Uniform session scope; material/restricted sessions narrow file/job tools. */
+	toolScope?: ToolScope;
 	/** THE RARELY-NEEDED SET (owner round 10, 2026-10-05): the map readers
 	 *  behind the SAME settings gate as the prober's (graphToolsEnabled at
 	 *  the composition root); the research + pdf jobs (both keyless).
@@ -142,6 +147,7 @@ export type ProblemInput = Static<typeof problemInputObject>;
 export function problemTool(
 	gate: PracticeGate,
 	graphNodes?: PracticeToolContext["graphNodes"],
+	graphChains?: PracticeToolContext["graphChains"],
 ): AgentTool<typeof problemInputObject> {
 	return {
 		name: "problem",
@@ -179,18 +185,34 @@ export function problemTool(
 			return { ...(healed as Record<string, unknown>), target: normalized } as never;
 		},
 		execute: async (_toolCallId, input) => {
-			return admitPracticeProblem(gate, input, graphNodes) ?? problemResult();
+			return admitPracticeProblem(gate, input, graphNodes, "problem", graphChains) ?? problemResult();
 		},
 	};
 }
 
 /** One synchronous admission for native AND plugin poses; no await can split the gate. */
-export function admitPracticeProblem(gate: PracticeGate, input: { target?: string[] }, graphNodes?: PracticeToolContext["graphNodes"], toolName = "problem") {
+export function admitPracticeProblem(
+	gate: PracticeGate,
+	input: { target?: string[]; targetChainId?: string },
+	graphNodes?: PracticeToolContext["graphNodes"],
+	toolName = "problem",
+	graphChains?: PracticeToolContext["graphChains"],
+) {
 	if (gate.problemActive) return invalidInputResult(toolName, ["a problem is already active — call conclude on it before posing the next one"]);
 	if (graphNodes && input.target?.length) {
 		const list = graphNodes();
 		const unknown = input.target.filter(target => resolveTargetId(target, list) === null);
 		if (unknown.length) return invalidInputResult(toolName, [`target ${JSON.stringify(unknown)} is not a known proposition — targets must be proposition ids from the session context; if the material is not in the map, omit target entirely`]);
+	}
+	if (graphNodes && input.targetChainId) {
+		const list = graphNodes();
+		const chain = graphChains?.().find((item) => item.id === input.targetChainId);
+		const endpoints = chain ? [...chain.premises, chain.conclusion] : [];
+		if (!chain || endpoints.some((endpoint) => resolveTargetId(endpoint, list) === null)) {
+			return invalidInputResult(toolName, [
+				`targetChainId ${JSON.stringify(input.targetChainId)} is not a chain within this session's scope`,
+			]);
+		}
 	}
 	gate.problemActive = true;
 	return undefined;
@@ -518,21 +540,29 @@ export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = cre
 	// the prober's map readers when the settings gate opened. None are
 	// toggle-filtered: problem/conclude are the session; these are
 	// exceptions the doctrine says to reach for rarely.
-	const jobs = ctx.jobs ? jobTools(ctx.jobs) : null;
+	const narrow = Boolean(
+		ctx.toolScope &&
+			(ctx.toolScope.materialOnly || ctx.toolScope.status === "restricted"),
+	);
+	const jobs = !narrow && ctx.jobs ? jobTools(ctx.jobs) : null;
 	// healToolRecord (owner, 2026-10-09 — the whitehead generalization):
 	// the standard argument heal over the WHOLE registry. problem/conclude
 	// keep their own (target-normalizing) prepareArguments as the composed
 	// inner pass; the double heal is idempotent by construction.
 	return healToolRecord({
-		problem: problemTool(gate, ctx.graphNodes),
+		problem: problemTool(gate, ctx.graphNodes, ctx.graphChains),
 		conclude: concludeTool(gate),
-		read: readTool,
-		ls: lsTool,
-		find: findTool,
-		grep: grepTool,
-		...(jobs?.research ? { research: jobs.research } : {}),
-		...(jobs ? { pdf: jobs.pdf! } : {}),
-		...(ctx.graph ? proberGraphTools(ctx.graph) : {}),
-		...(ctx.labRunner ? { run_lab_probe: runLabProbeTool(ctx.labRunner) } : {}),
+		...(!narrow
+			? {
+					read: readTool,
+					ls: lsTool,
+					find: findTool,
+					grep: grepTool,
+					...(jobs?.research ? { research: jobs.research } : {}),
+					...(jobs ? { pdf: jobs.pdf! } : {}),
+				}
+			: {}),
+		...(!narrow && ctx.graph ? proberGraphTools(ctx.graph) : {}),
+		...(!narrow && ctx.labRunner ? { run_lab_probe: runLabProbeTool(ctx.labRunner) } : {}),
 	});
 }

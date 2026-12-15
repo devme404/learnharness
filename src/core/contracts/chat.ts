@@ -22,14 +22,27 @@ import type { MaterialSelectionSnapshot } from "./materials.ts";
  * require a record migration. */
 export type ChatKind = "teach" | "practice" | "code_defense" | "free_explore";
 
+/** How a scoped session was created (persisted so resume/compaction never
+ * guesses from the currently open page). */
+export type SessionCreationSource = "material" | "chapter" | "nodes" | "course";
+
 /** What a session is studying. Set once when the session is created; a session
  * without it is a free conversation and is never attributed by title. */
 export interface LearningContext {
-	courseId: string;
+	/** Course identity for course-bound sessions. Absent for a course-less
+	 * explicit graph-node session. */
+	courseId?: string;
 	/** The chapter this session was started for, when it was started from one. */
 	chapterId?: string;
 	/** One explicitly selected passage; older records simply omit it. */
 	material?: MaterialSelectionSnapshot;
+	/** Creation source persisted from the first turn. Older v2 records omit it
+	 * and recover only from their explicit binding / original graph-context marker. */
+	source?: SessionCreationSource;
+	/** Canonical, tombstone-resolved target node ids confirmed at creation. */
+	targetNodeIds?: string[];
+	/** Short initial learning goal carried through compaction. */
+	goal?: string;
 }
 
 /** One persisted native session under data/chats/<id>.json. Messages retain
@@ -76,7 +89,7 @@ export interface ChatRecord {
 }
 
 /** The chat record format this build writes and understands. */
-export const CURRENT_CHAT_VERSION = 2;
+export const CURRENT_CHAT_VERSION = 3;
 
 /** Per-session model and thinking choices for native conversation agents.
  * Each absent field falls back independently to the strong model slot; no

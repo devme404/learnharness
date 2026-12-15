@@ -416,10 +416,21 @@ export function buildCompactionPrompt(input: {
 	planTreeText: string | null;
 	/** The session kind (wording: tutor vs practice agent). */
 	kind: "teach" | "practice" | "probe";
+	/** Fixed session scope (goal/allowed material/nodes/return rules) that
+	 *  must survive the cut even if recent messages do not mention it. */
+	scopeNote?: string;
 }): string {
 	const planSection =
 		input.planTreeText ?? "No plan tree exists in this session (nothing was persisted).";
-	return `You are compacting the earlier part of a tutoring session — writing the summary your future self will read INSTEAD of that transcript. Everything before the cut is replaced by what you write; everything after stays verbatim. The learner's transcript below labels the learner as [LEARNER], the tutoring agent as [TUTOR], tool traffic as [RESULT …]/[SYSTEM NOTE].
+	const scopeSection = input.scopeNote?.trim()
+		? `
+
+## Session scope (immutable — preserve verbatim)
+${input.scopeNote.trim()}
+
+Do not widen or replace this scope; keep its goal, material selection boundary and allowed target nodes exact in the summary and the current moment.`
+		: "";
+	return `You are compacting the earlier part of a tutoring session — writing the summary your future self will read INSTEAD of that transcript. Everything before the cut is replaced by what you write; everything after stays verbatim. The learner's transcript below labels the learner as [LEARNER], the tutoring agent as [TUTOR], tool traffic as [RESULT …]/[SYSTEM NOTE].${scopeSection}
 
 Write the summary with EXACTLY these sections, in this order:
 

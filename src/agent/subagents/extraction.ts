@@ -46,6 +46,12 @@ import { settleGraphLayout } from "../../core/layout-settle.ts";
 import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts";
 import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.ts";
 import { prepareAuditorReview } from "../tools/graph.ts";
+import {
+	resolveSessionScope,
+	toolScopeFromResolved,
+	type ResolvedSessionScope,
+	type ToolScope,
+} from "../../core/session-scope.ts";
 import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
 
 /**
@@ -524,6 +530,14 @@ function hasStructuredMetadata(p: ExtractedStructuredProposition): boolean {
 export interface ExtractionScope {
 	isCourseBound: boolean;
 	courseIds: readonly string[];
+	/** Restricted/legacy-uncertain scope: extract nothing into the graph. */
+	blocked?: boolean;
+	/** Scope upper bound for candidate/link/chain filtering; null = free. */
+	allowedNodeIds?: ReadonlySet<string> | null;
+	/** Canonical target ids confirmed at creation. */
+	targetNodeIds?: string[];
+	/** Tool-level scope passed to the auditor's candidate tools. */
+	toolScope?: ToolScope;
 }
 
 /** A link to an existing node must ENRICH it — the first line's identity
@@ -674,58 +688,56 @@ export function resolveSessionExtractionScope(
 	graphStore: GraphStore,
 	curriculumStore?: CurriculumStore,
 ): ExtractionScope {
-	const pickedIds: string[] = [];
-	for (const msg of record.messages) {
-		if (msg.role !== "custom" || msg.customType !== "graph-context") continue;
-		const props = (msg.details as { propositions?: unknown } | null | undefined)?.propositions;
-		if (!Array.isArray(props)) continue;
-		for (const item of props) {
-			const id = (item as { id?: unknown } | null)?.id;
-			if (typeof id === "string" && id.trim().length > 0) pickedIds.push(id.trim());
-		}
-	}
-	if (pickedIds.length === 0) return { isCourseBound: false, courseIds: [] };
-
 	const store = graphStore as Partial<HypergraphStore>;
 	const tombstones =
 		typeof store.readTombstones === "function" ? store.readTombstones() : [];
-	const resolvedIds = [
-		...new Set(pickedIds.map((id) => resolveTombstoneChain(id, tombstones))),
-	];
-	const courseIds: string[] = [];
-	const addCourse = (courseId: string | undefined): void => {
-		if (!courseId || courseIds.includes(courseId)) return;
-		courseIds.push(courseId);
-	};
-
 	const scoped =
 		typeof store.readScopedNodes === "function"
 			? store.readScopedNodes()
 			: graphStore.readNodes().map((node) => upgradeLegacyGraphNode(node));
-	// Link-append rows carry the course binding a later session added; every
-	// row for a picked id contributes, not just the first (2026-12-13).
-	for (const node of scoped) {
-		if (!resolvedIds.includes(resolveTombstoneChain(node.id, tombstones))) continue;
-		for (const courseId of node.courseIds) addCourse(courseId);
-	}
-
+	let curriculum: { courses: ReturnType<CurriculumStore["readCourses"]>["courses"]; chapters: ReturnType<CurriculumStore["readCourses"]>["chapters"] } | undefined;
 	if (curriculumStore) {
 		try {
-			for (const chapter of curriculumStore.readCourses().chapters) {
-				const inChapter = chapter.nodeIds.some((rawId) =>
-					resolvedIds.includes(resolveTombstoneChain(rawId, tombstones)),
-				);
-				if (inChapter) addCourse(chapter.courseId);
-			}
+			const snap = curriculumStore.readCourses();
+			curriculum = { courses: snap.courses, chapters: snap.chapters };
 		} catch {
-			// The curriculum catalog is advisory grounding; an unreadable one
-			// must never block extraction.
+			// An unreadable curriculum must not grant a guessed course; scope
+			// stays restricted to the persisted binding.
 		}
 	}
-
-	return { isCourseBound: courseIds.length > 0, courseIds };
+	const resolved = resolveSessionScope({
+		record,
+		graph: { nodes: scoped, chains: graphStore.readChains() },
+		...(curriculum ? { curriculum } : {}),
+		tombstones,
+	});
+	if (resolved.status === "restricted" || !resolved.graphWritable) {
+		return {
+			isCourseBound: Boolean(resolved.courseId),
+			courseIds: resolved.courseId ? [resolved.courseId] : [],
+			blocked: true,
+			allowedNodeIds: new Set<string>(),
+			targetNodeIds: [],
+		};
+	}
+	if (resolved.status === "free") {
+		return {
+			isCourseBound: false,
+			courseIds: [],
+			blocked: false,
+			allowedNodeIds: null,
+			targetNodeIds: [],
+		};
+	}
+	return {
+		isCourseBound: Boolean(resolved.courseId),
+		courseIds: resolved.courseId ? [resolved.courseId] : [],
+		blocked: false,
+		allowedNodeIds: resolved.allowedNodeIds,
+		targetNodeIds: resolved.targetNodes.map((node) => node.id),
+		toolScope: toolScopeFromResolved(resolved),
+	};
 }
-
 function toIndexedNode(node: ScopedGraphNode): IndexedNodeRecord {
 	return {
 		id: node.id,
@@ -1337,6 +1349,8 @@ export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
 	/** The curriculum catalog — resolves a session's graph-context picks
 	 *  back to their course for extraction scoping. */
 	curriculumStore?: CurriculumStore;
+	/** Re-check a material session's source before any merge writes. */
+	validateSessionMaterial?: (record: ChatRecord) => Promise<boolean> | boolean;
 }
 
 export type StartChatExtractionResult =
@@ -1619,7 +1633,12 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		return findings;
 	}
 
-	async function audit(jobKey: string, sourceId: string, findings: StructuredSessionFindings): Promise<AuditVerdicts> {
+	async function audit(
+		jobKey: string,
+		sourceId: string,
+		findings: StructuredSessionFindings,
+		scope?: ToolScope,
+	): Promise<AuditVerdicts> {
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during the extract→audit gap ends here
 		const graph = getGraph(graphStore);
@@ -1635,7 +1654,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		// projection omits messageId (2026-10-13): the auditor is
 		// IDENTITY-only and never sees the passages, so anchors are useless
 		// to it — they add cognitive load, not signal.
-		const review = prepareAuditorReview({ chatStore, graphStore }, findings.propositions);
+		const review = prepareAuditorReview(
+			{ chatStore, graphStore, ...(scope ? { scope } : {}) },
+			findings.propositions,
+		);
 		const auditResult = await runAuditor(
 			stageEngine("auditor", deps.auditor),
 			sourceId,
@@ -1780,9 +1802,13 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			// of earlier merges. Cross-source runs remain parallel. Isolated
 			// failures leave only their own batch uncovered.
 			const scopeRecord = chatStore.getChat(chatId);
-			const sessionScope = scopeRecord
+			const sessionScope: ExtractionScope = scopeRecord
 				? resolveSessionExtractionScope(scopeRecord, graphStore, deps.curriculumStore)
-				: { isCourseBound: false, courseIds: [] };
+				: { isCourseBound: false, courseIds: [], blocked: false, allowedNodeIds: null };
+			if (sessionScope.blocked) {
+				console.info(`[extraction ${chatId}] skipped — session scope is restricted or unavailable`);
+				return { nodes: 0, chains: 0 };
+			}
 			const settled: PromiseSettledResult<EmissionStats>[] = [];
 			for (const [batchIndex, batch] of batches.entries()) {
 				const part = batches.length > 1 ? { i: batchIndex + 1, n: batches.length } : undefined;
@@ -1802,13 +1828,35 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 							// Audit through merge is one process-wide critical section.
 							return withAuditLock(jobKey, "chat", undefined, async () => {
 								setPhase(jobKey, "auditing", "chat", undefined, part);
-								const auditResult = await audit(jobKey, chatId, findings);
+								const auditResult = await audit(jobKey, chatId, findings, sessionScope.toolScope);
 								setPhase(jobKey, "merging", "chat", undefined, part);
-								// Never merge for a session deleted during a run.
-								if (!chatStore.getChat(chatId)) {
+								// Never merge for a session deleted/changed mid-run.
+								const freshRecord = chatStore.getChat(chatId);
+								if (!freshRecord) {
 									const gone = new Error(`chat deleted mid-run: ${chatId}`);
 									gone.name = "AbortError";
 									throw gone;
+								}
+								const freshScope = resolveSessionExtractionScope(
+									freshRecord,
+									graphStore,
+									deps.curriculumStore,
+								);
+								if (
+									freshScope.blocked ||
+									freshScope.isCourseBound !== sessionScope.isCourseBound ||
+									JSON.stringify(freshScope.courseIds) !== JSON.stringify(sessionScope.courseIds) ||
+									JSON.stringify([...(freshScope.allowedNodeIds ?? [])].sort()) !==
+										JSON.stringify([...(sessionScope.allowedNodeIds ?? [])].sort())
+								) {
+									throw new Error("Session scope changed before extraction merge; nothing was written.");
+								}
+								if (
+									freshRecord.learningContext?.material &&
+									deps.validateSessionMaterial &&
+									!(await deps.validateSessionMaterial(freshRecord))
+								) {
+									throw new Error("Selected material changed before extraction merge; nothing was written.");
 								}
 								// Checkpoint the snapshotted messages. A later mutation changes
 								// the fingerprint and honestly makes the prose uncovered again.
@@ -1819,6 +1867,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 									coverage: batch
 										.filter((slot) => slot.tokens > 0)
 										.map((slot) => ({ chatId, fp: slot.fp, tokens: slot.tokens, foldedAt })),
+									scope: {
+										allowedNodeIds: sessionScope.allowedNodeIds ?? null,
+										courseIds: sessionScope.courseIds,
+									},
 								});
 								persistStructuredPropositionMetadata(graphStore, findings, beforeNodes, sessionScope);
 								settleGraphLayout(graphStore);

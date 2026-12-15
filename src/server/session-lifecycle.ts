@@ -39,6 +39,7 @@ import { dismissedAnswer } from "../core/question-core.ts";
 import { extractionEnabled } from "../core/settings-resolution.ts";
 import type {
 	ChatStore,
+	CurriculumStore,
 	DerivedIndexPort,
 	EpistemicStore,
 	GraphStore,
@@ -49,6 +50,7 @@ import { deliverJobResult } from "./jobs.ts";
 import { pendingPluginQuestionDismissal } from "./plugin-questions.ts";
 import { submitSectionReadingSummary, type SubmitSectionReadingSummaryEvaluation } from "./queue-service.ts";
 import { effectiveSettings, stores, withLedgerWriteLock } from "./stores.ts";
+import { resolveChatScope } from "./session-scope.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 
 /** Optional collaborators — the defaults are the composition root's wired
@@ -60,6 +62,7 @@ export interface SessionLifecycleDeps {
 	derivedIndex?: DerivedIndexPort;
 	/** The extraction pipeline (lazy default: the app's one pipeline). */
 	extraction?: Pick<ExtractionPipeline, "startExtraction">;
+	curriculumStore?: CurriculumStore;
 	/** The probe→teach wake delivery (default: the app's one pipeline). */
 	deliverProbeHandoff?: (steer: ReturnType<typeof buildProbeHandoffSteer>) => void;
 	/** The reading-summary settlement (default: the queue service); tests
@@ -106,80 +109,6 @@ function graphTombstones(graphStore: SessionLifecycleDeps["graphStore"]): Readon
 	return [];
 }
 
-/** The REAL graph nodes this session was bound to at creation (the
- *  graph-context marker's picks, tombstone-resolved and filtered against
- *  the live graph — a deleted node is not a target). */
-function boundTargetNodeIds(
-	messages: readonly LhMessage[],
-	graphStore: SessionLifecycleDeps["graphStore"],
-): string[] {
-	if (!graphStore) return [];
-	const tombstones = graphTombstones(graphStore);
-	const known = new Set(graphStore.readNodes().map((n: GraphNode) => resolveTombstoneChain(n.id, tombstones)));
-	const ids: string[] = [];
-	for (const msg of messages) {
-		if (msg.role !== "custom" || msg.customType !== "graph-context") continue;
-		const propositions = (msg.details as { propositions?: unknown } | null)?.propositions;
-		if (!Array.isArray(propositions)) continue;
-		for (const p of propositions) {
-			if (!p || typeof p !== "object") continue;
-			const rawId = (p as { id?: unknown }).id;
-			if (typeof rawId !== "string" || rawId.trim().length === 0) continue;
-			const nodeId = resolveTombstoneChain(rawId.trim(), tombstones);
-			if (!known.has(nodeId) || ids.includes(nodeId)) continue;
-			ids.push(nodeId);
-		}
-	}
-	return ids;
-}
-
-/** The question-result shapes that mean "the learner actually engaged":
- *  a native/plugin answer, or the practice trace. Dismissals and plugin
- *  cancellations are NOT engagement. */
-const LEARNER_ANSWER_KINDS = new Set(["quiz", "ask", "explain", "plugin-question"]);
-
-/**
- * Did the learner actually do anything beyond reading the plan? The old
- * "any assistant message" gauge counted plan turns and the synthetic
- * probe-skip pair, so finishing a just-planned session wrote mastery
- * evidence for every bound node (review fix, 2026-12-12). Interaction means
- * an answered question, a practice-thinking submission, or the teacher's
- * clean (non-dismissal) conclude of a problem.
- */
-function hasLearnerEvidence(messages: readonly LhMessage[]): boolean {
-	for (const m of messages) {
-		if (m.role === "toolResult" && !m.isError) {
-			const details = m.details;
-			if (details && typeof details === "object") {
-				const { kind, dismissed } = details as { kind?: unknown; dismissed?: unknown };
-				if (typeof kind === "string" && LEARNER_ANSWER_KINDS.has(kind) && dismissed !== true) return true;
-			}
-		}
-		if (
-			m.role === "custom" &&
-			(m.customType === "practice-thinking" || m.customType === "plugin-problem-submission") &&
-			typeof m.content === "string" &&
-			m.content.trim().length > 0
-		) {
-			return true;
-		}
-	}
-	// Practice concludes through its own tool: the clean call+result pair is
-	// the learner's worked problem. The synthetic dismissal pair (outcome
-	// "dismissed") never counts.
-	const cleanCallIds = new Set<string>();
-	for (const m of messages) if (m.role === "toolResult" && !m.isError) cleanCallIds.add(m.toolCallId);
-	for (const m of messages) {
-		if (m.role !== "assistant") continue;
-		for (const block of m.content) {
-			if (block.type !== "toolCall" || block.name !== "conclude" || !cleanCallIds.has(block.id)) continue;
-			const outcome = (block.arguments as { outcome?: unknown } | undefined)?.outcome;
-			if (outcome !== "dismissed") return true;
-		}
-	}
-	return false;
-}
-
 /** Append the silent settlements that free the dock: a dangling question
  *  (native or plugin) gets its dismissal, an active problem (native or
  *  plugin) gets its conclude pair. Both are the same shapes the Esc path
@@ -210,52 +139,12 @@ function settleDanglingInputs(messages: readonly LhMessage[]): LhMessage[] {
 	return next;
 }
 
-/** The nodes with no demonstrated evidence in this session (and not already
- *  settled today) — the ones the completion event honestly covers. */
-function nodesWithoutDemonstration(
-	nodeIds: readonly string[],
-	chatId: string,
-	completedAt: string,
-	events: ReadonlyArray<EpistemicEvent>,
-): string[] {
-	const sessionPrefix = `${chatId}:`;
-	const day = completedAt.slice(0, 10);
-	const demonstrated = new Set<string>();
-	for (const ev of events) {
-		if (ev.status !== "demonstrated") continue;
-		const inSession = ev.eventId.startsWith(sessionPrefix) || ev.eventId.startsWith(`session_complete:${chatId}:`);
-		const today = typeof ev.timestamp === "string" && ev.timestamp.slice(0, 10) === day;
-		if (inSession || today) demonstrated.add(ev.nodeId);
-	}
-	return nodeIds.filter((id) => !demonstrated.has(id));
-}
-
-/** Targets with NEGATIVE evidence this session or today: finishing never
- *  overwrites a failed/bypassed/slipped check with a completion event. */
-function nodesWithNegativeEvidence(
-	nodeIds: readonly string[],
-	chatId: string,
-	completedAt: string,
-	events: ReadonlyArray<EpistemicEvent>,
-): ReadonlySet<string> {
-	const sessionPrefix = `${chatId}:`;
-	const day = completedAt.slice(0, 10);
-	const negative = new Set<string>();
-	for (const ev of events) {
-		if (ev.status === "demonstrated") continue;
-		const inSession = ev.eventId.startsWith(sessionPrefix);
-		const today = typeof ev.timestamp === "string" && ev.timestamp.slice(0, 10) === day;
-		if (inSession || today) negative.add(ev.nodeId);
-	}
-	return new Set(nodeIds.filter((id) => negative.has(id)));
-}
-
 /**
  * Complete a session: settle the dangling dock state, record the learner's
- * recall summary (or an idempotent `session_complete` demonstration for the
- * bound nodes), stamp `completedAt`, and hand a Teach session's tail to
- * extraction. Completion never fails on extraction — that is a background
- * convenience, not a gate.
+ * evaluated recall summary for the session's scoped targets when supplied,
+ * stamp `completedAt`, and hand a Teach session's tail to extraction. Finish
+ * alone writes no synthetic demonstration. Completion never fails on
+ * extraction — that is a background convenience, not a gate.
  */
 export async function completeChatSession(
 	chatId: string,
@@ -289,8 +178,18 @@ export async function completeChatSession(
 		record = chatStore.getChat(chatId) ?? record;
 	}
 
-	// 2. The session's REAL graph targets (the map picks it was born with).
-	const targetNodeIds = boundTargetNodeIds(record.messages, graphStore);
+	// 2. The session's REAL graph targets from its fixed creation scope.
+	const scope = resolveChatScope(record, {
+		deps: {
+			...(graphStore ? { graphStore: graphStore as typeof stores.graphStore } : {}),
+			...(deps.curriculumStore ? { curriculumStore: deps.curriculumStore } : {}),
+			...(epistemicStore ? { epistemicStore } : {}),
+		},
+	});
+	const targetNodeIds =
+		scope.status === "active" && scope.graphWritable && scope.source !== "material"
+			? scope.targetNodes.map((node) => node.id)
+			: [];
 
 	let settledNodeIds: string[] = [];
 	let summaryRecordedEvents = 0;
@@ -318,51 +217,7 @@ export async function completeChatSession(
 			// The completion still lands; the ledger keeps whatever was written.
 			console.error(`[chat ${chatId}] recall summary settlement failed:`, err);
 		}
-	} else if (targetNodeIds.length > 0 && hasLearnerEvidence(record.messages)) {
-		// 3b. No summary — an idempotent demonstration for the bound nodes
-		// (the learner worked through this session; Today Queue must drop it
-		// instead of re-asking tomorrow). The guard requires a real answer/
-		// trace, and negative evidence is never overwritten (review fix).
-		const events = epistemicStore.readEvents();
-		const negative = nodesWithNegativeEvidence(targetNodeIds, chatId, completedAt, events);
-		const toSettle = nodesWithoutDemonstration(targetNodeIds, chatId, completedAt, events).filter(
-			(id) => !negative.has(id),
-		);
-		if (toSettle.length > 0) {
-			const freshEvents: EpistemicEvent[] = toSettle.map((nodeId) => ({
-				eventId: `session_complete:${chatId}:${nodeId}`,
-				timestamp: completedAt,
-				sourceKind: "session_complete",
-				nodeId,
-				status: "demonstrated",
-				tierEvaluated: 1,
-				directAttempt: true,
-				hintRung: 0,
-				...(typeof opts.confidence === "number" ? { confidence: opts.confidence } : {}),
-			}));
-			const appended = await withLedgerWriteLock(() => {
-				const newlyAppended: EpistemicEvent[] = [];
-				for (const ev of freshEvents) {
-					if (epistemicStore.appendEvents([ev]) === 1) newlyAppended.push(ev);
-				}
-				return newlyAppended;
-			});
-			settledNodeIds = appended.map((ev) => ev.nodeId);
-			summaryRecordedEvents = appended.length;
 
-			if (appended.length > 0) {
-				const tombstones = graphTombstones(graphStore);
-				const states = await derivedIndex.getCachedNodeStates(targetNodeIds);
-				const workingStates = new Map(Object.entries(states));
-				for (const ev of appended) applyIncrementalEvent(workingStates, ev, { tombstones });
-				const deltas = appended
-					.map((ev) => workingStates.get(ev.nodeId))
-					.filter((st): st is NonNullable<typeof st> => st !== undefined);
-				if (deltas.length > 0) await derivedIndex.upsertNodeStateDelta(deltas);
-				emit("epistemic-changed", { chatId, nodeIds: settledNodeIds });
-				emit("queue-changed", {});
-			}
-		}
 	}
 
 	// 4. FINAL LIVENESS GATE (review fix): the summary evaluation above is an

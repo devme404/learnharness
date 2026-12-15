@@ -68,13 +68,22 @@ function createChat(
     ...(learningContext
       ? {
           learningContext: {
-            courseId: learningContext.courseId,
+            ...(learningContext.courseId
+              ? { courseId: learningContext.courseId }
+              : {}),
             ...(learningContext.chapterId
               ? { chapterId: learningContext.chapterId }
               : {}),
             ...(learningContext.material
               ? { material: { ...learningContext.material } }
               : {}),
+            ...(learningContext.source
+              ? { source: learningContext.source }
+              : {}),
+            ...(Array.isArray(learningContext.targetNodeIds)
+              ? { targetNodeIds: [...learningContext.targetNodeIds] }
+              : {}),
+            ...(learningContext.goal ? { goal: learningContext.goal } : {}),
           },
         }
       : {}),

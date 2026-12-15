@@ -122,6 +122,8 @@ export interface CompactionDeps {
 	projectMessages?: (record: ChatRecord) => readonly LhMessage[];
 	/** Injectable summarizer (tests); default = the sub-agent one-shot. */
 	summarize?: Summarizer;
+	/** Fixed scope prompt that must survive compaction. */
+	scopeNote?: string;
 }
 
 // ─── the registry (module-global on globalThis, jobs.ts's pattern) ─────────
@@ -239,6 +241,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 			spanText: fullSpan,
 			planTreeText: planTreeToText(record.tree, messages),
 			kind: deps.kind,
+			...(deps.scopeNote ? { scopeNote: deps.scopeNote } : {}),
 		});
 	} catch (err) {
 		console.error(`[chat ${chatId}] compaction failed:`, err);

@@ -52,6 +52,7 @@ interface FallbackPersistedState {
 	nodes: Record<string, IndexedNodeRecord>;
 	passages: Record<string, IndexedPassageRecord>;
 	derivedNodeStates: Record<string, DerivedNodeState>;
+	derivedCourseNodeStates?: Record<string, DerivedNodeState>;
 	watermarks: Record<string, IndexWatermark>;
 	nodeVectors: Record<string, VectorFileMeta>;
 	passageVectors: Record<string, VectorFileMeta>;
@@ -86,6 +87,7 @@ function emptyState(): FallbackPersistedState {
 		nodes: {},
 		passages: {},
 		derivedNodeStates: {},
+		derivedCourseNodeStates: {},
 		watermarks: {},
 		nodeVectors: {},
 		passageVectors: {},
@@ -134,6 +136,7 @@ function loadState(stateFile: string): FallbackPersistedState {
 				nodes: parsed.nodes ?? {},
 				passages: parsed.passages ?? {},
 				derivedNodeStates: parsed.derivedNodeStates ?? {},
+				derivedCourseNodeStates: parsed.derivedCourseNodeStates ?? {},
 				watermarks: parsed.watermarks ?? {},
 				nodeVectors: parsed.nodeVectors ?? {},
 				passageVectors: parsed.passageVectors ?? {},
@@ -606,20 +609,31 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 			}));
 		},
 
-		getCachedNodeStates(nodeIds?: ReadonlyArray<string>): Record<string, DerivedNodeState> {
-			if (!nodeIds) return { ...state.derivedNodeStates };
+		getCachedNodeStates(nodeIds?: ReadonlyArray<string>, courseId?: string): Record<string, DerivedNodeState> {
+			const store = courseId ? (state.derivedCourseNodeStates ??= {}) : state.derivedNodeStates;
+			const keyOf = (id: string) => (courseId ? `${courseId}\0${id}` : id);
+			if (!nodeIds) {
+				if (!courseId) return { ...store };
+				const out: Record<string, DerivedNodeState> = {};
+				for (const [key, value] of Object.entries(store)) {
+					if (!key.startsWith(`${courseId}\0`)) continue;
+					out[key.slice(courseId.length + 1)] = value;
+				}
+				return out;
+			}
 			const out: Record<string, DerivedNodeState> = {};
 			for (const id of nodeIds) {
-				const found = state.derivedNodeStates[id];
+				const found = store[keyOf(id)];
 				if (found) out[id] = found;
 			}
 			return out;
 		},
 
-		upsertNodeStateDelta(states: ReadonlyArray<DerivedNodeState>): number {
+		upsertNodeStateDelta(states: ReadonlyArray<DerivedNodeState>, courseId?: string): number {
 			if (states.length === 0) return 0;
+			const store = courseId ? (state.derivedCourseNodeStates ??= {}) : state.derivedNodeStates;
 			for (const s of states) {
-				state.derivedNodeStates[s.nodeId] = s;
+				store[courseId ? `${courseId}\0${s.nodeId}` : s.nodeId] = s;
 			}
 			saveState();
 			return states.length;

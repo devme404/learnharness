@@ -14,6 +14,7 @@
 - [ExtractionStageUsage](#extractionstageusage) — supporting declaration
 - [ImageSnapshot](#imagesnapshot) — supporting declaration
 - [LearningContext](#learningcontext) — supporting declaration
+- [SessionCreationSource](#sessioncreationsource) — supporting declaration
 - [SideChatAnchor](#sidechatanchor) — supporting declaration
 - [SideChatMessage](#sidechatmessage) — supporting declaration
 - [SideChatThread](#sidechatthread) — supporting declaration
@@ -694,24 +695,33 @@ without it is a free conversation and is never attributed by title.
 
 ```ts
 export interface LearningContext {
-    courseId: string;
+    courseId?: string;
     chapterId?: string;
     material?: MaterialSelectionSnapshot;
+    source?: SessionCreationSource;
+    targetNodeIds?: string[];
+    goal?: string;
 }
 ```
 
-**Related types:** [MaterialSelectionSnapshot](contracts-materials.md#materialselectionsnapshot).
+**Related types:** [MaterialSelectionSnapshot](contracts-materials.md#materialselectionsnapshot), [SessionCreationSource](contracts-chat.md#sessioncreationsource).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [courseId](#learningcontext-courseid)
 - [chapterId](#learningcontext-chapterid)
 - [material](#learningcontext-material)
+- [source](#learningcontext-source)
+- [targetNodeIds](#learningcontext-targetnodeids)
+- [goal](#learningcontext-goal)
 
 ### LearningContext courseId
 
+Course identity for course-bound sessions. Absent for a course-less
+explicit graph-node session.
+
 ```ts
-courseId: string;
+courseId?: string;
 ```
 
 ### LearningContext chapterId
@@ -728,6 +738,42 @@ One explicitly selected passage; older records simply omit it.
 
 ```ts
 material?: MaterialSelectionSnapshot;
+```
+
+### LearningContext source
+
+Creation source persisted from the first turn. Older v2 records omit it
+and recover only from their explicit binding / original graph-context marker.
+
+```ts
+source?: SessionCreationSource;
+```
+
+### LearningContext targetNodeIds
+
+Canonical, tombstone-resolved target node ids confirmed at creation.
+
+```ts
+targetNodeIds?: string[];
+```
+
+### LearningContext goal
+
+Short initial learning goal carried through compaction.
+
+```ts
+goal?: string;
+```
+
+## SessionCreationSource
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+How a scoped session was created (persisted so resume/compaction never
+guesses from the currently open page).
+
+```ts
+export type SessionCreationSource = "material" | "chapter" | "nodes" | "course";
 ```
 
 ## SideChatAnchor

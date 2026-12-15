@@ -23,7 +23,8 @@ export type GraphCiViolationCode =
 	| "regime_conflict"
 	| "core_polarity_conflict"
 	| "invalid_merge_targets"
-	| "missing_separating_feature";
+	| "missing_separating_feature"
+	| "course_scope_conflict";
 
 export interface GraphCiViolation {
 	code: GraphCiViolationCode;
@@ -267,6 +268,7 @@ function validateTombstone(
 		let bearerFlagged = false;
 		let regimeFlagged = false;
 		let polarityFlagged = false;
+		let courseFlagged = false;
 
 		for (let i = 0; i < presentNodes.length; i++) {
 			for (let j = i + 1; j < presentNodes.length; j++) {
@@ -305,6 +307,20 @@ function validateTombstone(
 					violations.push({
 						code: "core_polarity_conflict",
 						message: `Cannot merge nodes with incompatible corePolarity (${a.id} vs ${b.id}).`,
+						nodeIds: [a.id, b.id],
+					});
+				}
+
+				if (
+					!courseFlagged &&
+					a.courseIds.length > 0 &&
+					b.courseIds.length > 0 &&
+					!a.courseIds.some((id) => b.courseIds.includes(id))
+				) {
+					courseFlagged = true;
+					violations.push({
+						code: "course_scope_conflict",
+						message: `Cannot merge nodes across disjoint course scopes (${a.courseIds.join(",")} vs ${b.courseIds.join(",")}).`,
 						nodeIds: [a.id, b.id],
 					});
 				}

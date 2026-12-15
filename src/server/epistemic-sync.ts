@@ -32,6 +32,7 @@ import {
 } from "../core/native-messages.ts";
 import { createTombstoneChainResolver, resolveTombstoneChain } from "../core/hypergraph/tombstones.ts";
 import { applyIncrementalEvent, type FireAncestorTarget } from "../core/epistemic/incremental.ts";
+import { replayEpistemicState } from "../core/epistemic/replay.ts";
 import { computeFireCreditWeight } from "../core/fire/virtual-anchor.ts";
 import { verifyExactQuotes, type ClaimAuditItem } from "../core/assessment/exact-quote.ts";
 import type {
@@ -42,6 +43,8 @@ import type {
 	HypergraphStore,
 } from "../core/ports.ts";
 import { withLedgerWriteLock } from "./stores.ts";
+import { resolveChatScope } from "./session-scope.ts";
+import type { ResolvedSessionScope } from "../core/session-scope.ts";
 
 export interface EpistemicSyncDeps {
 	chatStore: ChatStore;
@@ -56,6 +59,8 @@ export interface ExtractedEpistemicArtifacts {
 	events: EpistemicEvent[];
 	recurringErrors: RecurringErrorEntry[];
 	downgradedClaims: number;
+	/** Model/plugin attributions skipped because they fell outside session scope. */
+	skippedOutOfScope?: string[];
 }
 
 export interface EpistemicSyncResult {
@@ -308,27 +313,36 @@ function resolveTeachNodeId(
 	resolveId: (id: string) => string,
 	contextTargets: ReadonlyArray<{ id: string; name: string }>,
 	knownGraph: KnownGraph | undefined,
+	scopeAllowed?: ReadonlySet<string> | null,
 ): string | null {
 	const resolved = resolveId(rawNodeId);
 	if (!knownGraph) return resolved;
-	if (knownGraph.ids.has(resolved)) return resolved;
+	const inScope = (id: string) => scopeAllowed === null || scopeAllowed === undefined || scopeAllowed.has(id);
+	if (knownGraph.ids.has(resolved)) return inScope(resolved) ? resolved : null;
 
-	// Local plan slug: align it to the session's bound graph-context target.
+	// Local plan slug: align it only to THIS session's bound target(s),
+	// never by matching names across the whole graph.
 	if (contextTargets.length === 1) {
 		const only = resolveId(contextTargets[0]!.id);
-		if (knownGraph.ids.has(only)) return only;
+		if (knownGraph.ids.has(only) && inScope(only)) return only;
 	}
 	if (contextTargets.length > 1) {
 		const planTitle = tree?.nodes.find((n) => n.id === rawNodeId)?.title;
 		const candidates = [planTitle, rawNodeId]
 			.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
 			.map(normalizeGraphName);
+		const matches: string[] = [];
 		for (const target of contextTargets) {
 			const targetName = normalizeGraphName(target.name);
 			if (!candidates.includes(targetName)) continue;
 			const candidate = resolveId(target.id);
-			if (knownGraph.ids.has(candidate)) return candidate;
+			if (knownGraph.ids.has(candidate) && inScope(candidate) && !matches.includes(candidate)) {
+				matches.push(candidate);
+			}
 		}
+		// Only an unambiguous in-session match may be attributed.
+		if (matches.length === 1) return matches[0]!;
+		if (matches.length > 1) return null;
 	}
 	// No honest mapping — skip the write; the extraction pipeline owns the
 	// real node (this is exactly the session it folds into the graph).
@@ -344,22 +358,53 @@ export function extractEffectiveChatEpistemicRecords(
 	record: Pick<ChatRecord, "id" | "messages" | "kind"> & Pick<Partial<ChatRecord>, "tree">,
 	tombstones: ReadonlyArray<TombstoneEntry> = [],
 	knownGraphNodes?: ReadonlyArray<Pick<GraphNode, "id" | "name">>,
+	scope?: ResolvedSessionScope,
+	chains?: ReadonlyArray<GraphChain>,
 ): ExtractedEpistemicArtifacts {
 	const events: EpistemicEvent[] = [];
 	const recurringErrors: RecurringErrorEntry[] = [];
 	const seenEventIds = new Set<string>();
 	const seenErrorIds = new Set<string>();
+	const skippedOutOfScope: string[] = [];
 	let downgradedClaims = 0;
 
-	// ONE tombstone redirect map and ONE resolved known-graph id set per
-	// extraction. The old per-quiz rebuilds made every turn's settlement
-	// O(checks × nodes × tombstones) — seconds on a mature graph.
+	if (scope && (scope.status === "restricted" || !scope.graphWritable)) {
+		return { events, recurringErrors, downgradedClaims, skippedOutOfScope };
+	}
 	const resolveId = createTombstoneChainResolver(tombstones);
 	const knownGraph: KnownGraph | undefined = knownGraphNodes
 		? { nodes: knownGraphNodes, ids: new Set(knownGraphNodes.map((node) => resolveId(node.id))) }
 		: undefined;
 	const messages = record.messages;
-	const contextTargets = knownGraph ? graphContextTargets(messages) : [];
+	const scopeBound = Boolean(scope && (scope.status !== "free" || scope.allowedNodeIds !== null));
+	const scopeAllowed: ReadonlySet<string> | null | undefined = scope
+		? scope.allowedNodeIds === null
+			? null
+			: new Set(scope.targetNodes.map((node) => resolveId(node.id)))
+		: undefined;
+	const allowedTarget = (nodeId: string): boolean =>
+		!scopeBound || scopeAllowed === null || scopeAllowed === undefined || scopeAllowed!.has(resolveId(nodeId));
+	const contextTargets = scope && scopeBound
+		? scope.targetNodes.map((node) => ({ id: node.id, name: node.name }))
+		: knownGraph
+			? graphContextTargets(messages)
+			: [];
+	const validChainIds = new Set<string>();
+	if (scopeBound && chains) {
+		for (const chain of chains) {
+			const endpoints = [...chain.premises, chain.conclusion].map(resolveId);
+			if (endpoints.every((id) => scopeAllowed === null || scopeAllowed === undefined || scopeAllowed!.has(id))) {
+				validChainIds.add(chain.id);
+			}
+		}
+	}
+	const chainAllowed = (id: string | undefined): string | undefined => {
+		if (!id) return undefined;
+		if (!scopeBound) return id;
+		if (!validChainIds.has(id)) return undefined;
+		return id;
+	};
+	const courseTag = scope?.courseId ? { courseId: scope.courseId } : {};
 
 	for (let mi = 0; mi < messages.length; mi++) {
 		const msg = messages[mi]!;
@@ -447,6 +492,10 @@ export function extractEffectiveChatEpistemicRecords(
 						}
 
 						const resolvedNodeId = resolveId(attr.nodeId.trim());
+						if (!allowedTarget(resolvedNodeId)) {
+							skippedOutOfScope.push(resolvedNodeId);
+							continue;
+						}
 						const eventId = `${record.id}:${block.id}:${resolvedNodeId}`;
 						if (seenEventIds.has(eventId)) continue;
 						seenEventIds.add(eventId);
@@ -465,14 +514,16 @@ export function extractEffectiveChatEpistemicRecords(
 								? { input: repUsedRaw.input, output: repUsedRaw.output }
 								: undefined;
 
-						const targetChainId =
+						const targetChainId = chainAllowed(
 							typeof attr.targetChainId === "string" && attr.targetChainId.length > 0
 								? attr.targetChainId
-								: lockedChainId;
+								: lockedChainId,
+						);
 
 						events.push({
 							eventId,
 							timestamp: eventTimestamp,
+							...courseTag,
 							sourceKind: "practice",
 							nodeId: resolvedNodeId,
 							status,
@@ -502,9 +553,14 @@ export function extractEffectiveChatEpistemicRecords(
 					}
 
 					const tierEvaluated = inferTierFromOutcome(problemInput.mode, outcome, fallbackStatus);
+					const scopedLockedChainId = chainAllowed(lockedChainId);
 					for (const rawTarget of problemInput.target) {
 						if (typeof rawTarget !== "string" || rawTarget.trim().length === 0) continue;
 						const resolvedNodeId = resolveId(rawTarget.trim());
+						if (!allowedTarget(resolvedNodeId)) {
+							skippedOutOfScope.push(resolvedNodeId);
+							continue;
+						}
 						const eventId = `${record.id}:${block.id}:${resolvedNodeId}`;
 						if (seenEventIds.has(eventId)) continue;
 						seenEventIds.add(eventId);
@@ -512,11 +568,12 @@ export function extractEffectiveChatEpistemicRecords(
 						events.push({
 							eventId,
 							timestamp: eventTimestamp,
+							...courseTag,
 							sourceKind: "practice",
 							nodeId: resolvedNodeId,
 							status: fallbackStatus,
 							...(fallbackErrorKind ? { errorKind: fallbackErrorKind } : {}),
-							...(lockedChainId ? { targetChainId: lockedChainId } : {}),
+							...(scopedLockedChainId ? { targetChainId: scopedLockedChainId } : {}),
 							tierEvaluated,
 							directAttempt: hintRung === 0 && outcome !== "surrendered",
 							hintRung,
@@ -538,11 +595,17 @@ export function extractEffectiveChatEpistemicRecords(
 							typeof p.nodeId === "string" && p.nodeId.trim().length > 0
 								? resolveTombstoneChain(p.nodeId.trim(), tombstones)
 								: undefined;
+						if (scopeBound && !nodeId && (scopeAllowed?.size ?? 0) === 0) continue;
+						if (nodeId && !allowedTarget(nodeId)) {
+							skippedOutOfScope.push(nodeId);
+							continue;
+						}
 						const errId = `${record.id}:${block.id}:${slugPattern(pattern)}`;
 						if (seenErrorIds.has(errId)) continue;
 						seenErrorIds.add(errId);
 						recurringErrors.push({
 							id: errId,
+							...courseTag,
 							...(nodeId ? { nodeId } : {}),
 							errorKind,
 							pattern,
@@ -571,10 +634,15 @@ export function extractEffectiveChatEpistemicRecords(
 					resolveId,
 					contextTargets,
 					knownGraph,
+					scopeBound ? (scopeAllowed ?? null) : undefined,
 				);
-				// A plan_init-local slug that maps to no real graph node is never
-				// written to the global ledger (epistemic-sync's honest seam).
+				// A plan_init-local slug that maps to no real graph node (or
+				// resolves outside this session's scope) is never written.
 				if (resolvedNodeId === null) continue;
+				if (!allowedTarget(resolvedNodeId)) {
+					skippedOutOfScope.push(resolvedNodeId);
+					continue;
+				}
 				const eventId = `${record.id}:${block.id}:${resolvedNodeId}`;
 				if (seenEventIds.has(eventId)) continue;
 				seenEventIds.add(eventId);
@@ -593,6 +661,7 @@ export function extractEffectiveChatEpistemicRecords(
 				events.push({
 					eventId,
 					timestamp: eventTimestamp,
+					...courseTag,
 					sourceKind: "teach_check",
 					nodeId: resolvedNodeId,
 					status,
@@ -606,7 +675,7 @@ export function extractEffectiveChatEpistemicRecords(
 		}
 	}
 
-	return { events, recurringErrors, downgradedClaims };
+	return { events, recurringErrors, downgradedClaims, skippedOutOfScope };
 }
 
 function collectChainAncestorsForEvent(
@@ -697,9 +766,28 @@ export async function syncChatEpistemicEvents(
 
 	const tombstones = readTombstonesSafe(deps.graphStore);
 	const crossEdges = readCrossEdgesSafe(deps.graphStore);
-	const chains = readChainsSafe(deps.graphStore);
+	const allChains = readChainsSafe(deps.graphStore);
+	const scope = resolveChatScope(record);
+	if (scope.status === "restricted" || !scope.graphWritable) {
+		return { appendedEvents: 0, appendedErrors: 0, downgradedClaims: 0, updatedNodeIds: [] };
+	}
+	const allowedId = (id: string) =>
+		scope.allowedNodeIds === null || scope.allowedNodeIds.has(resolveTombstoneChain(id, tombstones));
+	const chains = allChains.filter(
+		(chain) =>
+			allowedId(chain.conclusion) && chain.premises.every((premise) => allowedId(premise)),
+	);
+	const scopedCrossEdges = crossEdges.filter(
+		(edge) => allowedId(edge.fromNodeId) && allowedId(edge.toNodeId),
+	);
 
-	const extracted = extractEffectiveChatEpistemicRecords(record, tombstones, readNodesSafe(deps.graphStore));
+	const extracted = extractEffectiveChatEpistemicRecords(
+		record,
+		tombstones,
+		readNodesSafe(deps.graphStore),
+		scope,
+		allChains,
+	);
 	if (extracted.events.length === 0 && extracted.recurringErrors.length === 0) {
 		return {
 			appendedEvents: 0,
@@ -738,8 +826,11 @@ export async function syncChatEpistemicEvents(
 		const affectedIds = new Set<string>();
 
 		for (const ev of newlyAppendedEvents) {
+			if (!allowedId(ev.nodeId)) continue;
 			affectedIds.add(ev.nodeId);
-			const ancestors = collectChainAncestorsForEvent(ev, chains, tombstones);
+			const ancestors = collectChainAncestorsForEvent(ev, chains, tombstones).filter((anc) =>
+				allowedId(anc.nodeId),
+			);
 			ancestorsByEvent.set(ev.eventId, ancestors);
 			for (const anc of ancestors) affectedIds.add(anc.nodeId);
 		}
@@ -759,10 +850,11 @@ export async function syncChatEpistemicEvents(
 		}
 
 		for (const ev of newlyAppendedEvents) {
+			if (!allowedId(ev.nodeId)) continue;
 			const ancestors = ancestorsByEvent.get(ev.eventId) ?? [];
 			applyIncrementalEvent(workingStates, ev, {
 				tombstones,
-				crossEdges,
+				crossEdges: scopedCrossEdges,
 				chainAncestors: ancestors,
 			});
 			updatedNodeIds.add(ev.nodeId);
@@ -781,6 +873,23 @@ export async function syncChatEpistemicEvents(
 				.filter((st): st is DerivedNodeState => st !== undefined);
 			if (deltas.length > 0) {
 				await deps.derivedIndex.upsertNodeStateDelta(deltas);
+			}
+			if (scope.courseId) {
+				// Course-scoped cache: replay only events explicitly attributed to
+				// this course so shared nodes never inherit another course's state.
+				const courseStates = replayEpistemicState(
+					epistemicStore.readEvents(),
+					tombstones,
+					scopedCrossEdges,
+					Date.now(),
+					{ courseId: scope.courseId },
+				);
+				const courseDeltas = [...updatedNodeIds]
+					.map((id) => courseStates.get(resolveTombstoneChain(id, tombstones)))
+					.filter((st): st is DerivedNodeState => st !== undefined);
+				if (courseDeltas.length > 0) {
+					await deps.derivedIndex.upsertNodeStateDelta(courseDeltas, scope.courseId);
+				}
 			}
 		}
 	}

@@ -76,6 +76,9 @@ export interface DailyQueueInput {
 	nodes: ReadonlyArray<SchedulableNode>;
 	chains: ReadonlyArray<Pick<GraphChain, "id" | "premises" | "conclusion">>;
 	states?: NodeStateLookup;
+	/** Course-scoped state maps (courseId -> nodeId map), keeping shared-node
+	 *  evidence isolated by course. A present empty map means "no events". */
+	courseStates?: Readonly<Record<string, NodeStateLookup>>;
 	courses?: ReadonlyArray<CourseScope>;
 	chapters?: ReadonlyArray<NaturalChapter>;
 	milestones?: ReadonlyArray<Milestone>;
@@ -408,78 +411,18 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	for (const c of courses) courseById.set(c.courseId, c);
 	const hasCourseCatalog = courseById.size > 0;
 
-	const chapterByNodeId = new Map<string, NaturalChapter>();
+	const chaptersByNodeId = new Map<string, NaturalChapter[]>();
 	for (const ch of chapters) {
 		for (const rawId of ch.nodeIds) {
 			const id = resolveTombstoneChain(rawId, tombstones);
-			if (!chapterByNodeId.has(id)) chapterByNodeId.set(id, ch);
+			const list = chaptersByNodeId.get(id);
+			if (list) {
+				if (!list.some((existing) => existing.chapterId === ch.chapterId)) list.push(ch);
+			} else {
+				chaptersByNodeId.set(id, [ch]);
+			}
 		}
 	}
-
-	const nodeById = new Map<string, SchedulableNode>();
-	for (const n of input.nodes) {
-		const id = resolveTombstoneChain(n.id, tombstones);
-		const ch = chapterByNodeId.get(id);
-		const mergedCourseIds = [
-			...new Set([...(n.courseIds ?? []), ...(ch ? [ch.courseId] : [])]),
-		];
-		const existing = nodeById.get(id);
-		if (existing) {
-			// Any row that is not explicitly `supporting` (including a row with
-			// no role at all) keeps the node schedulable — mirroring
-			// computeOuterFringe's aggregation rule.
-			const mergedRole =
-				[existing.nodeRole, n.nodeRole].find(
-					(role) => role !== undefined && role !== "supporting",
-				) ??
-				(existing.nodeRole === "supporting" && n.nodeRole === "supporting"
-					? "supporting"
-					: undefined);
-			// An undefined merge result means a later row has no role: the
-			// accumulated `supporting` must be DROPPED, not carried over.
-			const { nodeRole: _droppedRole, ...existingWithoutRole } = existing;
-			nodeById.set(id, {
-				...existingWithoutRole,
-				...(mergedRole ? { nodeRole: mergedRole } : {}),
-				courseIds: [...new Set([...(existing.courseIds ?? []), ...mergedCourseIds])],
-			});
-		} else {
-			nodeById.set(id, { ...n, id, courseIds: mergedCourseIds });
-		}
-	}
-
-	const deferredSet = new Set<string>();
-	if (input.deferredNodeIdsByCourse) {
-		for (const list of Object.values(input.deferredNodeIdsByCourse)) {
-			for (const rawId of list) deferredSet.add(resolveTombstoneChain(rawId, tombstones));
-		}
-	}
-
-	const fringe = computeOuterFringe({
-		nodes: [...nodeById.values()],
-		chains: input.chains,
-		tombstones,
-		states: input.states,
-		chapters,
-		courses,
-		deferredNodeIdsByCourse: input.deferredNodeIdsByCourse,
-		nowMs,
-		warmupRetentionThreshold: input.warmupRetentionThreshold ?? DEFAULT_WARMUP_RETENTION_THRESHOLD,
-	});
-
-	const outDegreeByNode = new Map<string, number>();
-	for (const node of nodeById.values()) {
-		const rep = fringe.folded.nodeToClique[node.id] ?? node.id;
-		const deg = fringe.folded.dagEdges.filter((e) => e.from === rep).length;
-		outDegreeByNode.set(node.id, deg);
-	}
-
-	const { directMilestonesByNode, ancestorMilestonesByNode } = buildMilestoneLinkage(
-		milestones,
-		chapters,
-		input.chains,
-		tombstones,
-	);
 
 	const blockedCourseIds = new Set<string>();
 	const frozenNewCourseIds = new Set<string>();
@@ -504,8 +447,33 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		}
 	}
 
+	const nodeById = new Map<string, SchedulableNode>();
+	for (const n of input.nodes) {
+		const id = resolveTombstoneChain(n.id, tombstones);
+		const chapterCourses = (chaptersByNodeId.get(id) ?? []).map((ch) => ch.courseId);
+		const mergedCourseIds = [...new Set([...(n.courseIds ?? []), ...chapterCourses])];
+		const existing = nodeById.get(id);
+		if (existing) {
+			const mergedRole =
+				[existing.nodeRole, n.nodeRole].find(
+					(role) => role !== undefined && role !== "supporting",
+				) ??
+				(existing.nodeRole === "supporting" && n.nodeRole === "supporting"
+					? "supporting"
+					: undefined);
+			const { nodeRole: _droppedRole, ...existingWithoutRole } = existing;
+			nodeById.set(id, {
+				...existingWithoutRole,
+				...(mergedRole ? { nodeRole: mergedRole } : {}),
+				courseIds: [...new Set([...(existing.courseIds ?? []), ...mergedCourseIds])],
+			});
+		} else {
+			nodeById.set(id, { ...n, id, courseIds: mergedCourseIds });
+		}
+	}
+
 	const isNodeCourseEligible = (courseIds: ReadonlyArray<string>): boolean => {
-		if (courseIds.length === 0) return true;
+		if (courseIds.length === 0) return !hasCourseCatalog;
 		const schedulable = hasCourseCatalog
 			? courseIds.filter((cid) => {
 					const c = courseById.get(cid);
@@ -515,14 +483,100 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		return schedulable.length > 0;
 	};
 
-	const pickPrimaryCourse = (courseIds: ReadonlyArray<string>): string | undefined => {
-		if (courseIds.length === 0) return undefined;
-		if (!hasCourseCatalog) return courseIds.find((cid) => !blockedCourseIds.has(cid));
-		return courseIds.find((cid) => {
-			const c = courseById.get(cid);
-			return c && isCourseSchedulable(c) && !blockedCourseIds.has(cid);
-		});
+	const chapterForNode = (nodeId: string, courseId: string | undefined): NaturalChapter | undefined => {
+		if (!courseId) return undefined;
+		const own = (chaptersByNodeId.get(nodeId) ?? [])
+			.filter((ch) => ch.courseId === courseId)
+			.sort((a, b) => a.order - b.order || a.chapterId.localeCompare(b.chapterId));
+		if (own.length === 0) return undefined;
+		const currentId = courseById.get(courseId)?.currentChapterId;
+		const current = currentId ? own.find((ch) => ch.chapterId === currentId) : undefined;
+		if (current) return current;
+		return own.length === 1 ? own[0] : undefined;
 	};
+
+	const pickPrimaryCourseForNode = (
+		nodeId: string,
+		courseIds: ReadonlyArray<string>,
+	): string | undefined => {
+		if (courseIds.length === 0) return undefined;
+		if (!hasCourseCatalog) {
+			return [...new Set(courseIds)].filter((cid) => !blockedCourseIds.has(cid)).sort()[0];
+		}
+		const eligible = [...new Set(courseIds)]
+			.filter((cid) => {
+				const c = courseById.get(cid);
+				return c ? isCourseSchedulable(c) && !blockedCourseIds.has(cid) : false;
+			})
+			.sort();
+		if (eligible.length === 0) return undefined;
+		const currentMatch = eligible.find((cid) => {
+			const currentId = courseById.get(cid)?.currentChapterId;
+			if (!currentId) return false;
+			return (chaptersByNodeId.get(nodeId) ?? []).some(
+				(ch) => ch.courseId === cid && ch.chapterId === currentId,
+			);
+		});
+		return currentMatch ?? eligible[0];
+	};
+
+	const primaryCourseByNode = new Map<string, string>();
+	const nodeForFringe: SchedulableNode[] = [];
+	for (const node of nodeById.values()) {
+		const primary = pickPrimaryCourseForNode(node.id, node.courseIds ?? []);
+		if (primary) primaryCourseByNode.set(node.id, primary);
+		if (hasCourseCatalog && !primary) continue;
+		nodeForFringe.push(node);
+	}
+
+	const stateLookup = {
+		getNodeState(nodeId: string, courseId?: string): DerivedNodeState | undefined {
+			if (
+				courseId &&
+				input.courseStates &&
+				Object.prototype.hasOwnProperty.call(input.courseStates, courseId)
+			) {
+				return lookupNodeState(input.courseStates[courseId], nodeId);
+			}
+			return lookupNodeState(input.states, nodeId);
+		},
+	};
+	const lookupState = (nodeId: string, courseId?: string) =>
+		stateLookup.getNodeState(nodeId, courseId ?? primaryCourseByNode.get(nodeId));
+
+	const deferredSet = new Set<string>();
+	if (input.deferredNodeIdsByCourse) {
+		for (const list of Object.values(input.deferredNodeIdsByCourse)) {
+			for (const rawId of list) deferredSet.add(resolveTombstoneChain(rawId, tombstones));
+		}
+	}
+
+	const fringe = computeOuterFringe({
+		nodes: nodeForFringe,
+		chains: input.chains,
+		tombstones,
+		states: stateLookup,
+		primaryCourseByNode,
+		chapters,
+		courses,
+		deferredNodeIdsByCourse: input.deferredNodeIdsByCourse,
+		nowMs,
+		warmupRetentionThreshold: input.warmupRetentionThreshold ?? DEFAULT_WARMUP_RETENTION_THRESHOLD,
+	});
+
+	const outDegreeByNode = new Map<string, number>();
+	for (const node of nodeById.values()) {
+		const rep = fringe.folded.nodeToClique[node.id] ?? node.id;
+		const deg = fringe.folded.dagEdges.filter((e) => e.from === rep).length;
+		outDegreeByNode.set(node.id, deg);
+	}
+
+	const { directMilestonesByNode, ancestorMilestonesByNode } = buildMilestoneLinkage(
+		milestones,
+		chapters,
+		input.chains,
+		tombstones,
+	);
 
 	const bundles: CandidateBundle[] = [];
 	const skippedNodeIds: string[] = [...fringe.retiredNodeIds];
@@ -560,12 +614,16 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			skippedNodeIds.push(node.id);
 			continue;
 		}
-		const primaryCourseId = pickPrimaryCourse(courseIds);
+		const primaryCourseId = pickPrimaryCourseForNode(node.id, courseIds);
+		if (hasCourseCatalog && !primaryCourseId) {
+			skippedNodeIds.push(node.id);
+			continue;
+		}
 		if (globalFreezeNew || (primaryCourseId && frozenNewCourseIds.has(primaryCourseId))) {
 			continue;
 		}
 
-		const chapter = chapterByNodeId.get(node.id);
+		const chapter = chapterForNode(node.id, primaryCourseId);
 		const estMinutes =
 			chapter?.estimatedMinutes && chapter.nodeIds.length > 0
 				? Math.min(25, Math.max(10, Math.round(chapter.estimatedMinutes / chapter.nodeIds.length)))
@@ -611,12 +669,16 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		const warmups: QueueItem[] = [];
 		for (const weakId of fNode.weakPremiseIds) {
 			const weakNode = nodeById.get(weakId);
-			const weakState = lookupNodeState(input.states, weakId);
+			const weakPrimary = weakNode
+				? pickPrimaryCourseForNode(weakId, weakNode.courseIds ?? [])
+				: undefined;
+			if (hasCourseCatalog && !weakPrimary) continue;
+			const weakState = lookupState(weakId, weakPrimary);
 			if (!weakNode || weakState?.schedulingPolicy === "shadow_retired") continue;
 			const weakR = estimateStateRetrievability(weakState, nowMs);
 			const weakGain = computeExpectedReadinessGain({
 				nodeId: weakId,
-				courseIds: weakNode.courseIds ?? courseIds,
+				courseIds: weakPrimary ? [weakPrimary] : (weakNode.courseIds ?? courseIds),
 				currentR: weakR,
 				projectedR: 0.9,
 				outDegree: outDegreeByNode.get(weakId) ?? 1,
@@ -630,8 +692,8 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 				itemId: `q:warmup:${weakId}:for:${node.id}`,
 				nodeId: weakId,
 				title: weakNode.name,
-				courseId: pickPrimaryCourse(weakNode.courseIds ?? []) ?? primaryCourseId,
-				chapterId: chapterByNodeId.get(weakId)?.chapterId,
+				courseId: weakPrimary,
+				chapterId: chapterForNode(weakId, weakPrimary)?.chapterId,
 				actionKind: "warmup_review",
 				phase: "warmup",
 				estimatedMinutes: WARMUP_REVIEW_MINUTES,
@@ -668,7 +730,18 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		if (fringeNodeIds.has(node.id)) continue;
 		// Supporting nodes assist a concept's derivation; they never own a queue slot.
 		if (node.nodeRole === "supporting") continue;
-		const state = lookupNodeState(input.states, node.id);
+		const courseIds = node.courseIds ?? [];
+		if (!isNodeCourseEligible(courseIds)) {
+			if (!skippedNodeIds.includes(node.id)) skippedNodeIds.push(node.id);
+			continue;
+		}
+		const primaryCourseId = pickPrimaryCourseForNode(node.id, courseIds);
+		if (hasCourseCatalog && !primaryCourseId) {
+			if (!skippedNodeIds.includes(node.id)) skippedNodeIds.push(node.id);
+			continue;
+		}
+		const chapter = chapterForNode(node.id, primaryCourseId);
+		const state = lookupState(node.id, primaryCourseId);
 		if (!state) continue;
 		if (
 			state.schedulingPolicy === "shadow_retired" ||
@@ -679,13 +752,6 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			continue;
 		}
 		if (!isStateGrounded(state)) continue;
-
-		const courseIds = node.courseIds ?? [];
-		if (!isNodeCourseEligible(courseIds)) {
-			if (!skippedNodeIds.includes(node.id)) skippedNodeIds.push(node.id);
-			continue;
-		}
-		const primaryCourseId = pickPrimaryCourse(courseIds);
 		const r = estimateStateRetrievability(state, nowMs);
 		const course = primaryCourseId ? courseById.get(primaryCourseId) : undefined;
 		const minBand = course?.targetRetentionBand[0] ?? 0.82;
@@ -749,7 +815,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			nodeId: node.id,
 			title: node.name,
 			courseId: primaryCourseId,
-			chapterId: chapterByNodeId.get(node.id)?.chapterId,
+			chapterId: chapterForNode(node.id, primaryCourseId)?.chapterId,
 			actionKind,
 			phase: "interleave_practice",
 			estimatedMinutes: estMinutes,

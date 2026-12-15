@@ -37,6 +37,20 @@ import { fileAccessPolicy } from "./file-access.ts";
 import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
 import { activeLockRegistry, effectiveSettings, stores } from "./stores.ts";
+import {
+	buildDynamicScopeNote,
+	checkChatMaterial,
+	resolveActiveChatScope,
+	resolveChatScope,
+	scopedGraphChainsForSession,
+	scopedGraphNodesForSession,
+} from "./session-scope.ts";
+import {
+	filterNodesForToolScope,
+	toolScopeFromResolved,
+	type ResolvedSessionScope,
+	type ToolScope,
+} from "../core/session-scope.ts";
 import { syncChatEpistemicEvents } from "./epistemic-sync.ts";
 import { getPluginAgentContributions, getPluginHost } from "./plugins.ts";
 import { preparePluginQuestionSubmission, reconcilePluginQuestionCompatibility, type QuestionTypeResolver } from "./plugin-questions.ts";
@@ -251,9 +265,9 @@ export function selectDagCatCandidateIds(input: {
 	masteryThreshold?: number;
 }): string[] {
 	const masteryThreshold = input.masteryThreshold ?? 0.75;
-	if (input.pickedIds.length === 0) {
-		return input.nodeIds.filter((id) => !input.supportingNodeIds.has(id));
-	}
+	// No explicit candidates -> no graph hint. Never fall back to the whole
+	// graph (or an activeNodes[0] default); the current scoped goal continues.
+	if (input.pickedIds.length === 0) return [];
 	const pickedSet = new Set(input.pickedIds);
 	const candidates = new Set<string>(input.pickedIds);
 	for (const edge of input.edges) {
@@ -265,12 +279,20 @@ export function selectDagCatCandidateIds(input: {
 	return [...candidates];
 }
 
-function buildProberDagCatHint(messages: readonly LhMessage[]): string | undefined {
+function scopeReplayOptions(scope?: ResolvedSessionScope): { courseId?: string; allowedNodeIds?: ReadonlySet<string> } {
+	if (!scope) return {};
+	if (scope.courseId) return { courseId: scope.courseId };
+	if (scope.allowedNodeIds !== null) return { allowedNodeIds: scope.allowedNodeIds };
+	return {};
+}
+
+function buildProberDagCatHint(messages: readonly LhMessage[], scope?: ResolvedSessionScope): string | undefined {
 	try {
+		if (scope && (scope.status === "restricted" || scope.source === "material" || !scope.graphReadable)) return undefined;
 		const rawNodes = readScopedNodesSafe();
 		if (rawNodes.length === 0) return undefined;
 		const tombstones = readTombstonesSafe();
-		const crossEdges = readCrossEdgesSafe();
+		const allCrossEdges = readCrossEdgesSafe();
 		const retired = collectRetiredNodeIds(tombstones);
 		const nodeById = new Map<string, ScopedGraphNode>();
 		// A node is supporting only when EVERY active row for its resolved id
@@ -281,12 +303,21 @@ function buildProberDagCatHint(messages: readonly LhMessage[]): string | undefin
 		for (const node of rawNodes) {
 			if (retired.has(node.id)) continue;
 			const resolvedId = resolveTombstoneChain(node.id, tombstones);
+			if (scope?.allowedNodeIds && !scope.allowedNodeIds.has(resolvedId)) continue;
 			if (!nodeById.has(resolvedId)) nodeById.set(resolvedId, node);
 			if (node.nodeRole === "supporting") supportingNodeIds.add(resolvedId);
 			else nonSupportingNodeIds.add(resolvedId);
 		}
 		for (const id of nonSupportingNodeIds) supportingNodeIds.delete(id);
 		if (nodeById.size === 0) return undefined;
+		const allowedEdge = (id: string) => !scope?.allowedNodeIds || scope.allowedNodeIds.has(id);
+		const crossEdges = scope?.allowedNodeIds
+			? allCrossEdges.filter(
+					(edge) =>
+						allowedEdge(resolveTombstoneChain(edge.fromNodeId, tombstones)) &&
+						allowedEdge(resolveTombstoneChain(edge.toNodeId, tombstones)),
+				)
+			: allCrossEdges;
 
 		const chains = stores.graphStore.readChains();
 		const edges: DagCatEdge[] = [];
@@ -295,20 +326,24 @@ function buildProberDagCatHint(messages: readonly LhMessage[]): string | undefin
 			if (!nodeById.has(to)) continue;
 			for (const premise of chain.premises) {
 				const from = resolveTombstoneChain(premise, tombstones);
-				if (from !== to && nodeById.has(from)) edges.push({ from, to });
+				if (from !== to && nodeById.has(from) && allowedEdge(from)) edges.push({ from, to });
 			}
 		}
 
-		const pickedIds = extractGraphContextNodeIds(messages)
+		let pickedIds = extractGraphContextNodeIds(messages)
 			.map((id) => resolveTombstoneChain(id, tombstones))
 			.filter((id) => nodeById.has(id));
+		if (pickedIds.length === 0 && scope?.targetNodes.length) {
+			pickedIds = scope.targetNodes.map((node) => node.id).filter((id) => nodeById.has(id));
+		}
+		if (pickedIds.length === 0) return undefined;
 
 		const epistemicStore = (stores as Partial<typeof stores>).epistemicStore;
 		const beliefs: Record<string, number> = {};
 		if (epistemicStore) {
 			const events = epistemicStore.readEvents();
 			if (events.length > 0) {
-				const states = replayEpistemicState(events, tombstones, crossEdges);
+				const states = replayEpistemicState(events, tombstones, crossEdges, Date.now(), scopeReplayOptions(scope));
 				for (const id of nodeById.keys()) {
 					beliefs[id] = beliefFromDerivedState(states.get(id));
 				}
@@ -334,41 +369,59 @@ function buildProberDagCatHint(messages: readonly LhMessage[]): string | undefin
 	}
 }
 
-function buildPracticeAllocatorHint(messages: readonly LhMessage[]): string | undefined {
+function buildPracticeAllocatorHint(messages: readonly LhMessage[], scope?: ResolvedSessionScope): string | undefined {
 	try {
+		if (scope && (scope.status === "restricted" || scope.source === "material" || !scope.graphReadable)) return undefined;
 		const rawScoped = readScopedNodesSafe();
 		if (rawScoped.length === 0) return undefined;
 		const tombstones = readTombstonesSafe();
-		const crossEdges = readCrossEdgesSafe();
+		const allCrossEdges = readCrossEdgesSafe();
 		const retired = collectRetiredNodeIds(tombstones);
 		const activeNodes: ScopedGraphNode[] = [];
 		const nodeById = new Map<string, ScopedGraphNode>();
 		for (const node of rawScoped) {
 			if (retired.has(node.id)) continue;
 			const resolvedId = resolveTombstoneChain(node.id, tombstones);
+			if (scope?.allowedNodeIds && !scope.allowedNodeIds.has(resolvedId)) continue;
 			if (!nodeById.has(resolvedId) || node.id === resolvedId) {
 				nodeById.set(resolvedId, node);
 			}
 		}
 		for (const node of nodeById.values()) activeNodes.push(node);
 		if (activeNodes.length === 0) return undefined;
+		const crossEdges = scope?.allowedNodeIds
+			? allCrossEdges.filter(
+					(edge) =>
+						scope.allowedNodeIds!.has(resolveTombstoneChain(edge.fromNodeId, tombstones)) &&
+						scope.allowedNodeIds!.has(resolveTombstoneChain(edge.toNodeId, tombstones)),
+				)
+			: allCrossEdges;
 
-		const requestedIds = extractPracticeTargetNodeIds(messages).map((id) =>
+		let requestedIds = extractPracticeTargetNodeIds(messages).map((id) =>
 			resolveTombstoneChain(id, tombstones),
 		);
-		const targetNode =
-			requestedIds.map((id) => nodeById.get(id)).find((n): n is ScopedGraphNode => n !== undefined) ??
-			activeNodes[0]!;
+		if (requestedIds.length === 0 && scope?.targetNodes.length === 1) {
+			requestedIds = [scope.targetNodes[0]!.id];
+		}
+		const targetNode = requestedIds
+			.map((id) => nodeById.get(id))
+			.find((n): n is ScopedGraphNode => n !== undefined);
+		if (!targetNode) return undefined;
 
 		const epistemicStore = (stores as Partial<typeof stores>).epistemicStore;
 		const events = epistemicStore ? epistemicStore.readEvents() : [];
+		const scopedEvents = scope?.courseId
+			? events.filter((event) => event.courseId === scope.courseId)
+			: events;
 		const states =
-			events.length > 0 ? replayEpistemicState(events, tombstones, crossEdges) : new Map<string, DerivedNodeState>();
+			scopedEvents.length > 0
+				? replayEpistemicState(scopedEvents, tombstones, crossEdges, Date.now(), scopeReplayOptions(scope))
+				: new Map<string, DerivedNodeState>();
 		const state = states.get(targetNode.id) ?? createInitialDerivedNodeState(targetNode.id);
 
 		let lastErrorKind: ErrorKind | undefined;
-		for (let i = events.length - 1; i >= 0; i--) {
-			const ev = events[i]!;
+		for (let i = scopedEvents.length - 1; i >= 0; i--) {
+			const ev = scopedEvents[i]!;
 			if (resolveTombstoneChain(ev.nodeId, tombstones) !== targetNode.id) continue;
 			if (ev.errorKind) {
 				lastErrorKind = ev.errorKind;
@@ -437,6 +490,7 @@ const jobRunner = createJobRunner({
  *  (/api/graph/import) hit the same single-flight registry. */
 export const extraction = createExtractionPipeline({
 	...stores,
+	validateSessionMaterial: async (record) => (await checkChatMaterial(record))?.valid !== false,
 	getChunkTokens: () => effectiveSettings().graph.extractionChunkTokens,
 	stageProvider: (role) => resolveStageProvider(role),
 	prepareStages: () => {
@@ -713,6 +767,7 @@ export async function handleChatInput(
 			includeReasoning: effective.compaction.includeReasoning,
 			thresholdTokens,
 			systemPromptTokens,
+			scopeNote: buildDynamicScopeNote(record, resolveChatScope(record), { includeHelper: false }),
 			projectMessages: (current) => {
 				try {
 					if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") {
@@ -747,17 +802,21 @@ export async function handleChatInput(
 		},
 		chatId,
 	);
+	const compactedRecord = stores.chatStore.getChat(chatId);
+	if (!compactedRecord) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	record = compactedRecord;
+	const resolvedScope = await resolveActiveChatScope(record);
+	const toolScope = toolScopeFromResolved(resolvedScope);
+	const narrowScope =
+		resolvedScope.status === "restricted" || resolvedScope.source === "material";
 	let pluginContributions: AgentBuildOptions["pluginContributions"];
-	if (!buildAgent) {
+	if (!buildAgent && !narrowScope) {
 		try { pluginContributions = await getPluginAgentContributions(); }
 		catch (error) {
 			// Plugin startup failures must not make the native lesson unusable.
 			console.error("[plugins] Agent contributions unavailable:", error);
 		}
 	}
-	const compactedRecord = stores.chatStore.getChat(chatId);
-	if (!compactedRecord) return Response.json({ error: "Unknown chat" }, { status: 404 });
-	record = compactedRecord;
 	// Final admission seam: every image/preflight await is over. Resolve via
 	// the SAME conversation chain, never a parallel role catalog. No await
 	// may intervene before the save-only write or beginTurn/write below.
@@ -1058,27 +1117,34 @@ export async function handleChatInput(
 		promptSwitches: effective.agent.prompts,
 	};
 	const isTeachSession = !record.kind || record.kind === "teach";
+	const dynamicNotes: string[] = [];
+	const scopeNote = buildDynamicScopeNote(record, resolvedScope);
+	if (scopeNote) dynamicNotes.push(scopeNote);
 	if (isTeachSession && !teaching) {
-		const probeHint = buildProberDagCatHint(agentMessages);
-		if (probeHint) agentOpts.dynamicContextNote = probeHint;
+		const probeHint = buildProberDagCatHint(agentMessages, resolvedScope);
+		if (probeHint) dynamicNotes.push(probeHint);
 	} else if (isTeachSession && teaching) {
 		// The pace gate (owner, 2026-12-12): the session's own override, then
 		// the learner's global default — read fresh each turn.
 		const pace = resolveTeachingPace(record.settings, effective.agent);
-		agentOpts.dynamicContextNote = buildTeachingPaceNote(pace);
+		dynamicNotes.push(buildTeachingPaceNote(pace));
 	} else if (record.kind === "practice") {
-		const allocatorHint = buildPracticeAllocatorHint(agentMessages);
-		if (allocatorHint) agentOpts.dynamicContextNote = allocatorHint;
+		const allocatorHint = buildPracticeAllocatorHint(agentMessages, resolvedScope);
+		if (allocatorHint) dynamicNotes.push(allocatorHint);
 	}
-	const sidecarCtx: SidecarToolContext = graphToolsEnabled(effective)
+	if (dynamicNotes.length > 0) agentOpts.dynamicContextNote = dynamicNotes.join("\n\n---\n\n");
+	const allowGraphTools = graphToolsEnabled(effective) && !narrowScope;
+	const sidecarCtx: SidecarToolContext = allowGraphTools
 		? {
 				graph: {
 					graphStore: stores.graphStore,
 					epistemicStore: (stores as Partial<typeof stores>).epistemicStore,
 					derivedIndex: (stores as Partial<typeof stores>).derivedIndex,
+					scope: toolScope,
 				},
+				toolScope,
 			}
-		: {};
+		: { toolScope };
 	// AGENT DISPATCH BRANCH: sidecar sessions (`code_defense`, `free_explore`)
 	// and `practice` build their dedicated agents from turn 1; teaching
 	// sessions split between prober and teacher across `probe_done`.
@@ -1094,11 +1160,11 @@ export async function handleChatInput(
 							{
 								chatId,
 								chatStore: stores.chatStore,
-								// TARGET VALIDATION (owner round 9): the practice tools read the
-								// WHOLE graph fresh per pose — targets validate against every
-								// proposition, not just the session's picks (pickless sessions
-								// and future graph-tools poses stay valid).
-								graphNodes: () => stores.graphStore.readNodes(),
+								// Scoped target validation: the allowed list is the session scope,
+								// never the whole graph.
+								graphNodes: () => scopedGraphNodesForSession(resolvedScope),
+								graphChains: () => scopedGraphChainsForSession(resolvedScope),
+								toolScope,
 								// THE RARELY-NEEDED SET (owner round 10): research + pdf jobs
 								// (same runner/gating as the teacher's — research honestly
 								// absent when no engine is live) and the map readers behind
@@ -1110,7 +1176,7 @@ export async function handleChatInput(
 									searchAvailable,
 								},
 								labRunner: (stores as Partial<typeof stores>).labRunner,
-								...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
+								...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore, scope: toolScope } } : {}),
 							},
 							agentOpts,
 						)
@@ -1124,12 +1190,14 @@ export async function handleChatInput(
 									// The registry drop's signal (2026-09-20): no live engine
 									// = no research tool in the teacher's registry.
 									searchAvailable,
-									...(graphToolsEnabled(effective)
+									toolScope,
+									...(allowGraphTools
 										? {
 												graph: {
 													graphStore: stores.graphStore,
 													epistemicStore: (stores as Partial<typeof stores>).epistemicStore,
 													derivedIndex: (stores as Partial<typeof stores>).derivedIndex,
+													scope: toolScope,
 												},
 											}
 										: {}),
@@ -1147,10 +1215,11 @@ export async function handleChatInput(
 									jobStore: stores.jobStore,
 									spawn: (job, input) => void jobRunner.runJob(job.id, input),
 									searchAvailable,
+									toolScope,
 									// The map reader (wave 7): the prober reads the learner's
 									// knowledge graph through tools when the gate opens —
 									// graph master switch AND the agent.graphTools toggle.
-									...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
+									...(allowGraphTools ? { graphStore: stores.graphStore } : {}),
 								},
 								agentOpts,
 							);

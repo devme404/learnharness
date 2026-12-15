@@ -16,7 +16,7 @@ from typing import Any
 
 sys.dont_write_bytecode = True
 
-SUPPORTED_CHAT_VERSION = 2
+SUPPORTED_CHAT_VERSION = 3
 SUPPORTED_GRAPH_VERSION = 1
 
 

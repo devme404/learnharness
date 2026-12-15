@@ -13,6 +13,8 @@ import type {
 import type {
 	CrossScopeEdge,
 	DerivedNodeState,
+	GraphChain,
+	GraphNode,
 	RecurringErrorEntry,
 	ScopedGraphNode,
 	TombstoneEntry,
@@ -20,6 +22,7 @@ import type {
 import { resolveTombstoneChain, upgradeLegacyGraphNode } from "../../core/hypergraph/index.ts";
 import { replayEpistemicState } from "../../core/epistemic/replay.ts";
 import { createPropositionCandidateSearch, propositionCandidateBatch, type CandidateBatch, type CandidateProposition, type CandidateRequest } from "../../core/proposition-candidates.ts";
+import { filterNodesForToolScope, toolScopeAllowsNode, type ToolScope } from "../../core/session-scope.ts";
 
 /**
  * THE PROBER'S GRAPH TOOLS (wave 7, owner-locked 2026-09-23): context
@@ -44,6 +47,77 @@ import { createPropositionCandidateSearch, propositionCandidateBatch, type Candi
 export interface GraphToolContext {
 	chatStore: ChatStore;
 	graphStore: GraphStore;
+	/** Optional uniform session scope; absent preserves free workflows. */
+	scope?: ToolScope;
+}
+
+function filterForScope<T extends { id: string }>(
+	items: ReadonlyArray<T>,
+	scope: ToolScope | undefined,
+): T[] {
+	return filterNodesForToolScope(items, scope);
+}
+
+/** Read-only GraphStore facade restricted to the current scope BEFORE any
+ *  candidate generation, ranking, pagination, cache or model serialization.
+ *  Unscoped free workflows keep the original store untouched. */
+function scopedGraphStoreForTools(
+	store: GraphStore,
+	scope: ToolScope | undefined,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+): GraphStore {
+	if (!scope || scope.allowedNodeIds === null) return store;
+	const allowed = (id: string) => Boolean(scope.graphReadable && scope.allowedNodeIds!.has(id));
+	const nodeAllowed = (line: GraphNode) => allowed(resolveTombstoneChain(line.id, tombstones));
+	const chainAllowed = (line: GraphChain) =>
+		allowed(resolveTombstoneChain(line.conclusion, tombstones)) &&
+		line.premises.every((p) => allowed(resolveTombstoneChain(p, tombstones)));
+	const stripProvenance = <T extends { provenance?: Array<{ chatId: string; messageId: string }> }>(line: T): T => ({
+		...line,
+		...(line.provenance
+			? { provenance: line.provenance.filter((pt) => pt.chatId === scope.chatId) }
+			: {}),
+	});
+	const empty = () => [];
+	const facade: GraphStore = {
+		appendNode: () => { throw new Error("Scoped graph facade is read-only"); },
+		readNodes: () => (scope.graphReadable ? store.readNodes().filter(nodeAllowed).map(stripProvenance) : empty()),
+		appendChain: () => { throw new Error("Scoped graph facade is read-only"); },
+		readChains: () => (scope.graphReadable ? store.readChains().filter(chainAllowed).map(stripProvenance) : empty()),
+		appendCheckpoint: () => { throw new Error("Scoped graph facade is read-only"); },
+		readCheckpoints: () => (scope.graphReadable ? store.readCheckpoints() : empty()),
+		appendCoverage: () => { throw new Error("Scoped graph facade is read-only"); },
+		readCoverage: () => (scope.graphReadable ? store.readCoverage() : empty()),
+		upsertSource: () => { throw new Error("Scoped graph facade is read-only"); },
+		readSources: () => (scope.graphReadable ? store.readSources() : empty()),
+		deleteSources: () => 0,
+		appendSourceUsage: () => { throw new Error("Scoped graph facade is read-only"); },
+		readPositions: () => (scope.graphReadable ? store.readPositions() : {}),
+		writePositions: () => { throw new Error("Scoped graph facade is read-only"); },
+		rewriteLedgers: () => { throw new Error("Scoped graph facade is read-only"); },
+	};
+	const withHypergraph = facade as GraphStore & Partial<HypergraphStore>;
+	if ("readScopedNodes" in store && typeof (store as HypergraphStore).readScopedNodes === "function") {
+		withHypergraph.readScopedNodes = () =>
+			scope.graphReadable
+				? (store as HypergraphStore)
+						.readScopedNodes()
+						.filter((node) => allowed(resolveTombstoneChain(node.id, tombstones)))
+						.map(stripProvenance)
+				: [];
+	}
+	withHypergraph.readCrossEdges = () =>
+		scope.graphReadable && "readCrossEdges" in store && typeof (store as HypergraphStore).readCrossEdges === "function"
+			? (store as HypergraphStore)
+					.readCrossEdges()
+					.filter(
+						(edge) =>
+							allowed(resolveTombstoneChain(edge.fromNodeId, tombstones)) &&
+							allowed(resolveTombstoneChain(edge.toNodeId, tombstones)),
+					)
+			: [];
+	withHypergraph.readTombstones = () => [...tombstones];
+	return withHypergraph;
 }
 
 const listSessionsInput = Type.Object({});
@@ -56,7 +130,12 @@ const listPropositionsInput = Type.Object({
 });
 
 export function proberGraphTools(ctx: GraphToolContext): Record<string, AgentTool<any>> {
-	const deps = { chatStore: ctx.chatStore, graphStore: ctx.graphStore };
+	if (ctx.scope && !ctx.scope.graphReadable) return {};
+	const tombstones = ctx.graphStore ? readTombstonesSafe(ctx.graphStore) : [];
+	const deps = {
+		chatStore: ctx.chatStore,
+		graphStore: scopedGraphStoreForTools(ctx.graphStore, ctx.scope, tombstones),
+	};
 	return {
 		list_sessions: {
 			name: "list_sessions",
@@ -134,7 +213,12 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 	initialCandidates: AuditorCandidateBatch;
 	tools: Record<string, AgentTool<any>>;
 } {
-	const deps = { chatStore: ctx.chatStore, graphStore: ctx.graphStore };
+	const scopedStore = scopedGraphStoreForTools(
+		ctx.graphStore,
+		ctx.scope,
+		readTombstonesSafe(ctx.graphStore),
+	);
+	const deps = { chatStore: ctx.chatStore, graphStore: scopedStore };
 	const findInput = Type.Object({
 		propositions: Type.Array(Type.Object({
 			id: Type.String({ minLength: 1, description: "An id from the proposed findings. Its name, statement and aliases are searched automatically." }),
@@ -155,7 +239,7 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 			if (!query || query.id !== request.id) throw new Error("Unknown cursor for this finding and audit. Start a fresh lookup without cursor.");
 			return query;
 		});
-		search ??= createPropositionCandidateSearch(getGraph(deps.graphStore).nodes);
+		search ??= createPropositionCandidateSearch(filterForScope(getGraph(deps.graphStore).nodes, ctx.scope));
 		const batch = propositionCandidateBatch(search, propositions, queries);
 		return {
 			matches: batch.matches.map((match, index) => {
@@ -229,6 +313,8 @@ export interface TeacherGraphToolContext {
 	graphStore: HypergraphStore | GraphStore;
 	epistemicStore?: EpistemicStore;
 	derivedIndex?: DerivedIndexPort;
+	/** Uniform session scope; absent preserves free/sidecar behavior. */
+	scope?: ToolScope;
 }
 
 function readCrossEdgesSafe(store: HypergraphStore | GraphStore): CrossScopeEdge[] {
@@ -239,7 +325,7 @@ function readCrossEdgesSafe(store: HypergraphStore | GraphStore): CrossScopeEdge
 }
 
 function readTombstonesSafe(store: HypergraphStore | GraphStore): TombstoneEntry[] {
-	if ("readTombstones" in store && typeof store.readTombstones === "function") {
+	if (store && "readTombstones" in store && typeof store.readTombstones === "function") {
 		return store.readTombstones();
 	}
 	return [];
@@ -259,7 +345,10 @@ async function resolveNodeStatesForIds(
 	crossEdges: ReadonlyArray<CrossScopeEdge>,
 ): Promise<Map<string, DerivedNodeState>> {
 	if (ctx.derivedIndex) {
-		const cached = await ctx.derivedIndex.getCachedNodeStates(nodeIds.length > 0 ? nodeIds : undefined);
+		const cached = await ctx.derivedIndex.getCachedNodeStates(
+			nodeIds.length > 0 ? nodeIds : undefined,
+			ctx.scope?.courseId,
+		);
 		const map = new Map<string, DerivedNodeState>();
 		for (const [id, st] of Object.entries(cached)) {
 			map.set(id, st);
@@ -267,7 +356,17 @@ async function resolveNodeStatesForIds(
 		if (map.size > 0 || !ctx.epistemicStore) return map;
 	}
 	if (ctx.epistemicStore) {
-		return replayEpistemicState(ctx.epistemicStore.readEvents(), tombstones, crossEdges);
+		return replayEpistemicState(
+			ctx.epistemicStore.readEvents(),
+			tombstones,
+			crossEdges,
+			Date.now(),
+			ctx.scope?.courseId
+				? { courseId: ctx.scope.courseId }
+				: ctx.scope?.allowedNodeIds !== null && ctx.scope?.allowedNodeIds !== undefined
+					? { allowedNodeIds: ctx.scope.allowedNodeIds }
+					: {},
+		);
 	}
 	return new Map<string, DerivedNodeState>();
 }
@@ -314,6 +413,22 @@ function collectPrerequisiteIds(
 		}
 	}
 	return prereqs;
+}
+
+function collectDirectPrerequisiteIds(
+	targetId: string,
+	chains: ReadonlyArray<{ premises: string[]; conclusion: string }>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+): string[] {
+	const out: string[] = [];
+	for (const chain of chains) {
+		if (resolveTombstoneChain(chain.conclusion, tombstones) !== targetId) continue;
+		for (const premise of chain.premises) {
+			const id = resolveTombstoneChain(premise, tombstones);
+			if (id !== targetId && !out.includes(id)) out.push(id);
+		}
+	}
+	return out;
 }
 
 const queryLearnerAnchorsInput = Type.Object({
@@ -364,6 +479,9 @@ export function teacherGraphTools(ctx: TeacherGraphToolContext): Record<string, 
 				"Only already-consolidated propositions are returned so you never analogize from unmastered material.",
 			parameters: queryLearnerAnchorsInput,
 			execute: serverExecute("query_learner_anchors", queryLearnerAnchorsInput, async (input): Promise<string> => {
+				if (ctx.scope && (ctx.scope.courseBound || ctx.scope.allowedNodeIds !== null || !ctx.scope.graphReadable)) {
+					return "No consolidated cross-course anchors are available within this session's scope.";
+				}
 				const tombstones = readTombstonesSafe(ctx.graphStore);
 				const crossEdges = readCrossEdgesSafe(ctx.graphStore);
 				const isoEdges = crossEdges.filter((edge) => edge.kind === "isomorphic_to");
@@ -441,17 +559,39 @@ export function teacherGraphTools(ctx: TeacherGraphToolContext): Record<string, 
 			parameters: queryMisconceptionHistoryInput,
 			execute: serverExecute("query_misconception_history", queryMisconceptionHistoryInput, async (input): Promise<string> => {
 				const tombstones = readTombstonesSafe(ctx.graphStore);
-				const crossEdges = readCrossEdgesSafe(ctx.graphStore);
-				const chains = ctx.graphStore.readChains();
 				const targetId = resolveTombstoneChain(input.nodeId, tombstones);
+				if (ctx.scope && !toolScopeAllowsNode(ctx.scope, targetId)) {
+					return "Target is outside this session's scope.";
+				}
+				const allCrossEdges = readCrossEdgesSafe(ctx.graphStore);
+				const scoped = ctx.scope && ctx.scope.allowedNodeIds !== null;
+				const crossEdges = scoped
+					? allCrossEdges.filter(
+							(edge) =>
+								toolScopeAllowsNode(ctx.scope, resolveTombstoneChain(edge.fromNodeId, tombstones)) &&
+								toolScopeAllowsNode(ctx.scope, resolveTombstoneChain(edge.toNodeId, tombstones)),
+						)
+					: allCrossEdges;
+				const chains = ctx.graphStore.readChains().filter((chain) =>
+					chain.premises.every((p) => !scoped || toolScopeAllowsNode(ctx.scope, resolveTombstoneChain(p, tombstones))) &&
+					(!scoped || toolScopeAllowsNode(ctx.scope, resolveTombstoneChain(chain.conclusion, tombstones))),
+				);
 				const prereqIds =
-					input.includePrerequisites === false ? [] : collectPrerequisiteIds(targetId, chains, tombstones);
+					input.includePrerequisites === false
+						? []
+						: scoped
+							? collectDirectPrerequisiteIds(targetId, chains, tombstones).slice(0, 1)
+							: collectPrerequisiteIds(targetId, chains, tombstones);
 				const inspectIds = [targetId, ...prereqIds];
 
-				const nodes = readScopedNodesSafe(ctx.graphStore);
+				const nodes = readScopedNodesSafe(ctx.graphStore).filter((n) =>
+					toolScopeAllowsNode(ctx.scope, resolveTombstoneChain(n.id, tombstones)),
+				);
 				const nodeById = new Map(nodes.map((n) => [resolveTombstoneChain(n.id, tombstones), n]));
 				const states = await resolveNodeStatesForIds(ctx, inspectIds, tombstones, crossEdges);
-				const recurringErrors: RecurringErrorEntry[] = ctx.epistemicStore?.readRecurringErrors() ?? [];
+				const recurringErrors: RecurringErrorEntry[] = (ctx.epistemicStore?.readRecurringErrors() ?? []).filter(
+					(err) => !scoped || !err.nodeId || inspectIds.includes(resolveTombstoneChain(err.nodeId, tombstones)),
+				);
 
 				const lines: string[] = [];
 				for (const id of inspectIds) {

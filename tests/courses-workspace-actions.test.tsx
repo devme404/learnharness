@@ -963,10 +963,12 @@ describe("Courses workspace — sessions", () => {
       courseId: "course_ui",
       chapterId: "ch_ui_2",
     });
-    // The store stamps updatedAt at creation; make the order explicit.
-    const newerRecord = stores.chatStore.getChat(newer.id)!;
+    // The store stamps updatedAt at creation; make the persisted order explicit.
+    stores.chatStore.saveMessages(newer.id, [], { preserveUpdatedAt: true });
+    const newerFile = path.join(process.env.LH_DATA_DIR!, "chats", `${newer.id}.json`);
+    const newerRecord = JSON.parse(fs.readFileSync(newerFile, "utf8")) as { updatedAt: string };
     newerRecord.updatedAt = "2030-01-02T00:00:00.000Z";
-    stores.chatStore.saveMessages(newer.id, []);
+    fs.writeFileSync(newerFile, JSON.stringify(newerRecord));
     void older;
 
     installRouteFetch();
@@ -1013,6 +1015,9 @@ describe("Courses workspace — sessions", () => {
     assert.deepEqual(practice.learningContext, {
       courseId: "course_ui",
       chapterId: "ch_ui_1",
+      source: "chapter",
+      targetNodeIds: [],
+      goal: "学习章节：Chapter 01",
     });
     assert.equal(pushed[0], `/chat/${practice.id}`);
   });

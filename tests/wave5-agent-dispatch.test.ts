@@ -356,8 +356,11 @@ describe("Wave 5A: chat-handler live hints & extraction gating", () => {
 			},
 		]);
 
-		// 1. Prober turn receives [DAG-CAT Probe Hint]
+		// 1. Prober turn receives [DAG-CAT Probe Hint] for a legal scoped target
 		const teachChat = chatStore.createChat("Teach DAG-CAT", "teach");
+		chatStore.saveMessages(teachChat.id, [
+			newGraphContextMessage([{ id: n2.id, name: n2.name, statement: n2.statement }], []),
+		]);
 		const teachDummy = makeDummyEngine("Probing...");
 		let capturedProberNote: string | undefined;
 		const teachRes = await handleChatInput(

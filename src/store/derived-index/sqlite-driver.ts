@@ -40,8 +40,8 @@ export interface DerivedIndexDriver {
 	syncIncremental(input: DerivedIndexSyncInput): DerivedIndexSyncResult;
 	searchNodeCandidates(query: NodeCandidateQuery): NodeCandidateHit[];
 	searchPassageCandidates(query: PassageCandidateQuery): PassageCandidateHit[];
-	getCachedNodeStates(nodeIds?: ReadonlyArray<string>): Record<string, DerivedNodeState>;
-	upsertNodeStateDelta(states: ReadonlyArray<DerivedNodeState>): number;
+	getCachedNodeStates(nodeIds?: ReadonlyArray<string>, courseId?: string): Record<string, DerivedNodeState>;
+	upsertNodeStateDelta(states: ReadonlyArray<DerivedNodeState>, courseId?: string): number;
 	upsertVectors(entries: ReadonlyArray<VectorUpsertEntry>): number;
 	getMissingVectorTargets(
 		model: string,
@@ -225,6 +225,13 @@ function initSchema(db: DatabaseSyncType, withFts5: boolean): void {
 			node_id TEXT PRIMARY KEY,
 			state_json TEXT NOT NULL,
 			updated_at TEXT NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS derived_course_node_states (
+			course_id TEXT NOT NULL,
+			node_id TEXT NOT NULL,
+			state_json TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (course_id, node_id)
 		);
 		CREATE TABLE IF NOT EXISTS watermarks (
 			ledger_name TEXT PRIMARY KEY,
@@ -833,22 +840,28 @@ export function createSqliteDriver(
 			}));
 		},
 
-		getCachedNodeStates(nodeIds?: ReadonlyArray<string>): Record<string, DerivedNodeState> {
+		getCachedNodeStates(nodeIds?: ReadonlyArray<string>, courseId?: string): Record<string, DerivedNodeState> {
 			const out: Record<string, DerivedNodeState> = {};
 			if (nodeIds && nodeIds.length === 0) return out;
-
+			const table = courseId ? "derived_course_node_states" : "derived_node_states";
+			const courseClause = courseId ? " AND course_id = ?" : "";
+			const params = courseId ? [...(nodeIds ?? []), courseId] : [...(nodeIds ?? [])];
 			const rows =
 				nodeIds && nodeIds.length > 0
 					? (db
 							.prepare(
-								`SELECT node_id, state_json FROM derived_node_states WHERE node_id IN (${nodeIds
+								`SELECT node_id, state_json FROM ${table} WHERE node_id IN (${nodeIds
 									.map(() => "?")
-									.join(", ")})`,
+									.join(", ")})${courseClause}`,
 							)
-							.all(...nodeIds) as Array<{ node_id: string; state_json: string }>)
-					: (db
-							.prepare("SELECT node_id, state_json FROM derived_node_states")
-							.all() as Array<{ node_id: string; state_json: string }>);
+							.all(...params) as Array<{ node_id: string; state_json: string }>)
+					: courseId
+						? (db
+								.prepare(`SELECT node_id, state_json FROM ${table} WHERE course_id = ?`)
+								.all(courseId) as Array<{ node_id: string; state_json: string }>)
+						: (db
+								.prepare("SELECT node_id, state_json FROM derived_node_states")
+								.all() as Array<{ node_id: string; state_json: string }>);
 
 			for (const row of rows) {
 				try {
@@ -860,20 +873,33 @@ export function createSqliteDriver(
 			return out;
 		},
 
-		upsertNodeStateDelta(states: ReadonlyArray<DerivedNodeState>): number {
+		upsertNodeStateDelta(states: ReadonlyArray<DerivedNodeState>, courseId?: string): number {
 			if (states.length === 0) return 0;
-			const stmt = db.prepare(`
-				INSERT INTO derived_node_states (node_id, state_json, updated_at)
-				VALUES (?, ?, ?)
-				ON CONFLICT(node_id) DO UPDATE SET
-					state_json = excluded.state_json,
-					updated_at = excluded.updated_at
-			`);
 			const nowIso = new Date().toISOString();
 			db.exec("BEGIN IMMEDIATE");
 			try {
-				for (const state of states) {
-					stmt.run(state.nodeId, JSON.stringify(state), nowIso);
+				if (courseId) {
+					const stmt = db.prepare(`
+						INSERT INTO derived_course_node_states (course_id, node_id, state_json, updated_at)
+						VALUES (?, ?, ?, ?)
+						ON CONFLICT(course_id, node_id) DO UPDATE SET
+							state_json = excluded.state_json,
+							updated_at = excluded.updated_at
+					`);
+					for (const state of states) {
+						stmt.run(courseId, state.nodeId, JSON.stringify(state), nowIso);
+					}
+				} else {
+					const stmt = db.prepare(`
+						INSERT INTO derived_node_states (node_id, state_json, updated_at)
+						VALUES (?, ?, ?)
+						ON CONFLICT(node_id) DO UPDATE SET
+							state_json = excluded.state_json,
+							updated_at = excluded.updated_at
+					`);
+					for (const state of states) {
+						stmt.run(state.nodeId, JSON.stringify(state), nowIso);
+					}
 				}
 				db.exec("COMMIT");
 			} catch (error) {
@@ -1020,6 +1046,7 @@ export function createSqliteDriver(
 					DELETE FROM node_vectors;
 					DELETE FROM passage_vectors;
 					DELETE FROM derived_node_states;
+					DELETE FROM derived_course_node_states;
 					DELETE FROM watermarks;
 				`);
 				if (level === 1) {

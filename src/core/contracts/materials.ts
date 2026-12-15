@@ -49,6 +49,32 @@ export interface MaterialSelectionRef {
 export interface MaterialSelectionSnapshot extends MaterialSelectionRef {
   title: string;
   sourceLabel: string;
+  /** Stable course binding identity at selection time. */
+  bindingKey?: string;
+  /** Digest of the raw source bytes (or source text for insights). */
+  sourceSha256?: string;
+  /** MinerU Markdown digest when kind === "mineru". */
+  markdownSha256?: string;
+}
+
+/** Immutable extraction-source reference carried by a chapter_materialize
+ * task. Revalidation re-reads the same controlled source and compares every
+ * field before any graph/curriculum/epistemic write. */
+export interface MaterialExtractionSource {
+  version: 1;
+  courseId: string;
+  chapterId: string;
+  kind: MaterialKind;
+  sourceId: string;
+  bindingKey: string;
+  sourceSha256: string;
+  /** Body revision the selected range was taken from. */
+  revision: string;
+  markdownSha256?: string;
+  start: number;
+  end: number;
+  page?: number;
+  selectionSha256: string;
 }
 
 export interface MaterialCourse {

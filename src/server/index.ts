@@ -115,6 +115,7 @@ export * from "./learning-summary.ts";
 export * from "./learning-date.ts";
 export * from "./personal-system.ts";
 export * from "./course-materials.ts";
+export * from "./session-scope.ts";
 export * from "./queue-service.ts";
 export * from "./session-lifecycle.ts";
 export * from "./local-project-service.ts";

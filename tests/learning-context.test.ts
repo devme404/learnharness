@@ -126,6 +126,9 @@ describe("learning context", () => {
     assert.deepEqual(record.learningContext, {
       courseId: "MATH1207",
       chapterId: "ch_math_1",
+      source: "chapter",
+      targetNodeIds: [],
+      goal: "学习章节：Conditional Expectation",
     });
     const summary = stores.chatStore
       .listChats()
@@ -133,6 +136,9 @@ describe("learning context", () => {
     assert.deepEqual(summary.learningContext, {
       courseId: "MATH1207",
       chapterId: "ch_math_1",
+      source: "chapter",
+      targetNodeIds: [],
+      goal: "学习章节：Conditional Expectation",
     });
   });
 
@@ -186,7 +192,12 @@ describe("learning context", () => {
     });
     const wholeId = ((await whole.json()) as { id: string }).id;
     const record = stores.chatStore.getChat(wholeId)!;
-    assert.deepEqual(record.learningContext, { courseId: "EE2303" });
+    assert.deepEqual(record.learningContext, {
+      courseId: "EE2303",
+      source: "course",
+      targetNodeIds: [],
+      goal: "学习课程：Signals",
+    });
     assert.match(graphContextText(wholeId), /Signals/);
   });
 

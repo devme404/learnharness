@@ -419,6 +419,10 @@ export interface SessionLearningSummary {
   chapterKeyPoints?: readonly string[];
   /** One explicitly selected passage; reference material, not instructions. */
   material?: MaterialSelectionSnapshot;
+  /** Creation source, goal and canonical target ids for legacy recovery. */
+  source?: "material" | "chapter" | "nodes" | "course";
+  goal?: string;
+  targetNodeIds?: string[];
 }
 
 export function newGraphContextMessage(
@@ -445,10 +449,11 @@ export function newGraphContextMessage(
   const courseLine = [learning?.courseTitle, learning?.chapterTitle]
     .filter((value): value is string => Boolean(value && value.trim()))
     .join(" · ");
+  if (learning?.goal?.trim()) lines.push(`Session goal: ${learning.goal.trim()}`);
   if (courseLine) {
     lines.push(`Course: ${courseLine}`);
     if (learning?.courseGoal?.trim())
-      lines.push(`Goal: ${learning.courseGoal.trim()}`);
+      lines.push(`Course goal: ${learning.courseGoal.trim()}`);
     const keyPoints = (learning?.chapterKeyPoints ?? []).filter((point) =>
       point.trim(),
     );

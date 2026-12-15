@@ -65,6 +65,7 @@ import {
 	DISCLOSURES,
 	type ChatInput,
 	type ChatSettings,
+	type LearningContext,
 	type LhMessage,
 	type ModelSlotName,
 } from "@/src/core";
@@ -281,6 +282,9 @@ export function Chat({
 	initialCompletedAt = null,
 	initialSettings,
 	learningContext,
+	scopeLabel,
+	scopeRestricted = false,
+	scopeRestrictedReason,
 }: {
 	chatId: string;
 	title: string;
@@ -293,7 +297,11 @@ export function Chat({
 	 *  `free_explore` and `code_defense` session kinds. */
 	kind?: "teach" | "practice" | "free_explore" | "code_defense";
 	/** The course/chapter saved on this session at creation, if any. */
-	learningContext?: { courseId: string; chapterId?: string };
+	learningContext?: LearningContext;
+	/** Server-derived scope label (course/chapter, material page or single target). */
+	scopeLabel?: string;
+	scopeRestricted?: boolean;
+	scopeRestrictedReason?: string;
 	initialPrompt?: string;
 	/** A teacher turn is running server-side but attached to no client
 	 * (navigated away mid-turn, returned while in flight). */
@@ -2034,6 +2042,9 @@ export function Chat({
 					skippingProbe={skippingProbe}
 					onSkipProbe={() => void handleSkipProbe()}
 					teachingPace={effectiveTeachingPace}
+					scopeLabel={scopeLabel}
+					scopeRestricted={scopeRestricted}
+					scopeRestrictedReason={scopeRestrictedReason}
 					onChangePace={(pace) => void handleChangePace(pace)}
 					canFinish={messages.length > 0 && !completedAt}
 					busy={busy}

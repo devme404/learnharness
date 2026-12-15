@@ -419,17 +419,37 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 	});
 
 	async function courseBoundChat(pickedId: string, title: string): Promise<string> {
-		const chatId = teacherChat(title, [{ id: "a1", text: "A body pulled back toward equilibrium oscillates." }]);
-		const record = stores.chatStore.getChat(chatId)!;
 		const picked = stores.graphStore.readScopedNodes().find((n) => n.id === pickedId)!;
-		stores.chatStore.saveMessages(chatId, [
+		const chat = stores.chatStore.createChat(title, undefined, {
+			courseId: "PHY1262",
+			source: "nodes",
+			targetNodeIds: [picked.id],
+			goal: "Study the selected concept",
+		});
+		stores.chatStore.saveMessages(chat.id, [
 			newGraphContextMessage(
 				[{ id: picked.id, name: picked.name, statement: picked.statement }],
 				[],
 			),
-			...record.messages,
+			{
+				id: "u1",
+				role: "user",
+				content: "Explain this",
+				timestamp: Date.now(),
+			} as never,
+			{
+				id: "a1",
+				role: "assistant",
+				content: [{ type: "text", text: "A body pulled back toward equilibrium oscillates." }],
+				timestamp: Date.now(),
+				stopReason: "stop",
+				api: "faux",
+				provider: "synthetic",
+				model: "synthetic-test",
+				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			} as never,
 		]);
-		return chatId;
+		return chat.id;
 	}
 
 	it("gives a new node the session's course, the supporting role and a polarity token", async () => {
@@ -684,7 +704,7 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 		assert.deepEqual(indexed.courseIds, ["PHY1262"]);
 	});
 
-	it("resolves a course from a later link-append row's courseIds", () => {
+	it("uses the persisted course binding for extraction scope instead of inferring from picks", () => {
 		stores.graphStore.appendScopedNode(
 			scoped({
 				id: "n_late_course",
@@ -701,7 +721,11 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 				courseIds: ["PHY1262"],
 			}),
 		);
-		const chat = stores.chatStore.createChat("late course scope");
+		const chat = stores.chatStore.createChat("late course scope", undefined, {
+			courseId: "PHY1262",
+			source: "nodes",
+			targetNodeIds: ["n_late_course"],
+		});
 		stores.chatStore.saveMessages(chat.id, [
 			newGraphContextMessage(
 				[{ id: "n_late_course", name: "Late Course Row", statement: "Late Course Row" }],
@@ -710,6 +734,8 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 		]);
 
 		const scope = resolveSessionExtractionScope(stores.chatStore.getChat(chat.id)!, stores.graphStore);
-		assert.deepEqual(scope, { isCourseBound: true, courseIds: ["PHY1262"] });
+		assert.equal(scope.isCourseBound, true);
+		assert.deepEqual(scope.courseIds, ["PHY1262"]);
+		assert.equal(scope.blocked, false);
 	});
 });

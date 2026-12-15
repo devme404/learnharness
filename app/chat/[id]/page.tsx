@@ -8,6 +8,7 @@ import {
 	isTurnRunning,
 	localProjectService,
 	readSettingsRecord,
+	resolveActiveChatScope,
 	stores,
 	turnFailure,
 } from "@/src/server";
@@ -28,6 +29,7 @@ export default async function ChatPage({
 	// over the settings record, server-read — the same gate home/new read. The
 	// server's 503 stays the truth; this only decides whether the pill rides.
 	const record = readSettingsRecord();
+	const scope = await resolveActiveChatScope(chat);
 
 	let codeDefenseContext: CodeDefenseContext | undefined;
 	if (chat.kind === "code_defense") {
@@ -87,6 +89,9 @@ export default async function ChatPage({
 			initiallyCompacting={compactionInFlight(chat.id)}
 			codeDefenseContext={codeDefenseContext}
 			learningContext={chat.learningContext}
+			scopeLabel={scope.label}
+			scopeRestricted={scope.status === "restricted"}
+			scopeRestrictedReason={scope.restrictedReason}
 		/>
 	);
 }

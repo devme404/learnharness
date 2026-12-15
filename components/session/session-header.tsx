@@ -1,6 +1,7 @@
 "use client";
 
 import type { ComponentProps, Dispatch, RefObject, SetStateAction } from "react";
+import Link from "next/link";
 import {
 	BookOpenIcon,
 	Code2Icon,
@@ -71,6 +72,9 @@ export function SessionHeader({
 	skippingProbe = false,
 	onSkipProbe,
 	teachingPace,
+	scopeLabel,
+	scopeRestricted = false,
+	scopeRestrictedReason,
 	onChangePace,
 	canFinish = false,
 	busy = false,
@@ -115,6 +119,10 @@ export function SessionHeader({
 	onSkipProbe?: () => void;
 	/** The pace in force (session override → global default). */
 	teachingPace?: TeachingPace;
+	/** Fixed session scope label + restricted state (server-derived). */
+	scopeLabel?: string;
+	scopeRestricted?: boolean;
+	scopeRestrictedReason?: string;
 	onChangePace?: (pace: TeachingPace) => void;
 	/** A non-empty, unfinished session can be finished. */
 	canFinish?: boolean;
@@ -188,6 +196,28 @@ export function SessionHeader({
 							{titleText}
 							</button>
 						</Hint>
+							{scopeLabel ? (
+								<span
+									data-testid="session-scope"
+									data-scope-restricted={scopeRestricted ? "true" : "false"}
+									title={scopeRestrictedReason ?? scopeLabel}
+									className={cn(
+										"lh-no-drag flex min-w-0 max-w-[36ch] shrink items-center gap-1.5 rounded-control border px-2 py-0.5 font-ui text-xs",
+										scopeRestricted
+											? "border-warning-border bg-warning-subtle text-warning-fg"
+											: "border-border-subtle bg-surface-subtle text-ink-secondary",
+									)}
+								>
+									<span className="truncate">{scopeLabel}</span>
+									<Link
+										href="/chat/new"
+										data-testid="session-scope-new"
+										className="shrink-0 underline-offset-2 hover:underline"
+									>
+										另开会话
+									</Link>
+								</span>
+							) : null}
 							{kind === "practice" ? (
 								<span
 									data-testid="phase-chip"

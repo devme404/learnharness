@@ -32,6 +32,7 @@ import { grepTool } from "./tools/grep.ts";
 import { createShowImageTool } from "./tools/show-image.ts";
 import { healToolRecord } from "./tools/heal.ts";
 import type { GraphStore } from "../core/ports.ts";
+import type { ToolScope } from "../core/session-scope.ts";
 
 export { jobTools };
 export type { ProbeDoneContext } from "./tools/probe.ts";
@@ -281,6 +282,8 @@ export interface ProberToolContext extends ProbeDoneContext {
 	 *  master switch AND the agent.graphTools toggle (settings-resolution).
 	 *  Absent = the gate is closed, no map tools (tests drive this seam). */
 	graphStore?: GraphStore;
+	/** Uniform session scope for map/job/file tools; absent preserves free mode. */
+	toolScope?: ToolScope;
 }
 
 /** The prober's tool set: probe quiz (no nodeId) + ask + the learner-fs
@@ -296,14 +299,20 @@ export function createProberTools(
 	// probe_done is re-added AFTER the filter, always-on by construction — it
 	// is how the phase ENDS; a prober that can never conclude is a lockout.
 	const done = probeDoneTool(ctx);
+	const narrow = Boolean(
+		ctx.toolScope &&
+			(ctx.toolScope.materialOnly || ctx.toolScope.status === "restricted"),
+	);
 	// The job tools build over the SAME context/gates as the teacher's
 	// (one builder, one gating semantic); the prober carries a SUBSET:
-	const jobs = jobTools({
-		chatId: ctx.chatId,
-		jobStore: ctx.jobStore,
-		spawn: ctx.spawn,
-		searchAvailable: ctx.searchAvailable,
-	});
+	const jobs = narrow
+		? undefined
+		: jobTools({
+				chatId: ctx.chatId,
+				jobStore: ctx.jobStore,
+				spawn: ctx.spawn,
+				searchAvailable: ctx.searchAvailable,
+			});
 	// Quizzing mechanics (owner 2026-09-27): free-recall swaps the probe
 	// quiz for the probe explain — one quizzing tool at a time, whichever
 	// the settings arm. ask stays always-on. The registry keys are the
@@ -324,25 +333,27 @@ export function createProberTools(
 			{
 				...quizzing,
 				ask_user_question: askUserQuestionTool,
-				// The learner-filesystem set is always-on (user-decided 2026-09,
-				// sources v1): the prober inspects and LOCATES learner-referenced
-				// files while assessing the edge. Read-only by construction.
-				read: readTool,
-				ls: lsTool,
-				find: findTool,
-				grep: grepTool,
-				// Job dispatch in the probe phase (owner ruling, 2026-09-20):
-				// research + pdf are ALWAYS available in every phase — the
-				// prober can verify facts or read learner PDFs while assessing.
-				// demo/visual stay teach-phase-only (they need the lesson's plan
-				// context). Same user-toggle filtering as the teacher; research
-				// remains available without a search-provider key.
-				...(jobs.research ? { research: jobs.research } : {}),
-				pdf: jobs.pdf!,
+				// The learner-filesystem set is always-on for free/normal sessions;
+				// material/restricted sessions narrow it away entirely.
+				...(!narrow
+					? {
+							read: readTool,
+							ls: lsTool,
+							find: findTool,
+							grep: grepTool,
+							// Job dispatch in the probe phase (research + pdf).
+							...(jobs?.research ? { research: jobs.research } : {}),
+							...(jobs?.pdf ? { pdf: jobs.pdf } : {}),
+						}
+					: {}),
 				// The map reader (wave 7): present only when the settings gate
-				// opened.
-				...(ctx.graphStore
-					? proberGraphTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore })
+				// opened; scoped sessions get only same-scope results.
+				...(!narrow && ctx.graphStore
+					? proberGraphTools({
+							chatStore: ctx.chatStore,
+							graphStore: ctx.graphStore,
+							...(ctx.toolScope ? { scope: ctx.toolScope } : {}),
+						})
 					: {}),
 				...done,
 			},
@@ -408,6 +419,8 @@ export interface TeacherToolContext extends PlanToolContext {
 	/** Optional controlled read-only hypergraph + epistemic context for
 	 *  `query_learner_anchors` and `query_misconception_history`. */
 	graph?: TeacherGraphToolContext;
+	/** Uniform session scope; material/restricted removes fs/job tools. */
+	toolScope?: ToolScope;
 }
 
 /**
@@ -451,25 +464,29 @@ export function createTeacherTools(
 	// two differently-typed literals collapses into an unusable union type.
 	const quizzing: Record<string, AgentTool<any>> =
 		mechanics === "free" ? { explain: teachExplainToolFor(ctx) } : { quiz: teachQuizToolFor(ctx) };
+	const narrow = Boolean(
+		ctx.toolScope &&
+			(ctx.toolScope.materialOnly || ctx.toolScope.status === "restricted"),
+	);
 	// healToolRecord — same standard as the prober's registry (above).
 	return healToolRecord(
 		filterEnabledTools(
 			{
 			...quizzing,
 			ask_user_question: askUserQuestionTool,
-			// The learner-filesystem set is always-on (user-decided 2026-09,
-			// sources v1): the teacher locates and reads learner-referenced
-			// files on its own terms — nothing auto-injects. Read-only by
-			// construction (fs-shared.ts).
-			read: readTool,
-			ls: lsTool,
-			find: findTool,
-			grep: grepTool,
-			// The learner-image display twin of read (issue #363): teacher
-			// only, always on — it shows the learner their own file.
-			show_image: createShowImageTool(ctx),
+			// The learner-filesystem set is always-on for free/normal sessions;
+			// material/restricted sessions narrow it away entirely.
+			...(!narrow
+				? {
+						read: readTool,
+						ls: lsTool,
+						find: findTool,
+						grep: grepTool,
+						show_image: createShowImageTool(ctx),
+						...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
+					}
+				: {}),
 			...planTools(ctx),
-			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
 			...(ctx.graph ? teacherGraphTools(ctx.graph) : {}),
 		},
 		withoutMechanics(enabled),
@@ -480,6 +497,7 @@ export function createTeacherTools(
 export interface SidecarToolContext {
 	graph?: TeacherGraphToolContext;
 	promote?: PromoteCandidatesContext;
+	toolScope?: ToolScope;
 }
 
 /**
@@ -491,15 +509,23 @@ export function createCodeDefenseTools(
 	ctx: SidecarToolContext = {},
 	enabled?: EnabledTools,
 ): Record<string, AgentTool<any>> {
+	const narrow = Boolean(
+		ctx.toolScope &&
+			(ctx.toolScope.materialOnly || ctx.toolScope.status === "restricted"),
+	);
 	return healToolRecord(
 		filterEnabledTools(
 			{
 				ask_user_question: askUserQuestionTool,
-				read: readTool,
-				ls: lsTool,
-				find: findTool,
-				grep: grepTool,
-				...(ctx.graph ? teacherGraphTools(ctx.graph) : {}),
+				...(!narrow
+					? {
+							read: readTool,
+							ls: lsTool,
+							find: findTool,
+							grep: grepTool,
+						}
+					: {}),
+				...(!narrow && ctx.graph ? teacherGraphTools(ctx.graph) : {}),
 				promote_session_candidates: promoteSessionCandidatesTool(ctx.promote),
 			},
 			withoutMechanics(enabled),
@@ -516,15 +542,23 @@ export function createFreeExploreTools(
 	ctx: SidecarToolContext = {},
 	enabled?: EnabledTools,
 ): Record<string, AgentTool<any>> {
+	const narrow = Boolean(
+		ctx.toolScope &&
+			(ctx.toolScope.materialOnly || ctx.toolScope.status === "restricted"),
+	);
 	return healToolRecord(
 		filterEnabledTools(
 			{
 				ask_user_question: askUserQuestionTool,
-				read: readTool,
-				ls: lsTool,
-				find: findTool,
-				grep: grepTool,
-				...(ctx.graph ? teacherGraphTools(ctx.graph) : {}),
+				...(!narrow
+					? {
+							read: readTool,
+							ls: lsTool,
+							find: findTool,
+							grep: grepTool,
+						}
+					: {}),
+				...(!narrow && ctx.graph ? teacherGraphTools(ctx.graph) : {}),
 				promote_session_candidates: promoteSessionCandidatesTool(ctx.promote),
 			},
 			withoutMechanics(enabled),

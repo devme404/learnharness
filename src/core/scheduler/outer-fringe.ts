@@ -19,9 +19,14 @@ import { collectRetiredNodeIds, resolveTombstoneChain } from "../hypergraph/tomb
 
 export const DEFAULT_WARMUP_RETENTION_THRESHOLD = 0.75;
 
+export interface CourseAwareNodeStateLookup {
+	getNodeState(nodeId: string, courseId?: string): DerivedNodeState | undefined;
+}
+
 export type NodeStateLookup =
 	| ReadonlyMap<string, DerivedNodeState>
-	| Readonly<Record<string, DerivedNodeState>>;
+	| Readonly<Record<string, DerivedNodeState>>
+	| CourseAwareNodeStateLookup;
 
 export interface OuterFringeInput {
 	nodes: ReadonlyArray<
@@ -31,6 +36,8 @@ export interface OuterFringeInput {
 	chains: ReadonlyArray<Pick<GraphChain, "id" | "premises" | "conclusion">>;
 	tombstones?: ReadonlyArray<TombstoneEntry>;
 	states?: NodeStateLookup;
+	/** Deterministic primary course per resolved node id (same source as queue items). */
+	primaryCourseByNode?: ReadonlyMap<string, string>;
 	chapters?: ReadonlyArray<NaturalChapter>;
 	courses?: ReadonlyArray<CourseScope>;
 	deferredNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
@@ -60,9 +67,13 @@ export interface OuterFringeResult {
 export function lookupNodeState(
 	states: NodeStateLookup | undefined,
 	nodeId: string,
+	courseId?: string,
 ): DerivedNodeState | undefined {
 	if (!states) return undefined;
 	if (states instanceof Map) return states.get(nodeId);
+	if (typeof (states as CourseAwareNodeStateLookup).getNodeState === "function") {
+		return (states as CourseAwareNodeStateLookup).getNodeState(nodeId, courseId);
+	}
 	return (states as Readonly<Record<string, DerivedNodeState>>)[nodeId];
 }
 
@@ -99,7 +110,7 @@ function isChapterPrerequisiteSatisfied(
 	}
 	return prereqChapter.nodeIds.every((rawId) => {
 		const id = resolveTombstoneChain(rawId, tombstones);
-		return isStateGrounded(lookupNodeState(states, id));
+		return isStateGrounded(lookupNodeState(states, id, prereqChapter.courseId));
 	});
 }
 
@@ -133,6 +144,8 @@ export function computeOuterFringe(input: OuterFringeInput): OuterFringeResult {
 		courseById.set(c.courseId, c);
 	}
 	const hasCourseCatalog = courseById.size > 0;
+	const stateFor = (id: string, explicitCourseId?: string) =>
+		lookupNodeState(input.states, id, explicitCourseId ?? input.primaryCourseByNode?.get(id));
 
 	const chapterById = new Map<string, NaturalChapter>();
 	const chaptersByNodeId = new Map<string, NaturalChapter[]>();
@@ -173,7 +186,7 @@ export function computeOuterFringe(input: OuterFringeInput): OuterFringeResult {
 		if (retiredByTombstone.has(rawNode.id) && id === rawNode.id) {
 			continue;
 		}
-		const state = lookupNodeState(input.states, id);
+		const state = stateFor(id);
 		if (state?.schedulingPolicy === "shadow_retired") {
 			retiredNodeIds.add(id);
 			continue;
@@ -234,7 +247,7 @@ export function computeOuterFringe(input: OuterFringeInput): OuterFringeResult {
 
 	const groundedReps = new Set<string>();
 	for (const [rep, memberIds] of membersByRep.entries()) {
-		if (memberIds.some((mid) => isStateGrounded(lookupNodeState(input.states, mid)))) {
+		if (memberIds.some((mid) => isStateGrounded(stateFor(mid)))) {
 			groundedReps.add(rep);
 		}
 	}
@@ -254,7 +267,7 @@ export function computeOuterFringe(input: OuterFringeInput): OuterFringeResult {
 	const blockedNodeIds: string[] = [];
 
 	for (const node of activeNodes.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
-		const state = lookupNodeState(input.states, node.id);
+		const state = stateFor(node.id);
 		if (state?.schedulingPolicy === "dormant" || deferredSet.has(node.id)) {
 			continue;
 		}
@@ -323,15 +336,15 @@ export function computeOuterFringe(input: OuterFringeInput): OuterFringeResult {
 				for (const pRep of chain.premises) {
 					const repMembers = membersByRep.get(pRep) ?? [pRep];
 					const groundedMembers = repMembers.filter((mid) =>
-						isStateGrounded(lookupNodeState(input.states, mid)),
+						isStateGrounded(stateFor(mid)),
 					);
 					const bestMember = groundedMembers.sort((a, b) => {
-						const rA = estimateStateRetrievability(lookupNodeState(input.states, a), nowMs);
-						const rB = estimateStateRetrievability(lookupNodeState(input.states, b), nowMs);
+						const rA = estimateStateRetrievability(stateFor(a), nowMs);
+						const rB = estimateStateRetrievability(stateFor(b), nowMs);
 						return rB - rA;
 					})[0] ?? repMembers[0]!;
 					premiseIds.push(bestMember);
-					const r = estimateStateRetrievability(lookupNodeState(input.states, bestMember), nowMs);
+					const r = estimateStateRetrievability(stateFor(bestMember), nowMs);
 					if (r < warmupThreshold) {
 						weakPremiseIds.push(bestMember);
 					}

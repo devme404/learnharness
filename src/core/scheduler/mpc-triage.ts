@@ -46,6 +46,7 @@ export interface MpcSimulationInput {
 	nodes: ReadonlyArray<SchedulableNode>;
 	chains: ReadonlyArray<Pick<GraphChain, "id" | "premises" | "conclusion">>;
 	states?: NodeStateLookup;
+	courseStates?: Readonly<Record<string, NodeStateLookup>>;
 	courses?: ReadonlyArray<CourseScope>;
 	chapters?: ReadonlyArray<NaturalChapter>;
 	milestones?: ReadonlyArray<Milestone>;
@@ -283,21 +284,59 @@ function runSimulationCore(
 	const hasCourseCatalog = courseById.size > 0;
 
 	const chapterById = new Map<string, NaturalChapter>();
-	const chapterByNodeId = new Map<string, NaturalChapter>();
+	const chaptersByNodeId = new Map<string, NaturalChapter[]>();
 	for (const ch of chapters) {
 		chapterById.set(ch.chapterId, ch);
 		for (const rawId of ch.nodeIds) {
 			const id = resolveTombstoneChain(rawId, tombstones);
-			if (!chapterByNodeId.has(id)) chapterByNodeId.set(id, ch);
+			const list = chaptersByNodeId.get(id);
+			if (list) {
+				if (!list.some((existing) => existing.chapterId === ch.chapterId)) list.push(ch);
+			} else {
+				chaptersByNodeId.set(id, [ch]);
+			}
 		}
 	}
+	const chapterForNode = (nodeId: string, courseId: string | undefined): NaturalChapter | undefined => {
+		if (!courseId) return undefined;
+		const own = (chaptersByNodeId.get(nodeId) ?? [])
+			.filter((ch) => ch.courseId === courseId)
+			.sort((a, b) => a.order - b.order || a.chapterId.localeCompare(b.chapterId));
+		if (own.length === 0) return undefined;
+		const currentId = courseById.get(courseId)?.currentChapterId;
+		const current = currentId ? own.find((ch) => ch.chapterId === currentId) : undefined;
+		if (current) return current;
+		return own.length === 1 ? own[0] : undefined;
+	};
+	const pickPrimaryCourseForNode = (
+		nodeId: string,
+		courseIds: ReadonlyArray<string>,
+	): string | undefined => {
+		if (courseIds.length === 0) return undefined;
+		if (!hasCourseCatalog) return [...new Set(courseIds)].sort()[0];
+		const eligible = [...new Set(courseIds)]
+			.filter((cid) => {
+				const c = courseById.get(cid);
+				return c ? isCourseSchedulable(c) : false;
+			})
+			.sort();
+		if (eligible.length === 0) return undefined;
+		const currentMatch = eligible.find((cid) => {
+			const currentId = courseById.get(cid)?.currentChapterId;
+			if (!currentId) return false;
+			return (chaptersByNodeId.get(nodeId) ?? []).some(
+				(ch) => ch.courseId === cid && ch.chapterId === currentId,
+			);
+		});
+		return currentMatch ?? eligible[0];
+	};
 
 	const activeNodeMap = new Map<string, SchedulableNode>();
 	for (const raw of input.nodes) {
 		const id = resolveTombstoneChain(raw.id, tombstones);
 		if (retiredIds.has(raw.id) && id === raw.id) continue;
-		const ch = chapterByNodeId.get(id);
-		const courseIds = [...new Set([...(raw.courseIds ?? []), ...(ch ? [ch.courseId] : [])])];
+		const chapterCourses = (chaptersByNodeId.get(id) ?? []).map((ch) => ch.courseId);
+		const courseIds = [...new Set([...(raw.courseIds ?? []), ...chapterCourses])];
 		const existing = activeNodeMap.get(id);
 		if (existing) {
 			activeNodeMap.set(id, {
@@ -308,7 +347,9 @@ function runSimulationCore(
 			activeNodeMap.set(id, { ...raw, id, courseIds });
 		}
 	}
-	const activeNodes = [...activeNodeMap.values()];
+	const activeNodes = hasCourseCatalog
+		? [...activeNodeMap.values()].filter((node) => pickPrimaryCourseForNode(node.id, node.courseIds ?? []) !== undefined)
+		: [...activeNodeMap.values()];
 
 	const deferredSet = new Set<string>();
 	if (input.deferredNodeIdsByCourse) {
@@ -317,7 +358,47 @@ function runSimulationCore(
 		}
 	}
 
-	const simStates = cloneStateMap(activeNodes, input.states, tombstones);
+	const cloneState = (id: string, state: DerivedNodeState | undefined): DerivedNodeState =>
+		state
+			? {
+					...state,
+					nodeId: id,
+					fsrs: { ...state.fsrs },
+					repCoverage: { ...state.repCoverage },
+					activeMisconceptions: [...state.activeMisconceptions],
+				}
+			: createInitialDerivedNodeState(id);
+	const simStates = new Map<string, DerivedNodeState>();
+	const simCourseStates: Record<string, Map<string, DerivedNodeState>> = {};
+	for (const course of courses) {
+		const map = new Map<string, DerivedNodeState>();
+		for (const node of activeNodes) {
+			const id = resolveTombstoneChain(node.id, tombstones);
+			const hasCourseState =
+				input.courseStates &&
+				Object.prototype.hasOwnProperty.call(input.courseStates, course.courseId);
+			const state = hasCourseState
+				? lookupNodeState(input.courseStates![course.courseId], id)
+				: lookupNodeState(input.states, id, course.courseId);
+			map.set(id, cloneState(id, state));
+		}
+		simCourseStates[course.courseId] = map;
+	}
+	for (const node of activeNodes) {
+		const id = resolveTombstoneChain(node.id, tombstones);
+		const primary = pickPrimaryCourseForNode(id, node.courseIds ?? []);
+		let state: DerivedNodeState | undefined;
+		if (
+			primary &&
+			input.courseStates &&
+			Object.prototype.hasOwnProperty.call(input.courseStates, primary)
+		) {
+			state = lookupNodeState(input.courseStates[primary], id);
+		} else {
+			state = lookupNodeState(input.states, id, primary);
+		}
+		simStates.set(id, cloneState(id, state));
+	}
 
 	let totalAvailableMinutes = 0;
 	let totalScheduledMinutes = 0;
@@ -328,6 +409,7 @@ function runSimulationCore(
 			nodes: activeNodes,
 			chains: input.chains,
 			states: simStates,
+			courseStates: simCourseStates,
 			courses,
 			chapters,
 			milestones,
@@ -342,6 +424,8 @@ function runSimulationCore(
 		totalScheduledMinutes += dayResult.totalMinutes;
 		for (const item of dayResult.items) {
 			advanceSimulatedState(simStates, item, dayMs);
+			const courseState = item.courseId ? simCourseStates[item.courseId] : undefined;
+			if (courseState) advanceSimulatedState(courseState, item, dayMs);
 		}
 	}
 
@@ -367,7 +451,7 @@ function runSimulationCore(
 			if (!anyActive) continue;
 		}
 
-		const ch = chapterByNodeId.get(node.id);
+		const ch = chapterForNode(node.id, pickPrimaryCourseForNode(node.id, node.courseIds ?? []));
 		if (ch?.materializationStatus === "skipped") continue;
 
 		if (!isStateGrounded(st)) {
@@ -468,7 +552,7 @@ function runSimulationCore(
 		const deferrableCandidates: TriageCandidate[] = [];
 
 		for (const node of activeNodes) {
-			const st = lookupNodeState(input.states, node.id);
+			const st = simStates.get(resolveTombstoneChain(node.id, tombstones)) ?? lookupNodeState(input.states, node.id);
 			if (
 				st?.schedulingPolicy === "shadow_retired" ||
 				st?.schedulingPolicy === "dormant" ||
@@ -486,14 +570,11 @@ function runSimulationCore(
 
 			const outDegree = outDegreeByNode.get(node.id) ?? 0;
 			const downstreamReach = downstreamReachByNode.get(node.id) ?? 0;
-			const ch = chapterByNodeId.get(node.id);
+			const ch = chapterForNode(node.id, pickPrimaryCourseForNode(node.id, node.courseIds ?? []));
 			const primaryCourseId =
-				(node.courseIds ?? []).find((cid) => {
-					const c = courseById.get(cid);
-					return !c || isCourseSchedulable(c);
-				}) ??
+				pickPrimaryCourseForNode(node.id, node.courseIds ?? []) ??
 				ch?.courseId ??
-				courses.find((c) => isCourseSchedulable(c))?.courseId ??
+				[...courses].filter((c) => isCourseSchedulable(c)).sort((a, b) => a.courseId.localeCompare(b.courseId))[0]?.courseId ??
 				"default";
 
 			if (outDegree >= 2 || downstreamReach >= 2) {

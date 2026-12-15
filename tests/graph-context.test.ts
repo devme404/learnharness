@@ -140,16 +140,23 @@ describe("POST /api/chats — graphContext becomes message[0]", () => {
 		assert.ok(m.content.includes("- Modus ponens → Soundness"));
 	});
 
-	it("no picks (or malformed) → no marker, an empty record as before", async () => {
-		for (const body of [{ title: "t" }, { title: "t", graphContext: { propositions: "junk" } }]) {
-			const res = await POST(new Request("http://test/api/chats", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-			}));
-			const { id } = (await res.json()) as { id: string };
-			assert.equal(chatStore.getChat(id)!.messages.length, 0);
-		}
+	it("no picks → no marker; malformed picks are rejected before creating a record", async () => {
+		const plain = await POST(new Request("http://test/api/chats", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title: "t" }),
+		}));
+		assert.equal(plain.status, 200);
+		const { id } = (await plain.json()) as { id: string };
+		assert.equal(chatStore.getChat(id)!.messages.length, 0);
+		const before = chatStore.listChats().length;
+		const malformed = await POST(new Request("http://test/api/chats", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title: "t", graphContext: { propositions: "junk" } }),
+		}));
+		assert.equal(malformed.status, 400);
+		assert.equal(chatStore.listChats().length, before);
 	});
 });
 
@@ -190,7 +197,7 @@ describe("POST /api/chats — server hydrates a title-only pick from the canonic
 		]);
 	});
 
-	it("keeps a genuine custom statement but still canonicalises the node id", async () => {
+	it("ignores a client-supplied custom statement and rebuilds canonical facts from the graph", async () => {
 		const res = await POST(new Request("http://test/api/chats", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -208,7 +215,7 @@ describe("POST /api/chats — server hydrates a title-only pick from the canonic
 		const marker = chatStore.getChat(id)!.messages[0] as { details: { propositions: Array<{ id: string; statement: string }> } };
 		assert.equal(
 			marker.details.propositions[0]!.statement,
-			"Decay rate is set by gamma, so amplitude falls exponentially.",
+			"An underdamped oscillator's amplitude decays exponentially at rate gamma over two.",
 		);
 		assert.equal(marker.details.propositions[0]!.id, "n_title_only");
 	});
@@ -237,7 +244,7 @@ describe("selectDagCatCandidateIds", () => {
 		assert.deepEqual([...candidateIds].sort(), ["picked", "prereq"]);
 	});
 
-	it("excludes supporting nodes when nothing is picked", () => {
+	it("returns no candidates when nothing is picked (no whole-graph fallback)", () => {
 		const candidateIds = selectDagCatCandidateIds({
 			nodeIds: ["prereq", "picked", "supporting_pre"],
 			supportingNodeIds: new Set(["supporting_pre"]),
@@ -245,6 +252,6 @@ describe("selectDagCatCandidateIds", () => {
 			pickedIds: [],
 			beliefs: {},
 		});
-		assert.deepEqual([...candidateIds].sort(), ["picked", "prereq"]);
+		assert.deepEqual([...candidateIds], []);
 	});
 });

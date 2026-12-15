@@ -110,6 +110,12 @@ export interface MergeSource {
 	 *  extracted batch — undefined (notes path / coverage-less callers) →
 	 *  the legacy whole-chat checkpoint is written instead. */
 	coverage?: CoverageEntry[];
+	/** Scope upper bound for a bound session: links/chains may only reference
+	 *  these canonical node ids. `null` preserves unscoped/free extraction. */
+	scope?: {
+		allowedNodeIds: ReadonlySet<string> | null;
+		courseIds?: readonly string[];
+	};
 }
 
 /** The run's provenance point. Chat-level by default (submit-schema slim,
@@ -164,6 +170,9 @@ export function mergeFindings(
 	//    is the coverage ledger (nothing re-extracts) and the auditor's
 	//    equivalence links (re-encountered knowledge merges in).
 	const existingIds = new Set(ledgers.readNodes().map((n) => n.id));
+	const scopeAllowed = source.scope?.allowedNodeIds ?? null;
+	const inScope = (id: string | undefined): boolean =>
+		id !== undefined && (scopeAllowed === null || scopeAllowed.has(id));
 	const mapping = new Map<string, string>();
 	const now = new Date().toISOString();
 	const linkOf = new Map(verdicts.links.map((l) => [l.id, l.linkTo]));
@@ -179,7 +188,7 @@ export function mergeFindings(
 		const points = pointOf(chatId, p.messageId);
 		const linkTo = linkOf.get(p.id);
 		let graphNodeId: string;
-		if (linkTo !== undefined && existingIds.has(linkTo)) {
+		if (linkTo !== undefined && existingIds.has(linkTo) && inScope(linkTo)) {
 			// Identity verdict: this proposition IS that node. Append a link
 			// line — the session's phrasings (statement + aliases) join the
 			// node's aliases, the provenance unions. Reads merge by id.
@@ -236,9 +245,12 @@ export function mergeFindings(
 		// existing node (THE GRAPH SO FAR references, ids verbatim).
 		// Anything else is unresolvable — skip.
 		const resolve = (endpoint: string): string | undefined =>
-			mapping.get(endpoint) ?? (existingIds.has(endpoint) ? endpoint : undefined);
+			mapping.get(endpoint) ?? (existingIds.has(endpoint) && inScope(endpoint) ? endpoint : undefined);
 		const conclusion = resolve(chain.conclusion);
 		if (conclusion === undefined) return; // unresolvable endpoint — skip
+		// If any premise endpoint falls outside the scope, the whole chain is
+		// excluded (never truncate a chain and keep a partial argument).
+		if (chain.premises.some((premise) => resolve(premise) === undefined)) return;
 		// Duplicate local ids resolving to one node (two phrasings of one
 		// premise) collapse; a premise equal to the conclusion is dropped.
 		const premises = [...new Set(chain.premises.map(resolve))].filter(

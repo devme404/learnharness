@@ -25,6 +25,7 @@ export interface SchedulePatchPreviewInput {
 	nodes: ReadonlyArray<SchedulableNode>;
 	chains: ReadonlyArray<Pick<GraphChain, "id" | "premises" | "conclusion">>;
 	states?: NodeStateLookup;
+	courseStates?: Readonly<Record<string, NodeStateLookup>>;
 	terms?: ReadonlyArray<Term>;
 	courses: ReadonlyArray<CourseScope>;
 	chapters: ReadonlyArray<NaturalChapter>;
@@ -136,6 +137,7 @@ export function previewSchedulePatch(
 		nodes: input.nodes,
 		chains: input.chains,
 		states: input.states,
+		courseStates: input.courseStates,
 		courses: beforeState.courses,
 		chapters: beforeState.chapters,
 		milestones: beforeState.milestones,
@@ -152,6 +154,7 @@ export function previewSchedulePatch(
 		nodes: input.nodes,
 		chains: input.chains,
 		states: input.states,
+		courseStates: input.courseStates,
 		courses: afterState.courses,
 		chapters: afterState.chapters,
 		milestones: afterState.milestones,
