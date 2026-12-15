@@ -115,7 +115,9 @@ npm run build          # Next production build
 npx tsx scripts/ui-snapshots.mjs   # 1440×900 screenshots per route × theme
 ```
 
-The suite requires no paid models or real sign-in. Some tests use temporary files, native processes, or local fake endpoints: deterministic does not mean every test is pure or cannot bind a loopback port. Inspect focused-suite setup before running beside a live app.
+Cross-repository learning contracts run from the Personal System checkout with
+`DTUDY_REPO=/absolute/path/to/Dtudy` explicitly set; the Dtudy path is never
+hard-coded. The suite requires no paid models or real sign-in. Some tests use temporary files, native processes, or local fake endpoints: deterministic does not mean every test is pure or cannot bind a loopback port. Inspect focused-suite setup before running beside a live app.
 
 `npm test` preloads [`tests/setup/isolated-data.ts`](../tests/setup/isolated-data.ts) with `tsx --import`, so **every** test file runs against a throwaway `LH_DATA_DIR` (removed on exit) before its first app module is evaluated. Tests that already build their own `mkdtemp` fixture keep doing so; tests that used to treat the checkout's `data/` as scratch no longer write there. A suite that needs to prove a write is real should create its own data root explicitly instead of relying on the repository's.
 

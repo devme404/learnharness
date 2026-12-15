@@ -48,6 +48,8 @@ export interface LearningSummaryTodayItem {
   title: string;
   action: QueueItem["actionKind"];
   minutes: number;
+  /** Opaque single-segment reference to this queue activity for deep links. */
+  activityRef?: string;
 }
 
 export interface LearningSummaryFile {
@@ -244,6 +246,7 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
   }
 
   const today: LearningSummaryTodayItem[] = [];
+  const activityRefs = new Set<string>();
   for (const raw of value.today) {
     if (!isRecord(raw)) return null;
     if (typeof raw.title !== "string" || !raw.title.trim()) return null;
@@ -257,11 +260,24 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
     }
     if (raw.courseId !== undefined && typeof raw.courseId !== "string")
       return null;
+    if (raw.activityRef !== undefined) {
+      if (
+        typeof raw.activityRef !== "string" ||
+        !/^[A-Za-z0-9_-]{4,512}$/.test(raw.activityRef) ||
+        activityRefs.has(raw.activityRef)
+      ) {
+        return null;
+      }
+      activityRefs.add(raw.activityRef);
+    }
     today.push({
       ...(typeof raw.courseId === "string" ? { courseId: raw.courseId } : {}),
       title: raw.title,
       action: raw.action as QueueItem["actionKind"],
       minutes: Math.round(raw.minutes),
+      ...(typeof raw.activityRef === "string"
+        ? { activityRef: raw.activityRef }
+        : {}),
     });
   }
 
@@ -316,9 +332,11 @@ export function readLearningSummary(
   }
   const date = summaryDate(nowMs);
   if (summary.date > date) {
+    // Keep the course list visible across an app clock mismatch; the plan and
+    // budget from another day remain unavailable.
     return {
       status: "invalid",
-      summary: null,
+      summary,
       error: "The learning summary is dated in the future",
     };
   }

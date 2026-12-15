@@ -31,6 +31,7 @@ const {
   stopLearningSummaryExport,
   learningSummaryMidnightScheduled,
   nextLearningMidnightDelay,
+  lastLearningSummaryError,
 } = await import("../src/server/learning-summary.ts");
 const { learningDateIso: sharedLocalDate } =
   await import("../src/server/learning-date.ts");
@@ -288,7 +289,13 @@ describe("learning summary", () => {
     );
 
     write({ ...base, date: "2030-03-06" });
-    assert.equal(readLearningSummary(nowMs).status, "invalid");
+    const future = readLearningSummary(nowMs);
+    assert.equal(future.status, "invalid");
+    assert.equal(
+      future.summary?.courses.length,
+      0,
+      "a future-dated file keeps its readable course list",
+    );
 
     write({ ...base, version: 2, date: "2030-03-05" });
     assert.equal(readLearningSummary(nowMs).status, "invalid");
@@ -297,6 +304,26 @@ describe("learning summary", () => {
       ...base,
       date: "2030-03-05",
       courses: [{ id: "X", completed: 3, total: 2 }],
+    });
+    assert.equal(readLearningSummary(nowMs).status, "invalid");
+
+    write({
+      ...base,
+      date: "2030-03-05",
+      today: [
+        {
+          title: "A",
+          action: "new_encode",
+          minutes: 5,
+          activityRef: "a1_dup",
+        },
+        {
+          title: "B",
+          action: "new_encode",
+          minutes: 5,
+          activityRef: "a1_dup",
+        },
+      ],
     });
     assert.equal(readLearningSummary(nowMs).status, "invalid");
 
@@ -362,6 +389,24 @@ describe("learning summary", () => {
     }
     assert.equal(seen.includes("queue-changed"), false);
     assert.equal(seen.includes("curriculum-changed"), false);
+  });
+
+  it("keeps the last complete file when a refresh cannot compute", async () => {
+    seedCurriculum();
+    clearExplicitBudget();
+    const nowMs = Date.parse("2030-03-05T10:00:00Z");
+    await refreshLearningSummary(nowMs);
+    const before = fs.readFileSync(learningSummaryPath(), "utf-8");
+    const courses = fs.readFileSync(CURRICULUM_FILES.courses, "utf-8");
+    fs.writeFileSync(CURRICULUM_FILES.courses, "{corrupt");
+    try {
+      await refreshLearningSummary(nowMs);
+      assert.equal(fs.readFileSync(learningSummaryPath(), "utf-8"), before);
+      assert.ok(lastLearningSummaryError());
+    } finally {
+      fs.writeFileSync(CURRICULUM_FILES.courses, courses);
+      await refreshLearningSummary(nowMs);
+    }
   });
 });
 

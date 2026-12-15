@@ -385,7 +385,44 @@ consumer of inbox work) and without overwriting the explicit budget. Refreshes
 coalesce per event batch and never emit queue events, so the export cannot loop.
 Writes are atomic in the same directory; a failure keeps the last complete file
 and is surfaced by both routes. Readers classify the file as current, stale (an
-earlier day: courses stay, today's plan and budget do not), missing or invalid.
+earlier day), missing or invalid. Any date mismatch (including a future date
+from an app clock that is ahead) keeps the readable course list while hiding the
+other day's plan and budget; unknown versions and duplicate identities are
+invalid rather than empty. The contract is version 1 with required zone-aware
+`generatedAt`, Shanghai `date`, integer `budgetMinutes` (0 is a real value),
+`courses[]` and `today[]`; optional compatible extensions such as a single-
+segment `activityRef` do not bump the version and older readers ignore unknown
+fields. Breaking changes require a new reader, joint verification and a
+coordinated writer switch before removing the transition. Export generation time
+is distinct from the source observation time, and a same-day summary older than
+30 minutes is only historical, never a basis for automatic writes.
+
+### Learning collaboration boundaries (R3/R4/R4+)
+
+Dtudy is the authority for chapters, milestones, knowledge, evidence, forecasts
+and queue decisions; Personal System is the authority for tasks, courses,
+calendar availability and user preauthorization. The two repos keep separate
+processes, stores and offline behavior.
+
+- **Realtime channel**: only on Linux, Dtudy runs a Unix Domain Socket listener
+  inside the existing app process under the owner's private runtime directory
+  (no TCP port, no random probing, no waking Dtudy). Fixed operations validate
+  parameters, same-user peer identity, request/response size and timeouts;
+  unsupported platforms and unavailable/private-directory failures disable the
+  affected realtime checks without affecting summaries or manual work.
+- **Freshness**: business date crossing wins over timestamps; automatic task
+  creation or adjustment always performs a fresh realtime version check even
+  when the summary is young. Any stale version, source anomaly or failed check
+  abandons the batch write; a new summary is reevaluated from new inputs and old
+  decisions are never retried blindly.
+- **Authorization boundary**: Dtudy only expresses needs through read-only
+  summaries and comparisons. Personal System owns user preauthorization,
+  ownership markers, task versions, batch boundaries, revocation, dedupe and
+  audit. Dtudy never calls Personal System write APIs.
+- **Migration order**: optional summary extensions are reader-compatible first;
+  PS authorization/batch tables arrive through forward migration without
+  granting ownership to existing study-tagged tasks; the realtime channel is
+  verified read-only before L2 writes and extended for L3 only after M6.
 
 The explicit daily budget lives in `data/learning-budget.json` and applies to
 every queue read for that local day — `0` is a real budget. Reads never write

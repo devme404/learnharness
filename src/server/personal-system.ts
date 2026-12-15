@@ -404,3 +404,79 @@ export async function readCourseFileBytes(
     contentType: res.headers.get("content-type") ?? undefined,
   };
 }
+
+export interface SourceStudyInterval {
+  taskId: string;
+  start: string;
+  end: string;
+  minutes: number;
+}
+
+export interface SourceStudyBudget {
+  status: SourceStatus;
+  date?: string;
+  minutes?: number;
+  intervals?: SourceStudyInterval[];
+  taskIds?: string[];
+  reason?: string;
+}
+
+/**
+ * Personal System's suggested study minutes from open `study` task periods.
+ * Missing/unavailable is never flattened to 0 minutes: an explicit 0 is a
+ * valid answer from a ready service only.
+ */
+export async function readPsStudyBudget(
+  date?: string,
+): Promise<SourceStudyBudget> {
+  const query = date ? `?date=${encodeURIComponent(date)}` : "";
+  const result = await readJson(`/api/learning/study-budget${query}`);
+  if (!result.ok) return { status: "unavailable", reason: result.reason };
+  const payload = result.data;
+  if (!isRecord(payload)) {
+    return { status: "unavailable", reason: "Personal System returned invalid JSON" };
+  }
+  const day = text(payload.date);
+  const minutes = payload.minutes;
+  const rawIntervals = payload.intervals;
+  const rawTasks = payload.taskIds;
+  if (
+    !day ||
+    typeof minutes !== "number" ||
+    !Number.isInteger(minutes) ||
+    minutes < 0 ||
+    !Array.isArray(rawIntervals) ||
+    !Array.isArray(rawTasks)
+  ) {
+    return { status: "unavailable", reason: "Personal System returned an invalid budget" };
+  }
+  const intervals: SourceStudyInterval[] = [];
+  for (const raw of rawIntervals) {
+    if (!isRecord(raw)) {
+      return { status: "unavailable", reason: "Personal System returned an invalid budget" };
+    }
+    const taskId = text(raw.taskId);
+    const start = text(raw.start);
+    const end = text(raw.end);
+    const span = raw.minutes;
+    if (
+      !taskId ||
+      !start ||
+      !end ||
+      typeof span !== "number" ||
+      !Number.isInteger(span) ||
+      span < 0
+    ) {
+      return { status: "unavailable", reason: "Personal System returned an invalid budget" };
+    }
+    intervals.push({ taskId, start, end, minutes: span });
+  }
+  const taskIds: string[] = [];
+  for (const raw of rawTasks) {
+    if (typeof raw !== "string" || !raw.trim()) {
+      return { status: "unavailable", reason: "Personal System returned an invalid budget" };
+    }
+    taskIds.push(raw);
+  }
+  return { status: "ready", date: day, minutes, intervals, taskIds };
+}

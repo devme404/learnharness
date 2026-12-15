@@ -16,6 +16,7 @@ const {
   readCourseMineru,
   readCourseSource,
   readCourseSourceCatalog,
+  readPsStudyBudget,
 } = await import("../src/server/personal-system.ts");
 
 const originalFetch = globalThis.fetch;
@@ -272,6 +273,46 @@ describe("course source adapter", () => {
       (await readCourseMineru("93085", "changed.pdf")).status,
       "conflict",
     );
+  });
+
+  it("reads Personal System study minutes and never reports failure as zero", async () => {
+    mock({
+      "/api/learning/study-budget": () =>
+        Response.json({
+          date: "2030-03-05",
+          minutes: 0,
+          intervals: [],
+          taskIds: [],
+        }),
+    });
+    const zero = await readPsStudyBudget("2030-03-05");
+    assert.equal(zero.status, "ready");
+    assert.equal(zero.minutes, 0);
+    assert.deepEqual(zero.taskIds, []);
+
+    globalThis.fetch = (async () => {
+      throw new Error("connect ECONNREFUSED");
+    }) as typeof fetch;
+    const offline = await readPsStudyBudget("2030-03-05");
+    assert.equal(offline.status, "unavailable");
+    assert.equal(offline.minutes, undefined);
+    assert.match(offline.reason ?? "", /unreachable/);
+
+    mock({
+      "/api/learning/study-budget": () =>
+        Response.json({
+          date: "2030-03-05",
+          minutes: 90,
+          intervals: [{ taskId: "a", start: "14:00", end: "15:30", minutes: 90 }],
+          taskIds: ["a"],
+        }),
+    });
+    const ready = await readPsStudyBudget("2030-03-05");
+    assert.equal(ready.status, "ready");
+    assert.equal(ready.minutes, 90);
+    assert.deepEqual(ready.intervals, [
+      { taskId: "a", start: "14:00", end: "15:30", minutes: 90 },
+    ]);
   });
 
   it("reads course file bytes through the fixed loopback path", async () => {
