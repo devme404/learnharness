@@ -20,10 +20,11 @@ import {
 } from "@/components/setup-cta";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
+import { stashOpeningPrompt } from "@/components/opening-prompt";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import type { QueueItem } from "@/src/core";
-import { learningDateIso } from "@/src/core";
+import { learningDateIso, queueItemLaunchPayload } from "@/src/core";
 import { useLearningRollover } from "./use-learning-rollover";
 
 /**
@@ -58,6 +59,7 @@ export function Home({
 	const [codeDefenseNotice, setCodeDefenseNotice] = useState<string | null>(null);
 	const [setupOpen, setSetupOpen] = useState(false);
 	const [startError, setStartError] = useState(false);
+	const [activityNotice, setActivityNotice] = useState<string | null>(null);
 
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 	const startingRef = useRef(false);
@@ -145,25 +147,69 @@ export function Home({
 			item.actionKind === "micro_repair" ||
 			item.actionKind === "closed_book_drill" ||
 			item.actionKind === "warmup_review";
-		void launchSession({
-			title: `${item.title} (${item.actionKind.replace(/_/g, " ")})`,
-			...(isPractice ? { kind: "practice" as const } : {}),
-			graphContext: {
-				propositions: [{ id: item.nodeId, name: item.title, statement: item.title }],
-			},
-			// A queue item from a course keeps its course/chapter identity so the
-			// course can list the session later.
-			...(item.courseId
-				? {
-						learningContext: {
-							courseId: item.courseId,
-							...(item.chapterId ? { chapterId: item.chapterId } : {}),
-						},
+		const payload = queueItemLaunchPayload(item);
+		if (!item.activityRef) {
+			void launchSession({
+				title: payload.title,
+				...(isPractice ? { kind: "practice" as const } : {}),
+				graphContext: payload.graphContext,
+				...(payload.learningContext ? { learningContext: payload.learningContext } : {}),
+			});
+			return;
+		}
+		if (startingRef.current) return;
+		if (!configured || zeroKeys) {
+			setSetupOpen(true);
+			return;
+		}
+		const strong = catalog?.slots.strong?.model;
+		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+			openModelPicker();
+			return;
+		}
+		startingRef.current = true;
+		setStartError(false);
+		setActivityNotice(null);
+		void fetch("/api/queue/start", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ activityRef: item.activityRef }),
+		})
+			.then(async (response) => {
+				const data = (await response.json().catch(() => ({}))) as {
+					status?: string;
+					chatId?: string;
+					title?: string;
+					message?: string;
+				};
+				if (
+					(data.status === "started" || data.status === "resumed") &&
+					typeof data.chatId === "string" &&
+					/^[A-Za-z0-9_-]+$/.test(data.chatId)
+				) {
+					if (!stashOpeningPrompt(data.chatId, data.title ?? payload.title)) {
+						throw new Error("opening prompt");
 					}
-				: {}),
-		});
+					router.push(`/chat/${data.chatId}`);
+					return;
+				}
+				startingRef.current = false;
+				const message =
+					typeof data.message === "string" && data.message.trim()
+						? data.message
+						: OPENING_PROMPT_FAILURE;
+				if (data.status === "unavailable" || !response.ok) {
+					setActivityNotice(message);
+				} else {
+					setActivityNotice(message);
+				}
+				void fetchQueue().catch(() => {});
+			})
+			.catch(() => {
+				startingRef.current = false;
+				setStartError(true);
+			});
 	};
-
 	const startCodeDefense = async (summary: CodeDefenseSummary) => {
 		setCodeDefenseNotice(null);
 		try {
@@ -251,8 +297,16 @@ export function Home({
 						</div>
 					)}
 
-					{(codeDefenseNotice || startError) && (
+					{(codeDefenseNotice || startError || activityNotice) && (
 						<div className="mx-auto flex w-full max-w-[1120px] flex-col gap-2 px-8 pt-4">
+							{activityNotice && (
+								<p
+									role="status"
+									className="rounded-card border border-border bg-card px-4 py-2.5 text-xs text-muted-foreground"
+								>
+									{activityNotice}
+								</p>
+							)}
 							{codeDefenseNotice && (
 								<p
 									role="status"

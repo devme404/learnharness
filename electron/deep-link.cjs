@@ -15,10 +15,12 @@
  *   dtudy://course/MATH1207
  *   dtudy://course/MATH1207/resume
  *   dtudy://course/MATH1207/chapter/CH_ID
+ *   dtudy://activity/<opaque-activity-ref>
  */
 
 const SCHEME = "dtudy:";
-const HOSTS = new Set(["today", "course"]);
+const HOSTS = new Set(["today", "course", "activity"]);
+const ACTIVITY_REF = /^[A-Za-z0-9_-]{4,512}$/;
 const MAX_BUDGET_MINUTES = 1440;
 
 /** Decodes one path segment exactly once; null when it cannot be decoded. */
@@ -98,6 +100,16 @@ function parseDeepLink(raw) {
 					: {}),
 			},
 		};
+	}
+
+	if (host === "activity") {
+		if (rawSegments.length !== 1) return { ok: false, reason: "activity takes one reference" };
+		if (query) return { ok: false, reason: "activity takes no parameters" };
+		const activityRef = decodeSegment(rawSegments.shift());
+		if (!activityRef || !ACTIVITY_REF.test(activityRef)) {
+			return { ok: false, reason: "activity needs one opaque reference" };
+		}
+		return { ok: true, link: { kind: "activity", activityRef } };
 	}
 
 	const courseId = decodeSegment(rawSegments.shift());

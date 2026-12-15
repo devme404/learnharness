@@ -28,6 +28,7 @@ import {
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { getCurriculumOverview } from "./curriculum-service.ts";
 import { getTodayQueue } from "./queue-service.ts";
+import { decodeActivityReference } from "../core/learning-activity.ts";
 import { learningDateIso, nextLearningMidnightMs } from "./learning-date.ts";
 
 export const SUMMARY_VERSION = 1;
@@ -134,6 +135,7 @@ function summaryItem(item: QueueItem): LearningSummaryTodayItem {
     title: item.title,
     action: item.actionKind,
     minutes: Math.max(0, Math.round(item.estimatedMinutes)),
+    ...(item.activityRef ? { activityRef: item.activityRef } : {}),
   };
 }
 
@@ -261,14 +263,17 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
     if (raw.courseId !== undefined && typeof raw.courseId !== "string")
       return null;
     if (raw.activityRef !== undefined) {
+      const decoded = decodeActivityReference(raw.activityRef);
       if (
-        typeof raw.activityRef !== "string" ||
-        !/^[A-Za-z0-9_-]{4,512}$/.test(raw.activityRef) ||
-        activityRefs.has(raw.activityRef)
+        !decoded ||
+        decoded.date !== value.date ||
+        (decoded.courseId ?? undefined) !==
+          (typeof raw.courseId === "string" ? raw.courseId : undefined) ||
+        activityRefs.has(raw.activityRef as string)
       ) {
         return null;
       }
-      activityRefs.add(raw.activityRef);
+      activityRefs.add(raw.activityRef as string);
     }
     today.push({
       ...(typeof raw.courseId === "string" ? { courseId: raw.courseId } : {}),

@@ -20,6 +20,7 @@ export { embedLearnerImage } from "./learner-image-svg.ts";
 export * from "./ports.ts";
 export * from "./chains.ts";
 export * from "./learning-date.ts";
+export * from "./learning-activity.ts";
 export * from "./session-scope.ts";
 export * from "./source-organization.ts";
 export * from "./source-selection.ts";

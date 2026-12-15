@@ -13,6 +13,7 @@ import {
 	DEFAULT_DAILY_BUDGET_MINUTES,
 	learningDateIso,
 	previewSchedulePatch,
+	queueItemActivityRef,
 	replayEpistemicState,
 	resolveDayBudget,
 	resolveTermBudget,
@@ -478,8 +479,12 @@ export async function getTodayQueue(
 		message: null,
 	};
 
+	const dateIso = learningDateIso(nowMs);
 	return {
-		items: queueResult.items,
+		items: queueResult.items.map((item) => ({
+			...item,
+			activityRef: queueItemActivityRef(dateIso, item),
+		})),
 		totalMinutes: queueResult.totalMinutes,
 		budgetMinutes: queueResult.budgetMinutes,
 		remainingMinutes: queueResult.remainingMinutes,

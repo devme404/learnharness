@@ -35,6 +35,8 @@ const {
 } = await import("../src/server/learning-summary.ts");
 const { learningDateIso: sharedLocalDate } =
   await import("../src/server/learning-date.ts");
+const { encodeActivityReference } =
+  await import("../src/core/learning-activity.ts");
 const {
   localDateIso,
   readExplicitBudget,
@@ -307,6 +309,10 @@ describe("learning summary", () => {
     });
     assert.equal(readLearningSummary(nowMs).status, "invalid");
 
+    const duplicateRef = encodeActivityReference({
+      date: "2030-03-05",
+      itemId: "q:new_encode:n1",
+    });
     write({
       ...base,
       date: "2030-03-05",
@@ -315,13 +321,13 @@ describe("learning summary", () => {
           title: "A",
           action: "new_encode",
           minutes: 5,
-          activityRef: "a1_dup",
+          activityRef: duplicateRef,
         },
         {
           title: "B",
           action: "new_encode",
           minutes: 5,
-          activityRef: "a1_dup",
+          activityRef: duplicateRef,
         },
       ],
     });

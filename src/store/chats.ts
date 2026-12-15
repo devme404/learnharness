@@ -52,6 +52,7 @@ function createChat(
   title: string,
   kind?: ChatKind,
   learningContext?: LearningContext,
+  activityRef?: string,
 ): ChatRecord {
   const now = new Date().toISOString();
   const persistedKind = kind && kind !== "teach" ? kind : undefined;
@@ -64,6 +65,9 @@ function createChat(
     // Non-teach sessions carry the marker; teach stays ABSENT (absence
     // reads as teach — pre-practice records never migrate).
     ...(persistedKind ? { kind: persistedKind } : {}),
+    ...(typeof activityRef === "string" && /^[A-Za-z0-9_-]{4,512}$/.test(activityRef)
+      ? { activityRef }
+      : {}),
     // The session's learning identity is written once, at birth.
     ...(learningContext
       ? {

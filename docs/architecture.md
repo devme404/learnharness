@@ -355,19 +355,39 @@ The packaged shell owns the `dtudy:` scheme. A development build never
 registers it, so it cannot steal the owner's handler. `electron/deep-link.cjs`
 is the whole security boundary: it accepts only `dtudy://today`,
 `dtudy://today?budgetMinutes=<0–1440>`, `dtudy://course/<id>`,
-`dtudy://course/<id>/resume` and `dtudy://course/<id>/chapter/<id>`. Everything
-else — another scheme, credentials, a port, a fragment, unknown paths, extra or
-repeated parameters, a second decode layer, a separator smuggled into an id —
-is rejected and logged. Ids stay case-sensitive and are decoded exactly once.
+`dtudy://course/<id>/resume`, `dtudy://course/<id>/chapter/<id>` and
+`dtudy://activity/<opaque-ref>`. Everything else — another scheme, credentials,
+a port, a fragment, unknown paths, extra or repeated parameters, a second decode
+layer, a separator smuggled into an id — is rejected and logged. Ids stay
+case-sensitive and are decoded exactly once.
 
 The URI arrives from a cold start's argv, a second instance's argv or macOS
 `open-url`, waits for the window to load, and is delivered as one parsed object
-to the renderer, which only navigates. Opening `today` with a budget stores it
-as the explicit budget for the local day; `/courses?course=…` selects the
-course; `…/resume` opens the newest unfinished teaching session for the current
-chapter when one exists and otherwise just opens the course; `…/chapter/…` opens
-and locates the chapter, and a chapter from another course says so. No link
-starts a session, calls a model or writes progress by itself.
+to the renderer. Opening `today` with a budget stores it as the explicit budget
+for the local day; `/courses?course=…` selects the course; `…/resume` opens the
+newest unfinished teaching session for the current chapter when one exists and
+otherwise just opens the course; `…/chapter/…` opens and locates the chapter,
+and a chapter from another course says so. No top-level link starts a session,
+calls a model or writes progress by itself except an explicit activity link.
+
+### Exact activity starts (A2)
+
+Queue responses attach one `activityRef` per item: an opaque single-segment
+`a1_` token carrying only the Shanghai learning date, course id (optional) and
+queue item id. The learning summary copies the same reference for fresh queue
+items. `dtudy://activity/<ref>` carries nothing else — no paths, model
+instructions, teaching context or arbitrary routes. `POST /api/queue/start` and
+`GET /api/queue/activity` resolve the ref against the latest learning day,
+curriculum lifecycle and queue (without consuming the inbox hook), and reuse a
+passing chat record or queue item only when course, item id and date match.
+Completed, stale-day, archived, expired, invalid and unavailable refs return
+explicit states and create nothing. Active/started requests serialize per
+reference so a double click creates at most one chat, and the resulting chat
+stores `activityRef` for concise auditability. The queue item start payload
+(`queueItemLaunchPayload`) is shared with Home's `onStartItem` chain, so a
+started activity produces the same session kind, title, graph context and
+learning context as clicking the item, including the course's chapter identity.
+Legacy `course/…/resume` keeps its existing semantics.
 
 ## Learning summary export
 

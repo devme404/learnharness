@@ -259,6 +259,66 @@ describe("DeepLinkBridge", () => {
     ]);
   });
 
+  it("starts an exact activity link once and navigates to the resolved session", async () => {
+    const starts: Array<{ activityRef?: unknown }> = [];
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      if (String(input) === "/api/queue/start" && init?.method === "POST") {
+        starts.push(JSON.parse(String(init.body)) as { activityRef?: unknown });
+        return Response.json({
+          status: "started",
+          chatId: "chat_activity",
+          title: "Review (review recall)",
+        });
+      }
+      return Response.json({});
+    }) as typeof fetch;
+    const recorder = { pushed: [], refreshed: 0 };
+    await mountBridge(recorder);
+    await deliver({ kind: "activity", activityRef: "a1_abcDEF-123" });
+    assert.deepEqual(starts, [{ activityRef: "a1_abcDEF-123" }]);
+    assert.deepEqual(recorder.pushed, ["/chat/chat_activity"]);
+  });
+
+  it("shows a clear state and returns to the valid queue for completed or stale activities", async () => {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/queue/start" && init?.method === "POST") {
+        return Response.json(
+          {
+            status: "completed",
+            message: "这项学习活动已完成，已回到今天的有效队列。",
+          },
+          { status: 200 },
+        );
+      }
+      return Response.json({});
+    }) as typeof fetch;
+    const recorder = { pushed: [], refreshed: 0 };
+    await mountBridge(recorder);
+    await deliver({ kind: "activity", activityRef: "a1_abcDEF-123" });
+    assert.deepEqual(recorder.pushed, ["/"]);
+    const notice = document.querySelector(
+      '[data-testid="deep-link-activity-notice"]',
+    );
+    assert.ok(notice);
+    assert.match(notice.textContent ?? "", /已完成/);
+
+    recorder.pushed.length = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/queue/start" && init?.method === "POST") {
+        return Response.json(
+          { status: "stale_day", message: "这项学习活动属于其他日期。" },
+          { status: 409 },
+        );
+      }
+      return Response.json({});
+    }) as typeof fetch;
+    await deliver({ kind: "activity", activityRef: "a1_abcDEF-123" });
+    assert.deepEqual(recorder.pushed, ["/"]);
+  });
+
   it("stays put when the shell channel is absent (browser build)", async () => {
     const recorder = { pushed: [], refreshed: 0 };
     host = document.createElement("div");

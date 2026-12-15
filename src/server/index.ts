@@ -7,6 +7,7 @@
 export * from "./chat-handler.ts";
 export * from "./events-stream.ts";
 export * from "./chats.ts";
+export * from "./chat-creation.ts";
 export * from "./graph.ts";
 export * from "./source-organization.ts";
 export * from "./source-deletion.ts";
@@ -117,6 +118,7 @@ export * from "./personal-system.ts";
 export * from "./course-materials.ts";
 export * from "./session-scope.ts";
 export * from "./queue-service.ts";
+export * from "./learning-activity.ts";
 export * from "./session-lifecycle.ts";
 export * from "./local-project-service.ts";
 export * from "./maintenance-scheduler.ts";

@@ -13,6 +13,7 @@ interface ParsedLink {
 	courseId?: string;
 	chapterId?: string;
 	budgetMinutes?: number;
+	activityRef?: string;
 }
 
 const { parseDeepLink, deepLinkFromArgv } = await import("../electron/deep-link.cjs");
@@ -30,7 +31,7 @@ function rejected(raw: unknown) {
 }
 
 describe("parseDeepLink", () => {
-	it("accepts the five documented shapes", () => {
+	it("accepts the documented shapes", () => {
 		assert.deepEqual(accepted("dtudy://today"), { kind: "today" });
 		assert.deepEqual(accepted("dtudy://today?budgetMinutes=180"), {
 			kind: "today",
@@ -48,6 +49,10 @@ describe("parseDeepLink", () => {
 			kind: "course-chapter",
 			courseId: "MATH1207",
 			chapterId: "CH_01",
+		});
+		assert.deepEqual(accepted("dtudy://activity/a1_abcDEF-123"), {
+			kind: "activity",
+			activityRef: "a1_abcDEF-123",
 		});
 	});
 
@@ -95,6 +100,11 @@ describe("parseDeepLink", () => {
 		assert.match(rejected("dtudy://today#frag"), /fragment/);
 		assert.match(rejected("dtudy://user@today"), /credentials/);
 		assert.match(rejected("dtudy://today?budgetMinutes=60#x"), /fragment/);
+		assert.match(rejected("dtudy://activity"), /reference/);
+		assert.match(rejected("dtudy://activity/a1_abcDEF-123/extra"), /one reference/);
+		assert.match(rejected("dtudy://activity/a1_abcDEF-123?x=1"), /no parameters/);
+		assert.match(rejected("dtudy://activity/a1_abc%2Fdef"), /reference/);
+		assert.match(rejected("dtudy://activity/bad!char"), /reference/);
 		assert.match(rejected(42), /string/);
 	});
 

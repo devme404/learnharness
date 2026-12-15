@@ -82,6 +82,9 @@ export interface ChatRecord {
 	 * means a free conversation; old records stay usable and are never guessed
 	 * from their title. */
 	learningContext?: LearningContext;
+	/** Opaque queue-activity reference this session was started from, when
+	 * started from the Today queue or an activity deep link. */
+	activityRef?: string;
 	/** Schema version. Absence denotes version 1; writes stamp the current
 	 * supported version. Reads refuse records stamped newer than this build
 	 * so a downgraded app cannot rewrite an unsupported record. */
@@ -351,6 +354,8 @@ export interface ChatSummary {
 	completedAt?: string;
 	/** The course/chapter this session belongs to, when it was started from one. */
 	learningContext?: LearningContext;
+	/** The queue activity reference this session was started from, if any. */
+	activityRef?: string;
 }
 
 /** Session-list row combining a saved summary with live server state.

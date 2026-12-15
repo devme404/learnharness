@@ -74,6 +74,8 @@ export interface QueueItem {
 	milestoneIds: string[];
 	reasons: string[];
 	deferredByEnergy?: boolean;
+	/** Opaque ref attached by the server queue response for exact starts. */
+	activityRef?: string;
 }
 
 export type SchedulableNode = Pick<GraphNode, "id" | "name"> &

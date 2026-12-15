@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { findResumableSession } from "@/src/core";
 import { useRouter } from "next/navigation";
+import { stashOpeningPrompt } from "./opening-prompt";
 
 /**
  * Desktop deep links (B1).
@@ -16,7 +17,8 @@ export type DesktopDeepLink =
   | { kind: "today"; budgetMinutes?: number }
   | { kind: "course"; courseId: string }
   | { kind: "course-resume"; courseId: string }
-  | { kind: "course-chapter"; courseId: string; chapterId: string };
+  | { kind: "course-chapter"; courseId: string; chapterId: string }
+  | { kind: "activity"; activityRef: string };
 
 interface DeepLinkBridge {
   onDeepLink?: (callback: (link: DesktopDeepLink) => void) => () => void;
@@ -63,9 +65,49 @@ async function resolveResumeCourse(courseId: string): Promise<string> {
   }
 }
 
+async function resolveActivityLink(
+  activityRef: string,
+  navigate: (href: string) => void,
+  setNotice: (message: string | null) => void,
+): Promise<void> {
+  try {
+    const response = await fetch("/api/queue/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ activityRef }),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      status?: string;
+      chatId?: string;
+      title?: string;
+      message?: string;
+    };
+    if (
+      (data.status === "started" || data.status === "resumed") &&
+      typeof data.chatId === "string" &&
+      /^[A-Za-z0-9_-]+$/.test(data.chatId)
+    ) {
+      stashOpeningPrompt(data.chatId, data.title ?? "Learning session");
+      setNotice(null);
+      navigate(`/chat/${data.chatId}`);
+      return;
+    }
+    const message =
+      typeof data.message === "string" && data.message.trim()
+        ? data.message
+        : "这项学习活动当前无法启动，已回到今天的有效队列。";
+    setNotice(message);
+    if (data.status !== "unavailable") navigate("/");
+  } catch {
+    setNotice("这项学习活动当前无法启动，已回到今天的有效队列。");
+    navigate("/");
+  }
+}
+
 export function DeepLinkBridge() {
   const router = useRouter();
   const [budgetError, setBudgetError] = useState<string | null>(null);
+  const [activityNotice, setActivityNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const api = bridge();
@@ -115,6 +157,13 @@ export function DeepLinkBridge() {
               router.push(target),
             );
             return;
+          case "activity":
+            void resolveActivityLink(
+              link.activityRef,
+              (href) => router.push(href),
+              setActivityNotice,
+            );
+            return;
         }
       } catch {
         /* An unusable link leaves the learner where they were. */
@@ -123,20 +172,26 @@ export function DeepLinkBridge() {
     return api.onDeepLink(handle);
   }, [router]);
 
-  return budgetError ? (
+  if (!budgetError && !activityNotice) return null;
+  return (
     <div
       role="alert"
-      data-testid="deep-link-budget-error"
+      data-testid={
+        budgetError ? "deep-link-budget-error" : "deep-link-activity-notice"
+      }
       className="fixed bottom-4 left-1/2 z-50 max-w-md -translate-x-1/2 rounded-card border border-danger-border bg-danger-subtle px-4 py-3 text-sm text-danger-fg shadow-[var(--shadow-popover)]"
     >
-      {budgetError}
+      {budgetError ?? activityNotice}
       <button
         type="button"
         className="ml-3 underline underline-offset-2"
-        onClick={() => setBudgetError(null)}
+        onClick={() => {
+          setBudgetError(null);
+          setActivityNotice(null);
+        }}
       >
         关闭
       </button>
     </div>
-  ) : null;
+  );
 }
