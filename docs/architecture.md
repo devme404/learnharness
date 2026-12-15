@@ -407,12 +407,22 @@ targets are rejected without writing.
 Refresh compares the current source to the accepted baseline and pauses only
 that target with a `pendingChange` (`due_changed`, `submitted`, `resubmitted`,
 `withdrawn`, `source_unavailable`, `source_incomplete`); other goals stay
-independent and the personal milestone date is never auto-edited. The learner
-resolves the change by keeping the plan, aligning it to the official date, or
-unlinking (which keeps the milestone and study history). The learning summary
-exports an optional minimal `associations` array with both dates and source
-version/state for Personal System's assignment detail; an absent summary is
-unknown, never "unlinked".
+independent and the personal milestone date is never auto-edited. Content-only
+source revisions advance the accepted version without pausing when due,
+submission and coverage are unchanged. Pending changes stay bound to the
+authoritative source version and old/new values; source recovery does not
+auto-confirm them, and a decision against an obsolete pending version is
+rejected while the new difference remains visible. The learner resolves the
+change by keeping the plan, aligning it to the official date, or unlinking
+(which keeps the milestone and study history). Opening the Courses Assignments
+tab checks the source once before showing the list, so pending changes appear
+without a separate manual refresh; the explicit button remains available.
+The learning summary exports an optional minimal `associations` array with both
+dates and source version/state for Personal System's assignment detail; an
+absent summary is unknown, never "unlinked". Personal System independently
+compares those associations with its own authoritative assignment records before
+automatic planning and in its course detail projection, so a source change
+cannot be bypassed by a stale summary or goal version.
 
 The Courses workspace exposes these operations in its Assignments tab, which
 follows the discovery page's `nextOffset` so later assignments remain reachable.

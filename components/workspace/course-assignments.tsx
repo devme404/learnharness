@@ -299,7 +299,32 @@ export function CourseAssignments({
     setSelectedMaterialIds([]);
     setRecommendation(null);
     setRecommendError(null);
-    void loadPage(0, false);
+    let cancelled = false;
+    const init = async () => {
+      await loadPage(0, false);
+      if (cancelled) return;
+      try {
+        const res = await fetch("/api/learning/associations/refresh", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ courseId: course.courseId }),
+        });
+        if (!res.ok || cancelled) return;
+        const payload = (await res.json().catch(() => ({}))) as {
+          status?: string;
+        };
+        if (payload.status === "ready" || payload.status === "partial") {
+          await loadPage(0, false);
+        }
+      } catch {
+        // The discovery load already surfaces source availability.
+      }
+    };
+    void init();
+    return () => {
+      cancelled = true;
+      requestRef.current += 1;
+    };
   }, [course.courseId, loadPage]);
 
   const guard = async (key: string, work: () => Promise<void>) => {

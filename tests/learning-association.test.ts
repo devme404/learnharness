@@ -587,9 +587,87 @@ describe("source change echo and resolution", () => {
     link = stores.curriculumStore
       .readCourses()
       .milestones.find((m) => m.sourceLink?.assignmentId === "2")!.sourceLink!;
-    assert.equal(link.state, "active");
-    assert.equal(link.pendingChange, undefined);
+    assert.equal(link.state, "paused", "source recovery requires a learner decision");
+    assert.equal(link.pendingChange?.kind, "source_unavailable");
+    assert.equal(link.pendingChange?.sourceVersion, "v1");
+    const recoveredDecision = await resolveAssignmentSourceChange({
+      courseId: "course_a",
+      assignmentId: "2",
+      expectedSourceVersion: "v1",
+      decision: "keep_plan",
+    });
+    assert.equal(recoveredDecision.link?.state, "active");
+    assert.equal(recoveredDecision.link?.pendingChange, undefined);
     assert.ok(created.milestone.milestoneId.startsWith("m_"));
+  });
+
+  it("advances the accepted source version for content-only changes and keeps pending decisions version-bound", async () => {
+    seedCourse();
+    let current = sourcePage([assignment("1")]);
+    await confirmAssignmentAssociation(
+      {
+        courseId: "course_a",
+        assignmentId: "1",
+        expectedSourceVersion: "v1",
+        target: { mode: "existing", milestoneId: "m_manual" },
+      },
+      { sourceReader: async () => current, now: () => "2030-03-05T01:00:00.000Z" },
+    );
+    current = sourcePage([
+      assignment("1", {
+        title: "Renamed assignment",
+        version: "v2",
+        observedAt: "2030-03-05T02:00:00.000Z",
+      }),
+    ]);
+    const refreshed = await refreshAssignmentAssociations(
+      { courseId: "course_a" },
+      { sourceReader: async () => current, now: () => "2030-03-05T02:30:00.000Z" },
+    );
+    assert.equal(refreshed.status, "ready");
+    let link = stores.curriculumStore
+      .readCourses()
+      .milestones.find((m) => m.sourceLink?.assignmentId === "1")!.sourceLink!;
+    assert.equal(link.state, "active");
+    assert.equal(link.sourceVersion, "v2");
+    assert.equal(link.pendingChange, undefined);
+
+    // A deadline change pauses with the new version; deciding against the old
+    // pending version is rejected and the new difference is still shown.
+    current = sourcePage([
+      assignment("1", {
+        title: "Renamed assignment",
+        version: "v3",
+        dueAt: "2030-03-08T15:59:00.000Z",
+        observedAt: "2030-03-05T03:00:00.000Z",
+      }),
+    ]);
+    await refreshAssignmentAssociations(
+      { courseId: "course_a" },
+      { sourceReader: async () => current, now: () => "2030-03-05T03:10:00.000Z" },
+    );
+    link = stores.curriculumStore
+      .readCourses()
+      .milestones.find((m) => m.sourceLink?.assignmentId === "1")!.sourceLink!;
+    assert.equal(link.pendingChange?.sourceVersion, "v3");
+    await assert.rejects(
+      () =>
+        resolveAssignmentSourceChange({
+          courseId: "course_a",
+          assignmentId: "1",
+          expectedSourceVersion: "v2",
+          decision: "keep_plan",
+        }),
+      (error: unknown) =>
+        error instanceof LearningAssociationError && error.code === "source_changed",
+    );
+    assert.equal(
+      stores.curriculumStore
+        .readCourses()
+        .milestones.find((m) => m.sourceLink?.assignmentId === "1")!.sourceLink!
+        .pendingChange?.officialDueAt,
+      "2030-03-08T15:59:00.000Z",
+    );
   });
 
   it("unlink keeps the milestone and its study history", async () => {

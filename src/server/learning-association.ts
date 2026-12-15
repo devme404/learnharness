@@ -650,14 +650,15 @@ export async function refreshAssignmentAssociations(
     if (!course.canvasCourseId) {
       errors.push(`${course.courseId}: no bound Canvas source`);
       for (const milestone of links) {
-        updates.set(milestone.milestoneId, pauseLink(milestone.sourceLink!, {
+        const next = pausedLink(milestone.sourceLink!, {
           kind: "source_unavailable",
           sourceVersion: null,
           officialDueAt: null,
           submissionState: null,
           observedAt: null,
           detectedAt: nowIso,
-        }));
+        });
+        if (next !== milestone.sourceLink) updates.set(milestone.milestoneId, next);
       }
       continue;
     }
@@ -665,72 +666,103 @@ export async function refreshAssignmentAssociations(
     if (source.status !== "ready") {
       errors.push(`${course.courseId}: ${source.reason ?? "source unavailable"}`);
       for (const milestone of links) {
-        updates.set(milestone.milestoneId, pauseLink(milestone.sourceLink!, {
+        const next = pausedLink(milestone.sourceLink!, {
           kind: "source_unavailable",
           sourceVersion: null,
           officialDueAt: null,
           submissionState: null,
           observedAt: null,
           detectedAt: nowIso,
-        }));
+        });
+        if (next !== milestone.sourceLink) updates.set(milestone.milestoneId, next);
       }
       continue;
     }
     for (const milestone of links) {
       const link = milestone.sourceLink!;
+      const observed = source.observedAt ?? null;
       if (!source.complete) {
-        updates.set(milestone.milestoneId, pauseLink(link, {
+        const next = pausedLink(link, {
           kind: "source_incomplete",
           sourceVersion: null,
           officialDueAt: null,
           submissionState: null,
-          observedAt: source.observedAt ?? null,
+          observedAt: observed,
           detectedAt: nowIso,
-        }));
+        });
+        if (next !== link) updates.set(milestone.milestoneId, next);
         continue;
       }
       const item = source.items.find((candidate) => candidate.assignmentId === link.assignmentId);
       if (!item) {
-        updates.set(milestone.milestoneId, pauseLink(link, {
+        const next = pausedLink(link, {
           kind: "withdrawn",
           sourceVersion: null,
           officialDueAt: null,
           submissionState: null,
-          observedAt: source.observedAt ?? null,
+          observedAt: observed,
           detectedAt: nowIso,
-        }));
+        });
+        if (next !== link) updates.set(milestone.milestoneId, next);
         continue;
       }
       const submission = normalizedSubmission(item);
+      const itemObserved = item.observedAt ?? observed;
       const kind = changeKind(link, item, submission);
-      if (!kind) {
-        if (link.pendingChange || link.state === "paused") {
-          updates.set(milestone.milestoneId, {
-            ...link,
-            state: "active",
-            ...(link.pendingChange ? { pendingChange: undefined } : {}),
-          });
-        }
-        continue;
+      let next: MilestoneSourceLink;
+      if (kind) {
+        next = pausedLink(link, {
+          kind,
+          sourceVersion: item.version,
+          officialDueAt: item.dueAt,
+          submissionState: submission,
+          observedAt: itemObserved,
+          detectedAt: nowIso,
+        });
+      } else if (link.pendingChange) {
+        // Source recovery never auto-confirms a pending change: keep it paused
+        // and bind it to the latest authoritative values so stale decisions
+        // fail and a fresh decision is required.
+        next = {
+          ...link,
+          state: "paused",
+          pendingChange: {
+            ...link.pendingChange,
+            sourceVersion: item.version,
+            officialDueAt: item.dueAt,
+            submissionState: submission,
+            observedAt: itemObserved,
+          },
+        };
+      } else if (
+        item.version !== link.sourceVersion ||
+        itemObserved !== link.sourceObservedAt ||
+        item.dueAt !== link.officialDueAt ||
+        submission !== link.submissionState
+      ) {
+        // Content-only source revisions update the accepted version baseline
+        // without pausing because due/submission/coverage did not change.
+        next = {
+          ...link,
+          sourceVersion: item.version,
+          sourceObservedAt: itemObserved,
+          officialDueAt: item.dueAt,
+          submissionState: submission,
+          state: "active",
+        };
+        delete next.pendingChange;
+      } else {
+        next = link;
       }
-      const pendingChange: MilestoneSourceChange = {
-        kind,
-        sourceVersion: item.version,
-        officialDueAt: item.dueAt,
-        submissionState: submission,
-        observedAt: item.observedAt ?? source.observedAt ?? null,
-        detectedAt: nowIso,
-      };
-      updates.set(milestone.milestoneId, {
-        ...link,
-        state: "paused",
-        pendingChange,
-      });
+      if (JSON.stringify(next) !== JSON.stringify(link)) {
+        updates.set(milestone.milestoneId, next);
+      }
     }
   }
   if (updates.size > 0) {
-    await withLedgerWriteLock(() => {
+    const applied = await withLedgerWriteLock(() => {
       const live = stores.curriculumStore.readCourses();
+      let changed = false;
       const milestones = live.milestones.map((milestone) => {
         if (!updates.has(milestone.milestoneId)) return milestone;
         if (
@@ -742,20 +774,24 @@ export async function refreshAssignmentAssociations(
           return milestone;
         }
         const next = updates.get(milestone.milestoneId);
+        changed = true;
         if (!next) {
           const { sourceLink: _removed, ...rest } = milestone;
           return rest;
         }
         return { ...milestone, sourceLink: next };
       });
-      stores.curriculumStore.writeCourses({
-        courses: live.courses,
-        chapters: live.chapters,
-        milestones,
-        deferredNodeIdsByCourse: live.deferredNodeIdsByCourse,
-      });
+      if (changed) {
+        stores.curriculumStore.writeCourses({
+          courses: live.courses,
+          chapters: live.chapters,
+          milestones,
+          deferredNodeIdsByCourse: live.deferredNodeIdsByCourse,
+        });
+      }
+      return changed;
     });
-    emit("curriculum-changed", {});
+    if (applied) emit("curriculum-changed", {});
   }
   return {
     status: errors.length > 0 ? "partial" : "ready",
@@ -764,11 +800,38 @@ export async function refreshAssignmentAssociations(
   };
 }
 
-function pauseLink(
+function samePending(
+  existing: MilestoneSourceChange | undefined,
+  change: MilestoneSourceChange,
+): boolean {
+  return Boolean(
+    existing &&
+      existing.kind === change.kind &&
+      existing.sourceVersion === change.sourceVersion &&
+      existing.officialDueAt === change.officialDueAt &&
+      existing.submissionState === change.submissionState &&
+      existing.observedAt === change.observedAt,
+  );
+}
+
+function pausedLink(
   link: MilestoneSourceLink,
   change: MilestoneSourceChange,
 ): MilestoneSourceLink {
-  return { ...link, state: "paused", pendingChange: change };
+  if (link.pendingChange && samePending(link.pendingChange, change) && link.state === "paused") {
+    return link;
+  }
+  return {
+    ...link,
+    state: "paused",
+    pendingChange: {
+      ...change,
+      detectedAt:
+        link.pendingChange && samePending(link.pendingChange, change)
+          ? link.pendingChange.detectedAt
+          : change.detectedAt,
+    },
+  };
 }
 
 function changeKind(
