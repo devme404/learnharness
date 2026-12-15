@@ -379,7 +379,7 @@ async function resolveLocalPath(
       "local_unavailable",
     );
   }
-  const candidate = path.join(allowed.directory, ...parts);
+  const candidate = path.join(/*turbopackIgnore: true*/ allowed.directory, ...parts);
   const real = await fs.realpath(candidate).catch(() => null);
   if (!real || !isInside(real, allowed.directory)) {
     throw new MaterialError("Unknown local material", 400, "invalid_material");

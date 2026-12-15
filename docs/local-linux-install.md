@@ -94,10 +94,11 @@ The desktop entry keeps working because the filename does not change.
 
 ### Turbopack traces the whole repository without opt-outs
 
-Three runtime paths use dynamically resolved filesystem locations:
-`src/agent/subagents/headless.ts` (Electron binary), `src/agent/tools/pdf-read.ts`
-(download directory), `src/store/llama-embed.ts` (user-configured llama.cpp
-binary). Keep their `/*turbopackIgnore: true*/` comments. Without them,
+Runtime paths such as `src/agent/subagents/headless.ts` (Electron binary),
+`src/agent/tools/pdf-read.ts` (download directory), `src/store/llama-embed.ts`
+(user-configured llama.cpp binary) and `src/server/course-materials.ts`
+(course-bound material path) use dynamically resolved filesystem locations.
+Keep their `/*turbopackIgnore: true*/` comments. Without them,
 Turbopack traces the entire project into `.next/standalone` — including `data/`
 and credential files — and `scripts/build-server.mjs` refuses to package the
 result. A `--webpack` build is not an alternative here: the client bundle
