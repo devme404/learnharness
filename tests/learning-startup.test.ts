@@ -13,6 +13,10 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "lh-startup-"));
 process.env.LH_DATA_DIR = path.join(TMP_ROOT, "data");
 process.env.LH_AUTH_FILE = path.join(TMP_ROOT, "auth.json");
 process.env.XDG_DATA_HOME = path.join(TMP_ROOT, "xdg");
+const runtimeDir = path.join(TMP_ROOT, "runtime");
+fs.mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
+fs.chmodSync(runtimeDir, 0o700);
+process.env.XDG_RUNTIME_DIR = runtimeDir;
 
 const { CURRICULUM_FILES } = await import("../config.ts");
 const { startHarnessStartup, waitForHarnessStartup } =
@@ -20,6 +24,8 @@ const { startHarnessStartup, waitForHarnessStartup } =
 const { stores } = await import("../src/server/stores.ts");
 const { learningSummaryPath, stopLearningSummaryExport } =
   await import("../src/server/learning-summary.ts");
+const { learningChannelPath, learningChannelStatus, stopLearningChannel } =
+  await import("../src/server/learning-channel.ts");
 const { readLearningSummary } = await import("../src/server/learning-summary.ts");
 
 after(async () => {
@@ -75,5 +81,9 @@ describe("harness startup readiness", () => {
     const read = readLearningSummary(Date.now());
     assert.equal(read.status, "current");
     assert.equal(read.summary?.courses[0]?.id, "course_a");
+    assert.equal(learningChannelStatus().status, "listening");
+    assert.equal(learningChannelPath(), path.join(runtimeDir, "dtudy", "learning.sock"));
+    assert.equal(fs.existsSync(learningChannelPath()!), true);
+    await stopLearningChannel();
   });
 });

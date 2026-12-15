@@ -13,6 +13,7 @@ import { migrateLegacyGraphAndFlashcards } from "./migration-v1.ts";
 import { reconcilePendingEpistemicSync } from "./epistemic-sync.ts";
 import { startMaintenanceScheduler } from "./maintenance-scheduler.ts";
 import { startLearningSummaryExport } from "./learning-summary.ts";
+import { startLearningChannel } from "./learning-channel.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
 
 const STARTUP_GUARD_KEY = Symbol.for("lh.harness.startup.v1");
@@ -91,6 +92,15 @@ export async function runHarnessStartupHooks(
 		await startLearningSummaryExport();
 	} catch (err) {
 		console.error("[startup] learning summary export failed to start:", err);
+	}
+
+	try {
+		const channel = startLearningChannel();
+		if (channel.status !== "listening" && channel.reason) {
+			console.error(`[startup] learning channel disabled: ${channel.reason}`);
+		}
+	} catch (err) {
+		console.error("[startup] learning channel start failed:", err);
 	}
 
 	if (process.env.NODE_ENV !== "test") {

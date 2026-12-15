@@ -26,6 +26,10 @@ if (!process.env.LH_TEST_ISOLATED_DATA) {
 	// Dtudy publishes its learning summary under XDG_DATA_HOME; tests must never
 	// touch the machine's real ~/.local/share/dtudy file.
 	process.env.XDG_DATA_HOME = path.join(root, "xdg-data");
+	const runtimeDir = path.join(root, "xdg-runtime");
+	fs.mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
+	fs.chmodSync(runtimeDir, 0o700);
+	process.env.XDG_RUNTIME_DIR = runtimeDir;
 	process.env.LH_TEST_ISOLATED_DATA = "1";
 	const cleanup = () => {
 		fs.rmSync(root, { recursive: true, force: true });

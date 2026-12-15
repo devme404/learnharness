@@ -499,7 +499,7 @@ processes, stores and offline behavior.
   granting ownership to existing study-tagged tasks; the realtime channel is
   verified read-only before L2 writes and extended for L3 only after M6.
 
-Implementation status (M4): the channel listens on `$XDG_RUNTIME_DIR/dtudy/learning.sock`
+Implementation status (M4): normal app startup starts the listener in the existing process (tests isolate `XDG_RUNTIME_DIR`; process exit cleans up on the next bind). The channel listens on `$XDG_RUNTIME_DIR/dtudy/learning.sock`
 (or `/run/user/<uid>` when unset) with a 0700 directory and 0600 socket; non-Linux,
 non-private or non-owned paths disable it. Requests are newline-delimited JSON
 (`protocol: 1`, `hello` and `compare`) bounded at 256 KiB request / 1 MiB response
