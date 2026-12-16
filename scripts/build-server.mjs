@@ -169,7 +169,6 @@ for (const asset of [
 	"scripts/plugin-loader.cjs",
 	"src/server/session-query/worker.cjs", "src/server/session-query/sqlite.cjs", "src/server/session-query/grep.cjs",
 	"public/plugin-loader.js",
-	"public/fonts/cmunbx.ttf",
 	"public/siwc/chatgpt-logo-white.svg",
 	"public/worklets/pcm-capture.js",
 	"public/plugin-authoring/learnharness-plugins.zip",
