@@ -104,11 +104,11 @@ export function ModelMenuList({
 							event.stopPropagation();
 							focusSearch();
 						}}
-						className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent focus-visible:bg-accent disabled:opacity-60">
+						className="inline-flex items-center gap-1 rounded-control px-2 py-1 text-xs text-muted-foreground hover:bg-accent focus-visible:bg-accent disabled:opacity-60">
 						<RefreshCw aria-hidden="true" className={`size-3 ${pending ? "animate-spin" : ""}`} />
 						Refresh
 					</button>
-					{refreshState && <span role="status" className={`text-xs ${refreshState === "failed" ? "text-destructive" : ""}`}>{CATALOG_REFRESH_MESSAGES[refreshState]}</span>}
+					{refreshState && <span role="status" className={`text-xs ${refreshState === "failed" ? "text-error" : ""}`}>{CATALOG_REFRESH_MESSAGES[refreshState]}</span>}
 				</div>}
 				renderItem={(m) => <>
 					<span className="flex items-center justify-between gap-2">
