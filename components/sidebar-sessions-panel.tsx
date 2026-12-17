@@ -7,6 +7,7 @@ import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteD
 import { useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { PluginSidebarActions } from "@/components/plugin-chrome";
 import { OverlayScrollArea } from "@/components/overlay-scroll";
+import { clearOpeningPrompt } from "@/components/opening-prompt";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import { useSourceDirectory } from "@/components/source-directory";
 import { SourceDragRow } from "@/components/source-folder-tree";
@@ -312,6 +313,7 @@ export function SessionsPanel() {
 	// the status poll can't see — no run ever transitions some→none).
 	const onDeleted = useCallback(
 		(id: string, _mode: ChatDeleteMode, graphRevision: number) => {
+			clearOpeningPrompt(id);
 			setDeleting(null);
 			setChats((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
 			if (pathname === `/chat/${id}`) router.push("/");
@@ -377,6 +379,7 @@ export function SessionsPanel() {
 	const onFolderDeleted = useCallback(({ deletedChatIds, graphRevision }: { deletedChatIds: string[]; graphRevision: number }) => {
 		setDeletingFolder(null);
 		const gone = new Set(deletedChatIds);
+		for (const id of gone) clearOpeningPrompt(id);
 		setChats((prev) => (prev ? prev.filter((c) => !gone.has(c.id)) : prev));
 		const openId = pathname.startsWith("/chat/") ? pathname.slice("/chat/".length) : null;
 		if (openId !== null && gone.has(openId)) router.push("/");

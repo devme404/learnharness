@@ -1,16 +1,18 @@
 "use client";
 
-import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
 import { PluginSubmissionRunner, SubmissionModelEpoch, type SubmissionAttempt } from "./plugin-submission-runner";
 import { assertClipboardSubmissionFits, builtinClipboardSubmission, encodeClipboardImages, submissionImages, type BuiltinSubmissionCapture, type CaptureClipboardSubmission, type PrepareBuiltinSubmission, type PrepareThinkingSubmission, type PreparePluginQuestionSubmission, type PreparePluginProblemSubmission } from "./plugin-submission-adapters";
-import type { ClipboardImageDraft } from "./clipboard-images";
+import { ClipboardImageDraft } from "./clipboard-images";
 import { useLearnerImageClipboard } from "./learner-image-clipboard";
 import { SubmittedImages } from "./submitted-images";
 import { usePageSurfaceBoundary, SurfaceRegion } from "./plugin-surfaces";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
+import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
+import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, rightPanelOrigin } from "./right-panel-state";
 import { scheduleOpeningSubmission } from "./plugin-submission-opening";
 import { activeProblemOccurrenceOf, nativeSubmissionDraftKey, buildAnswer, toClientQuestion, type PluginSubmission, type PluginSubmissionTarget, type QuestionData } from "@/src/core";
 import { validatePluginBuiltinSubmissionAnswer } from "@/src/core";
@@ -32,7 +34,7 @@ import { UserTurn } from "@/components/session/user-turn";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { BrailleSpinner } from "@/components/braille-spinner";
-import { ToolPartRenderer } from "@/components/plugin-renderers";
+import { ToolPartRenderer, transcriptToolDisplay } from "@/components/plugin-renderers";
 import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
@@ -41,7 +43,7 @@ import { ChatSessionComposer } from "@/components/composer";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
-import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
+import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
@@ -57,10 +59,12 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
 	isProviderKeyRefusal,
 	firstSourceTextParts,
+	firstTeachingStepByNode,
 	cliContextWindowOf,
 	messageAnchorId,
 	sideEntryPoints,
 	sideSegmentId,
+	sourceTextJumpId,
 	textPartMessageId,
 	kbdEventForAction as kbdEventForChat,
 	DISCLOSURE_KINDS,
@@ -69,6 +73,7 @@ import {
 	type ChatSettings,
 	type LearningContext,
 	type LhMessage,
+	type LhViewMessage,
 	type ModelSlotName,
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
@@ -96,8 +101,8 @@ import {
 	type StudioTab,
 } from "@/components/workspace/session-studio-panel";
 import { QuestionDock } from "@/components/question-dock";
-import { PluginQuestionDock } from "./plugin-question-dock";
-import { PluginQuestionPart } from "./plugin-question-part";
+import { PluginQuestionDockContent } from "./plugin-question-dock";
+import { PluginQuestionPart, pluginQuestionTranscript } from "./plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
 import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type PluginQuestionDismissalTarget } from "./plugin-question-dismissal";
 import { pendingPluginQuestionOf, pluginQuestionCallsOf, resolveSettings, type TeachingPace, type UserSettings } from "@/src/core";
@@ -106,6 +111,7 @@ import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
+import { selectionActionsFor } from "@/components/selection-action-registry";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
 import { CitationActionsContext, type CitationActions } from "@/components/citation-chip";
 import { CitationCommentPopover } from "@/components/citation-comment-popover";
@@ -114,7 +120,7 @@ import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadP
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
 import { useRouter } from "next/navigation";
 import { PracticeDock } from "@/components/practice-dock";
-import { PluginProblemDock, type PluginProblemDockProps } from "./plugin-problem-dock";
+import { PluginProblemDockContent, type PluginProblemDockProps } from "./plugin-problem-dock";
 import { practiceProblemForCall } from "@/src/core";
 import { PluginProblemSubmitted } from "./plugin-problem-submitted";
 import { readPluginProblemSubmission, pluginProblemById } from "@/src/core";
@@ -123,10 +129,11 @@ import { GraphContextCard, type GraphContextData } from "@/components/graph-cont
 import { PageHeader } from "@/components/page-header";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
-import { createPluginSessionActionContext, type PluginSessionViewInput } from "@/src/core";
+import { createPluginSessionActionContext, type PluginPageActionContext, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
+import { transcriptStepDividers, type TranscriptPartDisplay } from "./transcript-step-dividers";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import { SessionHeader } from "@/components/session/session-header";
 import { PendingTurnIndicator, SystemLine, TranscriptElementReporter, TranscriptStream } from "@/components/session/transcript-stream";
@@ -343,9 +350,13 @@ export function Chat({
 
 	const controller = useOptionalInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
+	const pageFrameRef = useRef<HTMLDivElement>(null);
+	const rightPanelRef = useRef<HTMLElement>(null);
 	const pathname = usePathname();
-	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef });
-	const { manager: pluginManager } = usePlugins();
+	const panelContextReader = useRef<(() => Extract<PluginPageActionContext, { surface: "session" }> | undefined) | undefined>(undefined);
+	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef, frameRef: pageFrameRef, panelRef: rightPanelRef,
+		panelView: ["session", chatId], readSessionPanel: () => panelContextReader.current?.() });
+	const { manager: pluginManager, snapshot: pluginSnapshot } = usePlugins();
 	const [, submissionChanged] = useState(0);
 	const [preparationError, setPreparationError] = useState<string>();
 	const [submissionRunner] = useState(() => new PluginSubmissionRunner(() => submissionChanged(n => n + 1)));
@@ -570,7 +581,7 @@ export function Chat({
 			const pluginQuestion = capturePluginQuestionDismissal(pluginDismissal.current.canonicalMessages);
 			const target = escAbortTarget({
 				abortAsk: abortAskRef.current !== null,
-				sideThread: sideThreadOpenRef.current,
+				sideThread: sideThreadOpenRef.current && isInteractionScopeEligible(rightPanelRef.current?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? sessionFindScopeRef.current?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? null, controller),
 				mermaidFocus: mermaidFocusRef.current !== null || figureFocusRef.current !== null,
 				planOpen: planOpenRef.current,
 				setupOpen: setupOpenRef.current,
@@ -920,6 +931,7 @@ export function Chat({
 	const phases = useMemo(() => phaseTimeline(messages), [messages]);
 
 	const [composerDraftRevision, setComposerDraftRevision] = useState(0);
+	const refreshComposer = useCallback(() => setComposerDraftRevision((revision) => revision + 1), []);
 	/* The composer draft ref is synchronous, so sends and dictation flushes
 	 * read the latest text without a parent render per input event. Explicit
 	 * resets still bump a revision so the local field can sync. */
@@ -927,8 +939,8 @@ export function Chat({
 	const composerEditRevision = useRef(0);
 	const applyText = useCallback((v: string) => {
 		textRef.current = v; composerEditRevision.current++;
-		setComposerDraftRevision((revision) => revision + 1);
-	}, []);
+		refreshComposer();
+	}, [refreshComposer]);
 	const recordComposerText = useCallback((v: string) => {
 		textRef.current = v; composerEditRevision.current++;
 	}, []);
@@ -946,15 +958,13 @@ export function Chat({
 	 *  opens recovery with no replay. */
 	const draftRef = useRef<string | null>(null);
 	const openingDraftRef = useRef<string | null>(null);
-	// Keep native composer attachments with its in-memory draft, even when
-	// a question temporarily replaces the composer. Opening handoff is text-only.
-	const composerClipboard = useLearnerImageClipboard(openingDraftRef.current === null);
-	const [openingError, setOpeningError] = useState(false);
-	const openingMountedRef = useRef(false);
-	useEffect(() => {
-		openingMountedRef.current = true;
-		return () => { openingMountedRef.current = false; };
-	}, []);
+	// Stay above the morphing dock, and adopt a handed-off draft only after
+	// mounting. Neither the server render nor hydration reads browser state.
+	const [composerImageDraft, setComposerImageDraft] = useState(() => new ClipboardImageDraft());
+	const composerClipboard = useLearnerImageClipboard(true, composerImageDraft, () => {
+		updateOpeningPromptAfterImageRemoval(chatId, textRef.current.trim(), composerImageDraft);
+	});
+	const [openingError, setOpeningError] = useState<string>();
 
 	const builtinTarget = (question: QuestionData): Extract<PluginSubmissionTarget, { type: "answer" }> | undefined => {
 		if (!surfaceTarget || !pending) return;
@@ -1083,32 +1093,28 @@ export function Chat({
 		});
 	};
 
-	const deliverOpeningPrompt = (prompt: string, captureNative = false) => {
+	const deliverOpeningPrompt = (prompt: string, options: { captureNative?: boolean; imageDraft?: ClipboardImageDraft; captureImages?: CaptureClipboardSubmission } = {}) => {
 		let submitted = prompt;
 		openingDraftRef.current = prompt;
-		// Persist uncertainty BEFORE the POST: another mount must restore,
-		// not race the still-arriving request. No storage means no auto-send.
-		if (!stashOpeningPrompt(chatId, prompt, true)) {
-			applyText(prompt);
-			setOpeningError(true);
+		// Mark attempted BEFORE the POST: a remount restores the draft but
+		// must not race or replay the still-arriving request.
+		const stashAttempt = (text: string) => stashOpeningPrompt(chatId, text, true, options.imageDraft);
+		if (!stashAttempt(prompt)) {
+			setOpeningError(OPENING_PROMPT_FAILURE);
 			return;
 		}
-		setOpeningError(false);
+		setOpeningError(undefined);
 		draftRef.current = prompt; // The existing 503 flow must restore it too.
-		void prepareText(captureNative ? undefined : prompt, () => {
+		void prepareText(options.captureNative ? undefined : prompt, () => {
 			clearOpeningPrompt(chatId);
 			openingDraftRef.current = null;
 			if (draftRef.current === submitted) draftRef.current = null;
 		}, captured => {
 			submitted = captured; openingDraftRef.current = captured;
-			const saved = stashOpeningPrompt(chatId, captured, true);
-			if (!saved) setOpeningError(true);
+			const saved = stashAttempt(captured);
+			if (!saved) setOpeningError(OPENING_PROMPT_FAILURE);
 			return saved;
-		}).then(accepted => {
-			if (!accepted && openingMountedRef.current && openingDraftRef.current === prompt && !textRef.current) {
-				applyText(prompt);
-			}
-		});
+		}, options.captureImages);
 	};
 
 	const sentInitial = useRef(false);
@@ -1119,20 +1125,28 @@ export function Chat({
 			() => {
 				sentInitial.current = true;
 				const entry = readOpeningPromptEntry(chatId);
-				const prompt = initialPrompt || entry?.text; // Legacy links still work.
-				if (!initialPromptOwed(initialMessages, prompt)) {
+				const imageDraft = entry?.imageDraft;
+				const missingImages = !imageDraft && !!entry?.imageCount;
+				const prompt = entry && (imageDraft || missingImages) ? entry.text : initialPrompt || entry?.text || "";
+				if (!initialPromptOwed(initialMessages, prompt, missingImages || !!imageDraft?.images.length)) {
 					if (initialMessages.some(m => m.role === "user" || m.role === "assistant")) clearOpeningPrompt(chatId);
 					return;
 				}
-				openingDraftRef.current = prompt!;
-				if (entry?.attempted || initiallyInFlight) {
-					applyText(prompt!); // Interrupted start: the learner explicitly resends.
-					return;
+				openingDraftRef.current = prompt;
+				applyText(prompt);
+				if (imageDraft) setComposerImageDraft(imageDraft);
+				if (missingImages) {
+					setOpeningError(OPENING_IMAGES_LOST);
+					return; // A document fallback must not send an incomplete draft.
 				}
-				deliverOpeningPrompt(prompt!);
+				if (entry?.attempted || initiallyInFlight) return; // Explicit resend only.
+				// Automatic opening sends only the source snapshot. It must not
+				// pick up the learner's subsequent edits on the destination page.
+				const openingImages = imageDraft?.capture(refreshComposer);
+				deliverOpeningPrompt(prompt, { imageDraft, captureImages: openingImages ? () => openingImages : undefined });
 			},
 		);
-	}, [chatId, initialPrompt, initialMessages, initiallyInFlight, surfaceTarget, deliverOpeningPrompt, applyText]);
+	}, [chatId, initialPrompt, initialMessages, initiallyInFlight, surfaceTarget, deliverOpeningPrompt, applyText, refreshComposer]);
 
 	useEffect(() => {
 		if (!hasConfirmedConversation) return;
@@ -1143,7 +1157,7 @@ export function Chat({
 		if (opening !== null && textRef.current === opening) applyText("");
 		if (draftRef.current === opening) draftRef.current = null;
 		openingDraftRef.current = null;
-		setOpeningError(false);
+		setOpeningError(undefined);
 	}, [chatId, hasConfirmedConversation, applyText]);
 
 	// THE BYOK REFUSAL (owner, 2026-09-22): a send that lands the server's
@@ -1225,6 +1239,9 @@ export function Chat({
 	 * is null, and the thinking field is left alone by design. */
 	const dictationWasActiveRef = useRef(false);
 	const composerInputRef = useRef<HTMLDivElement>(null);
+	const sideComposer = useCallback(() => composerInputRef.current, []);
+	// The shell stays mounted through composer, quiz and practice variants.
+	const sideDockAnchor = useCallback(() => sessionFindScopeRef.current?.querySelector<HTMLElement>("[data-attachment-composer]") ?? null, []);
 
 	/* THE DOCK SKIP (owner, 2026-12-12): "Skip & reply" / "Skip problem"
 	 * are the explicit, one-click exits the docs promised. They do exactly
@@ -1283,19 +1300,63 @@ export function Chat({
 		if (pendingPlugin) return pendingPlugin.showThinking ? pluginQuestionDraft(pendingPlugin).thinking : "";
 		if (activeProblem?.pluginProblem) return pluginProblemDraft(activeProblem.pluginProblem).thinking;
 		return workingRef.current;
-	});
+	}, { canonicalMessages, historyReady: !busy && (status === "ready" || status === "error") });
 	const sideNavigation = useRef(0);
+	const { restorePanel: restoreSidePanel, leavePanel: leaveSidePanel } = sideThread;
+	useLayoutEffect(() => {
+		const boundary = findSurfaceBoundary(surfaceTarget);
+		const panel = boundary?.rightPanel;
+		if (!boundary || !panel) return;
+		const generation = {};
+		const sync = () => {
+			if (boundary.signal.aborted || !panel.isLayoutReady()) return;
+			const intent = panel.getLayout().entries.find(entry => entry.id[0] === NATIVE_SIDE_PANEL);
+			if (!intent?.nativeThread) return;
+			panel.requestRemembered(intent, generation, opening => {
+				void restoreSidePanel(intent.nativeThread!, opening.signal).then(result => {
+					if (result === "missing") opening.dispose();
+					else if (result === "failed" || result === "expired") opening.fail();
+				});
+			}, boundary.signal);
+		};
+		const unsubscribe = panel.subscribe(sync);
+		const expire = () => { sideNavigation.current++; leaveSidePanel(); };
+		boundary.signal.addEventListener("abort", expire, { once: true });
+		sync();
+		return () => { unsubscribe(); boundary.signal.removeEventListener("abort", expire); if (!boundary.signal.aborted) expire(); };
+	}, [surfaceTarget, restoreSidePanel, leaveSidePanel]);
 	const closeSideThread = useCallback(() => {
 		const id = sideThread.state?.threadId;
 		if (!id) return;
 		const navigation = ++sideNavigation.current;
+		const docked = sideThread.state?.mode === "panel";
 		void recording.finishFor(`side:${id}`).then(() => {
-			if (navigation === sideNavigation.current) sideThread.close(id);
+			if (navigation !== sideNavigation.current) return;
+			if (docked) findSurfaceBoundary(surfaceTarget)?.rightPanel?.forgetIntent(NATIVE_SIDE_PANEL_IDENTITY);
+			sideThread.close(id);
 		}, () => {}); // Keep the companion and its dictation error visible.
-	}, [recording.finishFor, sideThread.state?.threadId, sideThread.close]);
+	}, [recording.finishFor, sideThread.state?.threadId, sideThread.state?.mode, sideThread.close, surfaceTarget]);
+	const expandSideThread = () => { sideNavigation.current++; sideThread.expand(); };
+	const floatSideThread = () => {
+		sideNavigation.current++;
+		findSurfaceBoundary(surfaceTarget)?.rightPanel?.forgetIntent(NATIVE_SIDE_PANEL_IDENTITY);
+		sideThread.float();
+	};
+	const revealDockedSideThread = useCallback(() => {
+		const panel = findSurfaceBoundary(surfaceTarget)?.rightPanel;
+		if (!panel || (panel.getSnapshot().active === NATIVE_SIDE_PANEL && panel.getSnapshot().visible) || !panel.getSnapshot().entries.some(entry => entry.id === NATIVE_SIDE_PANEL)) return false;
+		panel.select(NATIVE_SIDE_PANEL);
+		const input = panel.region.querySelector<HTMLElement>('[data-testid="side-thread-input"]');
+		if (isInteractionScopeEligible(input, controller)) input?.focus({ preventScroll: true });
+		return true;
+	}, [surfaceTarget, controller]);
 	const openSideThread = useCallback((args: SideThreadOpenArgs) => {
+		revealDockedSideThread();
 		const navigation = ++sideNavigation.current;
 		const current = sideThread.state;
+		// An explicit floating opening supersedes a still-pending restored dock.
+		// Never let its delayed read retarget the newly chosen conversation.
+		if (current?.mode !== "panel") findSurfaceBoundary(surfaceTarget)?.rightPanel?.forgetIntent(NATIVE_SIDE_PANEL_IDENTITY);
 		const source = args.sourceMessageId ?? args.passage?.sourceMessageId ?? (args.questionCallId ? nativeMessages.find((message) => message.role === "assistant" &&
 			message.content.some((block) => block.type === "toolCall" && block.id === args.questionCallId))?.id : undefined);
 		if (current && current.segmentId !== sideSegmentId(nativeMessages, source) && recording.active && recording.destinationId === `side:${current.threadId}`) {
@@ -1303,7 +1364,7 @@ export function Chat({
 				if (navigation === sideNavigation.current) sideThread.open(args);
 			}, () => {});
 		} else sideThread.open(args);
-	}, [nativeMessages, recording.active, recording.destinationId, recording.finishFor, sideThread.open, sideThread.state]);
+	}, [nativeMessages, recording.active, recording.destinationId, recording.finishFor, sideThread.open, sideThread.state, revealDockedSideThread, surfaceTarget]);
 	const goToCurrentSideStep = sideThread.state && sideThread.currentSegmentId && sideThread.state.segmentId !== sideThread.currentSegmentId
 		? () => openSideThread({ sourceMessageId: sideThread.currentSegmentId!, anchor: sideThread.state!.anchor }) : undefined;
 	const sideDictationFor = (id: string) => {
@@ -1333,16 +1394,19 @@ export function Chat({
 	closeSideThreadRef.current = closeSideThread;
 	const toggleQuestionThread = useCallback(() => {
 		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
+		if (revealDockedSideThread()) return;
 		if (sideThreadOpenRef.current) closeSideThreadRef.current();
 		else openSideThread({ anchor: { kind: "composer" }, questionCallId: pendingRef.current?.toolCallId });
-	}, [controller, openSideThread]);
+	}, [controller, openSideThread, revealDockedSideThread]);
 	useEffect(() => {
 		window.addEventListener(kbdEventForChat("toggle-question-thread"), toggleQuestionThread);
 		return () => window.removeEventListener(kbdEventForChat("toggle-question-thread"), toggleQuestionThread);
 	}, [toggleQuestionThread]);
 	// Advancing the lesson does not close or disable an old conversation.
 	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
-	const selectionActions = useMemo(() => [citeAction, ...sideActions], [citeAction, sideActions]);
+	const selectionActions = useMemo(() => selectionActionsFor([citeAction, ...sideActions], pluginSnapshot.plugins, pluginManager, {
+		sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", surfaceTarget,
+	}), [citeAction, sideActions, pluginSnapshot.plugins, pluginManager, chatId, kind, surfaceTarget]);
 	const router = useRouter();
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;
@@ -1365,7 +1429,7 @@ export function Chat({
 		} else if (dictationWasActiveRef.current) {
 			dictationWasActiveRef.current = false;
 			// Do not steal focus from a helper or a newer interaction owner.
-			if (!document.activeElement?.closest('[data-testid="side-thread"]') && isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
+			if (!document.activeElement?.closest('[data-testid="side-thread"]') && !rightPanelOrigin(document.activeElement) && isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
 		}
 	}, [dictation.active, controller]);
 
@@ -1659,6 +1723,16 @@ export function Chat({
 		? studioTab
 		: (availableStudioTabs[0] ?? "recall");
 	const studioHasIndicator = Boolean(planTree || sidecarCandidates.length > 0);
+	const planTeachingSteps = useMemo(() => planOpen ? firstTeachingStepByNode(messages) : null, [planOpen, messages]);
+	const planNodeLink = (nodeId: string) => {
+		const step = planTeachingSteps?.get(nodeId);
+		if (step) return { href: `#${encodeURIComponent(messageAnchorId(step))}`, label: "Go to teaching step" };
+	};
+	const followPlanNode = (href: string) => {
+		setPlanOpen(false);
+		if (window.location.hash === href) window.dispatchEvent(new HashChangeEvent("hashchange"));
+		else window.location.hash = href;
+	};
 
 	// ── Session usage (wave-4 stats bar) ──
 	// The money channel: the record's turns log and read-time server Pi
@@ -1677,6 +1751,70 @@ export function Chat({
 	// guess so the static paint has a sane tail. The first layout effect
 	// replaces it with the measured truth before paint.
 	const [dockReserve, setDockReserve] = useState(208);
+	const [dockExitFloor, setDockExitFloor] = useState(0);
+	const transcriptColumnRef = useRef<HTMLDivElement>(null);
+	const reportDockReserve = useCallback((height: number, exitFloor?: number) => {
+		setDockReserve(height);
+		if (exitFloor !== undefined) setDockExitFloor(floor => Math.max(floor, exitFloor));
+	}, []);
+	const reclaimDockExit = (!localStream && !turnInFlight) || status === "error";
+	// Release without moving the viewport as soon as growth, scrolling, or
+	// a resize makes it safe. At settle, only a learner actually at the
+	// bottom should move with the remainder of an undersized reply's floor.
+	useIsoLayoutEffect(() => {
+		const column = transcriptColumnRef.current;
+		const content = column?.parentElement;
+		if (!dockExitFloor || !transcriptElement || !column || !content) return;
+		const clearFloor = () => setDockExitFloor(0);
+		let animation: Animation | undefined;
+		const cancelReclaim = () => {
+			if (!animation) return;
+			animation.onfinish = null;
+			animation.cancel();
+			animation = undefined;
+		};
+		const bottomTolerance = 2; // The library targets scrollHeight - clientHeight - 1.
+		const updateFloor = () => {
+			const { scrollTop, scrollHeight, clientHeight } = transcriptElement;
+			const viewportEnd = Math.ceil(scrollTop + clientHeight);
+			const naturalHeight = column.getBoundingClientRect().height + dockReserve;
+			// Use physical distance, not stick-to-bottom's near-bottom zone.
+			const reading = reclaimDockExit && scrollHeight - viewportEnd > bottomTolerance;
+			if (reading) {
+				cancelReclaim();
+				// The library can reattach on a shrink near the bottom. Keep it
+				// from following our own floor adjustment over the reader's input.
+				scrollContextRef.current?.stopScroll();
+			}
+			if (scrollTop <= 0 || naturalHeight >= viewportEnd) { clearFloor(); return; }
+			if (!reclaimDockExit) return;
+			if (reading) {
+				// Leave a few pixels beyond the reader so trimming the floor
+				// can't masquerade as the learner returning to the bottom.
+				const retainedFloor = viewportEnd + bottomTolerance + 1;
+				if (retainedFloor < dockExitFloor) setDockExitFloor(retainedFloor);
+				return;
+			}
+			if (animation) return;
+			if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { clearFloor(); return; }
+			animation = content.animate([
+				{ minHeight: `${dockExitFloor}px` },
+				{ minHeight: `${Math.max(clientHeight, naturalHeight)}px` },
+			], { duration: 120, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "forwards" });
+			animation.onfinish = clearFloor;
+		};
+		const observer = new ResizeObserver(updateFloor);
+		observer.observe(column);
+		observer.observe(transcriptElement);
+		if (reclaimDockExit) observer.observe(content);
+		transcriptElement.addEventListener("scroll", updateFloor, { passive: true });
+		updateFloor();
+		return () => {
+			observer.disconnect();
+			transcriptElement.removeEventListener("scroll", updateFloor);
+			cancelReclaim();
+		};
+	}, [dockExitFloor, dockReserve, reclaimDockExit, transcriptElement]);
 	const statsRequest = useRef<AbortController | null>(null);
 	const syncTurns = useCallback(async () => {
 		statsRequest.current?.abort();
@@ -1948,7 +2086,10 @@ export function Chat({
 
 	const onSend = () => {
 		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
-		if (openingDraftRef.current !== null) { deliverOpeningPrompt(textRef.current.trim(), true); return; }
+		if (openingDraftRef.current !== null) {
+			deliverOpeningPrompt(textRef.current.trim(), { captureNative: true, imageDraft: composerImageDraft, captureImages: composerClipboard.capture });
+			return;
+		}
 		void prepareText(undefined, undefined, undefined, composerClipboard.capture);
 	};
 
@@ -1989,7 +2130,126 @@ export function Chat({
 		return captured;
 	};
 
+	panelContextReader.current = captureActionContext;
 	usePluginShortcutPage(`/chat/${encodeURIComponent(chatId)}`, captureActionContext);
+
+	const renderAssistantParts = (m: LhViewMessage, mi: number) => {
+		const entries = sideEntries.get(m.id);
+		// A phase flip within the group replaces that step's plain hairline.
+		const teach = mi > 0 && phases[mi] === "teach" && phases[mi - 1] !== "teach" ? teachStepIndex(m.parts) : -1;
+		const rendered = (node: ReactNode, display: TranscriptPartDisplay = "visible") => ({ node, display });
+		const parts = m.parts.map((part, pi) => {
+			if (part.pluginProblem) return rendered(<ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />);
+			if (part.pluginQuestion) {
+				const shownInDock = part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId;
+				return rendered(<PluginQuestionPart key={pi} part={part} chatId={chatId} shownInDock={shownInDock} />,
+					pluginQuestionTranscript(part, shownInDock).kind === "hidden" ? "plain-tool" : "visible");
+			}
+			const streamingMarkdown = part.id !== undefined && part.id === activeMarkdownPartId;
+			// This quiet retry line is the failed tool's trace, not a new block.
+			if (part.state === "output-error" && part.type.startsWith("tool-") && part.errorText !== "Operation aborted") {
+				return rendered(<SystemLine key={`retry-${pi}`} testId="tool-retry">Retrying…</SystemLine>, "plain-tool");
+			}
+			switch (part.type) {
+				case "text": {
+					const sourceId = textPartMessageId(part.id);
+					const jumpId = sourceTextJumpId(part, sourceTextParts);
+					return rendered(
+						<div key={part.id || pi} id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
+							<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
+						</div>, part.text?.trim() ? "visible" : "plain-tool",
+					);
+				}
+				case "reasoning":
+					// The empty Thinking indicator should not split a plain tool run
+					// before the first tool arrives. Real thinking still breaks it.
+					return rendered(
+						<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
+							<ReasoningTrigger />
+							<ReasoningContent>{part.text ?? ""}</ReasoningContent>
+						</Reasoning>, part.text?.trim() ? "visible" : "plain-tool",
+					);
+				case "step-start":
+					return rendered(null, teach === pi ? "teach" : entries?.get(pi) ? "side-entry" : "step");
+				case "data-plan-block":
+					// A frozen snapshot — rendered as carried, never re-derived.
+					return rendered(<PlanBlock key={pi} data={part.data as PlanBlockData} onOpen={() => setPlanOpen(true)} />);
+				case "tool-quiz":
+				case "tool-probe":
+				case "tool-ask_user_question":
+				case "tool-explain":
+				case "tool-recall": {
+					const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
+					if (malformed) return rendered(<MalformedQuestion key={pi} disabled={!!pending || compacting}
+						reason={pending ? "Answer or discard the remaining question first." : undefined}
+						onRetry={() => {
+							draftRef.current = null;
+							void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
+						}} />);
+					// Pending/streaming questions live in the dock; answered ones
+					// render as graded records unless closed-book exam mode is active.
+					if (part.state === "output-available") {
+						if (examShieldActive) {
+							const ans = part.output as QuestionAnswerData | undefined;
+							return rendered(
+								<div
+									key={pi}
+									data-testid="exam-recorded-answer"
+									className="rounded-card border border-border-subtle bg-surface-elevated p-4 text-sm text-ink-secondary"
+								>
+									<div className="mb-1 text-xs font-medium text-ink-secondary">
+										Closed-book response recorded
+									</div>
+									<div className="font-medium text-foreground">
+										{ans?.questionText ?? "Response recorded"}
+									</div>
+									<p className="mt-1 text-xs">
+										Correctness, R0–R5 hints, and explanations are hidden until exam submission.
+									</p>
+								</div>,
+							);
+						}
+						return rendered(<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />);
+					}
+					return rendered(null, "plain-tool");
+				}
+				default:
+					if (part.type === "tool-promote_session_candidates") {
+						const rawCandidates = (part.input as { candidates?: unknown } | undefined)?.candidates;
+						const count = Array.isArray(rawCandidates) ? rawCandidates.length : 0;
+						return rendered(
+							<SystemLine key={pi} testId="sidecar-candidates-proposed">
+								Proposed {count || "candidate"} concept(s) below for confirmation.
+							</SystemLine>,
+						);
+					}
+					if (part.type === "tool-conclude" && examShieldActive) {
+						return rendered(
+							<div
+								key={pi}
+								data-testid="exam-recorded-conclude"
+								className="my-1 rounded-card border bg-card p-4 text-sm text-muted-foreground"
+							>
+								Solution recorded — verdict, R0–R5 rung metadata, and model solution will be revealed after exam submission.
+							</div>,
+						);
+					}
+					if (part.type.startsWith("tool-")) return rendered(<ToolPartRenderer key={pi} part={part} />, transcriptToolDisplay(part, pluginSnapshot.toolRenderers, jobs));
+					return rendered(null, "plain-tool");
+			}
+		});
+		const liveTail = status === "streaming" && mi === messages.length - 1;
+		const dividers = transcriptStepDividers(parts.map(({ display }) => display), liveTail);
+		return parts.map(({ node }, pi) => {
+			const part = m.parts[pi]!;
+			if (part.type !== "step-start") return node;
+			return <Fragment key={`step-${pi}`}>
+				{part.sourceMessageId && !sourceTextParts.has(part.sourceMessageId) && <span id={messageAnchorId(part.sourceMessageId)} />}
+				{renderSideEntry(entries?.get(pi))}
+				{teach === pi ? <PhaseDivider phase="teach" /> : dividers.has(pi) ? <Separator className="my-3" /> : null}
+			</Fragment>;
+		});
+	};
 
 	return (
 		<ChatActionsContext.Provider
@@ -2015,11 +2275,13 @@ export function Chat({
 		    chip) spans from the left sidebar's edge to the panel's edge. The
 		    dock overlays the column bottom (outside the scroller); a spacer in
 		    the transcript reserves its height. data-session-surface scopes the
-		    session's reading rules (no-wrap inline code/math, globals.css). */}
+		    session's reading rules (keep inline code/math whole when they fit, globals.css). */}
 		<div
+			ref={pageFrameRef}
+			data-page-frame=""
 			data-session-surface=""
 			className={cn(
-				"flex h-dvh transition-colors",
+				"flex h-dvh min-w-0 transition-colors",
 				examActive &&
 					"border-t-2 border-t-warning shadow-[inset_0_1px_0_0_color-mix(in_oklab,var(--lh-warning)_45%,transparent)]",
 			)}
@@ -2079,6 +2341,7 @@ export function Chat({
 					busy={busy}
 					onOpenFinish={() => setFinishOpen(true)}
 					onReopen={() => void handleReopen()}
+					companionReveal={<RightPanelRevealButton target={surfaceTarget} />}
 				/>
 
 				<ExamSimulationBar
@@ -2094,7 +2357,7 @@ export function Chat({
 				/>
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
-				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
+				<div ref={sessionFindScopeRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
 				{codeDefenseContext && diffOpen && (
 					<CodeDefenseDiffPane
 						context={codeDefenseContext}
@@ -2109,6 +2372,8 @@ export function Chat({
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 								<TranscriptStream
+						exitFloor={dockExitFloor}
+						columnRef={transcriptColumnRef}
 						className={COLUMN}
 						examShieldActive={examShieldActive}
 						empty={messages.length === 0 && !busy}
@@ -2209,7 +2474,7 @@ export function Chat({
 									    no uppercase label; the wrap is the authorship mark.
 									    Learner text stays plain (no LaTeX pipeline). */
 									<div
-										data-testid="user-message"
+										data-testid="user-message" data-learner-passage="" data-transcript-row=""
 										data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
 									>
 										<UserTurn
@@ -2218,141 +2483,9 @@ export function Chat({
 										/>
 									</div>
 								) : (
-								<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
+								<Message from="assistant" className="max-w-full" data-transcript-row="" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
 								<MessageContent className="w-full">
-										{m.parts.map((part, pi) => {
-											if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
-											if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
-											const streamingMarkdown = part.id !== undefined && part.id === activeMarkdownPartId;
-											// The step boundary where teaching begins (round 8): when
-											// the teach flip happens in a LATER step, its PhaseDivider
-											// replaces this boundary's plain hairline.
-											const teachBoundary =
-												m.role === "assistant" &&
-												mi > 0 &&
-												phases[mi] === "teach" &&
-												phases[mi - 1] !== "teach" &&
-												teachStepIndex(m.parts) === pi;
-											// A tool call that errored BACK TO THE AGENT (validation
-											// failure, malformed args) is invisible work — the agent
-											// reads the error and retries. Owner ruling 2026-09-26:
-											// surface the retry loop as one quiet line, any tool,
-											// instead of silence (question tools used to render null,
-											// so a flailing quiz loop read as a stall). Aborts are
-											// terminal — nothing retries — so they stay silent.
-											if (
-												part.state === "output-error" &&
-												part.type.startsWith("tool-") &&
-												part.errorText !== "Operation aborted"
-											) {
-												return (
-													<SystemLine key={`retry-${pi}`} testId="tool-retry">
-														Retrying…
-													</SystemLine>
-												);
-											}
-											switch (part.type) {
-												case "text": {
-													const sourceId = textPartMessageId(part.id);
-													const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
-													return (
-														<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-															<MessageResponse streaming={streamingMarkdown}>{part.text}</MessageResponse>
-														</div>
-													);
-												}
-												case "reasoning":
-													return (
-														<Reasoning key={pi} isStreaming={streamingMarkdown} className="mb-2">
-															<ReasoningTrigger />
-															<ReasoningContent>{part.text ?? ""}</ReasoningContent>
-														</Reasoning>
-													);
-												case "step-start":
-													return <Fragment key={`step-${pi}`}>
-														{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
-														{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
-													</Fragment>;
-												case "data-plan-block":
-													// The plan in the chat (wave 4): a frozen snapshot
-													// block — rendered as carried, never re-derived.
-													return (
-														<PlanBlock
-															key={pi}
-															data={part.data as PlanBlockData}
-															onOpen={() => setPlanOpen(true)}
-														/>
-													);
-												case "tool-quiz":
-												case "tool-probe":
-												case "tool-ask_user_question":
-												case "tool-explain":
-												case "tool-recall": {
-													const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
-													if (malformed) return <MalformedQuestion key={pi} disabled={!!pending || compacting}
-														reason={pending ? "Answer or discard the remaining question first." : undefined}
-														onRetry={() => {
-															draftRef.current = null;
-															void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
-														}} />;
-													// Pending/streaming questions live in the dock, not the
-													// transcript; answered ones render as graded records
-													// unless closed-book exam mode is active.
-													if (part.state === "output-available") {
-														if (examShieldActive) {
-															const ans = part.output as QuestionAnswerData | undefined;
-															return (
-																<div
-																	key={pi}
-																	data-testid="exam-recorded-answer"
-																	className="rounded-card border border-border-subtle bg-surface-elevated p-4 text-sm text-ink-secondary"
-																>
-																	<div className="mb-1 text-xs font-medium text-ink-secondary">
-																		Closed-book response recorded
-																	</div>
-																	<div className="font-medium text-foreground">
-																		{ans?.questionText ?? "Response recorded"}
-																	</div>
-																	<p className="mt-1 text-xs">
-																		Correctness, R0–R5 hints, and explanations are hidden until exam submission.
-																	</p>
-																</div>
-															);
-														}
-														return (
-															<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
-														);
-													}
-													return null;
-												}
-												default: {
-													if (part.type === "tool-promote_session_candidates") {
-														const rawCandidates = (part.input as { candidates?: unknown } | undefined)?.candidates;
-														const count = Array.isArray(rawCandidates) ? rawCandidates.length : 0;
-														return (
-															<SystemLine key={pi} testId="sidecar-candidates-proposed">
-																Proposed {count || "candidate"} concept(s) below for confirmation.
-															</SystemLine>
-														);
-													}
-													if (part.type === "tool-conclude" && examShieldActive) {
-														return (
-															<div
-																key={pi}
-																data-testid="exam-recorded-conclude"
-																className="my-1 rounded-card border bg-card p-4 text-sm text-muted-foreground"
-															>
-																Solution recorded — verdict, R0–R5 rung metadata, and model solution will be revealed after exam submission.
-															</div>
-														);
-													}
-													// Built-in presentation stays authoritative; plugin renderers
-													// extend only the generic native-tool fallback slot.
-													if (part.type.startsWith("tool-")) return <ToolPartRenderer key={pi} part={part} />;
-													return null;
-												}
-											}
-										})}
+										{renderAssistantParts(m, mi)}
 									</MessageContent>
 									{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
 								</Message>
@@ -2392,7 +2525,7 @@ export function Chat({
 						{(status === "submitted" || turnInFlight) && (
 							<PendingTurnIndicator evaluating={evaluating} />
 						)}
-						{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+						{openingError && <p role="alert" className="text-sm text-destructive">{openingError}</p>}
 						{error && (
 							<div className="flex items-center justify-between gap-3 rounded-card border border-danger-border bg-danger-subtle px-3 py-2 text-sm">
 								<span>Something went wrong: {error.message}</span>
@@ -2482,6 +2615,7 @@ export function Chat({
 				    height morph (typing, a question growing the band, the
 				    fold) and NEVER overlaps the composer. */}
 				<DockOverlay
+					statsPortalHostRef={sessionFindScopeRef}
 					viewReader={inputViewReader}
 					viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
 					pending={pending}
@@ -2539,7 +2673,7 @@ export function Chat({
 					contextTokens={contextTokens}
 					cliContextWindow={cliContextWindowOf(nativeMessages)}
 					pricing={pricing}
-					onReserve={setDockReserve}
+					onReserve={reportDockReserve}
 					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
@@ -2570,7 +2704,7 @@ export function Chat({
 							busy={busy}
 							value={textRef.current}
 							pendingInput={pendingTextInput}
-							clipboard={openingDraftRef.current === null ? composerClipboard : undefined}
+							clipboard={composerClipboard}
 							revision={composerDraftRevision}
 							onChange={recordComposerText}
 							inputRef={composerInputRef}
@@ -2608,25 +2742,6 @@ export function Chat({
 					}}
 				/>
 				</Conversation>
-				{sideThread.state?.mode === "panel" && (
-					<SideThreadPanel>
-						<SideThreadBody
-							key={sideThread.state.threadId}
-							state={sideThread.state}
-							chatId={chatId}
-							draft={sideThread.draftFor(sideThread.state.threadId)}
-							readDraft={sideThread.draftFor.bind(null, sideThread.state.threadId)}
-							dictation={sideDictationFor(sideThread.state.threadId)}
-							onDraftChange={sideThread.saveDraft.bind(null, sideThread.state.threadId)}
-							onAsk={(text, retry) => sideThread.ask(text, retry, sideThread.state!.threadId)}
-							onStop={sideThread.stop}
-							onExpand={sideThread.expand}
-							onFloat={sideThread.float}
-							onClose={closeSideThread}
-							onCurrentStep={goToCurrentSideStep}
-						/>
-					</SideThreadPanel>
-				)}
 
 				{sideThread.state?.mode === "popover" && (
 					<SideThreadPopover
@@ -2636,11 +2751,12 @@ export function Chat({
 						readDraft={sideThread.draftFor.bind(null, sideThread.state.threadId)}
 						dictation={sideDictationFor(sideThread.state.threadId)}
 						onDraftChange={sideThread.saveDraft.bind(null, sideThread.state.threadId)}
-						composer={() => composerInputRef.current}
+						composer={sideComposer}
+						dockAnchor={sideDockAnchor}
 						onAsk={(text, retry) => sideThread.ask(text, retry, sideThread.state!.threadId)}
 						onStop={sideThread.stop}
-						onExpand={sideThread.expand}
-						onFloat={sideThread.float}
+						onExpand={expandSideThread}
+						onFloat={floatSideThread}
 						onClose={closeSideThread}
 						onCurrentStep={goToCurrentSideStep}
 					/>
@@ -2678,8 +2794,8 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup messages={messages} completed={Boolean(completedAt)} onClose={() => setPlanOpen(false)} />}
-				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
+				{planOpen && <PlanPopup messages={messages} completed={Boolean(completedAt)} onClose={() => setPlanOpen(false)} nodeLink={planNodeLink} onFollowNode={followPlanNode} />}
+				<SelectionToolbar viewport={transcriptElement} pageTarget={surfaceTarget} actions={selectionActions} />
 				{citationEdit && (
 					<CitationCommentPopover
 						key={`${citationEdit.start}:${citationEdit.link}`}
@@ -2712,6 +2828,27 @@ export function Chat({
 				/>
 				</div>
 			</div>
+			<RightPanelRegion regionRef={rightPanelRef} onNativeClose={closeSideThread} onNativeFloat={floatSideThread} nativeTarget={surfaceTarget}
+				nativeThread={sideThread.state?.mode === "panel" ? { threadId: sideThread.state.threadId, segmentId: sideThread.state.segmentId } : undefined}
+				nativeRestored={sideThread.state?.restored} native={sideThread.state?.mode === "panel" && (
+				<SideThreadPanel>
+					<SideThreadBody
+						key={sideThread.state.threadId}
+						state={sideThread.state}
+						chatId={chatId}
+						draft={sideThread.draftFor(sideThread.state.threadId)}
+						readDraft={sideThread.draftFor.bind(null, sideThread.state.threadId)}
+						dictation={sideDictationFor(sideThread.state.threadId)}
+						onDraftChange={sideThread.saveDraft.bind(null, sideThread.state.threadId)}
+						onAsk={(text, retry) => sideThread.ask(text, retry, sideThread.state!.threadId)}
+						onStop={sideThread.stop}
+						onExpand={expandSideThread}
+						onFloat={floatSideThread}
+						onClose={closeSideThread}
+						onCurrentStep={goToCurrentSideStep}
+					/>
+				</SideThreadPanel>
+			)} />
 		</div>
 		</CitationActionsContext.Provider>
 		</JobsContext.Provider>
@@ -2784,8 +2921,8 @@ export type EscAbortTarget = "side-thread" | "mermaid" | "plan" | "setup" | "que
  * (owner report, 2026-10-04: the turn went dead behind it — the old
  * `length === 0` check saw the marker and refused to fire).
  */
-export function initialPromptOwed(messages: readonly { role: string }[], prompt: string | undefined): boolean {
-	if (!prompt) return false;
+export function initialPromptOwed(messages: readonly { role: string }[], prompt: string | undefined, hasImages = false): boolean {
+	if (!prompt && !hasImages) return false;
 	return !messages.some((m) => m.role === "user" || m.role === "assistant");
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, type ReactNode, type RefObject } from "react";
 import { useStickToBottomContext } from "use-stick-to-bottom";
 import { ConversationContent, ConversationEmptyState } from "@/components/ai-elements/conversation";
 import { Shimmer } from "@/components/ai-elements/shimmer";
@@ -15,22 +15,28 @@ export function TranscriptStream({
 	className,
 	examShieldActive = false,
 	empty = false,
+	exitFloor = 0,
+	columnRef,
 	tail,
 	children,
 }: {
 	className: string;
 	examShieldActive?: boolean;
 	empty?: boolean;
+	/** Pending dock-exit floor (px) keeps the viewport from jumping on shrink. */
+	exitFloor?: number;
+	columnRef?: RefObject<HTMLDivElement | null>;
 	tail?: ReactNode;
 	children: ReactNode;
 }) {
 	return (
-		<ConversationContent className="min-h-full gap-0 p-0">
+		<ConversationContent className="min-h-full gap-0 p-0" style={exitFloor ? { minHeight: `max(100%, ${exitFloor}px)` } : undefined}>
 			<div
+				ref={columnRef}
 				data-session-find-root=""
 				data-exam-shield={examShieldActive ? "active" : undefined}
 				className={cn(
-					`${className} flex flex-1 flex-col gap-4 pt-4`,
+					`${className} flex ${exitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`,
 					examShieldActive && "[&_[data-testid='metadata-toggle']]:hidden",
 				)}
 			>

@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
 import { ModelControl, catalogLimits, useModelCatalog } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
+import { useInteractionLayers } from "@/components/interaction-layers";
 
 export function formatContextMeasurement(tokens: number | null, limit: number | null): string {
 	const numerator = tokens === null ? "?" : formatTokens(tokens);
@@ -49,6 +51,7 @@ export function StatsBar({
 	chatId,
 	leadingSlot,
 	onModelChange,
+	portalHostRef,
 }: {
 	turns: TurnUsage[];
 	contextTokens?: number | null;
@@ -61,6 +64,9 @@ export function StatsBar({
 	chatId?: string;
 	/** The same effective identity the visible model control owns. */
 	onModelChange?: (model: string | undefined) => void;
+	/** In a session, the unclipped page body keeps the panel in the same
+	 * paint and interaction stratum as the dock and newer session views. */
+	portalHostRef?: RefObject<HTMLElement | null>;
 	/** The dictation strip (STT wave, 2026-09-17): the row's middle is dead
 	 *  space between the session data and the model control — the mic
 	 *  button lives there, and while recording the meter unfurls to fill
@@ -81,7 +87,10 @@ export function StatsBar({
 	// stats round 1): close on any pointerdown outside the bar or on Escape.
 	const barRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
-	const popupLayer = usePopoverDismiss(barRef, open && !!(chatId || turns.length), () => setOpen(false), { layerRootRef: panelRef });
+	const controller = useInteractionLayers();
+	const popupLayer = usePopoverDismiss(barRef, open && !!(chatId || turns.length), () => setOpen(false), { layerRootRef: panelRef, insideRef: panelRef });
+	const anchorName = `--lh-stats-${popupLayer.id.replace(/[^a-zA-Z0-9-]/g, "")}`;
+	const portal = open ? (portalHostRef ? portalHostRef.current : controller.getPortalContainer(barRef.current)) : null;
 	// The picker reports its effective selection. CLI windows are session-
 	// scoped; unknown metadata always means usage-only, never a guessed maximum.
 	const { catalog } = useModelCatalog();
@@ -106,12 +115,6 @@ export function StatsBar({
 			// control wave caught this live: buttons rendered, clicks never landed).
 			className="pointer-events-auto relative flex min-h-8 items-center justify-between gap-2 px-2.5 py-1.5 font-ui text-xs text-ink-tertiary"
 		>
-			{/* The summary button + its popover: the popover anchors to this
-			    wrapper, CENTERED over the button itself (owner, stats round 2)
-			    — not over the whole bar row, which made it line up oddly. The
-			    outside-close ref anchors HERE too (owner, round 3): on the whole
-			    bar it wrapped the model control, so clicking model/thinking never
-			    counted as outside — the asymmetry the owner observed. */}
 			{/* Left cluster: the leading mode switch, the session summary and
 			    the dictation control share one flexible row — the idle mic no
 			    longer stretches a lone button across the middle of the bar. */}
@@ -120,7 +123,7 @@ export function StatsBar({
 				{/* The left side: the session-data summary — only once a session
 				    exists (turns). Pre-chat renders nothing (see the header). */}
 				{(chatId || turns.length > 0) && (
-				<div ref={barRef} className="relative">
+				<div ref={barRef} style={{ anchorName }}>
 					{/* No tooltip — the numbers describe themselves and the popover
 				    speaks on click (owner, subtlety round 2026-09-25). */}
 				<button
@@ -136,12 +139,12 @@ export function StatsBar({
 					<span aria-hidden>·</span>
 					<span data-testid="stats-cost">{costLabel}</span>
 				</button>
-					{open && (
+					{portal && createPortal(
 						<div
 							ref={panelRef}
 							data-testid="stats-detail"
-							style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
-							className="absolute bottom-full left-1/2 mb-1.5 w-72 -translate-x-1/2 rounded-card border border-border-subtle bg-surface-elevated p-3 font-ui text-xs shadow-[var(--shadow-popover)]"
+							style={{ positionAnchor: anchorName, zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
+							className="lh-stats-detail mb-1.5 rounded-card border border-border-subtle bg-surface-elevated p-3 font-ui text-xs text-muted-foreground shadow-[var(--shadow-popover)]"
 						>
 							<div className="mb-2 font-ui text-xs font-medium text-ink-secondary">
 								Session stats
@@ -197,7 +200,8 @@ export function StatsBar({
 									</ul>
 								</>
 							)}
-						</div>
+						</div>,
+						portal,
 					)}
 				</div>
 				)}

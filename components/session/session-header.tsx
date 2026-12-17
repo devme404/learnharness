@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComponentProps, Dispatch, RefObject, SetStateAction } from "react";
+import type { ComponentProps, Dispatch, ReactNode, RefObject, SetStateAction } from "react";
 import Link from "next/link";
 import {
 	BookOpenIcon,
@@ -80,6 +80,7 @@ export function SessionHeader({
 	busy = false,
 	onOpenFinish,
 	onReopen,
+	companionReveal,
 }: {
 	renaming: boolean;
 	titleDraft: string;
@@ -129,11 +130,14 @@ export function SessionHeader({
 	busy?: boolean;
 	onOpenFinish?: () => void;
 	onReopen?: () => void;
+	/** Right-panel reveal, rendered in the header's companion slot. */
+	companionReveal?: ReactNode;
 }) {
 	const hasPlan = Boolean(planTree);
 	const hasCodeDefense = Boolean(codeDefenseContext);
 	return (
 				<PageHeader
+					companionReveal={companionReveal}
 					// While renaming the bar is NOT a drag surface: app-region:drag
 					// would eat the mousedown, so click-to-escape (below) could
 					// never fire. Rename mode is interactive mode (owner ask) —

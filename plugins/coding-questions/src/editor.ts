@@ -1,6 +1,6 @@
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
-import { standardKeymap, history, historyKeymap, indentMore, insertNewlineAndIndent } from "@codemirror/commands";
+import { standardKeymap, history, historyKeymap, indentMore, insertNewlineAndIndent, redo } from "@codemirror/commands";
 import { bracketMatching, indentUnit, LanguageDescription, syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
@@ -38,6 +38,7 @@ function createCodeView(container: HTMLElement, language: string, code: string, 
   const editable = new Compartment();
   const languageSupport = new Compartment();
   const reservedKeys = new Set(["Tab", "Shift-Tab", "Enter", "Shift-Enter", "Mod-Enter", "Escape"]);
+  const macPlatform = /Mac/.test(document.defaultView?.navigator.platform ?? "");
   const view = new EditorView({
     parent: frame,
     state: EditorState.create({
@@ -54,6 +55,17 @@ function createCodeView(container: HTMLElement, language: string, code: string, 
         editable.of([EditorState.readOnly.of(!active), EditorView.editable.of(active)]),
         languageSupport.of([]),
         keymap.of([...standardKeymap, ...historyKeymap].filter(binding => ![binding.key, binding.mac, binding.win, binding.linux].some(key => key !== undefined && reservedKeys.has(key)))),
+        // Chromium may report a lower-case character key for Shift+Mod+z. The
+        // keymap ignores Shift for single-character keys, which would match
+        // Mod-z (undo) instead; intercept that event so redo still works.
+        Prec.highest(EditorView.domEventHandlers({
+          keydown(event, view) {
+            if (!active || event.isComposing || event.keyCode === 229 || !event.shiftKey || event.altKey || event.key !== "z" ||
+                (macPlatform ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return false;
+            redo(view);
+            return true;
+          },
+        })),
         EditorView.updateListener.of(update => {
           if (update.docChanged && !disposed && !applyingControlledUpdate && onChange) onChange(update.state.doc.toString());
         }),
@@ -80,7 +92,7 @@ function createCodeView(container: HTMLElement, language: string, code: string, 
   }
 
   return {
-    view,
+    frame, view,
     update(code: string, nextActive: boolean) {
       if (disposed) return;
       const nextCode = normalizeLineEndings(code);
@@ -105,6 +117,79 @@ function createCodeView(container: HTMLElement, language: string, code: string, 
   };
 }
 
+/** The manifest stylesheet can load after the frontend module. Check only
+ * our frame, whose content box changes when the stylesheet adds its border. */
+function waitForEditorStyles(frame: HTMLElement, win: Window, signal: AbortSignal) {
+  const styled = () => win.getComputedStyle(frame).getPropertyValue("--lh-coding-editor-ready").trim() === "1";
+  if (styled() || signal.aborted) return;
+  return new Promise<void>(resolve => {
+    const observer = new ResizeObserver(() => { if (styled()) finish(); });
+    const finish = () => {
+      observer.disconnect();
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    signal.addEventListener("abort", finish, { once: true });
+    observer.observe(frame);
+  });
+}
+
+/** FontFaceSet readiness itself is not cancellable. On disposal, release the
+ * waiting measurement and leave only an inert callback on the font promise. */
+function waitForEditorFonts(fonts: FontFaceSet | undefined, signal: AbortSignal) {
+  if (!fonts || signal.aborted) return;
+  return new Promise<void>(resolve => {
+    const settled = () => finish?.();
+    let finish: (() => void) | undefined = () => {
+      finish = undefined;
+      signal.removeEventListener("abort", settled);
+      resolve();
+    };
+    signal.addEventListener("abort", settled, { once: true });
+    void fonts.ready.then(settled, settled);
+  });
+}
+
+/** Measure only the posed code. A clipped, noninteractive probe in our own
+ * editor inherits CodeMirror's font, tab stops, line padding and gutter CSS.
+ * Neither virtualized live lines nor the live line count are inputs. */
+async function preferredStarterWidth({ frame, view }: ReturnType<typeof createCodeView>, starter: string, signal: AbortSignal) {
+  const doc = frame.ownerDocument, win = doc.defaultView;
+  if (!starter || signal.aborted || !frame.isConnected || !win) return;
+  await waitForEditorStyles(frame, win, signal);
+  if (signal.aborted) return;
+  await waitForEditorFonts(doc.fonts, signal);
+  if (signal.aborted || !frame.isConnected) return;
+  const node = (className: string) => {
+    const el = doc.createElement("div");
+    el.className = className;
+    return el;
+  };
+  const clip = node("");
+  clip.setAttribute("aria-hidden", "true");
+  clip.style.cssText = "position:absolute;inset:0 auto auto 0;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none";
+  const scroller = node("cm-scroller");
+  scroller.style.cssText = "width:max-content;height:auto;max-height:none;min-height:0;overflow:visible";
+  const gutters = node("cm-gutters cm-gutters-before");
+  const numbers = node("cm-gutter cm-lineNumbers");
+  const spacer = node("cm-gutterElement");
+  // CodeMirror reserves the highest same-digit number as its gutter spacer.
+  spacer.textContent = "9".repeat(String(starter.split("\n").length).length);
+  numbers.append(spacer); gutters.append(numbers);
+  const content = node("cm-content");
+  content.style.tabSize = String(view.state.tabSize);
+  const line = node("cm-line");
+  line.textContent = starter;
+  content.append(line); scroller.append(gutters, content); clip.append(scroller);
+  view.dom.append(clip);
+  try {
+    const width = scroller.getBoundingClientRect().width;
+    if (width <= 0) return;
+    const css = win.getComputedStyle(frame);
+    return Math.ceil(width + (parseFloat(css.borderLeftWidth) || 0) + (parseFloat(css.borderRightWidth) || 0));
+  } finally { clip.remove(); }
+}
+
 type CodeEditorProps = Pick<PluginQuestionEditorProps, "answer" | "active" | "signal" | "onChange"> & {
   readonly input: { payload: Pick<CodingPayload, "language" | "starterCode"> };
 };
@@ -112,7 +197,9 @@ type CodeEditorProps = Pick<PluginQuestionEditorProps, "answer" | "active" | "si
 function mountCodeEditor(container: HTMLElement, props: CodeEditorProps): PluginQuestionEditorHandle {
   let disposed = false;
   let active = props.active;
-  const initialCode = props.answer.status === "empty" ? normalizeLineEndings(props.input.payload.starterCode ?? "") : codeFromAnswer(props.answer);
+  let widthMeasurement: AbortController | undefined;
+  const starter = normalizeLineEndings(props.input.payload.starterCode ?? "");
+  const initialCode = props.answer.status === "empty" ? starter : codeFromAnswer(props.answer);
   const publish = (code: string) => {
     if (!disposed && !props.signal.aborted) props.onChange({ status: isReady(code) ? "ready" : "unready", value: code });
   };
@@ -122,6 +209,7 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps): Plugin
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    widthMeasurement?.abort();
     props.signal.removeEventListener("abort", dispose);
     editor.dispose();
   };
@@ -137,6 +225,11 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps): Plugin
       editor.update(codeFromAnswer(next.answer), active);
     },
     focus() { if (!disposed && active) editor.view.focus(); },
+    getPreferredContentWidth() {
+      if (disposed || !starter) return;
+      widthMeasurement ??= new AbortController();
+      return preferredStarterWidth(editor, starter, widthMeasurement.signal);
+    },
     handleKeyDown(key) {
       if (disposed || !active || props.signal.aborted) return "pass";
       if (key === "Tab") { indentMore(editor.view); return "handled"; }

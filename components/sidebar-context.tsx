@@ -10,6 +10,7 @@ import { notifySettingsSaved } from "@/components/settings-signal";
 import type { ChatGPTControlBridge, NativeSubscriptionControlBridge } from "@/src/core";
 import type { UpdateState } from "@/components/settings/update-settings.tsx";
 import type { StartupMessageOffer } from "@/components/startup-message";
+import type { DesktopUIPreferences } from "@/components/ui-preferences";
 
 const STORAGE_KEY = "lh:sidebar-open";
 
@@ -46,12 +47,15 @@ declare global {
 			chooseAttachmentFolder?: () => Promise<string | null>;
 			/** Open only the app-owned community plugins directory. */
 			openPluginsFolder?: () => Promise<void>;
+			/** Host-owned device UI preferences. Not a plugin API. */
+			uiPreferences?: DesktopUIPreferences;
 			/** External Next desktop-dev uses the server's web connections. */
 			subscriptionTransport?: "desktop" | "web";
 			openSubscriptionBrowser?: (action: string) => Promise<void>;
 			chatgpt?: ChatGPTControlBridge;
 			subscriptions?: NativeSubscriptionControlBridge;
-			expandWindow: () => void;
+			/** Optional minimum viewport width in CSS pixels; no argument keeps the sidebar behavior. */
+			expandWindow: (minimumCssWidth?: number) => void;
 			/** Native chrome follows the active theme (theme wave): main sets
 			 *  themeSource and repaints the window background / overlay. */
 			setAppearance?: (a: { mode: ThemeMode; background: string }) => void;
@@ -73,11 +77,14 @@ declare global {
 
 const SidebarContext = createContext<{
 	open: boolean;
+	/** The persisted/requested preference, before narrow-window auto-close. */
+	requestedOpen: boolean;
 	toggle: () => void;
 	/** Temporary, non-persisted collapse (a focus surface asks for the rail). */
 	setAutoCollapsed: (collapsed: boolean) => void;
 }>({
 	open: false,
+	requestedOpen: false,
 	toggle: () => {},
 	setAutoCollapsed: () => {},
 });
@@ -186,7 +193,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 
 	const expanded = open && !narrow && !autoCollapsed;
 	return (
-		<SidebarContext.Provider value={{ open: expanded, toggle, setAutoCollapsed }}>
+		<SidebarContext.Provider value={{ open: expanded, requestedOpen: open, toggle, setAutoCollapsed }}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
 			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
 		</SidebarContext.Provider>
@@ -205,13 +212,22 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
  *  so resting layouts are pixel-identical to the old conditional render.
  *  The icon fades with the slot and is clipped by it as it collapses —
  *  no popping in either direction. */
+const sidebarToggleSlot = (open: boolean) => open ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle";
+
+/** Reserve the toggle's animated width and native traffic-light gutter
+ * in a separate paint layer without adding a second control or drag mask. */
+export function SidebarToggleSpacer() {
+	const { open } = useSidebar();
+	return <span aria-hidden="true" className={cn("sidebar-motion h-9 shrink-0 duration-200", sidebarToggleSlot(open))} />;
+}
+
 export function SidebarToggle() {
 	const { open, toggle } = useSidebar();
 	return (
 		<span
 			className={cn(
 				"sidebar-motion lh-no-drag relative flex h-9 shrink-0 overflow-hidden duration-200",
-				open ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle",
+				sidebarToggleSlot(open),
 			)}
 		>
 			<Hint label="Open sidebar" action="toggle-sidebar">

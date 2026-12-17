@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { CalendarClockIcon, KeyRoundIcon, SearchIcon, SparklesIcon } from "lucide-react";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
+import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import {
 	TodayQueueHome,
 	type CodeDefenseSummary,
@@ -47,10 +48,15 @@ export function Home({
 	const router = useRouter();
 	const pathname = usePathname();
 	const bodyRef = useRef<HTMLDivElement>(null);
+	const frameRef = useRef<HTMLDivElement>(null);
+	const panelRef = useRef<HTMLElement>(null);
 	const surfaceTarget = usePageSurfaceBoundary({
 		active: pathname === "/",
 		viewKey: "/",
 		bodyRef,
+		frameRef,
+		panelRef,
+		panelView: ["home"],
 	});
 	const chromeStyle = useSurfaceChromeStyle(surfaceTarget);
 
@@ -254,9 +260,10 @@ export function Home({
 	};
 
 	return (
-		<div className="relative flex h-dvh flex-col">
-			<div style={chromeStyle} className="shrink-0">
+		<div ref={frameRef} data-page-frame="" className="flex h-dvh min-w-0">
+			<div className="relative flex min-w-0 flex-1 flex-col">
 				<PageHeader
+					style={chromeStyle}
 					title="Today"
 					actions={
 						<Button
@@ -270,10 +277,10 @@ export function Home({
 							Negotiate schedule
 						</Button>
 					}
+					companionReveal={<RightPanelRevealButton target={surfaceTarget} />}
 				/>
-			</div>
 
-			<div ref={bodyRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+			<div ref={bodyRef} data-page-main-body="" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
 				<main className="min-h-0 flex-1 overflow-y-auto">
 					{(!configured || zeroKeys) && (queueSnapshot?.items.length ?? 0) > 0 && (
 						<div className="mx-auto w-full max-w-[1120px] px-8 pt-5">
@@ -361,6 +368,8 @@ export function Home({
 					setSetupOpen(false);
 				}}
 			/>
+			</div>
+			<RightPanelRegion regionRef={panelRef} />
 		</div>
 	);
 }

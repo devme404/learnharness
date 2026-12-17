@@ -34,8 +34,11 @@ import {
 import { Hint } from "@/components/ui/hint";
 import { cn } from "@/lib/utils";
 
-export { SidebarProvider, useSidebar, useSidebarAutoCollapse, SidebarToggle } from "@/components/sidebar-context";
+export { SidebarProvider, useSidebar, useSidebarAutoCollapse, SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar-context";
 export { SessionRow, RenameRow, timeAgo } from "@/components/sidebar-session-rows";
+
+/** Mirrors electron/main.cjs and sidebar-context (upstream right-panel uses it). */
+export const SIDEBAR_AUTOCLOSE = 928;
 
 export function AppSidebar() {
 	const { open, toggle } = useSidebar();

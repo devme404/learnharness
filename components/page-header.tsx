@@ -21,7 +21,7 @@
  * punch dead zones through the drag band.
  */
 
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { SidebarToggle } from "@/components/sidebar-context";
 
 export function PageHeader({
@@ -33,6 +33,8 @@ export function PageHeader({
 	drag = true,
 	onMouseDown,
 	sidebarToggle = true,
+	companionReveal,
+	style,
 }: {
 	/** The one page/session title. Omit when `children` renders its own. */
 	title?: ReactNode;
@@ -47,50 +49,78 @@ export function PageHeader({
 	onMouseDown?: React.MouseEventHandler<HTMLElement>;
 	/** Host picker chrome: native clearance without changing sidebar state. */
 	sidebarToggle?: boolean;
+	/** Optional host reveal, kept reachable ahead of overflowing main controls. */
+	companionReveal?: ReactNode;
+	/** Optional inline positioning/stacking style for the header itself. */
+	style?: CSSProperties;
 }) {
 	const header = useRef<HTMLElement>(null);
+	const flow = useRef<HTMLDivElement>(null);
+	const hasCompanionReveal = !!companionReveal;
 	useLayoutEffect(() => {
-		if (sidebarToggle || !header.current) return;
+		if (!header.current) return;
 		const element = header.current;
-		let previous: number | undefined;
+		const rail = flow.current;
+		let previousLeft: number | undefined, previousRight: number | undefined;
 		const measure = () => {
-			const left = element.getBoundingClientRect().left;
-			if (left === previous) return;
-			previous = left;
+			// Only an actually scrollable rail needs a native no-drag island.
+			// Ordinary-width blank chrome remains a window drag strip.
+			if (rail) rail.toggleAttribute("data-top-bar-overflow", rail.clientWidth > 0 && rail.scrollWidth > rail.clientWidth);
+			const { left, right } = element.getBoundingClientRect();
+			if (left === previousLeft && right === previousRight) return;
+			previousLeft = left; previousRight = right;
 			element.style.setProperty("--lh-header-left", `${left}px`);
+			element.style.setProperty("--lh-header-right", `${right}px`);
 		};
 		measure();
 		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
 		observer?.observe(element);
+		const observedChildren = new Set<Element>();
+		const observeRailChildren = () => {
+			if (!rail || !observer) return;
+			for (const child of observedChildren) if (child.parentElement !== rail) { observer.unobserve?.(child); observedChildren.delete(child); }
+			for (const child of rail.children) if (!observedChildren.has(child)) { observer.observe(child); observedChildren.add(child); }
+		};
+		if (rail) observer?.observe(rail);
+		observeRailChildren();
+		const Mutation = element.ownerDocument.defaultView?.MutationObserver;
+		const mutations = rail && Mutation ? new Mutation(() => { observeRailChildren(); measure(); }) : null;
+		if (rail) mutations?.observe(rail, { childList: true });
 		window.addEventListener("resize", measure);
 		window.addEventListener("scroll", measure, true);
 		const offZoom = window.lh?.onZoom?.(measure);
 		return () => {
-			observer?.disconnect();
-			offZoom?.();
+			observer?.disconnect(); mutations?.disconnect(); offZoom?.();
 			window.removeEventListener("resize", measure);
 			window.removeEventListener("scroll", measure, true);
 		};
-	}, [sidebarToggle]);
+	}, [sidebarToggle, hasCompanionReveal]);
+	const content = <>
+		{sidebarToggle && <SidebarToggle />}
+		{leading}
+		{title !== undefined && (
+			<div className="min-w-0">
+				<h1 className="font-title truncate text-xl tracking-tight text-ink-primary">{title}</h1>
+				{subtitle !== undefined && (
+					<p className="truncate text-sm leading-tight text-ink-secondary">{subtitle}</p>
+				)}
+			</div>
+		)}
+		{children}
+		<div className="min-w-4 flex-1" aria-hidden="true" />
+		{actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+	</>;
 	return (
 		<header
 			ref={header}
+			style={style}
 			onMouseDown={onMouseDown}
-			className={`${drag ? "lh-drag " : ""}${sidebarToggle ? "" : "lh-native-window-clearance "}lh-wco-gutter flex h-14 shrink-0 select-none items-center gap-3 border-b border-border-subtle px-4 font-ui`}
+			className={`${drag ? "lh-drag " : ""}${sidebarToggle ? "" : "lh-native-window-clearance "}lh-wco-gutter flex h-14 shrink-0 select-none items-center gap-3 border-b border-border-subtle px-4 font-ui${companionReveal ? " w-full min-w-0 max-w-full" : ""}`}
 		>
-			{sidebarToggle && <SidebarToggle />}
-			{leading}
-			{title !== undefined && (
-				<div className="min-w-0">
-					<h1 className="font-title truncate text-xl tracking-tight text-ink-primary">{title}</h1>
-					{subtitle !== undefined && (
-						<p className="truncate text-sm leading-tight text-ink-secondary">{subtitle}</p>
-					)}
-				</div>
-			)}
-			{children}
-			<div className="min-w-4 flex-1" aria-hidden="true" />
-			{actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+			{companionReveal ? <>
+				<div ref={flow} data-top-bar-flow="" className="contents">{content}</div>
+				{companionReveal}
+			</> : content}
 		</header>
 	);
 }

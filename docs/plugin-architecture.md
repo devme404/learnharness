@@ -38,7 +38,8 @@ source management in the knowledge picker is not a programmable graph-write API.
 | Canonical question/problem submission | `src/server/plugin-questions.ts`, `plugin-problems.ts` |
 | Frontend submission preparation | `components/plugin-submission-runner.ts`, `plugin-submission-adapters.ts` |
 | Chrome/controlled UI/settings | `components/plugin-chrome.tsx`, `plugin-ui-host.tsx`, `plugin-settings-rows.tsx` |
-| Surface identity and body coverage | `components/plugin-surface-targets.ts`, `plugin-surfaces.tsx`, `plugin-surface-shell.tsx` |
+| Surface identity, body coverage, shared frame/close and nonmodal panel | `components/plugin-surface-targets.ts`, `plugin-surfaces.tsx`, `plugin-surface-shell.tsx`, `page-surface-frame.tsx`, `host-close-button.tsx`, `right-panel-state.ts`, `right-panel.tsx` |
+| Registered panel factories and layout restoration | `components/plugin-manager.ts`, `right-panel-restoration.ts`, `right-panel-layout.ts` |
 | View-local snapshot readers | `components/chat.tsx`, `session-view-readers.ts`, native/custom dock owners |
 | Authoring payload/types | `scripts/build-server.mjs`, `build-plugin-types.mjs` |
 
@@ -73,7 +74,7 @@ Code/data locations are explicit:
 | Automatic update opt-ins | `automaticUpdates` in `<learning data>/plugins-state.json` (plugin ID and attested repository only) |
 | Terminal community-update result, host-owned | `<learning data>/plugin-updates/<id>.failed` (installed attestation and failed version/SHA only) |
 
-`core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad and Rich Code Blocks.
+`core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad, Rich Code Blocks and Session Notes.
 `plugins:build-core` builds/stages those packages, assets and licenses before supported
 web/desktop dev and production builds. UI Showcase stays a developer example. Staging
 validates before replacing old generated output; failed builds preserve the previous
@@ -117,7 +118,7 @@ and publication.
 Browse chooses the highest compatible listed release and refetches the catalog before
 installing. It verifies the pinned public GitHub ZIP against its SHA-256, package
 identity, manifest compatibility and built layout; see the package convention in
-[plugin-authoring.md](plugin-authoring.md). Install leaves the plugin off; updating
+[Get your plugin discovered](plugin-authoring.md#get-your-plugin-discovered). Install leaves the plugin off; updating
 requires a disabled, unchanged catalog build from the same repository, and requires
 restart before explicit Enable. Delisting affects later catalog installs, not existing
 local builds. There is no offline install fallback.
@@ -175,6 +176,23 @@ prior rollback without applying an update.
 If the live build or the necessary evidence cannot be verified, the host leaves the
 build and staging files untouched, does not activate an unverified build, and blocks
 catalog updates for that plugin. Settings reports what happened when accessible.
+
+Listings can include an advisory `downloadCount`: a nonnegative safe integer
+counting release ZIP downloads, not unique installs. Missing or malformed counts
+stay unknown; zero is a measured count. Browse shows known counts on cards and
+in details. Its local A–Z / Most downloaded sort does not fetch again or persist
+across openings. Most downloaded sorts measured counts highest first (including
+zero), unknown counts last, and uses A–Z for ties. Download counts do not affect
+compatibility or installation.
+
+Browse uses the selected compatible release's optional `icon` name on its card.
+It matches the size of Installed plugin icons and sits beside the first line of
+the name, even when it wraps. The author starts at the card's left inset on its
+own line below the name. The details heading shows only the plugin name. Icons
+use the same bounded Lucide name format as the plugin manifest. Missing, invalid
+or unavailable names and listings without a compatible release use the Puzzle
+fallback. This metadata never affects package verification.
+
 A release may declare `readme: { commit, path }`, where the commit is the 40-character
 Git SHA resolved from the release tag and path is a canonical repository-relative README
 file. Opening details fetches that exact file on demand via the app server from
@@ -235,6 +253,20 @@ settings. Core and community package management remain separate. Core management
 omits installation/trust preambles, directory, refresh and routine versions;
 community management retains them and shows reserved-ID conflicts.
 
+Explicit selection-action registration is an additive placement in the native
+Cite/Ask toolbar, not a general action placement or shortcut. `selection-text.ts`
+projects live native tutor text; `selection-action-registry.ts` adapts native and
+plugin entries to one host list. `selection-toolbar.tsx` owns geometry, current
+selection/page eligibility, local keyboard admission and matching-selection dismissal.
+`PluginFrontendManager` verifies the exact activation/registration, snapshots the
+quote metadata without DOM, guards sync predicates and keeps the accepted run
+single-flight until settlement. Its composite registration/page signal supports
+page-owned result widgets without tying their lifetime to the disappearing toolbar.
+Cite and Ask keep their private composer and range-anchor behavior through the same
+admission/rendering path. The [authoring contract](plugin-authoring.md#selection-actions)
+describes the supported source and lifetime; no saved format or existing plugin
+placement changes.
+
 `ctx.ui` exposes controlled helpers rather than React/private component access.
 Handles shallow-update props, dispose idempotently and follow their mount signals.
 Values/persistence remain plugin-owned; selectors never mutate core model defaults.
@@ -268,6 +300,21 @@ ordinary stack siblings do not acquire each other's lifetimes. Navigation expire
 boundaries; tokens never revive on return. Dialogs/Settings remain in front regardless
 of opening order. Titles are accessible names, not forced visible headings. See the
 [surface contract](plugin-session-extension-contract.md#8-public-surface-contract).
+
+Right-panel entries share the same live page boundary but are not interaction layers.
+Actual sibling layout reflows the page body. Inactive content remains mounted but
+hidden/inert; native Side Questions use the same region without moving thread state
+outside Chat. For ordinary companions, authors register a stable factory during activation
+and explicitly open it in a live view. Page departure expires the live mount, not the
+registered opening; an explicit close forgets it. Returning to the view resolves the
+factory through the active frontend lifecycle and mounts fresh. Ad hoc `openSidePanel`
+entries are for one-off content that should disappear with the page. Bounded host layout
+preferences store per-view identities/order/selection/visibility/width and native dock
+references, not mounts, drafts or other content. The renderer uses browser localStorage
+on the web and trusted IPC to the stable desktop profile in Electron. The preference is
+neither a plugin prop nor a learning-data record. See the
+[authoring guide](plugin-authoring.md#right-panel) and
+[right-panel contract](plugin-session-extension-contract.md#9-public-right-panel-contract).
 
 ## Agent contributions and native input authority
 
@@ -414,7 +461,7 @@ project README instructions consistent when adding a capability or source exampl
 
 ## Non-goals
 
-No sandbox/per-plugin process, automatic community updates, hot replacement,
-programmable core-data writes, generic forms/UI or raw keyboard-event framework, persistent arbitrary
+No sandbox/per-plugin process, hot replacement, programmable core-data writes,
+generic forms/UI or raw keyboard-event framework, persistent arbitrary
 editor drafts, or automatic replay/exactly-once external effects. Host infrastructure
 must not choose plugin product prompts, algorithms, defaults or deletion policy.
