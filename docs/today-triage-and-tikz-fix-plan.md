@@ -1,6 +1,6 @@
 # Today triage false-positive and TikZ fence rendering fix
 
-Status: phase 1 complete; phase 2 pending; phase 3 pending
+Status: phase 1 complete; phase 2 complete; phase 3 pending
 
 ## Scope and decisions
 
@@ -27,5 +27,9 @@ Status: phase 1 complete; phase 2 pending; phase 3 pending
    status/copy + tests. Verified real-data copy (`/tmp/dtudy-inv`) now returns
    `triage: null` while preserving `horizonFeasible: false` for unknown/beyond
    forecasts; targeted tests and `npm run typecheck` pass.
-2. Add TikZ fence alias routing and prompt/instruction clarifications + tests.
+2. **Done** — Host routes `latex`/`tex` fences containing a TikZ environment
+   to the canonical `tikz` renderer while preserving the original source/copy;
+   prompts and instructions require the exact `tikz` fence and ASCII labels;
+   plugin README reflects the repair loop and alias behavior. Targeted host,
+   prompt, and plugin contract tests pass, as do all 33 plugin unit tests.
 3. Run full verification, package, smoke-test, and deploy locally.

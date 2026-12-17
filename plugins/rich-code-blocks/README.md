@@ -7,7 +7,7 @@ It turns higher-level notation into **static SVG**:
 | --- | --- | --- |
 | Chemical structures | `smiles` | One SMILES molecule |
 | Musical notation | `abc` | One complete ABC tune; no audio |
-| Technical diagrams | `tikz` | TikZ, CircuitikZ, tikz-cd and PGFPlots |
+| Technical diagrams | `tikz` | TikZ, CircuitikZ, tikz-cd and PGFPlots (legacy `latex`/`tex` fences containing a TikZ environment are routed to the same renderer) |
 
 Enable the plugin in **Settings → Core plugins**, then enable only the families
 wanted in its dedicated Settings page. Enabled families alone register renderers
@@ -178,13 +178,15 @@ declarations in another block do not carry over. In particular, load
 `\usepackage{amsmath}` for math labels using `\text{...}` or aligned equations.
 Place the diagram environment directly inside `document`, without an outer
 `\[...\]`, `$$...$$`, or `equation` wrapper. TikZ node labels can use `$...$`;
-`tikzcd` cells already use math mode. The bundled PGFPlots version is **1.16**:
-use `\pgfplotsset{compat=1.16}`, not `compat=1.18` or a newer version.
-These requirements are also included in the prober/teacher/practice system
-instructions when technical diagrams are enabled. Upstream also includes supporting
-math/array/3D/chemfig packages, but those are not additional advertised families.
-No raw SVG/HTML/JS, shell, remote resource, uploaded data-file or audio input path
-is provided by this plugin.
+`tikzcd` cells already use math mode. Keep non-math node label text ASCII
+(English or math): the bundled engine has no CJK fonts, so Chinese label text
+fails TeX compilation and must be repaired or replaced. The bundled PGFPlots
+version is **1.16**: use `\pgfplotsset{compat=1.16}`, not `compat=1.18` or a newer
+version. These requirements are also included in the prober/teacher/practice
+system instructions when technical diagrams are enabled. Upstream also includes
+supporting math/array/3D/chemfig packages, but those are not additional advertised
+families. No raw SVG/HTML/JS, shell, remote resource, uploaded data-file or audio
+input path is provided by this plugin.
 
 ## Rendering compatibility and errors
 
@@ -198,11 +200,13 @@ commands and document content are not stripped. Token-changing TeX primitives
 are not expanded or guessed at. Other packages/libraries still need declarations.
 
 The original code block, saved chat history and model instructions are unchanged.
-There is no model repair request or retry loop. Genuine compilation failures show
-a bounded plain-text TeX diagnostic and, when available, the corresponding original
-source line beside the host's readable-source fallback. Full TeX transcripts and
-source dumps are not written to persistent logs. Diagnostic messages are limited
-to **2 KiB UTF-8**; normal Worker deadlines and output checks still apply.
+On a genuine compilation failure the renderer makes up to two silent cheap-model
+repair attempts and persists successful repairs by source hash in
+`core-plugin-data/rich-code-blocks/tex-repairs.json`; if repair is unavailable or
+exhausted, the original bounded plain-text TeX diagnostic and the host's readable
+source fallback remain visible. Full TeX transcripts and source dumps are not
+written to persistent logs. Diagnostic messages are limited to **2 KiB UTF-8**;
+normal Worker deadlines and output checks still apply.
 
 ## Lifetimes, limits and safety
 

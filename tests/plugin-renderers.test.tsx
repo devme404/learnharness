@@ -138,6 +138,26 @@ describe("shared Markdown renderer dispatch", () => {
 		});
 	}
 
+	it("routes legacy latex/tex TikZ fences to the tikz renderer while leaving plain LaTeX as code", async () => {
+		const seen: PluginCodeBlockProps[] = [];
+		const h = await harness({ activate(ctx) { ctx.registerCodeBlock({ language: "tikz", mount(container, block) {
+			seen.push(block); container.textContent = `tikz:${block.language}`;
+		} }); } });
+		try {
+			await h.render(<MessageResponse>{"```latex\n\\usepackage{tikz}\n\\begin{document}\n\\begin{tikzpicture}\n\\draw (0,0)--(1,1);\n\\end{tikzpicture}\n\\end{document}\n```"}</MessageResponse>);
+			assert.equal(seen.length, 1);
+			assert.equal(seen[0]!.language, "tikz");
+			assert.match(seen[0]!.source, /\\begin\{tikzpicture\}/);
+			assert.ok(document.body.textContent?.includes("tikz:tikz"));
+			await h.render(<MessageResponse>{"```latex\n\\frac{1}{2}\n```"}</MessageResponse>);
+			assert.equal(seen.length, 1, "plain LaTeX stays ordinary code");
+			assert.ok(document.body.textContent?.includes("\\frac"));
+			await h.render(<MessageResponse>{"```tex\n\\begin{circuitikz}\\draw (0,0)--(1,0);\\end{circuitikz}\n```"}</MessageResponse>);
+			assert.equal(seen.length, 2);
+			assert.equal(seen[1]!.language, "tikz");
+		} finally { await h.close(); }
+	});
+
 	it("unknown/uninstalled fences retain ordinary code and inline code is never intercepted", () => {
 		const html = renderToStaticMarkup(<MessageResponse>{"Inline `lesson`\n\n```not_installed\nreadable raw source\n```"}</MessageResponse>);
 		assert.ok(html.includes('data-streamdown="inline-code"'));

@@ -36,6 +36,8 @@ test("technical-diagram instructions cover the observed TeX authoring failures",
   assert.match(instructions, /bundled PGFPlots version is 1\.16/);
   assert.ok(instructions.includes("\\pgfplotsset{compat=1.16}"));
   assert.match(instructions, /do not request 1\.18 or another newer version/);
+  assert.match(instructions, /fence language must be exactly `tikz`/);
+  assert.match(instructions, /no CJK fonts/);
 });
 
 test("UTF-8 source/output bounds are enforced without trimming valid payloads", () => {

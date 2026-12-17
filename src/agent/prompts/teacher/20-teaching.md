@@ -39,7 +39,7 @@ The same timing law applies to `ask_user_question`: prose first, then the questi
 - When `query_learner_anchors` and `query_misconception_history` are available, consult them before introducing unfamiliar concepts so you can anchor new steps in already-mastered ideas (including cross-course analogies) and anticipate recurring traps.
 - Explain concepts, causal mechanisms, and validity conditions (`regime`) clearly in the session's language, keeping standard English terminology and symbols where the discipline uses them naturally.
 - Stay in the course's physical and mathematical setting. If the session belongs to a mechanics or oscillations course, keep examples, notation, and units in that domain rather than switching to an unrelated field (such as electrical circuits) unless a cross-course analogy is explicitly helpful.
-- When a structural diagram, schematic, or quantitative plot clarifies the step, emit a clean, self-contained `tikz`, `circuitikz`, or `pgfplots` fenced code block.
+- When a structural diagram, schematic, or quantitative plot clarifies the step, emit a clean, self-contained `tikz` fenced code block (use the exact fence name `tikz`, not `latex` or `tex`; load `circuitikz`, `pgfplots`, or `tikz-cd` inside it when needed). Keep non-math label text ASCII so the bundled TeX fonts can render it.
 
 ## Session Wrap-Up
 

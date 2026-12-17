@@ -230,6 +230,17 @@ function MermaidInline({ chart, getSource }: { chart: string; getSource: () => s
 	);
 }
 
+/** Model-authored `latex`/`tex` fences sometimes contain a full TikZ
+ *  document. Route only fences with a diagram environment to the canonical
+ *  `tikz` plugin language; ordinary LaTeX code fences stay ordinary code. */
+const TEX_DIAGRAM_ENVIRONMENT = /\\begin\s*\{(?:tikzpicture|circuitikz|tikzcd)\}/;
+export function pluginCodeLanguage(language: string, source: string): string {
+	const normalized = language.toLowerCase();
+	if (normalized === "tikz") return "tikz";
+	if ((normalized === "latex" || normalized === "tex") && TEX_DIAGRAM_ENVIRONMENT.test(source)) return "tikz";
+	return language;
+}
+
 /** The Streamdown `code` override: inline code passes through with the
  *  house inline classes; block fences split — mermaid renders as the bare
  *  chart above, everything else delegates to streamdown's exported
@@ -254,6 +265,7 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { pass
 	const language = /language-([^\s]+)/.exec(className ?? "")?.[1] ?? "";
 	const meta = (node?.properties?.metastring as string | undefined) ?? "";
 	const source = codeSource(children);
+	const pluginLanguage = pluginCodeLanguage(language, source);
 	const getFence = () => fencedMarkdown(language, meta, source);
 
 	// Remote documents use the same code presentation but never dispatch
@@ -276,7 +288,7 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { pass
 			/>
 		</div>
 	);
-	return displayOnly || passive ? fallback : <PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback}
+	return displayOnly || passive ? fallback : <PluginCodeBlock language={pluginLanguage} source={source} meta={meta} incomplete={incomplete} fallback={fallback}
 		corner={<CopyCorner getText={getFence} label="Copy source" />} />;
 }
 
