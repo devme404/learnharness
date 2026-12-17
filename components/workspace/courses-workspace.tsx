@@ -55,10 +55,10 @@ function RailItem({
       aria-current={selected ? "page" : undefined}
       onClick={onSelect}
       className={cn(
-        "flex w-full flex-col gap-0.5 rounded-control border px-2.5 py-2 text-left transition-colors",
+        "flex w-full flex-col gap-0.5 rounded-control border border-l-2 px-2.5 py-2 text-left transition-colors",
         selected
-          ? "border-accent-border bg-surface-elevated"
-          : "border-transparent hover:bg-surface-hover",
+          ? "border-border-subtle border-l-accent-solid bg-surface-elevated"
+          : "border-transparent border-l-transparent hover:bg-surface-hover",
       )}
     >
       <span className="flex items-center gap-1.5">
@@ -74,9 +74,7 @@ function RailItem({
           ? currentChapter.title
           : total > 0 && completed === total
             ? "Outline complete"
-            : selfPaced
-              ? "Self-paced"
-              : "No current chapter"}
+            : "No current chapter"}
       </span>
       <span className="truncate text-xs text-ink-tertiary">
         {nextExam
@@ -98,13 +96,7 @@ function CourseRail({
   collapsed: boolean;
   onToggle: () => void;
 }) {
-  const {
-    railGroups,
-    railItems,
-    selectedCourseId,
-    selectCourse,
-    setActiveTab,
-  } = model;
+  const { railGroups, railItems, selectedCourseId, selectCourse } = model;
   return (
     <aside
       data-testid="course-rail"
@@ -144,28 +136,8 @@ function CourseRail({
           )}
         </Button>
       </div>
-      {collapsed ? (
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="outline"
-          aria-label="New course"
-          onClick={() => setActiveTab("new")}
-        >
-          <PlusIcon className="size-3.5" />
-        </Button>
-      ) : (
+      {collapsed ? null : (
         <>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-testid="course-new-btn"
-            onClick={() => setActiveTab("new")}
-          >
-            <PlusIcon className="size-3.5" />
-            New Course
-          </Button>
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4">
             {railGroups.map((group) =>
               group.items.length === 0 ? null : (
@@ -186,7 +158,7 @@ function CourseRail({
             )}
           </div>
           <Link
-            href="/today"
+            href="/"
             className="mt-auto flex items-center gap-1.5 px-1 text-xs text-ink-tertiary hover:text-ink-secondary"
           >
             <BookOpenIcon className="size-3" />
@@ -236,6 +208,7 @@ export function CoursesWorkspace(props: CoursesWorkspaceProps) {
     loading,
     error,
     notice,
+    noticeAction,
     setNotice,
     refreshWorkspace,
     negotiateOpen,
@@ -310,43 +283,47 @@ export function CoursesWorkspace(props: CoursesWorkspaceProps) {
           ) : undefined
         }
         actions={
-          <>
+          activeTab === "new" ? (
             <Button
               type="button"
               size="sm"
-              variant={activeTab === "new" ? "secondary" : "outline"}
+              variant="secondary"
               data-testid="course-new-toggle"
-              onClick={() =>
-                setActiveTab(activeTab === "new" ? "courses" : "new")
-              }
+              onClick={() => setActiveTab("courses")}
             >
-              {activeTab === "new" ? (
-                <>Back to Courses</>
-              ) : (
-                <>
-                  <PlusIcon className="size-3.5" />
-                  <span
-                    className={layout === "compact" ? "sr-only" : undefined}
-                  >
-                    New Course
-                  </span>
-                </>
-              )}
+              Back to Courses
             </Button>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Refresh courses"
-              data-testid="courses-refresh-btn"
-              disabled={loading}
-              onClick={() => void refreshWorkspace()}
-            >
-              <RefreshCwIcon
-                className={cn("size-3.5", loading && "animate-spin")}
-              />
-            </Button>
-          </>
+          ) : courses.length > 0 ? (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="course-new-toggle"
+                onClick={() => setActiveTab("new")}
+              >
+                <PlusIcon className="size-3.5" />
+                <span
+                  className={layout === "compact" ? "sr-only" : undefined}
+                >
+                  New Course
+                </span>
+              </Button>
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Refresh courses"
+                data-testid="courses-refresh-btn"
+                disabled={loading}
+                onClick={() => void refreshWorkspace()}
+              >
+                <RefreshCwIcon
+                  className={cn("size-3.5", loading && "animate-spin")}
+                />
+              </Button>
+            </>
+          ) : undefined
         }
       />
 
@@ -361,6 +338,7 @@ export function CoursesWorkspace(props: CoursesWorkspaceProps) {
           )}
         >
           {activeTab === "courses" &&
+            courses.length > 0 &&
             layout !== "narrow" &&
             layout !== "compact" && (
               <div
@@ -397,9 +375,20 @@ export function CoursesWorkspace(props: CoursesWorkspaceProps) {
               <div
                 role="status"
                 data-testid="courses-notice"
-                className="mb-3 flex items-center justify-between gap-2 rounded-card border border-border-subtle bg-surface-elevated px-4 py-2 text-xs text-ink-secondary"
+                className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-card border border-border-subtle bg-surface-elevated px-4 py-2 text-xs text-ink-secondary"
               >
-                <span>{notice}</span>
+                <span className="min-w-0 flex-1">{notice}</span>
+                {noticeAction ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    data-testid="courses-notice-action"
+                    onClick={() => noticeAction.run()}
+                  >
+                    {noticeAction.label}
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   size="icon-xs"

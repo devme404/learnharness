@@ -11,7 +11,8 @@ import { PathText } from "@/components/file-path-chip";
 import { cn } from "@/lib/utils";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import type { QuestionAnswerData } from "@/src/core";
-import { answeredOptionLetters, answerForPresentation, parseAskInput, parseQuizInput } from "@/src/core";
+import { answeredOptionLetters, answerForPresentation, calibrationFor, parseAskInput, parseQuizInput } from "@/src/core";
+import { useReportSessionEvidence } from "@/components/session/session-evidence";
 import { useAppearance } from "@/components/settings/appearance";
 import { questionCardLabel, questionCardStandIn } from "@/components/question-dock";
 import {
@@ -55,6 +56,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	// the rest. Measured once, the first time the card nears the screen.
 	const { appearance } = useAppearance();
 	const cardRef = useRef<HTMLDivElement>(null);
+	const evidenceActive = useReportSessionEvidence(answer, toolCallId, cardRef);
 	const questionColRef = useRef<HTMLDivElement>(null);
 	const questionTextRef = useRef<HTMLDivElement>(null);
 	const detailsRef = useRef<HTMLDivElement>(null);
@@ -126,8 +128,8 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 
 	if (answer.dismissed) {
 		return (
-			<div className="rounded-card border border-border/75 bg-card p-4 text-sm text-muted-foreground">
-				<span className="font-medium">{answer.questionText}</span> — skipped
+			<div className="rounded-card border border-border-subtle bg-card p-4 text-sm text-ink-secondary">
+				<span className="font-medium text-ink-primary">{answer.questionText}</span> — skipped
 			</div>
 		);
 	}
@@ -142,6 +144,16 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	// arguments, so every existing transcript shows them too. The lean
 	// snapshot (what the model sees, compactAnswerForModel) is untouched;
 	// any parse failure or absent input renders exactly the older card.
+	const calibration = isQuiz && answer.confidence != null && typeof answer.correct === "boolean"
+		? calibrationFor(answer.correct, answer.confidence)
+		: null;
+	const ledgerTone = isQuiz
+		? answer.dontKnow
+			? "bg-ink-tertiary"
+			: answer.correct
+				? "bg-success-fg"
+				: "bg-danger-fg"
+		: "bg-border-strong";
 	const askInput = answer.kind === "ask" ? parseAskInput(input) : undefined;
 	const parsedDetails = askInput?.details ?? (answer.kind === "quiz" ? parseQuizInput(input)?.details : undefined);
 	const descByIndex = new Map((askInput?.options ?? []).map((o, i) => [i + 1, o.description]));
@@ -162,17 +174,23 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 		    the bottom rhythm when a row ends the card. */}
 		<div
 			ref={cardRef}
-			className="rounded-card border border-border/75 bg-card p-4 text-card-foreground [&>*:last-child]:mb-0"
+			tabIndex={-1}
+			className={cn(
+				"relative rounded-card border border-border-subtle bg-card p-4 text-card-foreground [&>*:last-child]:mb-0 focus-visible:outline-none",
+				evidenceActive && "border-accent-border ring-1 ring-accent-border",
+			)}
 			data-testid="answered-card"
 			data-question-layout={columns ? "columns" : "stacked"}
+			data-evidence-active={evidenceActive ? "true" : undefined}
 		>
+			<span aria-hidden data-testid="answered-ledger-mark" className={cn("absolute left-0 top-4 h-5 w-0.5 rounded-r-full", ledgerTone)} />
 			{/* Two columns (Adapt question layout): question left; options,
 			    confidence and the answer right, centered; everything else full
 			    width below. Stacked, the wrappers are display: contents — the
 			    card is exactly the stacked one. */}
 			<div className={columns ? "grid" : "contents"} style={columnStyle}>
 			<div ref={questionColRef} className={columns ? "min-w-0 [&>*:last-child]:mb-0" : "contents"}>
-			<div className="mb-1 flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+			<div className="mb-1 flex items-center gap-2 font-ui text-xs font-medium text-ink-secondary">
 				{/* The tool's OWN name first (owner 2026-10-09): probe-phase
 			    cards label Probe/Recall — the phase boundary visible in the
 			    transcript. No `tool` on old records: kind labels as before. */}
@@ -186,7 +204,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 						<StatusBadge text="incorrect" color="var(--lh-error)" />
 					))}
 			</div>
-			<div ref={questionTextRef} className="mb-3 font-medium">
+			<div ref={questionTextRef} className="mb-3 text-base font-medium">
 				<ToolContentResponse>{answer.questionText}</ToolContentResponse>
 			</div>
 			{parsedDetails && (
@@ -209,14 +227,14 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 							<div
 								key={opt.index}
 								className={cn(
-									"flex items-center gap-2 rounded-card border px-3 py-1.5",
-									sel && key && "border-success/60 bg-success/10",
-									sel && !key && isQuiz && "border-error/60 bg-error/10",
+									"relative flex items-center gap-2 rounded-control border px-3 py-1.5",
+									sel && key && isQuiz && "border-success-border bg-success-subtle",
+									sel && !key && isQuiz && "border-danger-border bg-danger-subtle",
 									sel && !isQuiz && "border-primary bg-accent",
-									!sel && key && "border-success/40",
+									!sel && key && isQuiz && "border-success-border",
 								)}
 							>
-								{letter && <span data-option-letter={letter} className="w-3 shrink-0 text-center text-xs font-medium text-muted-foreground/70">{letter}</span>}
+								{letter && <span data-option-letter={letter} className="w-3 shrink-0 text-center text-xs font-medium text-ink-tertiary">{letter}</span>}
 								{isQuiz && (
 									// Zapf-Dingbats-derived SVG outlines — the exact LaTeX \ding{51}/
 									// \ding{55} hand-drawn shapes (owner, round 6); see ui/glyph-mark.
@@ -225,9 +243,9 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 										data-mark={sel && key ? "check" : sel && !key ? "x" : !sel && key ? "check" : undefined}
 										className={cn(
 											"flex shrink-0 items-center",
-											sel && key && "text-success",
-											sel && !key && "text-error",
-											!sel && key && "text-success",
+											sel && key && "text-success-fg",
+											sel && !key && "text-danger-fg",
+											!sel && key && "text-success-fg",
 										)}
 									>
 										{/* Owner round 8: a touch smaller than the text (size-4→size-3.5,
@@ -274,16 +292,38 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			    ask never had one, and records from before the feature carry no
 			    field — nothing to show, nothing rendered. */}
 			{isQuiz && answer.confidence != null && (
-				<div className="mt-3 flex items-center gap-3" data-testid="answered-confidence">
-					<ConfidenceRail value={answer.confidence} className="min-w-0 flex-1" />
-					{/* Sized for "100%", shorter values centered (as on the question card). */}
-					<span className="w-[4ch] shrink-0 text-center font-mono text-sm tabular-nums text-muted-foreground">
-						{answer.confidence}%
-					</span>
+				<div className="mt-3 flex flex-col gap-1.5" data-testid="answered-confidence">
+					<div className="flex items-center gap-3">
+						<ConfidenceRail value={answer.confidence} className="min-w-0 flex-1" />
+						{/* Sized for "100%", shorter values centered (as on the question card). */}
+						<span className="w-[4ch] shrink-0 text-center text-sm tabular-nums text-ink-secondary">
+							{answer.confidence}%
+						</span>
+					</div>
+					{calibration && (
+						<div
+							data-testid="answered-calibration"
+							data-calibration={calibration.kind}
+							className="flex items-center gap-1.5 text-xs text-ink-secondary"
+						>
+							<span
+								aria-hidden
+								className={cn(
+									"size-1.5 shrink-0 rounded-full",
+									calibration.tone === "overconfident"
+										? "bg-danger-fg"
+										: calibration.tone === "aligned"
+											? "bg-success-fg"
+											: "bg-ink-tertiary",
+								)}
+							/>
+							{calibration.label}
+						</div>
+					)}
 				</div>
 			)}
 			{answer.dontKnow && isQuiz && (
-				<div className="mt-2 text-sm text-muted-foreground">Answered “I don't know”.</div>
+				<div className="mt-2 text-sm text-ink-secondary">Answered “I don't know”.</div>
 			)}
 			</div>
 			</div>
@@ -314,14 +354,15 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 				<div className="mt-2" data-testid="tucked-explanation">
 					<button
 						type="button"
+						aria-expanded={whyOpen}
 						onClick={() => setWhyOpen((v) => !v)}
-						className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+						className="text-xs font-medium text-ink-secondary transition-colors hover:text-ink-primary"
 					>
 						{whyOpen ? "Hide why" : "Why"}
 					</button>
 					{whyOpen && (
-						<div className="mt-1.5 rounded-card bg-muted py-2 text-sm text-foreground/50">
-							<span className="font-medium text-muted-foreground">Why: </span>
+						<div className="mt-1.5 rounded-control border-l-2 border-border-subtle bg-surface-subtle px-3 py-2 text-sm text-ink-secondary">
+							<span className="font-medium text-ink-primary">Why: </span>
 							{/* Keep the first paragraph beside the label, not every paragraph:
 							   later paragraphs must retain their recovered document structure. */}
 							<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.explanation}</ToolContentResponse>
@@ -334,8 +375,8 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			    — one field, reasoning included — shown on submit; no verdict,
 			    the model's next reply IS the grading. */}
 			{isExplain && answer.committed && (
-				<div className="mt-3 rounded-card bg-muted py-2 text-sm text-muted-foreground">
-					<span className="font-medium text-foreground">The answer: </span>
+				<div className="mt-3 rounded-control border-l-2 border-border-subtle bg-surface-subtle px-3 py-2 text-sm text-ink-secondary">
+					<span className="font-medium text-ink-primary">The answer: </span>
 					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
 				</div>
 			)}

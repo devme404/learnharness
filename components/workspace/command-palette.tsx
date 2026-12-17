@@ -29,6 +29,7 @@ import {
 } from "@/components/setup-cta";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { SessionStarter } from "@/components/start-session";
+import { Kbd } from "@/components/ui/primitives";
 import { formatBinding, kbdEventForAction, type ChatListItem } from "@/src/core";
 
 interface PaletteCourse {
@@ -42,7 +43,7 @@ export interface OpenCommandPaletteDetail {
 }
 
 const ITEM_CLASS =
-	"flex cursor-pointer items-center gap-2.5 rounded-control px-2.5 py-2 text-sm text-foreground outline-none transition-colors aria-selected:bg-surface-hover aria-selected:text-ink-primary data-[selected=true]:bg-surface-hover data-[selected=true]:text-ink-primary";
+	"lh-command-item flex cursor-pointer items-center gap-2.5 rounded-control px-2.5 py-2 text-sm text-foreground outline-none transition-colors aria-selected:bg-surface-hover aria-selected:text-ink-primary data-[selected=true]:bg-surface-hover data-[selected=true]:text-ink-primary";
 
 const GROUP_HEADING_CLASS =
 	"[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-tertiary";
@@ -204,19 +205,17 @@ export function CommandPalette() {
 							data-testid="command-palette-input"
 							className="h-7 min-w-0 flex-1 bg-transparent font-ui text-base text-ink-primary outline-none placeholder:text-ink-tertiary"
 						/>
-						<kbd className="rounded-control border border-border-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-xs text-ink-tertiary">
-							Esc
-						</kbd>
+						<Kbd>Esc</Kbd>
 					</div>
 
 					{startError && (
-						<div role="alert" className="border-b border-border/60 bg-destructive/10 px-3.5 py-2 text-xs text-destructive">
+						<div role="alert" className="border-b border-border-subtle bg-destructive/10 px-3.5 py-2 text-xs text-destructive">
 							{startError}
 						</div>
 					)}
 
 					<Command.List className="max-h-[55vh] overflow-y-auto p-2">
-						<Command.Empty className="px-3 py-6 text-center text-xs text-muted-foreground">
+						<Command.Empty className="px-3 py-6 text-center text-xs text-ink-tertiary">
 							No matching commands, sessions, or courses.
 						</Command.Empty>
 
@@ -288,9 +287,7 @@ export function CommandPalette() {
 							>
 								<NetworkIcon className="size-3.5 shrink-0 text-muted-foreground" />
 								<span className="flex-1 truncate">Cognitive Graph</span>
-								<kbd className="font-mono text-xs text-muted-foreground">
-									{formatBinding("mod+g")}
-								</kbd>
+								<Kbd>{formatBinding("mod+g")}</Kbd>
 							</Command.Item>
 							<Command.Item
 								value="workspace:Timed Recall Drills"
@@ -330,9 +327,7 @@ export function CommandPalette() {
 							>
 								<PlusIcon className="size-3.5 shrink-0 text-muted-foreground" />
 								<span className="flex-1 truncate">New Teaching Session</span>
-								<kbd className="font-mono text-xs text-muted-foreground">
-									{formatBinding("mod+n")}
-								</kbd>
+								<Kbd>{formatBinding("mod+n")}</Kbd>
 							</Command.Item>
 							<Command.Item
 								value="action:New Practice Session"
@@ -351,9 +346,7 @@ export function CommandPalette() {
 							>
 								<SettingsIcon className="size-3.5 shrink-0 text-muted-foreground" />
 								<span className="flex-1 truncate">Open Settings</span>
-								<kbd className="font-mono text-xs text-muted-foreground">
-									{formatBinding("mod+,")}
-								</kbd>
+								<Kbd>{formatBinding("mod+,")}</Kbd>
 							</Command.Item>
 							<Command.Item
 								value="action:Local Engine & Maintenance"
@@ -372,9 +365,7 @@ export function CommandPalette() {
 							>
 								<SlidersHorizontalIcon className="size-3.5 shrink-0 text-muted-foreground" />
 								<span className="flex-1 truncate">Model Selector</span>
-								<kbd className="font-mono text-xs text-muted-foreground">
-									{formatBinding("mod+shift+m")}
-								</kbd>
+								<Kbd>{formatBinding("mod+shift+m")}</Kbd>
 							</Command.Item>
 						</Command.Group>
 
@@ -420,7 +411,7 @@ export function CommandPalette() {
 										)}
 										<span className="flex-1 truncate">{chat.title}</span>
 										{chat.kind && chat.kind !== "teach" && (
-											<span className="font-mono text-xs text-muted-foreground/75">
+											<span className="shrink-0 text-xs text-ink-tertiary">
 												{chat.kind === "code_defense"
 													? "Code"
 													: chat.kind === "free_explore"
@@ -433,6 +424,24 @@ export function CommandPalette() {
 							</Command.Group>
 						)}
 					</Command.List>
+					<div
+						aria-hidden="true"
+						className="flex items-center justify-between gap-3 border-t border-border-subtle px-3.5 py-2 text-xs text-ink-tertiary"
+					>
+						<span className="flex items-center gap-1.5">
+							<Kbd>↑</Kbd>
+							<Kbd>↓</Kbd>
+							Navigate
+						</span>
+						<span className="flex items-center gap-1.5">
+							<Kbd>↵</Kbd>
+							Select
+						</span>
+						<span className="flex items-center gap-1.5">
+							<Kbd>Esc</Kbd>
+							Close
+						</span>
+					</div>
 				</Command>
 			</HostDialog>
 

@@ -106,7 +106,13 @@ export type CurriculumAction =
 			movedChapterId?: string;
 			groupTitle?: string | null;
 	  }
-	| { action: "setCurrentChapter"; courseId: string; chapterId: string | null }
+	| {
+			action: "setCurrentChapter";
+			courseId: string;
+			chapterId: string | null;
+			/** Optional stale guard: only write when the live pointer matches this value. */
+			expectedCurrentChapterId?: string | null;
+	  }
 	| { action: "completeChapter"; courseId: string; chapterId: string; completed: boolean }
 	| { action: "completeAndAdvance"; courseId: string; chapterId: string }
 	| { action: "deleteChapter"; courseId: string; chapterId: string }
@@ -300,13 +306,19 @@ export function parseCurriculumAction(input: unknown): CurriculumAction {
 				groupTitle: optionalString(input.groupTitle, "groupTitle"),
 			};
 		}
-		case "setCurrentChapter":
+		case "setCurrentChapter": {
+			const expectedCurrentChapterId = optionalString(
+				input.expectedCurrentChapterId,
+				"expectedCurrentChapterId",
+			);
 			return {
 				action: "setCurrentChapter",
 				courseId: requireString(input.courseId, "courseId"),
 				chapterId:
 					input.chapterId === null ? null : requireString(input.chapterId, "chapterId"),
+				...(expectedCurrentChapterId !== undefined ? { expectedCurrentChapterId } : {}),
 			};
+		}
 		case "completeChapter": {
 			if (typeof input.completed !== "boolean") {
 				throw new CurriculumActionError("completed must be a boolean");
@@ -805,6 +817,16 @@ function setCurrentChapterAction(
 	action: Extract<CurriculumAction, { action: "setCurrentChapter" }>,
 ): CurriculumActionResult<{ course: CourseScope }> {
 	const course = findCourse(state, action.courseId);
+	if (action.expectedCurrentChapterId !== undefined) {
+		const actualCurrentChapterId = course.currentChapterId ?? null;
+		if (actualCurrentChapterId !== action.expectedCurrentChapterId) {
+			throw new CurriculumActionError(
+				"The current chapter changed; refresh and review it again",
+				409,
+				"stale_current_chapter",
+			);
+		}
+	}
 	if (action.chapterId === null) {
 		delete course.currentChapterId;
 		return { state, files: ["courses"], value: { course } };

@@ -82,6 +82,7 @@ import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { FinishSessionDialog } from "@/components/session/finish-session-dialog";
+import { SessionResumeCue, type SessionResumeTarget } from "@/components/session/session-resume-cue";
 import { onSettingsSaved } from "@/components/settings-signal";
 import { ArrowRightIcon, BookOpenIcon, CheckCircle2Icon, Code2Icon, DumbbellIcon, LockIcon, MessageCircleQuestionIcon, PanelRightIcon, SparklesIcon, WaypointsIcon } from "lucide-react";
 import type { ParsonsItem, PlanBlockData } from "@/src/core";
@@ -152,6 +153,7 @@ import {
 	dismissedAnswer,
 	endsInFailedTurn,
 	findPendingToolCall,
+	gradedQuizAnswersFromView,
 	phaseAt3,
 	phaseTimeline,
 	teachStepIndex,
@@ -689,6 +691,42 @@ export function Chat({
 	const activeProblemOccurrence = activeProblemOccurrenceOf(nativeMessages);
 	const activeProblemRef = useRef(activeProblem);
 	activeProblemRef.current = activeProblem;
+	// The real open loop: a pending question or active problem, in the same
+	// precedence the dock uses. The under-header cue only reveals itself when
+	// that dock is collapsed, obscured, or being read past.
+	const resumeTarget: SessionResumeTarget | null = pendingPlugin
+		? {
+			kind: "question",
+			key: `plugin:${pluginQuestionOccurrenceKey(pendingPlugin.occurrence)}`,
+			label: pendingPlugin.variant === "teach" && pendingPlugin.input.type === "check"
+				? "Unanswered check · waiting for you"
+				: "Unanswered question · waiting for you",
+			actionLabel: "Jump to question",
+		}
+		: unreadablePlugin
+			? {
+				kind: "question",
+				key: `plugin:${pluginQuestionOccurrenceKey(unreadablePlugin.occurrence)}`,
+				label: "Unanswered question · waiting for you",
+				actionLabel: "Jump to question",
+			}
+			: pending
+				? {
+					kind: "question",
+					key: `question:${pending.key}`,
+					label: pending.tool === "ask_user_question"
+						? "Unanswered question · waiting for you"
+						: "Unanswered check · waiting for you",
+					actionLabel: "Jump to question",
+				}
+				: activeProblem
+					? {
+						kind: "problem",
+						key: `problem:${activeProblem.pluginProblem?.problemId ?? activeProblem.toolCallId}`,
+						label: "Problem in progress · waiting for you",
+						actionLabel: "Jump to problem",
+					}
+					: null;
 
 	const localStream = status === "submitted" || status === "streaming";
 	const busy = localStream || turnInFlight || reconciliation !== "ready";
@@ -1604,6 +1642,9 @@ export function Chat({
 		return [...nodes.values()];
 	}, [messages]);
 
+	/** Submitted native graded quiz answers from the projected transcript. */
+	const finishEvidenceAnswers = useMemo(() => gradedQuizAnswersFromView(messages), [messages]);
+
 	// The settled terminal's other half (stream-reattach wave): the
 	// transport resolved turn-settled — no turn running, the record is
 	// current. Drop the fallback busy state and adopt the record (its
@@ -2358,6 +2399,12 @@ export function Chat({
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
+				<SessionResumeCue
+					target={resumeTarget}
+					scopeRef={sessionFindScopeRef}
+					scrollElement={transcriptElement}
+					scrollContextRef={scrollContextRef}
+				/>
 				{codeDefenseContext && diffOpen && (
 					<CodeDefenseDiffPane
 						context={codeDefenseContext}
@@ -2818,6 +2865,7 @@ export function Chat({
 					chatId={chatId}
 					kind={kind}
 					learningContext={learningContext}
+					evidenceAnswers={finishEvidenceAnswers}
 					targetNodes={targetGraphNodes}
 					sidecarCandidateCount={sidecarCandidates.length}
 					onOpenPromote={() => {

@@ -24,7 +24,7 @@ import { SessionStarter } from "@/components/start-session";
 import { stashOpeningPrompt } from "@/components/opening-prompt";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
-import type { QueueItem } from "@/src/core";
+import type { EnergyLevel, QueueItem } from "@/src/core";
 import { learningDateIso, queueItemLaunchPayload } from "@/src/core";
 import { useLearningRollover } from "./use-learning-rollover";
 
@@ -72,8 +72,8 @@ export function Home({
 	const starterRef = useRef(new SessionStarter());
 
 	const queueRequestSeq = useRef(0);
-	const fetchQueue = useCallback(async (expectedDay?: string) => {
-		if (initialQueue !== undefined && !expectedDay) return;
+	const fetchQueue = useCallback(async (expectedDay?: string, force = false) => {
+		if (initialQueue !== undefined && !expectedDay && !force) return;
 		const seq = ++queueRequestSeq.current;
 		const res = await fetch("/api/queue");
 		if (!res.ok) throw new Error(`Queue request failed (${res.status})`);
@@ -84,6 +84,27 @@ export function Home({
 			setQueueSnapshot(data);
 		}
 	}, [initialQueue]);
+	const reloadQueue = useCallback(async () => {
+		try {
+			await fetchQueue(undefined, true);
+		} catch {
+			/* Today keeps its locally resolved action state if refresh fails. */
+		}
+	}, [fetchQueue]);
+	const fetchQueueForEnergy = useCallback(async (energy: EnergyLevel) => {
+		const seq = ++queueRequestSeq.current;
+		try {
+			const res = await fetch(`/api/queue?energyLevel=${encodeURIComponent(String(energy))}`);
+			if (!res.ok) return;
+			const data = (await res.json()) as TodayQueueData;
+			if (seq !== queueRequestSeq.current) return;
+			if (data && Array.isArray(data.items)) {
+				setQueueSnapshot(data);
+			}
+		} catch {
+			/* Keep the current queue if the pacing refresh fails. */
+		}
+	}, []);
 	const rollover = useLearningRollover({
 		enabled: true,
 		fetchQueue,
@@ -283,7 +304,7 @@ export function Home({
 			<div ref={bodyRef} data-page-main-body="" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
 				<main className="min-h-0 flex-1 overflow-y-auto">
 					{(!configured || zeroKeys) && (queueSnapshot?.items.length ?? 0) > 0 && (
-						<div className="mx-auto w-full max-w-[1120px] px-8 pt-5">
+						<div className="mx-auto w-full max-w-[1240px] px-6 pt-5 sm:px-8">
 							<div className="flex items-center gap-3 rounded-card border border-warning-border bg-warning-subtle px-4 py-2.5">
 								<p className="flex min-w-0 flex-1 items-center gap-2 text-sm text-ink-secondary">
 									{zeroKeys ? (
@@ -305,7 +326,7 @@ export function Home({
 					)}
 
 					{(codeDefenseNotice || startError || activityNotice) && (
-						<div className="mx-auto flex w-full max-w-[1120px] flex-col gap-2 px-8 pt-4">
+						<div className="mx-auto flex w-full max-w-[1240px] flex-col gap-2 px-6 pt-4 sm:px-8">
 							{activityNotice && (
 								<p
 									role="status"
@@ -317,7 +338,7 @@ export function Home({
 							{codeDefenseNotice && (
 								<p
 									role="status"
-									className="rounded-card border border-border/80 bg-card px-4 py-2.5 text-xs text-muted-foreground"
+									className="border-l-2 border-border-strong bg-card px-4 py-2.5 text-xs text-ink-secondary"
 								>
 									{codeDefenseNotice}
 								</p>
@@ -340,6 +361,8 @@ export function Home({
 						onFreeQuestion={openQuickAsk}
 						onStartCodeDefense={(summary) => void startCodeDefense(summary)}
 						onQueueUpdated={(next) => setQueueSnapshot(next)}
+						onRefreshQueue={reloadQueue}
+						onEnergyChange={fetchQueueForEnergy}
 						configured={configured && !zeroKeys}
 						onOpenSetup={() => setSetupOpen(true)}
 						hasCourses={Object.keys(queueSnapshot?.courseTitles ?? {}).length > 0}

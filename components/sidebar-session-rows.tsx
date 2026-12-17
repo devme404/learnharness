@@ -63,6 +63,13 @@ function sessionMeta(chat: ChatListItem): string {
 	return timeAgo(chat.updatedAt);
 }
 
+function sessionMetaClass(chat: ChatListItem): string {
+	if (chat.compacting || chat.busy) return "text-ink-secondary";
+	if (chat.completedAt) return "text-ink-tertiary";
+	if (chat.pendingQuestion || chat.pendingProblem) return "text-accent-ink";
+	return "text-ink-tertiary";
+}
+
 /**
  * One session row: the status spinner (only while working), then title +
  * state-aware meta. Exported for render tests — pure function of the
@@ -96,6 +103,7 @@ export function SessionRow({
 			onContextMenu={onContextMenu}
 			data-testid={kbdSelected ? "session-row-kbd" : "session-row"}
 			data-session-id={chat.id}
+			data-active={active ? "true" : undefined}
 			className={cn(
 				"relative flex w-full items-center gap-2 pr-3 text-left hover:bg-accent",
 				compact ? SIDEBAR_COMPACT_ROW : "py-2",
@@ -104,10 +112,17 @@ export function SessionRow({
 			)}
 			style={{ paddingLeft: sidebarRowBox(depth).paddingLeft }}
 		>
+			{active && (
+				<span
+					aria-hidden="true"
+					data-testid="session-row-active-tick"
+					className="pointer-events-none absolute bottom-1.5 left-0 top-1.5 w-0.5 rounded-full bg-accent-solid"
+				/>
+			)}
 			<SessionStatus busy={chat.busy || chat.compacting} />
 			<span className="min-w-0 flex-1">
 				<span className={cn("block truncate", sidebarNameFont(compact))}>{chat.title}</span>
-				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat)}</span>}
+				{!compact && <span className={cn("block text-xs", sessionMetaClass(chat))}>{sessionMeta(chat)}</span>}
 			</span>
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
 			    was left of the name; right-aligned keeps the titles flush with
@@ -176,7 +191,7 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 					data-testid="session-rename-input"
 					className={cn("w-full min-w-0 truncate border-0 border-b border-border bg-transparent px-0 text-foreground outline-none", compact ? sidebarNameFont(true) : "lh-input")}
 				/>
-				{!compact && <span className="block truncate text-xs text-muted-foreground">{sessionMeta(chat)}</span>}
+				{!compact && <span className={cn("block truncate text-xs", sessionMetaClass(chat))}>{sessionMeta(chat)}</span>}
 			</span>
 		</div>
 	);

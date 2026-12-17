@@ -166,12 +166,22 @@ function stubRouter(pushed: string[] = []) {
   };
 }
 
-function wrapApp(node: React.ReactNode, pushed: string[] = []) {
+function wrapApp(
+  node: React.ReactNode,
+  pushed: string[] = [],
+  connect?: () => {
+    close(): void;
+    onOpen(cb: () => void): void;
+    onEvent(name: string, cb: (data: string) => void): void;
+  },
+) {
   return (
     <AppRouterContext.Provider value={stubRouter(pushed)}>
       <PathnameContext.Provider value="/courses">
         <ServerEventsProvider
-          connect={() => ({ close() {}, onOpen() {}, onEvent() {} })}
+          connect={
+            connect ?? (() => ({ close() {}, onOpen() {}, onEvent() {} }))
+          }
         >
           <PluginsProvider>
             <AppearanceProvider
@@ -313,6 +323,13 @@ async function clickEl(selector: string) {
   });
 }
 
+async function openChapterActions(chapterId: string) {
+  const selector = `[data-testid="chapter-actions-toggle-${chapterId}"]`;
+  const toggle = document.querySelector<HTMLElement>(selector);
+  assert.ok(toggle, `expected actions toggle for ${chapterId}`);
+  if (toggle.getAttribute("aria-expanded") !== "true") await clickEl(selector);
+}
+
 async function setFieldValue(selector: string, value: string) {
   const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
     selector,
@@ -355,6 +372,14 @@ interface SeedOptions {
   completed?: number[];
   currentOrder?: number;
   milestoneChapterOrders?: number[];
+  covered?: number[];
+  groupTitles?: Record<number, string>;
+  materialized?: number[];
+  materializedEmpty?: number[];
+  skipped?: number[];
+  overdueOrders?: number[];
+  undatedOrders?: number[];
+  targetDate?: string;
 }
 
 function seedCourse(options: SeedOptions = {}): {
@@ -367,24 +392,48 @@ function seedCourse(options: SeedOptions = {}): {
     { length: chapterCount },
     (_, index) => `ch_ui_${index + 1}`,
   );
-  const chapters = chapterIds.map((chapterId, index) => ({
-    chapterId,
-    courseId,
-    order: index + 1,
-    title: `Chapter ${String(index + 1).padStart(2, "0")}`,
-    targetDate: "2030-01-01",
-    ...(options.completed?.includes(index + 1)
-      ? { completedAt: "2026-12-01T00:00:00.000Z" }
-      : {}),
-    materializationStatus: "skeleton" as const,
-    nodeIds: [],
-    ...(options.groups && index < 2
-      ? { groupTitle: "Module A" }
-      : options.groups && index < 4
-        ? { groupTitle: "Module B" }
+  const chapters = chapterIds.map((chapterId, index) => {
+    const order = index + 1;
+    const targetDate = options.undatedOrders?.includes(order)
+      ? undefined
+      : options.overdueOrders?.includes(order)
+        ? "2020-01-01"
+        : (options.targetDate ?? "2030-01-01");
+    return {
+      chapterId,
+      courseId,
+      order,
+      title: `Chapter ${String(order).padStart(2, "0")}`,
+      ...(targetDate ? { targetDate } : {}),
+      ...(options.completed?.includes(order)
+        ? { completedAt: "2026-12-01T00:00:00.000Z" }
         : {}),
-    keyPoints: [`point ${index + 1}`],
-  }));
+      ...(options.covered?.includes(order)
+        ? { externallyCoveredAt: "2026-12-02T00:00:00.000Z" }
+        : {}),
+      materializationStatus:
+        options.materialized?.includes(order) ||
+        options.materializedEmpty?.includes(order)
+          ? ("materialized" as const)
+          : options.skipped?.includes(order)
+            ? ("skipped" as const)
+            : ("skeleton" as const),
+      nodeIds:
+        (options.materialized?.includes(order) ||
+          options.materializedEmpty?.includes(order)) &&
+        !options.materializedEmpty?.includes(order)
+          ? [`n_ui_${order}`]
+          : [],
+      ...(options.groupTitles?.[order]
+        ? { groupTitle: options.groupTitles[order] }
+        : options.groups && index < 2
+          ? { groupTitle: "Module A" }
+          : options.groups && index < 4
+            ? { groupTitle: "Module B" }
+            : {}),
+      keyPoints: [`point ${order}`],
+    };
+  });
   stores.curriculumStore.writeState({
     terms: [
       {
@@ -453,9 +502,102 @@ describe("Courses workspace — outline rendering", () => {
     );
     assert.equal(
       document.querySelector('[data-testid="course-concepts"]')?.textContent,
-      "0 / 100 chapters · Concepts extracted",
+      "0 of 100 chapters have concepts extracted",
     );
     assert.ok(document.body.textContent?.includes("Target 2030-01-01"));
+    assert.ok(
+      document.querySelector('[data-testid="chapter-spine"]'),
+      "a long outline gets a compact chapter spine",
+    );
+    assert.equal(
+      document.querySelectorAll('[data-testid^="chapter-spine-ch_ui_"]').length,
+      100,
+    );
+  });
+
+  it("keeps one create and refresh action in the global Courses header", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 2 });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+
+    const create = document.querySelectorAll('[data-testid="course-new-toggle"]');
+    assert.equal(create.length, 1);
+    assert.ok(create[0]?.textContent?.includes("New Course"));
+    assert.equal(
+      document.querySelectorAll('[data-testid="courses-refresh-btn"]').length,
+      1,
+    );
+    assert.equal(
+      document.querySelectorAll('[data-testid="course-negotiate-btn"]').length,
+      1,
+      "one schedule control",
+    );
+    assert.equal(document.querySelector('[data-testid="course-new-btn"]'), null);
+    assert.equal(
+      document.querySelector('[data-testid="course-overview-new"]'),
+      null,
+    );
+    assert.equal(
+      document.querySelector('[data-testid="course-overview-refresh"]'),
+      null,
+    );
+    assert.equal(
+      document
+        .querySelector('[data-testid="course-rail"]')
+        ?.textContent?.includes("New Course"),
+      false,
+    );
+  });
+
+  it("keeps the empty onboarding as the single create entry", async () => {
+    resetCurriculum();
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+
+    const empty = document.querySelector('[data-testid="courses-empty-state"]');
+    assert.ok(empty);
+    assert.equal(document.querySelector('[data-testid="course-new-toggle"]'), null);
+    assert.equal(document.querySelector('[data-testid="courses-refresh-btn"]'), null);
+    assert.equal(document.querySelector('[data-testid="course-rail"]'), null);
+    const emptyCreate = empty.querySelector<HTMLElement>("button");
+    assert.ok(emptyCreate);
+    assert.ok(emptyCreate.textContent?.includes("New Course"));
+    await act(async () => {
+      emptyCreate.dispatchEvent(
+        new dom.window.Event("click", { bubbles: true, cancelable: true }),
+      );
+    });
+    await flush();
+    assert.ok(document.querySelector('[data-testid="course-create-form"]'));
+    assert.ok(
+      document
+        .querySelector('[data-testid="course-new-toggle"]')
+        ?.textContent?.includes("Back to Courses"),
+    );
+  });
+
+  it("gives chapter titles wrapping space and removes duplicated group metadata", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 4, groups: true });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+
+    const title = document.querySelector<HTMLElement>(
+      '[data-testid="chapter-title-ch_ui_1"]',
+    );
+    assert.ok(title);
+    assert.match(title.className, /(^|\s)break-words(\s|$)/);
+    assert.doesNotMatch(title.className, /(^|\s)truncate(\s|$)/);
+    const row = document.querySelector('[data-testid="workspace-chapter-ch_ui_1"]');
+    assert.equal(
+      row?.textContent?.includes("Module A"),
+      false,
+      "the sticky module header owns the unit name",
+    );
   });
 
   it("shows the current chapter band once and filters completed chapters by default", async () => {
@@ -520,6 +662,7 @@ describe("Courses workspace — chapter actions", () => {
     await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
     await flush();
 
+    await openChapterActions("ch_ui_1");
     await clickEl('[data-testid="chapter-set-current-ch_ui_1"]');
     await flush();
     assert.ok(
@@ -554,6 +697,7 @@ describe("Courses workspace — chapter actions", () => {
     await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
     await flush();
 
+    await openChapterActions("ch_ui_1");
     await clickEl('[data-testid="chapter-set-current-ch_ui_1"]');
     await flush();
     await clickEl('[data-testid="current-chapter-complete-next"]');
@@ -571,6 +715,51 @@ describe("Courses workspace — chapter actions", () => {
     );
   });
 
+  it("reveals row actions from a labelled disclosure and closes with Escape", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 2 });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+
+    const toggleSelector =
+      '[data-testid="chapter-actions-toggle-ch_ui_1"]';
+    const toggle = document.querySelector<HTMLElement>(toggleSelector);
+    assert.ok(toggle);
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(
+      toggle.getAttribute("aria-label"),
+      "More actions for Chapter 01",
+    );
+    assert.equal(
+      document.querySelector('[data-testid="chapter-actions-ch_ui_1"]'),
+      null,
+    );
+    await clickEl(toggleSelector);
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    const actions = document.querySelector<HTMLElement>(
+      '[data-testid="chapter-actions-ch_ui_1"]',
+    );
+    assert.ok(actions);
+    assert.ok(actions.querySelector('[data-testid="chapter-edit-ch_ui_1"]'));
+    assert.ok(
+      actions.querySelector('[data-testid="chapter-complete-ch_ui_1"]'),
+    );
+    await act(async () => {
+      const escape = new dom.window.Event("keydown", {
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(escape, "key", { value: "Escape" });
+      actions.dispatchEvent(escape);
+    });
+    await flush();
+    assert.equal(
+      document.querySelector('[data-testid="chapter-actions-ch_ui_1"]'),
+      null,
+    );
+  });
+
   it("renames a chapter through the inline editor", async () => {
     resetCurriculum();
     seedCourse({ chapters: 2 });
@@ -578,6 +767,7 @@ describe("Courses workspace — chapter actions", () => {
     await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
     await flush();
 
+    await openChapterActions("ch_ui_1");
     await clickEl('[data-testid="chapter-edit-ch_ui_1"]');
     await setFieldValue(
       '[data-testid="chapter-edit-form-ch_ui_1"] input[type="text"]',
@@ -602,6 +792,7 @@ describe("Courses workspace — chapter actions", () => {
     await flush();
 
     // ch_ui_2 ends Module A; moving it down enters Module B.
+    await openChapterActions("ch_ui_2");
     await clickEl('[data-testid="chapter-move-down-ch_ui_2"]');
     await flush();
     const chapters = stores.curriculumStore
@@ -624,6 +815,7 @@ describe("Courses workspace — chapter actions", () => {
     await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
     await flush();
 
+    await openChapterActions("ch_ui_2");
     await clickEl('[data-testid="chapter-delete-ch_ui_2"]');
     const dialog = document.querySelector(
       '[data-testid="chapter-delete-dialog"]',
@@ -654,8 +846,10 @@ describe("Courses workspace — chapter actions", () => {
     installRouteFetch();
     await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
     await flush();
+    await openChapterActions("ch_ui_2");
     await clickEl('[data-testid="chapter-set-current-ch_ui_2"]');
     await flush();
+    await openChapterActions("ch_ui_1");
     await clickEl('[data-testid="chapter-complete-ch_ui_1"]');
     await flush();
 
@@ -766,6 +960,7 @@ describe("Courses workspace — outline revision", () => {
     );
 
     // Change the outline behind the preview, then apply: the server refuses.
+    await openChapterActions("ch_ui_1");
     await clickEl('[data-testid="chapter-complete-ch_ui_1"]');
     await flush();
     await clickEl('[data-testid="revision-apply-with-deletes"]');
@@ -1012,6 +1207,7 @@ describe("Courses workspace — sessions", () => {
     );
     await flush();
 
+    await openChapterActions("ch_ui_1");
     await clickEl('[data-testid="practice-chapter-ch_ui_1"]');
     await flush();
     const practice = stores.chatStore
@@ -1342,6 +1538,697 @@ describe("Courses workspace — responsive layout", () => {
     assert.equal(
       document.activeElement?.getAttribute("data-testid"),
       "course-rail-toggle",
+    );
+  });
+});
+
+describe("Courses workspace — chapter states and filters", () => {
+  it("shows personal completion, lecture coverage, concept readiness and overdue on the learning day", async () => {
+    resetCurriculum();
+    seedCourse({
+      chapters: 5,
+      completed: [1],
+      covered: [2],
+      materialized: [2, 3],
+      skipped: [4],
+      overdueOrders: [2, 4],
+      undatedOrders: [5],
+      currentOrder: 5,
+    });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+
+    const row = (order: number) =>
+      document.querySelector(`[data-testid="workspace-chapter-ch_ui_${order}"]`);
+    assert.equal(row(1), null, "completed chapters stay hidden until shown");
+    assert.equal(row(2)?.getAttribute("data-state"), "lecture_covered");
+    assert.equal(row(2)?.getAttribute("data-overdue"), "true");
+    assert.ok(row(2)?.textContent?.includes("Lecture covered"));
+    assert.match(row(2)?.textContent ?? "", /\d+d overdue/);
+    assert.ok(row(2)?.textContent?.includes("Target 2020-01-01"));
+    assert.equal(row(3)?.getAttribute("data-state"), "concepts_ready");
+    assert.equal(row(3)?.getAttribute("data-overdue"), null);
+    assert.ok(row(3)?.textContent?.includes("Concepts ready"));
+    assert.equal(row(4)?.getAttribute("data-state"), "skipped");
+    assert.equal(row(4)?.getAttribute("data-overdue"), "true");
+    assert.equal(row(5)?.getAttribute("data-state"), "outline");
+    assert.equal(row(5)?.getAttribute("data-overdue"), null);
+    assert.ok(row(5)?.textContent?.includes("No date"));
+    assert.equal(/\bReady\b/.test(document.body.textContent ?? ""), false);
+
+    const stored = stores.curriculumStore.readCourses().chapters;
+    assert.equal(
+      stored.find((chapter) => chapter.chapterId === "ch_ui_2")?.completedAt,
+      undefined,
+      "lecture coverage never marks personal completion",
+    );
+    assert.equal(
+      stored.find((chapter) => chapter.chapterId === "ch_ui_2")
+        ?.externallyCoveredAt,
+      "2026-12-02T00:00:00.000Z",
+    );
+
+    await clickEl('[data-testid="course-toggle-completed"]');
+    assert.ok(row(1)?.textContent?.includes("Done"));
+    assert.equal(row(1)?.getAttribute("data-overdue"), null);
+    assert.equal(row(1)?.getAttribute("data-state"), "done");
+  });
+
+  it("filters overdue and lecture-covered chapters while preserving the completed toggle", async () => {
+    resetCurriculum();
+    seedCourse({
+      chapters: 5,
+      covered: [1],
+      materialized: [1, 2],
+      overdueOrders: [3],
+      completed: [5],
+    });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+
+    const row = (order: number) =>
+      document.querySelector(`[data-testid="workspace-chapter-ch_ui_${order}"]`);
+    assert.ok(row(1));
+    assert.ok(row(2));
+    assert.ok(row(3));
+    assert.ok(row(4));
+    assert.equal(row(5), null);
+
+    await clickEl('[data-testid="course-filter-overdue"]');
+    assert.equal(
+      document
+        .querySelector('[data-testid="course-filter-overdue"]')
+        ?.getAttribute("aria-pressed"),
+      "true",
+    );
+    assert.ok(row(3));
+    assert.equal(row(1), null);
+    assert.equal(row(2), null);
+    assert.equal(row(4), null);
+
+    await clickEl('[data-testid="course-filter-covered"]');
+    assert.ok(row(1));
+    assert.equal(row(3), null);
+    assert.equal(row(2), null);
+
+    await clickEl('[data-testid="course-filter-all"]');
+    await clickEl('[data-testid="course-toggle-completed"]');
+    assert.ok(row(5), "Show completed still reveals done chapters");
+  });
+
+  it("renders only filtered chapters inside mixed units and toggles completed rows", async () => {
+    resetCurriculum();
+    seedCourse({
+      chapters: 6,
+      groupTitles: {
+        1: "Unit A",
+        2: "Unit A",
+        3: "Unit A",
+        4: "Unit B",
+        5: "Unit B",
+        6: "Unit B",
+      },
+      covered: [1],
+      materialized: [1],
+      overdueOrders: [2, 5],
+      completed: [3, 6],
+    });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+
+    const rowId = (order: number) => `workspace-chapter-ch_ui_${order}`;
+    const visibleRowIds = () =>
+      Array.from(
+        document.querySelectorAll(
+          'li[data-testid^="workspace-chapter-ch_ui_"]',
+        ),
+      ).map((row) => row.getAttribute("data-testid"));
+    const groupHeader = (index: number) =>
+      document.querySelector(`[data-testid="workspace-chapter-group-toggle-${index}"]`);
+
+    assert.deepEqual(visibleRowIds(), [
+      rowId(1),
+      rowId(2),
+      rowId(4),
+      rowId(5),
+    ]);
+    assert.match(groupHeader(1)?.textContent ?? "", /3 chapters · 1 done/);
+
+    await clickEl('[data-testid="course-filter-overdue"]');
+    assert.deepEqual(visibleRowIds(), [rowId(2), rowId(5)]);
+    assert.match(groupHeader(1)?.textContent ?? "", /1 of 3 chapters/);
+    assert.match(groupHeader(2)?.textContent ?? "", /1 of 3 chapters/);
+
+    await clickEl('[data-testid="course-filter-covered"]');
+    assert.deepEqual(visibleRowIds(), [rowId(1)]);
+    assert.match(groupHeader(1)?.textContent ?? "", /1 of 3 chapters/);
+    assert.equal(
+      document.querySelector('[data-testid="workspace-chapter-group-2"]'),
+      null,
+      "a unit with no matching chapters is omitted",
+    );
+
+    await clickEl('[data-testid="course-filter-all"]');
+    assert.deepEqual(visibleRowIds(), [
+      rowId(1),
+      rowId(2),
+      rowId(4),
+      rowId(5),
+    ]);
+    await clickEl('[data-testid="course-toggle-completed"]');
+    assert.deepEqual(visibleRowIds(), [
+      rowId(1),
+      rowId(2),
+      rowId(3),
+      rowId(4),
+      rowId(5),
+      rowId(6),
+    ]);
+    await clickEl('[data-testid="course-toggle-completed"]');
+    assert.deepEqual(visibleRowIds(), [
+      rowId(1),
+      rowId(2),
+      rowId(4),
+      rowId(5),
+    ]);
+  });
+
+  it("clears Concepts ready when materialized chapters have zero concepts", async () => {
+    resetCurriculum();
+    seedCourse({
+      chapters: 3,
+      completed: [1],
+      materializedEmpty: [1, 2],
+      currentOrder: 2,
+    });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+
+    const row = (order: number) =>
+      document.querySelector(`[data-testid="workspace-chapter-ch_ui_${order}"]`);
+    assert.equal(row(2)?.getAttribute("data-state"), "outline");
+    assert.ok(row(2)?.textContent?.includes("Outline"));
+    assert.equal(row(2)?.textContent?.includes("Concepts ready"), false);
+    assert.ok(row(2)?.textContent?.includes("0 concepts"));
+    assert.ok(
+      document.querySelector('[data-testid="ws-materialize-toggle-ch_ui_2"]'),
+      "a zero-concept chapter can be materialized again",
+    );
+    assert.equal(
+      document.querySelector('[data-testid="course-concepts"]')?.textContent,
+      "0 of 3 chapters have concepts extracted",
+    );
+
+    await clickEl('[data-testid="course-toggle-completed"]');
+    assert.equal(row(1)?.getAttribute("data-state"), "done");
+    assert.ok(row(1)?.textContent?.includes("Done"));
+    assert.equal(row(1)?.textContent?.includes("Concepts ready"), false);
+  });
+
+  it("shows the completed toggle only on All so its checked state is truthful", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 4, completed: [2] });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+
+    const row = (order: number) =>
+      document.querySelector(`[data-testid="workspace-chapter-ch_ui_${order}"]`);
+    const toggle = () =>
+      document.querySelector<HTMLElement>(
+        '[data-testid="course-toggle-completed"]',
+      );
+    assert.equal(row(2), null);
+    assert.equal(toggle()?.getAttribute("aria-pressed"), "false");
+    await clickEl('[data-testid="course-toggle-completed"]');
+    assert.equal(toggle()?.getAttribute("aria-pressed"), "true");
+    assert.ok(toggle()?.textContent?.includes("Hide completed (1)"));
+    assert.ok(row(2));
+
+    await clickEl('[data-testid="course-filter-overdue"]');
+    assert.equal(toggle(), null);
+    assert.equal(row(2), null);
+    await clickEl('[data-testid="course-filter-covered"]');
+    assert.equal(toggle(), null);
+    await clickEl('[data-testid="course-filter-all"]');
+    assert.equal(toggle()?.getAttribute("aria-pressed"), "true");
+    assert.ok(toggle()?.textContent?.includes("Hide completed (1)"));
+    assert.ok(row(2));
+  });
+
+  it("shows an honest empty filter state when nothing matches", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 2 });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+
+    await clickEl('[data-testid="course-filter-overdue"]');
+    assert.ok(document.querySelector('[data-testid="course-filter-empty"]'));
+    assert.equal(
+      document.querySelector('[data-testid="workspace-chapter-ch_ui_1"]'),
+      null,
+    );
+    await clickEl('[data-testid="course-filter-all"]');
+    assert.ok(
+      document.querySelector('[data-testid="workspace-chapter-ch_ui_1"]'),
+    );
+  });
+});
+
+describe("Courses workspace — manual completion and pointer", () => {
+  it("shows an Undo notice after marking a chapter done", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 2, currentOrder: 1 });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+
+    await openChapterActions("ch_ui_1");
+    await clickEl('[data-testid="chapter-complete-ch_ui_1"]');
+    await flush();
+    assert.equal(
+      document.querySelector('[data-testid="workspace-chapter-ch_ui_1"]'),
+      null,
+      "the completed row is hidden under Show completed",
+    );
+    assert.equal(
+      document.querySelector('[data-testid="course-progress"]')?.textContent,
+      "1 / 2 chapters done",
+    );
+    const notice = document.querySelector('[data-testid="courses-notice"]');
+    assert.ok(notice?.textContent?.includes('Marked "Chapter 01" done'));
+    const undo = document.querySelector<HTMLElement>(
+      '[data-testid="courses-notice-action"]',
+    );
+    assert.ok(undo);
+    assert.ok(undo.textContent?.includes("Undo"));
+    assert.ok(
+      stores.curriculumStore
+        .readCourses()
+        .chapters.find((chapter) => chapter.chapterId === "ch_ui_1")
+        ?.completedAt,
+    );
+
+    await clickEl('[data-testid="courses-notice-action"]');
+    await flush();
+    await flush();
+    assert.equal(
+      document.querySelector('[data-testid="course-progress"]')?.textContent,
+      "0 / 2 chapters done",
+    );
+    assert.ok(
+      document.querySelector('[data-testid="workspace-chapter-ch_ui_1"]'),
+      "Undo restores the row",
+    );
+    assert.equal(
+      stores.curriculumStore
+        .readCourses()
+        .chapters.find((chapter) => chapter.chapterId === "ch_ui_1")
+        ?.completedAt,
+      undefined,
+    );
+  });
+
+  it("prompts manual completion for a lecture-covered current chapter without auto-completing", async () => {
+    resetCurriculum();
+    seedCourse({
+      chapters: 2,
+      covered: [1],
+      materialized: [1],
+      currentOrder: 1,
+    });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+
+    const band = document.querySelector(
+      '[data-testid="course-current-chapter"]',
+    );
+    assert.ok(
+      band?.textContent?.includes(
+        "Lecture covered — mark done when you are satisfied.",
+      ),
+    );
+    assert.equal(
+      stores.curriculumStore
+        .readCourses()
+        .chapters.find((chapter) => chapter.chapterId === "ch_ui_1")
+        ?.completedAt,
+      undefined,
+      "coverage is not personal completion",
+    );
+    await clickEl('[data-testid="current-chapter-mark-done"]');
+    await flush();
+    assert.ok(
+      stores.curriculumStore
+        .readCourses()
+        .chapters.find((chapter) => chapter.chapterId === "ch_ui_1")
+        ?.completedAt,
+    );
+    assert.equal(
+      document.querySelector('[data-testid="course-progress"]')?.textContent,
+      "1 / 2 chapters done",
+    );
+  });
+
+  it("shows the explicit next chapter and Make current action when no pointer exists", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 2 });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+
+    const band = document.querySelector(
+      '[data-testid="course-current-chapter"]',
+    );
+    assert.ok(
+      band?.textContent?.includes("No current chapter set — next: Chapter 01"),
+    );
+    assert.equal(
+      stores.curriculumStore.readCourses().courses[0]!.currentChapterId,
+      undefined,
+      "reading the outline does not select a chapter automatically",
+    );
+    const makeCurrent = document.querySelector<HTMLElement>(
+      '[data-testid="course-start-first-chapter"]',
+    );
+    assert.ok(makeCurrent);
+    assert.ok(makeCurrent.textContent?.includes("Make current"));
+    await clickEl('[data-testid="course-start-first-chapter"]');
+    await flush();
+    await flush();
+    assert.equal(
+      stores.curriculumStore.readCourses().courses[0]!.currentChapterId,
+      "ch_ui_1",
+    );
+    assert.equal(
+      document
+        .querySelector('[data-testid="workspace-chapter-ch_ui_1"]')
+        ?.getAttribute("data-current"),
+      "true",
+    );
+  });
+});
+
+describe("Courses workspace — spine and deep-link reveal", () => {
+  it("jumps from the spine, expanding collapsed modules and revealing completed chapters", async () => {
+    resetCurriculum();
+    seedCourse({
+      chapters: 100,
+      groups: true,
+      completed: [50],
+      currentOrder: 1,
+    });
+    installRouteFetch();
+    const scrolled: string[] = [];
+    const proto = dom.window.HTMLElement.prototype as unknown as {
+      scrollIntoView?: (options?: unknown) => void;
+    };
+    const original = proto.scrollIntoView;
+    proto.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.getAttribute("data-testid") ?? "");
+    };
+    try {
+      await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+      await flush();
+      await clickEl('[data-testid="workspace-chapter-group-toggle-1"]');
+      assert.equal(
+        document.querySelector('[data-testid="workspace-chapter-ch_ui_1"]'),
+        null,
+      );
+      await clickEl('[data-testid="chapter-spine-ch_ui_1"]');
+      for (let index = 0; index < 4; index += 1) await flush();
+      assert.ok(
+        document.querySelector('[data-testid="workspace-chapter-ch_ui_1"]'),
+        "the collapsed module is expanded for the jump",
+      );
+      assert.equal(scrolled.at(-1), "workspace-chapter-ch_ui_1");
+
+      assert.equal(
+        document.querySelector('[data-testid="workspace-chapter-ch_ui_50"]'),
+        null,
+      );
+      await clickEl('[data-testid="chapter-spine-ch_ui_50"]');
+      for (let index = 0; index < 4; index += 1) await flush();
+      const row50 = document.querySelector(
+        '[data-testid="workspace-chapter-ch_ui_50"]',
+      );
+      assert.ok(row50, "a completed target is revealed behind Show completed");
+      assert.equal(row50?.getAttribute("data-located"), "true");
+      assert.equal(scrolled.at(-1), "workspace-chapter-ch_ui_50");
+    } finally {
+      proto.scrollIntoView = original;
+    }
+  });
+
+  it("reveals a completed deep-linked chapter and marks it located", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 3, completed: [2] });
+    installRouteFetch();
+    const scrolled: string[] = [];
+    const proto = dom.window.HTMLElement.prototype as unknown as {
+      scrollIntoView?: (options?: unknown) => void;
+    };
+    const original = proto.scrollIntoView;
+    proto.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.getAttribute("data-testid") ?? "");
+    };
+    try {
+      await mountNode(
+        wrapApp(
+          <CoursesWorkspace
+            initialCurriculum={null}
+            initialCourseId="course_ui"
+            initialChapterId="ch_ui_2"
+          />,
+        ),
+      );
+      for (let index = 0; index < 4; index += 1) await flush();
+      const row = document.querySelector(
+        '[data-testid="workspace-chapter-ch_ui_2"]',
+      );
+      assert.ok(row);
+      assert.equal(row?.getAttribute("data-located"), "true");
+      assert.ok(scrolled.includes("workspace-chapter-ch_ui_2"));
+      assert.equal(
+        stores.curriculumStore
+          .readCourses()
+          .chapters.find((chapter) => chapter.chapterId === "ch_ui_2")
+          ?.completedAt,
+        "2026-12-01T00:00:00.000Z",
+      );
+    } finally {
+      proto.scrollIntoView = original;
+    }
+  });
+
+  it("follows a warm chapter link to the exact row within the same course", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 3 });
+    installRouteFetch();
+    const scrolled: string[] = [];
+    const proto = dom.window.HTMLElement.prototype as unknown as {
+      scrollIntoView?: (options?: unknown) => void;
+    };
+    const original = proto.scrollIntoView;
+    proto.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.getAttribute("data-testid") ?? "");
+    };
+    try {
+      await mountNode(
+        wrapApp(
+          <CoursesWorkspace
+            initialCurriculum={null}
+            initialCourseId="course_ui"
+            initialChapterId="ch_ui_1"
+          />,
+        ),
+      );
+      for (let index = 0; index < 4; index += 1) await flush();
+      assert.equal(scrolled.at(-1), "workspace-chapter-ch_ui_1");
+
+      await act(async () => {
+        root!.render(
+          wrapApp(
+            <CoursesWorkspace
+              initialCurriculum={null}
+              initialCourseId="course_ui"
+              initialChapterId="ch_ui_2"
+            />,
+          ),
+        );
+      });
+      for (let index = 0; index < 4; index += 1) await flush();
+      assert.equal(scrolled.at(-1), "workspace-chapter-ch_ui_2");
+      assert.equal(
+        document
+          .querySelector('[data-testid="workspace-chapter-ch_ui_2"]')
+          ?.getAttribute("data-located"),
+        "true",
+      );
+      assert.equal(
+        document
+          .querySelector('[data-testid="workspace-chapter-ch_ui_1"]')
+          ?.getAttribute("data-located"),
+        null,
+      );
+    } finally {
+      proto.scrollIntoView = original;
+    }
+  });
+});
+
+describe("Courses workspace — refresh coalescing and races", () => {
+  it("coalesces same-tick curriculum, queue and chat invalidations into one refresh", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 1 });
+    installRouteFetch();
+    const innerFetch = globalThis.fetch;
+    let curriculumCalls = 0;
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      if (
+        String(input).startsWith("/api/curriculum") &&
+        (init?.method ?? "GET").toUpperCase() === "GET"
+      ) {
+        curriculumCalls += 1;
+      }
+      return innerFetch(input, init);
+    }) as typeof fetch;
+    const listeners = new Map<string, Array<(data: string) => void>>();
+    const source = {
+      close() {},
+      onOpen() {},
+      onEvent(name: string, callback: (data: string) => void) {
+        const existing = listeners.get(name) ?? [];
+        existing.push(callback);
+        listeners.set(name, existing);
+      },
+    };
+    await mountNode(
+      wrapApp(<CoursesWorkspace initialCurriculum={null} />, [], () => source),
+    );
+    await flush();
+    assert.equal(curriculumCalls, 1, "the mount refresh runs once");
+    curriculumCalls = 0;
+
+    await act(async () => {
+      for (const name of [
+        "curriculum-changed",
+        "queue-changed",
+        "chats-changed",
+      ]) {
+        for (const callback of listeners.get(name) ?? []) callback("{}");
+      }
+    });
+    await flush();
+    await flush();
+    assert.equal(
+      curriculumCalls,
+      1,
+      "same-tick invalidations coalesce into one workspace refresh",
+    );
+  });
+
+  it("keeps the newest refresh when an older response resolves later", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 1 });
+    installRouteFetch();
+    const baseOverview = (await (await curriculumRoute.GET()).json()) as {
+      courses: Array<Record<string, unknown>>;
+    } & Record<string, unknown>;
+    const innerFetch = globalThis.fetch;
+    let calls = 0;
+    const pending: Array<{ resolve: (response: Response) => void }> = [];
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      if (
+        String(input).startsWith("/api/curriculum") &&
+        (init?.method ?? "GET").toUpperCase() === "GET"
+      ) {
+        calls += 1;
+        if (calls > 1) {
+          return new Promise<Response>((resolve) => {
+            pending.push({ resolve });
+          });
+        }
+      }
+      return innerFetch(input, init);
+    }) as typeof fetch;
+    const listeners = new Map<string, Array<(data: string) => void>>();
+    const source = {
+      close() {},
+      onOpen() {},
+      onEvent(name: string, callback: (data: string) => void) {
+        const existing = listeners.get(name) ?? [];
+        existing.push(callback);
+        listeners.set(name, existing);
+      },
+    };
+    await mountNode(
+      wrapApp(<CoursesWorkspace initialCurriculum={null} />, [], () => source),
+    );
+    await flush();
+
+    await act(async () => {
+      for (const callback of listeners.get("curriculum-changed") ?? []) {
+        callback("{}");
+      }
+    });
+    await flush();
+    assert.equal(pending.length, 1);
+
+    await act(async () => {
+      for (const callback of listeners.get("queue-changed") ?? []) {
+        callback("{}");
+      }
+    });
+    await flush();
+    assert.equal(pending.length, 2);
+
+    const newer = {
+      ...baseOverview,
+      courses: baseOverview.courses.map((course) => ({
+        ...course,
+        title: "Newer Course",
+      })),
+    };
+    await act(async () => {
+      pending[1]!.resolve(Response.json(newer));
+      await Promise.resolve();
+    });
+    await flush();
+    assert.ok(document.body.textContent?.includes("Newer Course"));
+
+    const older = {
+      ...baseOverview,
+      courses: baseOverview.courses.map((course) => ({
+        ...course,
+        title: "Older Course",
+      })),
+    };
+    await act(async () => {
+      pending[0]!.resolve(Response.json(older));
+      await Promise.resolve();
+    });
+    await flush();
+    assert.ok(
+      document.body.textContent?.includes("Newer Course"),
+      "the newest response stays on screen",
+    );
+    assert.equal(
+      document.body.textContent?.includes("Older Course"),
+      false,
+      "a stale response cannot overwrite newer truth",
     );
   });
 });

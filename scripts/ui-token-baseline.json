@@ -9,11 +9,6 @@
 	"components/ai-elements/reasoning.tsx": {
 		"uppercase": 1
 	},
-	"components/answered-card.tsx": {
-		"font-mono": 1,
-		"uppercase": 1,
-		"surface-alpha": 4
-	},
 	"components/artifacts/demo-card.tsx": {
 		"font-mono": 1,
 		"uppercase": 2
@@ -53,7 +48,7 @@
 	},
 	"components/chain-table.tsx": {
 		"uppercase": 1,
-		"surface-alpha": 10
+		"surface-alpha": 7
 	},
 	"components/compaction-divider.tsx": {
 		"uppercase": 1,
@@ -121,12 +116,6 @@
 	"components/harness/sidecar-promote-card.tsx": {
 		"font-mono": 1
 	},
-	"components/harness/today-queue-home.tsx": {
-		"uppercase": 1
-	},
-	"components/home.tsx": {
-		"surface-alpha": 1
-	},
 	"components/keyboard-shortcuts.tsx": {
 		"font-mono": 2,
 		"uppercase": 2,
@@ -145,7 +134,7 @@
 		"surface-alpha": 2
 	},
 	"components/plan-block.tsx": {
-		"surface-alpha": 2
+		"surface-alpha": 1
 	},
 	"components/plugin-chrome.tsx": {
 		"uppercase": 1
@@ -160,9 +149,6 @@
 	"components/plugin-question-slots.tsx": {
 		"uppercase": 1
 	},
-	"components/plugin-surface-shell.tsx": {
-		"surface-alpha": 1
-	},
 	"components/plugin-ui-host.tsx": {
 		"surface-alpha": 1
 	},
@@ -174,10 +160,6 @@
 	"components/practice-dock.tsx": {
 		"uppercase": 2,
 		"surface-alpha": 2
-	},
-	"components/question-dock.tsx": {
-		"uppercase": 1,
-		"surface-alpha": 5
 	},
 	"components/question-preview.tsx": {
 		"font-mono": 1
@@ -193,7 +175,7 @@
 		"shadow-md": 1
 	},
 	"components/session-overlay.tsx": {
-		"surface-alpha": 2
+		"surface-alpha": 1
 	},
 	"components/settings/agent-section.tsx": {
 		"uppercase": 1,
@@ -248,9 +230,6 @@
 		"font-mono": 1,
 		"surface-alpha": 4
 	},
-	"components/sidebar-folders.tsx": {
-		"surface-alpha": 3
-	},
 	"components/source-folder-tree.tsx": {
 		"shadow-md": 1,
 		"surface-alpha": 2
@@ -282,8 +261,7 @@
 		"font-mono": 7
 	},
 	"components/workspace/command-palette.tsx": {
-		"font-mono": 6,
-		"surface-alpha": 3
+		"surface-alpha": 1
 	},
 	"components/workspace/courses-chapter-list.tsx": {
 		"font-mono": 1

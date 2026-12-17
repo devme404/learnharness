@@ -431,7 +431,7 @@ describe("Editorial Overhaul — CoursesWorkspace", () => {
 		assert.ok(defaultHtml.includes("Signals Midterm"), "the milestone still shows in the course band");
 		assert.ok(defaultHtml.includes('data-testid="workspace-course-ee201"'));
 		assert.ok(defaultHtml.includes('data-testid="workspace-chapter-ch_laplace"'));
-		assert.ok(defaultHtml.includes("Ready"));
+		assert.ok(defaultHtml.includes("Concepts ready"));
 		assert.ok(defaultHtml.includes("Outline"));
 		assert.ok(!defaultHtml.includes("L1 · Materialized"));
 		assert.ok(!defaultHtml.includes("L0 · Skeleton"));

@@ -232,6 +232,8 @@ describe("materials UI", () => {
     });
     await flush();
     assert.match(document.body.textContent ?? "", /notes\.md/);
+    assert.ok(document.body.textContent?.includes("Course files"));
+    assert.ok(document.body.textContent?.includes("Local materials directory"));
     await click('[data-testid="material-row-local_file:notes.md"]');
     const textarea = document.querySelector<HTMLTextAreaElement>(
       '[data-testid="material-preview-text"]',
@@ -253,7 +255,7 @@ describe("materials UI", () => {
       props!.onMouseUp({ currentTarget: textarea });
     });
     await flush();
-    assert.match(document.body.textContent ?? "", /已选 10 个字符/);
+    assert.match(document.body.textContent ?? "", /Selected 10 characters/);
 
     await click('[data-testid="material-teach"]');
     const chat = requests.find(

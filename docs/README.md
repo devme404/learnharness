@@ -11,6 +11,7 @@
 
 ## Development and maintenance
 
+- [Dtudy guide](dtudy-renewal.md) — fork workflows, constraints, local development and preview, and upstream baseline.
 - [Development](development.md) — setup, configuration, safe local work, debugging, and checks.
 - [Local Linux build and install](local-linux-install.md) — self-built AppImage, desktop integration, and the fork update policy.
 - [Plugin authoring](plugin-authoring.md) — public API, local installation, and [release packaging and catalog discovery](plugin-authoring.md#get-your-plugin-discovered).

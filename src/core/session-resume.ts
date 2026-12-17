@@ -51,3 +51,37 @@ export function findResumableSession<T extends ResumableCandidate>(
     );
   return candidates[0] ?? null;
 }
+
+export interface TodayContinueCandidate extends ResumableCandidate {
+  title?: string;
+  pendingQuestion?: boolean;
+  pendingProblem?: boolean;
+}
+
+/**
+ * The one Today "Continue" selection rule: the newest unfinished session
+ * that is actually waiting on the learner — an unanswered check or an
+ * unfinished practice problem. Completed sessions and sessions with no open
+ * loop are ignored. Deterministic ties break to the lowest id; this helper
+ * never creates or mutates a session.
+ */
+export function findTodayContinueSession<T extends TodayContinueCandidate>(
+  chats: readonly T[],
+): T | null {
+  const candidates = chats
+    .filter(
+      (chat) =>
+        !chat.completedAt &&
+        (chat.pendingQuestion === true || chat.pendingProblem === true),
+    )
+    .sort((a, b) =>
+      b.updatedAt !== a.updatedAt
+        ? b.updatedAt.localeCompare(a.updatedAt)
+        : a.id < b.id
+          ? -1
+          : a.id > b.id
+            ? 1
+            : 0,
+    );
+  return candidates[0] ?? null;
+}

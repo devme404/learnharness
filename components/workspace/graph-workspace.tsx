@@ -220,6 +220,32 @@ export function GraphWorkspace({
 		/>
 	);
 
+	// The canvas toolbar is laid out by GraphView as one wrapping row with
+	// its right-side actions, so the switches and folder filter can never
+	// overlap search/chains/extract/settings at any pane width.
+	const canvasLeftControls = (
+		<>
+			<SidebarToggle />
+			{renderViewModeSwitch(true)}
+			<SegmentedControl
+				label="Color lens"
+				/* An empty graph has nothing to color: the switch stays
+				   usable but recedes until there is something to read. */
+				className={cn(
+					snapshot !== null && snapshot.propositions.length === 0 && "opacity-60 transition-opacity hover:opacity-100",
+				)}
+				value={colorLens}
+				onChange={setColorLens}
+				options={[
+					{ value: "clusters", label: "Clusters", testid: "graph-lens-clusters" },
+					{ value: "memory", label: "Memory", testid: "graph-lens-memory" },
+					{ value: "frontier", label: "Frontier", testid: "graph-lens-frontier" },
+				]}
+			/>
+			<div ref={setFolderFilterSlot} className="flex items-center" />
+		</>
+	);
+
 	return (
 		<div ref={bodyRef} className="relative h-dvh w-full overflow-hidden">
 			{viewMode === "canvas" ? (
@@ -231,6 +257,7 @@ export function GraphWorkspace({
 						colorLens={colorLens}
 						courseNodeIds={courseNodeIds}
 						folderFilterSlot={folderFilterSlot}
+						leftControls={canvasLeftControls}
 						onSnapshot={setSnapshot}
 						onStartNodeSession={(node, mode) => startNodesSession([node], mode)}
 						startingSession={launching}
@@ -250,31 +277,6 @@ export function GraphWorkspace({
 							</>
 						}
 					/>
-
-					{/* Floating top-left editorial control bar */}
-					<div
-						data-testid="graph-top-left-controls"
-						className="lh-no-drag absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2"
-					>
-						<SidebarToggle />
-						{renderViewModeSwitch(true)}
-						<SegmentedControl
-							label="Color lens"
-							/* An empty graph has nothing to color: the switch stays
-							   usable but recedes until there is something to read. */
-							className={cn(
-								snapshot !== null && snapshot.propositions.length === 0 && "opacity-60 transition-opacity hover:opacity-100",
-							)}
-							value={colorLens}
-							onChange={setColorLens}
-							options={[
-								{ value: "clusters", label: "Clusters", testid: "graph-lens-clusters" },
-								{ value: "memory", label: "Memory", testid: "graph-lens-memory" },
-								{ value: "frontier", label: "Frontier", testid: "graph-lens-frontier" },
-							]}
-						/>
-						<div ref={setFolderFilterSlot} className="flex items-center" />
-					</div>
 
 					{/* Bottom-left editorial legend when a telemetry lens is active */}
 					{colorLens !== "clusters" && (

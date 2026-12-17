@@ -6,6 +6,7 @@ import { ConversationContent, ConversationEmptyState } from "@/components/ai-ele
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { cn } from "@/lib/utils";
+import { SessionEvidenceLedger, SessionEvidenceProvider } from "@/components/session/session-evidence";
 
 /** The transcript stream's presentational shell (C5 split): the reading
  *  column wrapper, the fresh-session empty state, the quiet status lines
@@ -30,26 +31,29 @@ export function TranscriptStream({
 	children: ReactNode;
 }) {
 	return (
-		<ConversationContent className="min-h-full gap-0 p-0" style={exitFloor ? { minHeight: `max(100%, ${exitFloor}px)` } : undefined}>
-			<div
-				ref={columnRef}
-				data-session-find-root=""
-				data-exam-shield={examShieldActive ? "active" : undefined}
-				className={cn(
-					`${className} flex ${exitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`,
-					examShieldActive && "[&_[data-testid='metadata-toggle']]:hidden",
-				)}
-			>
-				{empty && (
-					<ConversationEmptyState
-						title="New session"
-						description="The teacher will open by probing what you already know."
-					/>
-				)}
-				{children}
-			</div>
-			{tail}
-		</ConversationContent>
+		<SessionEvidenceProvider>
+			<ConversationContent className="min-h-full gap-0 p-0" style={exitFloor ? { minHeight: `max(100%, ${exitFloor}px)` } : undefined}>
+				<div
+					ref={columnRef}
+					data-session-find-root=""
+					data-exam-shield={examShieldActive ? "active" : undefined}
+					className={cn(
+						`${className} flex ${exitFloor ? "flex-none" : "flex-1"} flex-col gap-4 pt-4`,
+						examShieldActive && "[&_[data-testid='metadata-toggle']]:hidden",
+					)}
+				>
+					{empty && (
+						<ConversationEmptyState
+							title="New session"
+							description="The teacher will open by probing what you already know."
+						/>
+					)}
+					{children}
+					<SessionEvidenceLedger />
+				</div>
+				{tail}
+			</ConversationContent>
+		</SessionEvidenceProvider>
 	);
 }
 

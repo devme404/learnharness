@@ -29,6 +29,7 @@ export * from "./source-label.ts";
 export * from "./render-settings.ts";
 
 export * from "./question-core.ts";
+export * from "./confidence-calibration.ts";
 // The event bus (push architecture, 2026-10-02): vocabulary + emit/subscribe
 // for every layer; the browser shell consumes the types + the runtime names
 // through this barrel (shell law: pure core via @/src/core only).
@@ -181,6 +182,7 @@ export {
 	type LazyWindowPlan,
 	type PrerequisiteProbeTarget,
 } from "./curriculum/index.ts";
+export * from "./curriculum/chapter-state.ts";
 export {
 	parseCurriculumAction,
 	applyCurriculumAction,

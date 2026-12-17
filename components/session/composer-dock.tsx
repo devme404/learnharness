@@ -656,6 +656,21 @@ export function DockOverlay({
 	};
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
+	// Explicit evidence review (session-evidence jump): fold the expanded
+	// NATIVE answer form into its existing collapsed bar so the reviewed
+	// card and explanation are unobscured. Visual-only state — the form and
+	// its draft/selection stay mounted; plugin/practice docks ignore this,
+	// and the existing bar/resume-cue expands the check back for answering.
+	useEffect(() => {
+		const onEvidenceJump = () => {
+			if (!pending || pluginQuestion || unreadablePlugin || practice) return;
+			if (!expandedRef.current) return;
+			expandIntentRef.current = false;
+			setExpanded(false);
+		};
+		window.addEventListener("lh:evidence-jump", onEvidenceJump);
+		return () => window.removeEventListener("lh:evidence-jump", onEvidenceJump);
+	}, [pending, pluginQuestion, unreadablePlugin, practice]);
 	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
 	// while a question waits with the dock CLOSED — behind its reveal
 	// invitation or collapsed by scroll — Enter is never dead. Any live

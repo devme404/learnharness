@@ -16,6 +16,8 @@
   <a href="https://discord.gg/5tCHHQEB2e">Discord</a>
 </p>
 
+> **Dtudy fork:** This repository is the Dtudy fork of LearnHarness. The download and release links on this page point to upstream LearnHarness; fork builds are local (see the [Dtudy guide](docs/dtudy-renewal.md) and [local Linux build and install](docs/local-linux-install.md)).
+
 LearnHarness uses AI agents to plan and teach lessons from your current understanding to your goal. It builds a detailed picture of what you understand and how you reason. That picture is updated as you learn.
 
 Instead of just giving you an explanation, it uses your answers and thinking to decide what you need next. Teaching builds understanding one reasoning step at a time. Practice makes it usable. A persistent knowledge graph carries it across sessions.

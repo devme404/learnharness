@@ -130,6 +130,36 @@ function stripJsonCodeFences(raw: string): string {
 	return trimmed;
 }
 
+function canonicalizeValue(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonicalizeValue);
+	if (value && typeof value === "object") {
+		const record = value as Record<string, unknown>;
+		const out: Record<string, unknown> = {};
+		for (const key of Object.keys(record).sort()) {
+			if (record[key] !== undefined) out[key] = canonicalizeValue(record[key]);
+		}
+		return out;
+	}
+	return value;
+}
+
+function isTriageOnlyOperations(operations: SchedulePatchOp[]): boolean {
+	return (
+		operations.length > 0 &&
+		operations.every((operation) => operation.op === "triage_defer_nodes")
+	);
+}
+
+function stableTriagePatchId(summary: string, operations: SchedulePatchOp[]): string {
+	const text = JSON.stringify(canonicalizeValue({ summary, operations }));
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < text.length; i += 1) {
+		hash ^= text.charCodeAt(i);
+		hash = Math.imul(hash, 0x01000193) >>> 0;
+	}
+	return `patch_${hash.toString(16).padStart(8, "0")}`;
+}
+
 function validateConstraint(raw: unknown, nowIso: string, index: number): ScheduleConstraint {
 	if (!isRecord(raw)) {
 		throw new ScheduleNegotiationError(`Operation[${index}].constraint must be an object`);
@@ -238,8 +268,14 @@ function validateOperation(raw: unknown, nowIso: string, index: number): Schedul
 			if (typeof raw.courseId !== "string" || !raw.courseId.trim()) {
 				throw new ScheduleNegotiationError(`Operation[${index}] missing courseId`);
 			}
-			if (!Array.isArray(raw.nodeIds) || !raw.nodeIds.every((id) => typeof id === "string" && id.trim().length > 0)) {
-				throw new ScheduleNegotiationError(`Operation[${index}] nodeIds must be non-empty strings`);
+			if (
+				!Array.isArray(raw.nodeIds) ||
+				raw.nodeIds.length === 0 ||
+				!raw.nodeIds.every((id) => typeof id === "string" && id.trim().length > 0)
+			) {
+				throw new ScheduleNegotiationError(
+					`Operation[${index}] nodeIds must be a non-empty array of non-empty strings`,
+				);
 			}
 			const reason =
 				typeof raw.reason === "string" && raw.reason.trim().length > 0
@@ -248,7 +284,7 @@ function validateOperation(raw: unknown, nowIso: string, index: number): Schedul
 			return {
 				op: "triage_defer_nodes",
 				courseId: raw.courseId.trim(),
-				nodeIds: raw.nodeIds.map((id) => id.trim()),
+				nodeIds: [...new Set(raw.nodeIds.map((id) => id.trim()))],
 				reason,
 			};
 		}
@@ -279,14 +315,17 @@ export function parseAndValidateSchedulePatch(rawText: string, nowIso: string): 
 	}
 
 	const operations = parsed.operations.map((op, index) => validateOperation(op, nowIso, index));
+	const summary = parsed.summary.trim();
 	const patchId =
 		typeof parsed.patchId === "string" && parsed.patchId.trim().length > 0
 			? parsed.patchId.trim()
-			: `patch_${Date.now()}`;
+			: isTriageOnlyOperations(operations)
+				? stableTriagePatchId(summary, operations)
+				: `patch_${Date.now()}`;
 
 	const patch: SchedulePatch = {
 		patchId,
-		summary: parsed.summary.trim(),
+		summary,
 		operations,
 		createdAt:
 			typeof parsed.createdAt === "string" && parsed.createdAt.trim().length > 0

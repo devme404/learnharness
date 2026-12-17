@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -242,7 +242,10 @@ export function WorkspaceNav({ collapsed }: { collapsed: boolean }) {
 	const pathname = usePathname() ?? "/";
 	const pendingHotspots = usePendingHotspots();
 	return (
-		<nav aria-label="Workspace navigation" className={cn("flex shrink-0 flex-col gap-0.5 px-2 pb-1", collapsed && "items-center")}>
+		<nav
+			aria-label="Workspace navigation"
+			className={cn("flex shrink-0 flex-col gap-0.5 px-2 pb-2 pt-2", collapsed && "items-center")}
+		>
 			{WORKSPACE_NAV.map((item) => {
 				const active = item.isActive(pathname);
 				const link = (
@@ -253,7 +256,7 @@ export function WorkspaceNav({ collapsed }: { collapsed: boolean }) {
 						aria-current={active ? "page" : undefined}
 						data-testid={`rail-nav-${item.id}`}
 						className={cn(
-							"lh-no-drag relative flex h-8 items-center rounded-control border text-sm transition-colors",
+							"lh-no-drag lh-sidebar-nav group relative flex h-8 items-center rounded-control border text-sm transition-colors",
 							collapsed ? "w-10 justify-center px-0" : "gap-2.5 px-2",
 							active
 								? "border-border-subtle bg-surface-elevated font-medium text-ink-primary shadow-[var(--shadow-card)]"
@@ -261,7 +264,10 @@ export function WorkspaceNav({ collapsed }: { collapsed: boolean }) {
 						)}
 					>
 						<item.icon
-							className={cn("size-4 shrink-0", active && "text-accent-ink")}
+							className={cn(
+								"size-4 shrink-0",
+								active ? "text-accent-ink" : "text-ink-tertiary group-hover:text-ink-primary",
+							)}
 							strokeWidth={1.6}
 						/>
 						{!collapsed && <span className="truncate">{item.label}</span>}
@@ -269,8 +275,15 @@ export function WorkspaceNav({ collapsed }: { collapsed: boolean }) {
 							<span
 								aria-label={`${pendingHotspots} pending code defense hotspots`}
 								data-testid="rail-code-badge"
-								className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-accent-solid"
-							/>
+								className={cn(
+									"flex items-center justify-center rounded-full border border-accent-border bg-accent-subtle font-medium leading-none text-accent-ink tabular-nums",
+									collapsed
+										? "absolute -right-0.5 -top-0.5 h-4 min-w-4 px-0.5 text-xs"
+										: "ml-auto h-4 min-w-4 px-1 text-xs",
+								)}
+							>
+								{pendingHotspots > 99 ? "99+" : pendingHotspots}
+							</span>
 						)}
 					</Link>
 				);
@@ -291,6 +304,7 @@ export function NewSessionControl({ collapsed }: { collapsed: boolean }) {
 	const router = useRouter();
 	const [menuOpen, setMenuOpen] = useState(false);
 	const rootRef = useRef<HTMLDivElement>(null);
+	const menuRef = useRef<HTMLDivElement>(null);
 	const menuButtonRef = useRef<HTMLButtonElement>(null);
 	const go = (href: string) => {
 		setMenuOpen(false);
@@ -298,14 +312,27 @@ export function NewSessionControl({ collapsed }: { collapsed: boolean }) {
 	};
 	useEffect(() => {
 		if (!menuOpen) return;
+		const menuItems = () =>
+			Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+		menuItems()[0]?.focus?.();
 		const onPointerDown = (event: PointerEvent) => {
 			if (rootRef.current?.contains(event.target as Node)) return;
 			setMenuOpen(false);
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
-			setMenuOpen(false);
-			menuButtonRef.current?.focus();
+			if (event.key === "Escape") {
+				setMenuOpen(false);
+				menuButtonRef.current?.focus?.();
+				return;
+			}
+			if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+			const items = menuItems();
+			if (items.length === 0) return;
+			event.preventDefault();
+			const current = items.indexOf(document.activeElement as HTMLButtonElement);
+			const delta = event.key === "ArrowDown" ? 1 : -1;
+			const next = current < 0 ? (delta === 1 ? 0 : items.length - 1) : (current + delta + items.length) % items.length;
+			items[next]?.focus?.();
 		};
 		document.addEventListener("pointerdown", onPointerDown);
 		document.addEventListener("keydown", onKeyDown);
@@ -358,14 +385,19 @@ export function NewSessionControl({ collapsed }: { collapsed: boolean }) {
 				</button>
 			</div>
 			{menuOpen && (
-				<div className="absolute left-2 right-2 top-full z-30 mt-0.5 flex flex-col gap-0.5 rounded-card border border-border-subtle bg-surface-elevated p-1 shadow-[var(--shadow-popover)]">
-					<button type="button" data-testid="new-session-teach" onClick={() => go("/chat/new")} className="flex h-7 items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary hover:bg-surface-hover hover:text-ink-primary">
+				<div
+					ref={menuRef}
+					role="menu"
+					aria-label="New session mode"
+					className="absolute left-2 right-2 top-full z-30 mt-0.5 flex flex-col gap-0.5 rounded-card border border-border-subtle bg-surface-elevated p-1 shadow-[var(--shadow-popover)]"
+				>
+					<button type="button" role="menuitem" data-testid="new-session-teach" onClick={() => go("/chat/new")} className="flex h-7 items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary hover:bg-surface-hover hover:text-ink-primary">
 						<PlusIcon className="size-3.5" strokeWidth={1.6} /> Teach
 					</button>
-					<button type="button" data-testid="new-session-practice" onClick={() => go("/chat/new?mode=practice")} className="flex h-7 items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary hover:bg-surface-hover hover:text-ink-primary">
+					<button type="button" role="menuitem" data-testid="new-session-practice" onClick={() => go("/chat/new?mode=practice")} className="flex h-7 items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary hover:bg-surface-hover hover:text-ink-primary">
 						<DumbbellIcon className="size-3.5" strokeWidth={1.6} /> Practice
 					</button>
-					<button type="button" data-testid="new-session-explore" onClick={() => go("/chat/new?mode=free_explore")} className="flex h-7 items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary hover:bg-surface-hover hover:text-ink-primary">
+					<button type="button" role="menuitem" data-testid="new-session-explore" onClick={() => go("/chat/new?mode=free_explore")} className="flex h-7 items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary hover:bg-surface-hover hover:text-ink-primary">
 						<CompassIcon className="size-3.5" strokeWidth={1.6} /> Explore
 					</button>
 				</div>
@@ -425,6 +457,26 @@ export function SidebarFooter({ collapsed }: { collapsed: boolean }) {
 	);
 }
 
+function PanelHeader({ label, action }: { label: string; action?: ReactNode }) {
+	return (
+		<div className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1 pt-2">
+			<span className="text-xs font-medium text-ink-secondary">{label}</span>
+			{action}
+		</div>
+	);
+}
+
+function PanelError({ message, onRetry }: { message: string; onRetry: () => void }) {
+	return (
+		<div role="alert" className="flex flex-col items-start gap-1.5">
+			<p className="text-xs leading-relaxed text-ink-secondary">{message}</p>
+			<Button type="button" size="xs" variant="outline" onClick={onRetry}>
+				Retry
+			</Button>
+		</div>
+	);
+}
+
 interface SidebarCourse {
 	courseId: string;
 	title: string;
@@ -439,18 +491,27 @@ interface SidebarTerm {
 export function CoursesContextPanel() {
 	const router = useRouter();
 	const [data, setData] = useState<{ courses: SidebarCourse[]; terms: SidebarTerm[] } | null>(null);
+	const [failed, setFailed] = useState(false);
+	const [attempt, setAttempt] = useState(0);
 	useEffect(() => {
 		let cancelled = false;
+		setFailed(false);
+		setData(null);
 		void fetch("/api/curriculum", { cache: "no-store" })
-			.then((res) => (res.ok ? (res.json() as Promise<{ courses?: SidebarCourse[]; terms?: SidebarTerm[] }>) : null))
-			.then((body) => {
-				if (!cancelled && body) setData({ courses: body.courses ?? [], terms: body.terms ?? [] });
+			.then(async (res) => {
+				if (!res.ok) throw new Error("curriculum read failed");
+				return (await res.json()) as { courses?: SidebarCourse[]; terms?: SidebarTerm[] };
 			})
-			.catch(() => {});
+			.then((body) => {
+				if (!cancelled) setData({ courses: body.courses ?? [], terms: body.terms ?? [] });
+			})
+			.catch(() => {
+				if (!cancelled) setFailed(true);
+			});
 		return () => {
 			cancelled = true;
 		};
-	}, []);
+	}, [attempt]);
 	const terms = data?.terms ?? [];
 	const courses = data?.courses ?? [];
 	const grouped = [
@@ -461,13 +522,19 @@ export function CoursesContextPanel() {
 		},
 	].filter((group) => group.courses.length > 0);
 	return (
-		<div className="flex min-h-0 flex-1 flex-col">
-			<div className="flex shrink-0 items-center justify-between px-3 py-1.5">
-				<span className="text-xs font-medium text-ink-tertiary">Courses</span>
-				<Link href="/courses?tab=import" className="text-xs text-ink-secondary hover:text-ink-primary">Import</Link>
-			</div>
+		<div className="flex min-h-0 flex-1 flex-col border-t border-border-subtle">
+			<PanelHeader
+				label="Courses"
+				action={<Link href="/courses?tab=import" className="text-xs text-ink-secondary hover:text-ink-primary">Import</Link>}
+			/>
 			<OverlayScrollArea className="flex min-h-0 flex-1 flex-col">
-				{courses.length === 0 ? (
+				{failed ? (
+					<div className="px-3 py-2">
+						<PanelError message="Courses could not be loaded." onRetry={() => setAttempt((n) => n + 1)} />
+					</div>
+				) : data === null ? (
+					<p role="status" className="px-3 py-2 text-sm text-ink-secondary">Loading…</p>
+				) : courses.length === 0 ? (
 					<p className="px-3 py-2 text-sm text-ink-secondary">No courses yet.</p>
 				) : (
 					<div className="flex flex-col pb-2">
@@ -482,8 +549,9 @@ export function CoursesContextPanel() {
 											<button
 												type="button"
 												onClick={() => router.push(`/courses?course=${encodeURIComponent(course.courseId)}`)}
-												className="flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+												className="group flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
 											>
+												<BookOpenIcon className="size-3.5 shrink-0 text-ink-tertiary group-hover:text-ink-primary" strokeWidth={1.6} />
 												<span className="min-w-0 flex-1 truncate">{course.title}</span>
 											</button>
 										</li>
@@ -502,29 +570,40 @@ export function CoursesContextPanel() {
 export function CodeContextPanel() {
 	const router = useRouter();
 	const [projects, setProjects] = useState<Array<{ projectId: string; name: string }> | null>(null);
+	const [failed, setFailed] = useState(false);
+	const [attempt, setAttempt] = useState(0);
 	useEffect(() => {
 		let cancelled = false;
+		setFailed(false);
+		setProjects(null);
 		void fetch("/api/local-projects", { cache: "no-store" })
-			.then((res) => (res.ok ? (res.json() as Promise<{ projects?: Array<{ projectId: string; name: string }> }>) : null))
+			.then(async (res) => {
+				if (!res.ok) throw new Error("projects read failed");
+				return (await res.json()) as { projects?: Array<{ projectId: string; name: string }> };
+			})
 			.then((body) => {
-				if (!cancelled) setProjects(body?.projects ?? []);
+				if (!cancelled) setProjects(body.projects ?? []);
 			})
 			.catch(() => {
-				if (!cancelled) setProjects([]);
+				if (!cancelled) setFailed(true);
 			});
 		return () => {
 			cancelled = true;
 		};
-	}, []);
+	}, [attempt]);
 	return (
-		<div className="flex min-h-0 flex-1 flex-col">
-			<div className="flex shrink-0 items-center justify-between px-3 py-1.5">
-				<span className="text-xs font-medium text-ink-tertiary">Repositories</span>
-				<Link href="/code" className="text-xs text-ink-secondary hover:text-ink-primary">Code</Link>
-			</div>
+		<div className="flex min-h-0 flex-1 flex-col border-t border-border-subtle">
+			<PanelHeader
+				label="Repositories"
+				action={<Link href="/code" className="text-xs text-ink-secondary hover:text-ink-primary">Code</Link>}
+			/>
 			<OverlayScrollArea className="flex min-h-0 flex-1 flex-col">
-				{projects === null ? (
-					<p className="px-3 py-2 text-sm text-ink-secondary">Loading…</p>
+				{failed ? (
+					<div className="px-3 py-2">
+						<PanelError message="Repositories could not be loaded." onRetry={() => setAttempt((n) => n + 1)} />
+					</div>
+				) : projects === null ? (
+					<p role="status" className="px-3 py-2 text-sm text-ink-secondary">Loading…</p>
 				) : projects.length === 0 ? (
 					<p className="px-3 py-2 text-sm leading-relaxed text-ink-secondary">
 						No repositories connected. Bind one from the Code workspace.
@@ -536,9 +615,9 @@ export function CodeContextPanel() {
 								<button
 									type="button"
 									onClick={() => router.push("/code")}
-									className="flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+									className="group flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-sm text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary"
 								>
-									<Code2Icon className="size-3.5 shrink-0" strokeWidth={1.6} />
+									<Code2Icon className="size-3.5 shrink-0 text-ink-tertiary group-hover:text-ink-primary" strokeWidth={1.6} />
 									<span className="min-w-0 flex-1 truncate">{project.name}</span>
 								</button>
 							</li>
@@ -554,10 +633,8 @@ export function CodeContextPanel() {
  *  mount real context panels below. */
 export function CanvasContextPanel({ label }: { label: string }) {
 	return (
-		<div className="flex min-h-0 flex-1 flex-col">
-			<div className="px-3 py-1.5">
-				<span className="text-xs font-medium text-ink-tertiary">{label}</span>
-			</div>
+		<div className="flex min-h-0 flex-1 flex-col border-t border-border-subtle">
+			<PanelHeader label={label} />
 			<p className="px-3 py-2 text-sm leading-relaxed text-ink-secondary">
 				Full-canvas workspace.
 			</p>
@@ -594,15 +671,17 @@ export function GraphContextPanel() {
 	}, [load]);
 	const empty = summary !== null && summary.propositions === 0;
 	return (
-		<div className="flex min-h-0 flex-1 flex-col">
-			<div className="flex shrink-0 items-center justify-between px-3 py-1.5">
-				<span className="text-xs font-medium text-ink-tertiary">Graph</span>
-				{summary !== null && (
-					<span className="text-xs tabular-nums text-ink-tertiary">
-						{summary.propositions} {summary.propositions === 1 ? "node" : "nodes"}
-					</span>
-				)}
-			</div>
+		<div className="flex min-h-0 flex-1 flex-col border-t border-border-subtle">
+			<PanelHeader
+				label="Graph"
+				action={
+					summary !== null ? (
+						<span className="text-xs tabular-nums text-ink-tertiary">
+							{summary.propositions} {summary.propositions === 1 ? "node" : "nodes"}
+						</span>
+					) : undefined
+				}
+			/>
 			<OverlayScrollArea className="flex min-h-0 flex-1 flex-col">
 				{summary === null ? null : empty ? (
 					<div className="flex flex-col items-start gap-2 px-3 py-2">
@@ -669,23 +748,18 @@ export function DrillsContextPanel() {
 		};
 	}, [attempt]);
 	return (
-		<div className="flex min-h-0 flex-1 flex-col">
-			<div className="flex shrink-0 items-center justify-between px-3 py-1.5">
-				<span className="text-xs font-medium text-ink-tertiary">Drills</span>
-				<Link href="/drills" className="text-xs text-ink-secondary hover:text-ink-primary">All courses</Link>
-			</div>
+		<div className="flex min-h-0 flex-1 flex-col border-t border-border-subtle">
+			<PanelHeader
+				label="Drills"
+				action={<Link href="/drills" className="text-xs text-ink-secondary hover:text-ink-primary">All courses</Link>}
+			/>
 			<OverlayScrollArea className="flex min-h-0 flex-1 flex-col">
 				{failed ? (
-					<div className="flex flex-col items-start gap-1.5 px-3 py-2">
-						<p className="text-sm leading-relaxed text-ink-secondary">
-							Courses could not be loaded.
-						</p>
-						<Button type="button" size="xs" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
-							Retry
-						</Button>
+					<div className="px-3 py-2">
+						<PanelError message="Courses could not be loaded." onRetry={() => setAttempt((n) => n + 1)} />
 					</div>
 				) : courses === null ? (
-					<p className="px-3 py-2 text-sm text-ink-secondary">Loading…</p>
+					<p role="status" className="px-3 py-2 text-sm text-ink-secondary">Loading…</p>
 				) : courses.length === 0 ? (
 					<p className="px-3 py-2 text-sm leading-relaxed text-ink-secondary">
 						No courses yet. Import a syllabus to drill its chapters.

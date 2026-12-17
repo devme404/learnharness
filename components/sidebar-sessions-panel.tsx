@@ -53,6 +53,7 @@ export function SessionsPanel() {
 	const interactions = useInteractionLayers();
 	const { open, toggle } = useSidebar();
 	const [chats, setChats] = useState<ChatListItem[] | null>(null);
+	const [loadFailed, setLoadFailed] = useState(false);
 	const [query, setQuery] = useState("");
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
 	useEffect(() => {
@@ -124,11 +125,14 @@ export function SessionsPanel() {
 		refreshInFlightRef.current = true;
 		try {
 			const res = await fetch("/api/chats", { cache: "no-store" });
+			if (!res.ok) throw new Error(`chats read failed (${res.status})`);
 			const d = (await res.json()) as { chats: ChatListItem[] };
+			setLoadFailed(false);
 			setChats(d.chats);
 		} catch {
-			// a transient failure keeps the last snapshot
-			setChats((prev) => prev ?? []);
+			// a transient failure keeps the last snapshot; an initial failure
+			// must not turn into the "No sessions yet" empty-state lie.
+			setLoadFailed(true);
 		} finally {
 			refreshInFlightRef.current = false;
 		}
@@ -486,10 +490,10 @@ export function SessionsPanel() {
 	});
 
 	return (
-		<div className="flex min-h-0 flex-1 flex-col">
+		<div className="flex min-h-0 flex-1 flex-col border-t border-border-subtle">
 			<PluginSidebarActions>{null}</PluginSidebarActions>
 				<div className="flex items-center justify-between gap-2 px-3 pb-1 pt-2">
-					<span className="text-xs font-medium text-ink-tertiary">Sessions</span>
+					<span className="text-xs font-medium text-ink-secondary">Sessions</span>
 					{organization && (
 						<Hint label="Add folder" side="bottom">
 							<button
@@ -592,9 +596,9 @@ export function SessionsPanel() {
 				</div>
 
 				{folderFailure && (
-					<div role="alert" data-testid="sidebar-folder-error" className="mx-3 mt-2 flex items-start gap-2 text-xs text-error">
+					<div role="alert" data-testid="sidebar-folder-error" className="mx-3 mt-2 flex items-start gap-2 text-xs text-danger-fg">
 						<span className="min-w-0 flex-1">{folderFailure}</span>
-						<button type="button" onClick={clearFolderFailure} className="shrink-0 text-muted-foreground hover:text-foreground">Dismiss</button>
+						<button type="button" onClick={clearFolderFailure} className="shrink-0 text-ink-tertiary hover:text-ink-primary">Dismiss</button>
 					</div>
 				)}
 
@@ -611,9 +615,18 @@ export function SessionsPanel() {
 						</div>
 					)}
 					{rows === null ? (
-						<div className="px-4 py-4 text-xs text-muted-foreground">Loading…</div>
+						loadFailed ? (
+							<div role="alert" className="flex flex-col items-start gap-1.5 px-4 py-4 text-xs text-ink-secondary">
+								Sessions could not be loaded.
+								<Button type="button" size="xs" variant="outline" onClick={() => void refresh()}>
+									Retry
+								</Button>
+							</div>
+						) : (
+							<div role="status" className="px-4 py-4 text-xs text-ink-tertiary">Loading…</div>
+						)
 					) : rows.length === 0 && (
-						<div className="px-4 py-4 text-xs text-muted-foreground">
+						<div className="px-4 py-4 text-xs text-ink-tertiary">
 							{query.trim() ? "No sessions match." : "No sessions yet."}
 						</div>
 					)}

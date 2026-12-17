@@ -826,7 +826,7 @@ export function GraphChromeRow({
 	return (
 		<>
 			{!isEmpty && (
-				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-card border border-border-subtle bg-surface-elevated px-1 py-1">
+				<div className="graph-chrome-fade-in w-56 min-w-0 max-w-full shrink rounded-card border border-border-subtle bg-surface-elevated px-1 py-1">
 					<Hint
 						// ⌘F focuses node search (surface-scoped registry action).
 						label="Search nodes"
@@ -1002,6 +1002,7 @@ export function GraphView({
 	onPracticeSelectionChange,
 	onChainSelectClose,
 	folderFilterSlot,
+	leftControls,
 	colorLens = "clusters",
 	onSnapshot,
 	onStartNodeSession,
@@ -1012,6 +1013,10 @@ export function GraphView({
 	/** Where the folder filter control portals: the home header's top-left
 	 *  chrome, after the sidebar toggle. Absent → no folder filter control. */
 	folderFilterSlot?: HTMLElement | null;
+	/** Workspace-owned canvas controls (sidebar toggle, view mode, lens,
+	 *  folder filter slot). Rendered in the same wrapping toolbar row as the
+	 *  graph actions so the two groups can never overlap. */
+	leftControls?: React.ReactNode;
 	/** PRACTICE SELECT (owner vision, 2026-10-04): the LIFTED, persistent
 	 *  pick set — every check/clear in the chain table (however opened)
 	 *  reports the full node list up immediately; the composer-side chip
@@ -1780,76 +1785,82 @@ export function GraphView({
 			<PluginGraphActions folderFilterVisible={folderFilter !== null} />
 
 			{/* Legend + filters: search box and per-state toggle rows. */}
-			{/* Top-right controls — separate floating containers (owner,
-			    graph-view round 2). Row order (2026-09-17): search,
-			    coverage, import, gear — coverage sits between search and
-			    import; the gear keeps the corner. items-start (not center)
-			    so the search container's no-match note can grow downward
-			    without shifting its siblings — every control is 36px tall
-			    (header band, 2026-09-20), top alignment pins the row.
-			    Coverage renders even when the graph is EMPTY — an empty
-			    graph with unextracted sessions is exactly when it matters
-			    (extract → the graph gains nodes).
-			    lh-no-drag (2026-09-17): home.tsx's floating drag strip
-			    underlays this row — Electron's drag mask ignores z-index,
-			    so without an explicit carve-out the controls were
-			    unclickable in the desktop app (owner report). The old
-			    flex-wrap (narrow-window wave, 2026-09-17) folded the row
-			    onto two lines below the sidebar threshold — owner rejected
-			    it (2026-09-20): one row always, the search shrinks (see
-			    the header-band comment on the column below). */}
-			{/* Header band (owner, 2026-09-20): the controls sit IN the
-			    header's visual row — top-2 aligns with the sidebar toggle's
-			    band (header py-2, toggle h-9), every control slimmed to 36px.
-			    The width cap lives HERE on the absolute element (100% resolves
-			    against the full-bleed parent) — the row NEVER wraps (owner
-			    rejected the two-row fold); in narrow windows the search is
-			    the flexible element and shrinks instead. */}
-			<div data-graph-right-chrome="" className="lh-no-drag lh-wco-floating absolute top-2 z-10 flex flex-col items-end gap-2">
-			{/* z-20 (2026-09-20): the row paints above the cost number below
-			    it — without this, the later-in-DOM cost control layered over
-			    the settings/coverage dropdowns (owner report), still hoverable
-			    and clickable on top of them. The row is a stacking context, so
-			    its open dropdowns cover the number; clicks land on the panel. */}
-			<div className="relative z-20 flex min-w-0 items-start gap-2">
-				{/* The actions row (empty-graph chrome wave, owner 2026-09-25):
-				    Import Notes always — the empty graph's entry point; search +
-				    settings only when nodes exist, fading in on their mount. */}
-				{folderFilter}
-				<GraphChromeRow
-					isEmpty={isEmpty}
-					query={query}
-					onQuery={setQuery}
-					noMatch={snapshot !== null && visibleIds.size === 0 && query.trim() !== ""}
-					importing={importing}
-					searchInputRef={searchInputRef}
-					onImportFiles={onImportFiles}
-					settings={settings}
-					changeSettings={changeSettings}
-					onOpenChains={() => setChainsOpen(true)}
-				/>
-			</div>
-
-			<NotesImportErrors errors={notesImport.errors} />
-			<NotesImportNotices notices={notesImport.notices} />
-			{/* Top-right tail (owner, 2026-09-20): the pipeline cost number —
-			    just a number, hover-highlighted, dropdown breakdown — then
-			    the running-pipeline pills under it. Lives BELOW the actions
-			    row so narrow windows can never push it over the composer
-			    the way the old bottom-left stack did; the whole top-right
-			    cluster is one column, right-aligned. */}
-			{costs && costs.runs.length > 0 && <GraphCostControl costs={costs} />}
-			{pipelineRuns.map((run) => (
+			{/* One wrapping top toolbar for BOTH the workspace controls
+			    (sidebar toggle, view/lens switches, folder filter) and the
+			    graph actions (search, chains, extract, settings), plus the
+			    right-aligned cost/pipeline tail below the actions. Flow layout
+			    means the two groups wrap onto a new line instead of overlapping
+			    when the actual graph pane (after sidebar width) is too narrow;
+			    wide panes keep the original single row. pointer-events-none on
+			    the empty rail keeps the canvas pannable between groups; each
+			    group opts back in. lh-no-drag (2026-09-17): home.tsx's
+			    floating drag strip underlays this row — Electron's drag mask
+			    ignores z-index, so the control groups keep an explicit
+			    carve-out. */}
+			<div
+				data-graph-top-toolbar=""
+				className="pointer-events-none absolute inset-x-0 top-2 z-20 flex flex-wrap items-start justify-between gap-x-3 gap-y-2 pl-3 pr-2"
+			>
+				{leftControls ? (
+					<div
+						data-testid="graph-top-left-controls"
+						className="lh-no-drag pointer-events-auto flex min-w-0 max-w-full flex-wrap items-center gap-2"
+					>
+						{leftControls}
+					</div>
+				) : null}
+				{/* Right clearance mirrors lh-wco-floating: 0.5rem base (parent
+				    pr-2), plus native overlay + companion-reveal offsets
+				    (the custom properties are defined on this element). */}
 				<div
-					key={run.id}
-					className="flex items-center gap-2 rounded-full border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs text-ink-secondary shadow-[var(--shadow-popover)]"
+					data-graph-right-chrome=""
+					className="lh-no-drag pointer-events-auto ml-auto flex w-max min-w-0 max-w-[calc(100%_-_var(--lh-wco-right,0px)_-_var(--lh-panel-reveal-offset,0px))] shrink flex-col items-end gap-2 mr-[calc(var(--lh-wco-right,0px)_+_var(--lh-panel-reveal-offset,0px))]"
 				>
-					<Loader2Icon className="size-3.5 shrink-0 animate-spin" />
-					<span className="capitalize">{run.phase}</span>
-					<span className="max-w-48 truncate text-foreground">{run.title}</span>
-					<span className="tabular-nums">{Math.max(0, Math.round((Date.now() - run.startedAt) / 1000))}s</span>
+					{/* z-20 (2026-09-20): the row paints above the cost number below
+					    it — without this, the later-in-DOM cost control layered over
+					    the settings/coverage dropdowns (owner report), still hoverable
+					    and clickable on top of them. The row is a stacking context, so
+					    its open dropdowns cover the number; clicks land on the panel. */}
+					<div className="relative z-20 flex w-full min-w-0 flex-wrap items-start justify-end gap-2">
+						{/* The actions row (empty-graph chrome wave, owner 2026-09-25):
+						    Import Notes always — the empty graph's entry point; search +
+						    settings only when nodes exist, fading in on their mount. */}
+						{folderFilter}
+						<GraphChromeRow
+							isEmpty={isEmpty}
+							query={query}
+							onQuery={setQuery}
+							noMatch={snapshot !== null && visibleIds.size === 0 && query.trim() !== ""}
+							importing={importing}
+							searchInputRef={searchInputRef}
+							onImportFiles={onImportFiles}
+							settings={settings}
+							changeSettings={changeSettings}
+							onOpenChains={() => setChainsOpen(true)}
+						/>
+					</div>
+
+					<NotesImportErrors errors={notesImport.errors} />
+					<NotesImportNotices notices={notesImport.notices} />
+					{/* Top-right tail (owner, 2026-09-20): the pipeline cost number —
+					    just a number, hover-highlighted, dropdown breakdown — then
+					    the running-pipeline pills under it. Lives BELOW the actions
+					    row so narrow windows can never push it over the composer
+					    the way the old bottom-left stack did; the whole top-right
+					    cluster is one column, right-aligned. */}
+					{costs && costs.runs.length > 0 && <GraphCostControl costs={costs} />}
+					{pipelineRuns.map((run) => (
+						<div
+							key={run.id}
+							className="flex items-center gap-2 rounded-full border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs text-ink-secondary shadow-[var(--shadow-popover)]"
+						>
+							<Loader2Icon className="size-3.5 shrink-0 animate-spin" />
+							<span className="capitalize">{run.phase}</span>
+							<span className="max-w-48 truncate text-foreground">{run.title}</span>
+							<span className="tabular-nums">{Math.max(0, Math.round((Date.now() - run.startedAt) / 1000))}s</span>
+						</div>
+					))}
 				</div>
-			))}
 			</div>
 
 			{selected && !isEmpty && (() => {

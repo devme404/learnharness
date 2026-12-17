@@ -33,6 +33,11 @@ import {
 	type DayBudgetResolution,
 } from "./budget.ts";
 import {
+	buildDeferredNodeIndex,
+	isNodeDeferredAnywhere,
+	isNodeDeferredInCourse,
+} from "./deferrals.ts";
+import {
 	computeOuterFringe,
 	DEFAULT_WARMUP_RETENTION_THRESHOLD,
 	estimateStateRetrievability,
@@ -142,6 +147,8 @@ interface CandidateBundle {
 	totalGain: number;
 	bundleScore: number;
 	courseKey: string;
+	/** Due/relearning obligation protected from optional probes/new work. */
+	obligation: boolean;
 }
 
 export function normalizeEnergyLevel(energy: EnergyLevel | undefined): number {
@@ -550,40 +557,12 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		return own.length === 1 ? own[0] : undefined;
 	};
 
-	const pickPrimaryCourseForNode = (
-		nodeId: string,
-		courseIds: ReadonlyArray<string>,
-	): string | undefined => {
-		if (courseIds.length === 0) return undefined;
-		if (!hasCourseCatalog) {
-			return [...new Set(courseIds)].filter((cid) => !blockedCourseIds.has(cid)).sort()[0];
-		}
-		const eligible = [...new Set(courseIds)]
-			.filter((cid) => {
-				const c = courseById.get(cid);
-				return c ? isCourseSchedulable(c) && !blockedCourseIds.has(cid) : false;
-			})
-			.sort();
-		if (eligible.length === 0) return undefined;
-		const currentMatch = eligible.find((cid) => {
-			const currentId = courseById.get(cid)?.currentChapterId;
-			if (!currentId) return false;
-			return (chaptersByNodeId.get(nodeId) ?? []).some(
-				(ch) => ch.courseId === cid && ch.chapterId === currentId,
-			);
-		});
-		return currentMatch ?? eligible[0];
-	};
+	const deferredIndex = buildDeferredNodeIndex(
+		input.deferredNodeIdsByCourse,
+		tombstones,
+	);
 
 	const primaryCourseByNode = new Map<string, string>();
-	const nodeForFringe: SchedulableNode[] = [];
-	for (const node of nodeById.values()) {
-		const primary = pickPrimaryCourseForNode(node.id, node.courseIds ?? []);
-		if (primary) primaryCourseByNode.set(node.id, primary);
-		if (hasCourseCatalog && !primary) continue;
-		nodeForFringe.push(node);
-	}
-
 	const stateLookup = {
 		getNodeState(nodeId: string, courseId?: string): DerivedNodeState | undefined {
 			if (
@@ -599,11 +578,44 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	const lookupState = (nodeId: string, courseId?: string) =>
 		stateLookup.getNodeState(nodeId, courseId ?? primaryCourseByNode.get(nodeId));
 
-	const deferredSet = new Set<string>();
-	if (input.deferredNodeIdsByCourse) {
-		for (const list of Object.values(input.deferredNodeIdsByCourse)) {
-			for (const rawId of list) deferredSet.add(resolveTombstoneChain(rawId, tombstones));
-		}
+	const pickPrimaryCourseForNode = (
+		nodeId: string,
+		courseIds: ReadonlyArray<string>,
+	): string | undefined => {
+		if (courseIds.length === 0) return undefined;
+		const eligible = [...new Set(courseIds)]
+			.filter((cid) => {
+				if (blockedCourseIds.has(cid) || isNodeDeferredInCourse(deferredIndex, nodeId, cid)) {
+					return false;
+				}
+				if (!hasCourseCatalog) return true;
+				const c = courseById.get(cid);
+				return c ? isCourseSchedulable(c) : false;
+			})
+			.sort();
+		if (eligible.length === 0) return undefined;
+		const currentMatch = eligible.find((cid) => {
+			const currentId = courseById.get(cid)?.currentChapterId;
+			if (!currentId) return false;
+			return (chaptersByNodeId.get(nodeId) ?? []).some(
+				(ch) => ch.courseId === cid && ch.chapterId === currentId,
+			);
+		});
+		if (currentMatch) return currentMatch;
+		// Prefer a course with grounded scoped evidence instead of lending another
+		// course's unseen state as primary attribution.
+		const groundedMatch = eligible.find((cid) =>
+			isStateGrounded(stateLookup.getNodeState(nodeId, cid)),
+		);
+		return groundedMatch ?? eligible[0];
+	};
+
+	const nodeForFringe: SchedulableNode[] = [];
+	for (const node of nodeById.values()) {
+		const primary = pickPrimaryCourseForNode(node.id, node.courseIds ?? []);
+		if (primary) primaryCourseByNode.set(node.id, primary);
+		if (hasCourseCatalog && !primary) continue;
+		nodeForFringe.push(node);
 	}
 
 	const fringe = computeOuterFringe({
@@ -724,12 +736,15 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		const warmups: QueueItem[] = [];
 		for (const weakId of fNode.weakPremiseIds) {
 			const weakNode = nodeById.get(weakId);
-			const weakPrimary = weakNode
-				? pickPrimaryCourseForNode(weakId, weakNode.courseIds ?? [])
-				: undefined;
-			if (hasCourseCatalog && !weakPrimary) continue;
+			if (!weakNode) continue;
+			const weakCourseIds = weakNode.courseIds ?? [];
+			const weakPrimary = pickPrimaryCourseForNode(weakId, weakCourseIds);
+			if ((hasCourseCatalog || weakCourseIds.length > 0) && !weakPrimary) continue;
+			if (weakCourseIds.length === 0 && isNodeDeferredAnywhere(deferredIndex, weakId)) {
+				continue;
+			}
 			const weakState = lookupState(weakId, weakPrimary);
-			if (!weakNode || weakState?.schedulingPolicy === "shadow_retired") continue;
+			if (weakState?.schedulingPolicy === "shadow_retired") continue;
 			const weakR = estimateStateRetrievability(weakState, nowMs);
 			const weakGain = computeExpectedReadinessGain({
 				nodeId: weakId,
@@ -777,6 +792,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			totalGain,
 			bundleScore,
 			courseKey: primaryCourseId ?? "__general__",
+			obligation: false,
 		});
 	}
 
@@ -791,7 +807,11 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			continue;
 		}
 		const primaryCourseId = pickPrimaryCourseForNode(node.id, courseIds);
-		if (hasCourseCatalog && !primaryCourseId) {
+		if ((hasCourseCatalog || courseIds.length > 0) && !primaryCourseId) {
+			if (!skippedNodeIds.includes(node.id)) skippedNodeIds.push(node.id);
+			continue;
+		}
+		if (courseIds.length === 0 && isNodeDeferredAnywhere(deferredIndex, node.id)) {
 			if (!skippedNodeIds.includes(node.id)) skippedNodeIds.push(node.id);
 			continue;
 		}
@@ -800,8 +820,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		if (!state) continue;
 		if (
 			state.schedulingPolicy === "shadow_retired" ||
-			state.schedulingPolicy === "dormant" ||
-			deferredSet.has(node.id)
+			state.schedulingPolicy === "dormant"
 		) {
 			if (!skippedNodeIds.includes(node.id)) skippedNodeIds.push(node.id);
 			continue;
@@ -812,7 +831,10 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		const minBand = course?.targetRetentionBand[0] ?? 0.82;
 		const isDue = state.fsrs.due > 0 && state.fsrs.due <= nowMs + MS_PER_DAY;
 		const hasMisconception = state.activeMisconceptions.length > 0 || !state.regimeVerified;
-		const needsExternalProbe = state.grounding === "externally_covered" && state.tier === 0;
+		const needsExternalProbe =
+			state.grounding === "externally_covered" &&
+			state.tier === 0 &&
+			state.fsrs.reps === 0;
 
 		if (!isDue && r >= minBand && !hasMisconception && !needsExternalProbe) {
 			continue;
@@ -855,6 +877,8 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			nowMs,
 		});
 
+		const isReviewObligation =
+			actionKind !== "l2_probe" && (isDue || state.fsrs.state === 3);
 		const repairBoost = hasMisconception ? 1.25 : 1.0;
 		const { priorityScore, deferredByEnergy } = applyEnergyAndPriority(
 			node,
@@ -889,19 +913,23 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			totalGain: primary.expectedReadinessGain,
 			bundleScore: priorityScore,
 			courseKey: primaryCourseId ?? "__general__",
+			obligation: isReviewObligation,
 		});
 	}
 
-	// 3. Budgeted knapsack selection ordered by unified Priority(a).
-	bundles.sort((a, b) =>
-		b.bundleScore !== a.bundleScore
+	// 3. Budgeted knapsack selection: due/relearning obligations are selected
+	//    before optional probes/new work within the same budget, slot and course
+	//    constraints, then each group keeps unified Priority(a) ordering.
+	bundles.sort((a, b) => {
+		if (a.obligation !== b.obligation) return a.obligation ? -1 : 1;
+		return b.bundleScore !== a.bundleScore
 			? b.bundleScore - a.bundleScore
 			: a.primary.nodeId < b.primary.nodeId
 				? -1
 				: a.primary.nodeId > b.primary.nodeId
 					? 1
-					: 0,
-	);
+					: 0;
+	});
 
 	let remainingMinutes = budgetMinutes;
 	const courseUsedMinutes = new Map<string, number>();

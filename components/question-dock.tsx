@@ -67,28 +67,29 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 // ─── The question card's static geometry ────────────────────────────────────
 // Shared by the card's JSX and by questionCardStandIn below (answered cards
 // measure a stand-in of the question card, so both solve the same layout).
-const QC_LABEL = "mb-1 text-xs font-medium text-ink-secondary";
-const QC_QUESTION = "mb-3 font-medium";
+const QC_LABEL = "mb-1 flex items-center gap-1.5 text-xs font-medium text-ink-secondary";
+const QC_LABEL_TICK = "h-3 w-0.5 shrink-0 rounded-full bg-accent-solid";
+const QC_QUESTION = "mb-3 text-base font-medium";
 const QC_CONTEXT = "mb-3 text-sm text-ink-secondary";
 const QC_OPTION_LIST = "flex flex-col gap-2 pb-2";
-const QC_OPTION_ROW = "flex items-center gap-3 rounded-card border border-border-subtle px-3 py-2 text-left text-sm outline-none transition-colors";
+const QC_OPTION_ROW = "relative flex items-center gap-3 rounded-control border border-border-subtle px-3 py-2 text-left text-sm outline-none transition-colors";
 const QC_OPTION_MARK = "flex size-4 shrink-0 items-center justify-center border";
 const QC_OPTION_LETTER = "text-xs font-medium leading-none";
 // Let markdown wrap or scroll locally rather than widening the row.
 const QC_OPTION_LABEL = "min-w-0";
-const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
+const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink-tertiary";
 const OTHER_PLACEHOLDER = "Type your own answer…";
 // The confidence row has no separator: its padding (CONFIDENCE_ROW_PAD,
 // question-layout.ts) centers the slider between the last option (whose
 // list ends in 8px) and whatever follows — 8+6 above, 14 below (owner).
-const QC_CONFIDENCE_ROW = "flex items-center gap-3";
-const QC_CONFIDENCE_LABEL = "shrink-0 text-xs font-medium text-ink-secondary";
-const QC_CONFIDENCE_TRACK = "relative h-4 min-w-0 flex-1";
-// Balanced gaps (owner): the rail is inset 8px in its track on both ends,
-// so label→rail is the 12px flex gap + 8px. The slot fits "100%" exactly,
-// so rail→"100%" is that same 12px + 8px; shorter values sit CENTERED in
-// it, splitting their spare width across both sides.
-const QC_CONFIDENCE_VALUE = "w-[4ch] shrink-0 text-center text-sm tabular-nums text-ink-secondary";
+const QC_CONFIDENCE_ROW = "flex flex-col gap-1.5";
+const QC_CONFIDENCE_HEAD = "flex items-baseline justify-between gap-3";
+const QC_CONFIDENCE_LABEL = "text-sm font-medium text-ink-secondary";
+const QC_CONFIDENCE_TRACK = "relative h-4 min-w-0";
+const QC_CONFIDENCE_LEGEND = "flex items-center justify-between text-xs text-ink-tertiary";
+// Sized for "100%", shorter values right-aligned against the rail end.
+const QC_CONFIDENCE_VALUE = "w-[4ch] shrink-0 text-right text-sm font-medium tabular-nums text-ink-primary";
+const CONFIDENCE_HEADING = "Confidence — chance you’re right";
 
 /** The question card's label: the tool's own name for probe-phase calls. */
 export function questionCardLabel(tool: string | undefined, kind: string, questionType: string | undefined): string {
@@ -128,7 +129,7 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 	};
 	const contents = (live: HTMLElement) => [...live.childNodes].map((n) => (n instanceof HTMLElement ? cloneWithImageSizes(n) : n.cloneNode(true)));
 	const question = el("div", "",
-		el("div", QC_LABEL, c.label + (c.multiSelect ? " · select all that apply" : "")),
+		el("div", QC_LABEL, el("span", QC_LABEL_TICK), c.label + (c.multiSelect ? " · select all that apply" : "")),
 		el("div", QC_QUESTION, ...contents(c.question)),
 	);
 	if (c.context) question.append(el("div", QC_CONTEXT, ...contents(c.context)));
@@ -151,9 +152,14 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 	const confidence = c.kind === "quiz"
 		? el("div", CONFIDENCE_ROW_PAD,
 			el("div", QC_CONFIDENCE_ROW,
-				el("span", QC_CONFIDENCE_LABEL, "Confidence"),
+				el("div", QC_CONFIDENCE_HEAD,
+					el("span", QC_CONFIDENCE_LABEL, CONFIDENCE_HEADING),
+					el("span", QC_CONFIDENCE_VALUE, "50%")),
 				el("div", QC_CONFIDENCE_TRACK),
-				el("span", QC_CONFIDENCE_VALUE, "50%")))
+				el("div", QC_CONFIDENCE_LEGEND,
+					el("span", "", "0%"),
+					el("span", "", "50% = guess"),
+					el("span", "", "100%"))))
 		: null;
 	return { question, options, confidence };
 }
@@ -358,17 +364,17 @@ export function QuestionDockBar({
 				onClick={onExpand}
 				className="dock-variant flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/40"
 			>
-				<span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-					<PlayIcon className="size-3.5" />
+				<span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent-subtle text-accent-ink">
+					<PlayIcon className="size-3.5" strokeWidth={1.6} />
 				</span>
 				<span className="min-w-0 flex-1">
-					<span className="block font-ui text-sm font-medium">Check your understanding</span>
-					<span className="block text-xs text-muted-foreground">
+					<span className="block font-ui text-sm font-medium text-ink-primary">Check your understanding</span>
+					<span className="block text-xs text-ink-secondary">
 						<QuestionPreview>{question}</QuestionPreview>
 					</span>
 				</span>
-				<span className="flex shrink-0 items-center gap-1 font-ui text-xs font-medium text-primary">
-					Open <ChevronRightIcon className="size-3.5" />
+				<span className="flex shrink-0 items-center gap-1 font-ui text-xs font-medium text-accent-ink">
+					Open <ChevronRightIcon className="size-3.5" strokeWidth={1.6} />
 				</span>
 			</button>
 		);
@@ -380,15 +386,16 @@ export function QuestionDockBar({
 			onClick={onExpand}
 			className="dock-variant flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm transition-colors hover:bg-accent/40"
 		>
-			<span className="shrink-0 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+			<span aria-hidden className="h-4 w-0.5 shrink-0 rounded-full bg-accent-solid" />
+			<span className="shrink-0 font-ui text-xs font-medium text-ink-secondary">
 				{label ??
 							toolLabel ??
 							(toolName === "quiz" ? "Check" : toolName === "explain" ? "Explain" : "Question")}
 			</span>
-			<span className="min-w-0 flex-1 text-muted-foreground">
+			<span className="min-w-0 flex-1 text-ink-secondary">
 				<QuestionPreview>{question}</QuestionPreview>
 			</span>
-			<span className="flex shrink-0 items-center gap-1 font-ui text-xs font-medium">
+			<span className="flex shrink-0 items-center gap-1 font-ui text-xs font-medium text-ink-primary">
 				Answer <ArrowDownIcon className="size-3.5" />
 			</span>
 		</button>
@@ -875,14 +882,25 @@ function QuestionDockForm({
 	const confidenceRow = kind === "quiz" ? (
 			<div ref={confidenceRef} data-question-confidence="" className={CONFIDENCE_ROW_PAD}>
 				<div className={QC_CONFIDENCE_ROW}>
-					<span
-						className={cn(
-							QC_CONFIDENCE_LABEL,
-							sel.dontKnow ? "text-muted-foreground/50" : "text-muted-foreground",
-						)}
-					>
-						Confidence
-					</span>
+					<div className={QC_CONFIDENCE_HEAD}>
+						<span
+							className={cn(
+								QC_CONFIDENCE_LABEL,
+								sel.dontKnow ? "text-ink-tertiary" : "text-ink-secondary",
+							)}
+						>
+							{CONFIDENCE_HEADING}
+						</span>
+						<span
+							data-testid="confidence-value"
+							className={cn(
+								QC_CONFIDENCE_VALUE,
+								sel.dontKnow && "text-ink-tertiary",
+							)}
+						>
+							{sel.dontKnow ? "—" : `${CONFIDENCE_STOPS[confIdx]}%`}
+						</span>
+					</div>
 					<div
 						className={cn(QC_CONFIDENCE_TRACK, sel.dontKnow && "opacity-40")}
 						data-testid="confidence-track"
@@ -910,9 +928,9 @@ function QuestionDockForm({
 							step={1}
 							value={CONFIDENCE_STOPS[confIdx]}
 							disabled={sel.dontKnow}
-							aria-label="Confidence — the probability your selected answer is correct"
+							aria-label="Confidence — chance you’re right"
 							aria-valuetext={`${CONFIDENCE_STOPS[confIdx]} percent`}
-							title="The probability your selected answer is correct — 50% is a coin flip. Adjust with ←/→."
+							title="Chance your selected answer is right — 50% is a guess. Adjust with ←/→."
 							data-testid="confidence-slider"
 							onChange={(e) => {
 								// Snap to the nearest stop; the rendered VALUE is the stop's own
@@ -937,20 +955,11 @@ function QuestionDockForm({
 							)}
 						/>
 					</div>
-					<span
-						data-testid="confidence-value"
-						className={cn(
-							// Balanced gaps (owner): the rail is inset 8px in its
-							// track on both ends, so label→rail is the 12px flex gap
-							// + 8px. The slot fits "100%" exactly, so rail→"100%" is
-							// that same 12px + 8px; shorter values sit CENTERED in
-							// it, splitting their spare width across both sides.
-							QC_CONFIDENCE_VALUE,
-							sel.dontKnow && "text-muted-foreground/50",
-						)}
-					>
-						{sel.dontKnow ? "—" : `${CONFIDENCE_STOPS[confIdx]}%`}
-					</span>
+					<div className={QC_CONFIDENCE_LEGEND} aria-hidden="true">
+						<span>0%</span>
+						<span>50% = guess</span>
+						<span>100%</span>
+					</div>
 				</div>
 			</div>
 	) : null;
@@ -960,6 +969,7 @@ function QuestionDockForm({
 	const questionPart = (
 		<div ref={questionPartRef} data-question-part="">
 			<div className={QC_LABEL}>
+				<span aria-hidden className={QC_LABEL_TICK} />
 				{questionCardLabel(toolName, kind, qd.questionType)}
 				{qd.mode === "multi-select" && " · select all that apply"}
 			</div>
@@ -989,10 +999,17 @@ function QuestionDockForm({
 							onClick={() => toggle(i)}
 							className={cn(
 								QC_OPTION_ROW,
-								isSel ? "border-accent-border bg-accent-subtle" : "hover:bg-surface-hover",
+								isSel ? "border-accent-border bg-accent-subtle" : "border-border-subtle hover:bg-surface-hover",
 								i === kbdIdx && !isSel && "ring-1 ring-accent-border bg-accent-subtle",
 							)}
 						>
+							<span
+								aria-hidden
+								className={cn(
+									"absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-accent-solid transition-opacity",
+									isSel ? "opacity-100" : "opacity-0",
+								)}
+							/>
 							<span
 								className={cn(
 									QC_OPTION_MARK,
@@ -1001,7 +1018,7 @@ function QuestionDockForm({
 								)}
 							>
 								{letter ? (
-									<span data-option-letter={letter} className={cn(QC_OPTION_LETTER, !isSel && "text-muted-foreground/70")}>
+									<span data-option-letter={letter} className={cn(QC_OPTION_LETTER, !isSel && "text-ink-tertiary")}>
 										{letter}
 									</span>
 								) : isSel && (
@@ -1041,16 +1058,23 @@ function QuestionDockForm({
 							// Option-row layout + radio circle (owner); the dashed
 							// outline stays — this is the deliberate non-answer.
 							QC_OPTION_ROW, "border-dashed",
-							sel.dontKnow ? "border-primary text-foreground" : "text-muted-foreground",
+							sel.dontKnow ? "border-primary text-ink-primary" : "text-ink-secondary",
 							kbdIdx === optionCount && !sel.dontKnow && "ring-1 ring-accent-border bg-accent-subtle",
 						)}
 					>
+						<span
+							aria-hidden
+							className={cn(
+								"absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-primary transition-opacity",
+								sel.dontKnow ? "opacity-100" : "opacity-0",
+							)}
+						/>
 						<span
 							className={cn(
 								QC_OPTION_MARK, "rounded-full",
 								sel.dontKnow
 									? "border-primary bg-primary text-primary-foreground"
-									: "border-muted-foreground/40",
+									: "border-ink-tertiary",
 							)}
 						>
 							{sel.dontKnow && <span className="size-1.5 rounded-full bg-current" />}
@@ -1073,12 +1097,19 @@ function QuestionDockForm({
 						)}
 					>
 						<span
+							aria-hidden
+							className={cn(
+								"absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-primary transition-opacity",
+								sel.otherSelected ? "opacity-100" : "opacity-0",
+							)}
+						/>
+						<span
 							className={cn(
 								QC_OPTION_MARK,
 								qd.mode === "multi-select" ? "rounded-control" : "rounded-full",
 								sel.otherSelected
 									? "border-primary bg-primary text-primary-foreground"
-									: "border-muted-foreground/40",
+									: "border-ink-tertiary",
 							)}
 						>
 							{sel.otherSelected && (
@@ -1180,7 +1211,7 @@ function QuestionDockForm({
 			    is for dumping, soon dictated; the button submits); text mode
 			    keeps "Your answer" with Enter-to-submit. */}
 			<form
-				className="border-t border-border/75 p-1.5"
+				className="border-t border-border-subtle p-1.5"
 				onSubmit={(e) => {
 					e.preventDefault();
 					submit();
@@ -1190,7 +1221,8 @@ function QuestionDockForm({
 					data-testid={qd.mode === "text" ? "answer-field" : "thinking-field"}
 					className="rounded-card border border-border-subtle bg-surface-canvas transition-colors focus-within:border-accent-border"
 				>
-					<div className="px-2.5 pt-2 font-ui text-xs font-medium text-ink-secondary">
+					<div className="flex items-center gap-1.5 px-2.5 pt-2 font-ui text-xs font-medium text-ink-secondary">
+						<span aria-hidden className="h-3 w-0.5 shrink-0 rounded-full bg-accent-solid" />
 						{qd.mode === "text" ? "Your answer" : "YOUR THINKING"}
 					</div>
 					<LearnerImageStrip clipboard={clipboard} />
@@ -1222,7 +1254,7 @@ function QuestionDockForm({
 								}
 							}}
 							placeholder="Type your answer…"
-							className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
+							className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-ink-tertiary"
 						/>
 					) : (
 						<PathInput
@@ -1255,7 +1287,7 @@ function QuestionDockForm({
 							}}
 							placeholder="Why this answer? Whatever comes to mind."
 							className={cn(
-								"field-sizing-content lh-input max-h-48 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70",
+								"field-sizing-content lh-input max-h-48 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-ink-tertiary",
 								// Phase-scaled prominence: teaching invites depth,
 								// probing stays quick.
 								phase === "teach" ? "min-h-[4.5rem]" : "min-h-10",
@@ -1263,7 +1295,7 @@ function QuestionDockForm({
 						/>
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
-						<span aria-hidden className="pl-1.5 font-ui text-xs text-muted-foreground">
+						<span aria-hidden className="pl-1.5 font-ui text-xs text-ink-tertiary">
 								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 						</span>
 						{onSkip && (

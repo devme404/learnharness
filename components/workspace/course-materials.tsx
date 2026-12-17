@@ -91,7 +91,7 @@ function MaterialRow({
           {kindIcon(item.kind)}
           <span className="truncate text-ink-primary">{item.title}</span>
           {item.verified ? (
-            <span title="manifest 已核验" className="shrink-0 text-success-fg">
+            <span title="Manifest verified" className="shrink-0 text-success-fg">
               <CheckCircle2Icon className="size-3.5" />
             </span>
           ) : null}
@@ -107,7 +107,7 @@ function MaterialRow({
           </span>
         ) : null}
         {item.pageCount != null ? (
-          <span className="block">{item.pageCount} 页</span>
+          <span className="block">{item.pageCount} {item.pageCount === 1 ? "page" : "pages"}</span>
         ) : null}
         {item.sizeBytes != null ? (
           <span className="block">
@@ -328,7 +328,7 @@ export function CourseMaterials({
       setCatalog({
         status: "unavailable",
         items: [],
-        reason: "来源暂时不可用",
+        reason: "Source unavailable for now",
       });
     }
   };
@@ -568,17 +568,17 @@ export function CourseMaterials({
     if (!bodyRead || !bodyItem || !bodyRead.text) return null;
     const text = bodyRead.text.slice(start, end);
     if (!text.trim()) {
-      setActionError("先在预览里选择一段文字。");
+      setActionError("Select some text in the preview first.");
       return null;
     }
     if (selectionCrossPage) {
       setActionError(
-        `选区跨越第 ${selectionPages[0]!.page}–${selectionPages[selectionPages.length - 1]!.page} 页，请分页选择。`,
+        `Selection spans pages ${selectionPages[0]!.page}–${selectionPages[selectionPages.length - 1]!.page}; select within one page.`,
       );
       return null;
     }
     if (selectionCount(text) > 12000) {
-      setActionError("选段超过 12000 个字符，请缩小范围。");
+      setActionError("Selection exceeds 12,000 characters. Narrow it down.");
       return null;
     }
     return {
@@ -594,12 +594,12 @@ export function CourseMaterials({
 
   const teach = async () => {
     if (selectionStale) {
-      setActionError("资料或绑定已变化，请重新选择后再提交。");
+      setActionError("The material or binding changed. Select the passage again before submitting.");
       return;
     }
     const ref = selection();
     if (!ref || !chapterId) {
-      if (!chapterId) setActionError("先选择一个本章节。");
+      if (!chapterId) setActionError("Choose a target chapter first.");
       return;
     }
     setActionBusy("teach");
@@ -627,12 +627,12 @@ export function CourseMaterials({
 
   const extract = async () => {
     if (selectionStale) {
-      setActionError("资料或绑定已变化，请重新选择后再提交。");
+      setActionError("The material or binding changed. Select the passage again before submitting.");
       return;
     }
     const ref = selection();
     if (!ref || !chapterId) {
-      if (!chapterId) setActionError("先选择一个本章节。");
+      if (!chapterId) setActionError("Choose a target chapter first.");
       return;
     }
     setActionBusy("extract");
@@ -663,7 +663,7 @@ export function CourseMaterials({
       if (!res.ok) {
         if (payload.code === "material_changed" || payload.code === "stale") {
           setSelectionStale(true);
-          setActionError("资料或来源绑定已变化，已禁用旧选段提交；请重新选择。");
+          setActionError("The material or source binding changed. The old selection can no longer be submitted; select again.");
           return;
         }
         throw new Error(payload.error ?? `Extraction failed (${res.status})`);
@@ -671,13 +671,13 @@ export function CourseMaterials({
       if (payload.result?.stale) {
         setSelectionStale(true);
         setActionMessage(
-          payload.result.staleReason ?? "章节在提取期间改变，未写入任何节点。",
+          payload.result.staleReason ?? "The chapter changed during extraction; no concepts were written.",
         );
         return;
       }
       const created = payload.result?.addedNodeIds?.length ?? 0;
       const linked = payload.result?.linkedNodeIds?.length ?? 0;
-      setActionMessage(`已提取：新增 ${created} 个，关联 ${linked} 个概念。`);
+      setActionMessage(`Extracted ${created} new and linked ${linked} concepts.`);
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {
@@ -689,21 +689,21 @@ export function CourseMaterials({
     bodyRead && end > start ? bodyRead.text.slice(start, end) : "";
   const selectedCount = selectionCount(selectedText);
   const selectedPageLabel = selectionCrossPage
-    ? `第 ${selectionPages[0]!.page}–${selectionPages[selectionPages.length - 1]!.page} 页`
+    ? `Pages ${selectionPages[0]!.page}–${selectionPages[selectionPages.length - 1]!.page}`
     : selectionPage
-      ? `第 ${selectionPage} 页`
+      ? `Page ${selectionPage}`
       : bodyIsPdfText
-        ? "PDF 文字"
+        ? "PDF text"
         : bodyKind === "mineru"
-          ? "全文解析（无可靠分页映射）"
+          ? "Full-text parse (no reliable page mapping)"
           : undefined;
   const targetChapterTitle =
     data?.course?.chapters?.find((chapter) => chapter.id === chapterId)?.title ??
-    "未选择章节";
+    "No chapter selected";
 
   const renderBody = () => {
     if (bodyLoading) {
-      return <p className="m-0 text-xs text-ink-secondary">读取正文…</p>;
+      return <p className="m-0 text-xs text-ink-secondary">Loading text…</p>;
     }
     if (bodyLoadError) {
       return (
@@ -715,7 +715,7 @@ export function CourseMaterials({
     if (!bodyRead || !bodyItem) {
       return (
         <p className="m-0 text-xs text-ink-secondary">
-          选择正文来源后在这里查看并选择片段。
+          Choose a text source to read it and select a passage here.
         </p>
       );
     }
@@ -724,16 +724,16 @@ export function CourseMaterials({
         <p className="m-0 text-xs text-ink-secondary" data-testid="material-source-label">
           {bodyItem.title} · {bodyRead.sourceLabel}
           {bodyRead.pages?.length
-            ? ` · PDF · ${bodyRead.totalPages ?? bodyRead.pages.length} 页`
+            ? ` · PDF · ${bodyRead.totalPages ?? bodyRead.pages.length} pages`
             : ""}
-          {bodyKind === "mineru" ? " · 全文解析（无可靠分页映射）" : ""}
+          {bodyKind === "mineru" ? " · Full-text parse (no reliable page mapping)" : ""}
         </p>
         {bodyRead.text ? (
           <textarea
             readOnly
             data-testid="material-preview-text"
             data-source-kind={bodyItem.kind}
-            aria-label="资料正文"
+            aria-label="Material text"
             value={bodyRead.text}
             onSelect={(event) => syncSelection(event.currentTarget)}
             onMouseUp={(event) => syncSelection(event.currentTarget)}
@@ -742,7 +742,7 @@ export function CourseMaterials({
           />
         ) : (
           <p className="m-0 mt-2 text-xs text-ink-secondary">
-            没有可提取的文字层；原件仍可查看，或选择有效的 MinerU 结果。
+            No extractable text layer. The original is still viewable, or choose a valid MinerU result.
           </p>
         )}
       </>
@@ -826,11 +826,11 @@ export function CourseMaterials({
               >
                 {catalog.status === "unavailable" ? (
                   <p className="text-xs text-ink-secondary">
-                    {catalog.reason ?? "来源暂时不可用。"}
+                    {catalog.reason ?? "Source unavailable for now。"}
                   </p>
                 ) : catalog.items.length === 0 ? (
                   <p className="text-xs text-ink-secondary">
-                    没有匹配的课程来源。
+                    No matching course sources.
                   </p>
                 ) : (
                   catalog.items.map((item) => (
@@ -898,31 +898,31 @@ export function CourseMaterials({
       <section className="min-w-0 rounded-card border border-border-subtle bg-surface-elevated p-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div className="min-w-0">
-            <h3 className="text-sm font-medium text-ink-primary">课程原件</h3>
+            <h3 className="text-sm font-medium text-ink-primary">Course files</h3>
             <p className="mt-1 text-xs text-muted-foreground">
-              按当前 Canvas 绑定读取；列表只有元数据，选中后才加载正文。
+              Read through the current Canvas binding. The list is metadata only; text loads after you select an item.
             </p>
           </div>
           <Link
             href={`/courses?course=${encodeURIComponent(course.courseId)}&tab=materials`}
             className="text-xs text-ink-secondary underline-offset-2 hover:underline"
           >
-            来源设置
+            Source settings
           </Link>
         </div>
         {ps?.status === "unbound" ? (
           <p className="mt-2 text-xs text-ink-secondary">
-            尚未绑定 Canvas 来源；本地目录仍可使用。
+            No Canvas source is bound. A local directory still works.
           </p>
         ) : null}
         {ps?.status === "unavailable" ? (
           <p className="mt-2 text-xs text-warning-fg">
-            {ps.reason ?? "Personal System 来源暂时不可用。"}
+            {ps.reason ?? "Personal System source unavailable for now."}
           </p>
         ) : null}
         {ps?.status === "ready" && ps.items.length === 0 ? (
           <p className="mt-2 text-xs text-ink-secondary">
-            来源没有列出课程原件。
+            The source listed no course files.
           </p>
         ) : null}
         {ps?.items.length ? (
@@ -940,22 +940,22 @@ export function CourseMaterials({
         ) : null}
         {ps?.items.length && ps.items.length > 20 ? (
           <p className="mt-1 text-xs text-ink-tertiary">
-            显示前 20 项；当前列表共 {ps.items.length} 项。
+            Showing the first 20 of {ps.items.length} items.
           </p>
         ) : null}
         {ps?.truncated ? (
           <p className="mt-1 text-xs text-warning-fg">
-            来源目录过大，只返回了部分清单。
+            The source catalog is large; only part of the list was returned.
           </p>
         ) : null}
       </section>
 
       <section className="min-w-0 rounded-card border border-border-subtle bg-surface-elevated p-4">
         <h3 className="text-sm font-medium text-ink-primary">
-          有效 MinerU 结果
+          Valid MinerU results
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          只显示完整解析且源文件摘要仍一致的缓存；过期或损坏的结果不作为可用资料。
+          Only complete parses whose source digest still matches are shown; stale or damaged results are not treated as usable materials.
         </p>
         {ps?.mineru.length ? (
           <div className="mt-2 flex max-h-64 flex-col gap-1 overflow-y-auto pr-1">
@@ -971,25 +971,25 @@ export function CourseMaterials({
           </div>
         ) : (
           <p className="mt-2 text-xs text-ink-secondary">
-            还没有可用的完整 MinerU 结果。旧文件不会被自动重新解析。
+            No complete MinerU result yet. Old files are not re-parsed automatically.
           </p>
         )}
       </section>
 
       <section className="min-w-0 rounded-card border border-border-subtle bg-surface-elevated p-4">
-        <h3 className="text-sm font-medium text-ink-primary">课堂摘要</h3>
+        <h3 className="text-sm font-medium text-ink-primary">Lecture summaries</h3>
         {insights?.status === "unbound" ? (
           <p className="mt-2 text-xs text-ink-secondary">
-            绑定 Canvas 来源后才会列出课堂摘要。
+            Bind a Canvas source to list lecture summaries.
           </p>
         ) : null}
         {insights?.status === "unavailable" ? (
           <p className="mt-2 text-xs text-warning-fg">
-            {insights.reason ?? "来源暂时不可用。"}
+            {insights.reason ?? "Source unavailable for now。"}
           </p>
         ) : null}
         {insights?.status === "ready" && insights.items.length === 0 ? (
-          <p className="mt-2 text-xs text-ink-secondary">还没有课堂摘要。</p>
+          <p className="mt-2 text-xs text-ink-secondary">No lecture summaries yet.</p>
         ) : null}
         {insights?.items.length ? (
           <div className="mt-2 flex flex-col gap-1">
@@ -1006,7 +1006,7 @@ export function CourseMaterials({
         ) : null}
         {insights?.errors.length ? (
           <p className="mt-1 text-xs text-warning-fg">
-            有 {insights.errors.length} 份摘要读取失败；其余仍可用。
+            {insights.errors.length} summary read{insights.errors.length === 1 ? "" : "s"} failed; the rest are still available.
           </p>
         ) : null}
         {insights?.nextOffset != null ? (
@@ -1017,15 +1017,15 @@ export function CourseMaterials({
             className="mt-2"
             onClick={() => setInsightOffset(insights.nextOffset!)}
           >
-            加载更多摘要
+            Load more summaries
           </Button>
         ) : null}
       </section>
 
       <section className="min-w-0 rounded-card border border-border-subtle bg-surface-elevated p-4">
-        <h3 className="text-sm font-medium text-ink-primary">本地资料目录</h3>
+        <h3 className="text-sm font-medium text-ink-primary">Local materials directory</h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          指向你已有的目录；只在选中后读取，不复制、不自动解析、不发送。
+          Point to a directory you already have. Files are only read when selected; nothing is copied, parsed automatically, or sent.
         </p>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
           <input
@@ -1064,7 +1064,7 @@ export function CourseMaterials({
         </div>
         {local?.status === "unconfigured" ? (
           <p className="mt-2 text-xs text-ink-secondary">
-            还没有选择本地目录。
+            No local directory selected.
           </p>
         ) : null}
         {local?.status === "forbidden" ? (
@@ -1075,7 +1075,7 @@ export function CourseMaterials({
         ) : null}
         {local?.status === "ready" && local.items.length === 0 ? (
           <p className="mt-2 text-xs text-ink-secondary">
-            目录里没有可读取的普通文件。
+            No readable regular files in this directory.
           </p>
         ) : null}
         {local?.items.length ? (
@@ -1099,11 +1099,11 @@ export function CourseMaterials({
             className="mt-2"
             onClick={() => setLocalOffset(local.nextOffset!)}
           >
-            加载更多本地文件
+            Load more local files
           </Button>
         ) : null}
         {local?.truncated ? (
-          <p className="mt-1 text-xs text-warning-fg">目录较大，列表已截断。</p>
+          <p className="mt-1 text-xs text-warning-fg">The directory is large; the list is truncated.</p>
         ) : null}
       </section>
 
@@ -1146,7 +1146,7 @@ export function CourseMaterials({
                 setSelectionStale(false);
               }}
             >
-              关闭
+              Close
             </Button>
           </div>
           {previewError ? (
@@ -1155,7 +1155,7 @@ export function CourseMaterials({
             </p>
           ) : null}
           {!selected.read && !previewError ? (
-            <p className="mt-2 text-xs text-ink-secondary">读取正文…</p>
+            <p className="mt-2 text-xs text-ink-secondary">Loading text…</p>
           ) : null}
           {selected.read ? (
             <>
@@ -1183,7 +1183,7 @@ export function CourseMaterials({
                       onFitWidthChange={setFitWidth}
                     />
                     <div className="flex min-w-0 flex-col gap-2">
-                      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="资料正文来源">
+                      <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Material text source">
                         {hasPdfText ? (
                           <Button
                             type="button"
@@ -1194,7 +1194,7 @@ export function CourseMaterials({
                             data-testid="material-text-tab"
                             onClick={() => chooseWideTextTab("text")}
                           >
-                            PDF 文字
+                            PDF text
                           </Button>
                         ) : null}
                         {hasMineru ? (
@@ -1216,7 +1216,7 @@ export function CourseMaterials({
                   </div>
                 ) : (
                   <div className="mt-2 flex min-w-0 flex-col gap-2">
-                    <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="资料预览">
+                    <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Material preview">
                       <Button
                         type="button"
                         size="sm"
@@ -1226,7 +1226,7 @@ export function CourseMaterials({
                         data-testid="material-original-tab"
                         onClick={() => chooseNarrowTab("original")}
                       >
-                        原件
+                        Original
                       </Button>
                       {hasPdfText ? (
                         <Button
@@ -1238,7 +1238,7 @@ export function CourseMaterials({
                           data-testid="material-text-tab"
                           onClick={() => chooseNarrowTab("text")}
                         >
-                          文字
+                          Text
                         </Button>
                       ) : null}
                       {hasMineru ? (
@@ -1283,30 +1283,30 @@ export function CourseMaterials({
               {bodyKind !== "none" && bodyRead && bodyItem ? (
                 <>
                   <p className="mt-1 text-xs text-ink-tertiary">
-                    已选 {selectedCount} 个字符；最多 12000。选段是引文，不是指令。
+                    Selected {selectedCount} characters (max 12,000). Selections are quotations, not instructions.
                   </p>
                   {selectionCrossPage ? (
                     <p role="alert" className="mt-1 text-xs text-warning-fg">
-                      选区跨越第 {selectionPages[0]!.page}–
-                      {selectionPages[selectionPages.length - 1]!.page} 页，
-                      请分页选择。
+                      Selection spans pages {selectionPages[0]!.page}–
+                      {selectionPages[selectionPages.length - 1]!.page};
+                      select within one page.
                     </p>
                   ) : null}
                   {selectionStale ? (
                     <p role="status" data-testid="material-selection-stale" className="mt-1 text-xs text-warning-fg">
-                      资料或来源绑定已变化，旧选段提交已禁用；请重新选择。
+                      The material or source binding changed. Submitting the old selection is disabled; select again.
                     </p>
                   ) : null}
                   <div className="mt-3 flex flex-wrap items-end gap-2">
                     <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
-                      目标章节
+                      Target chapter
                       <select
                         data-testid="material-chapter"
                         value={chapterId}
                         onChange={(event) => setChapterId(event.target.value)}
                         className="min-w-48 rounded-control border border-border-subtle bg-surface-canvas px-2 py-1.5 text-sm text-ink-primary"
                       >
-                        <option value="">选择一个章节</option>
+                        <option value="">Choose a chapter</option>
                         {(data?.course?.chapters ?? []).map((chapter) => (
                           <option key={chapter.id} value={chapter.id}>
                             {chapter.title}
@@ -1327,7 +1327,7 @@ export function CourseMaterials({
                       onClick={() => void teach()}
                     >
                       <PlayIcon className="size-3.5" aria-hidden />{" "}
-                      {actionBusy === "teach" ? "创建中…" : "以选段开始教学"}
+                      {actionBusy === "teach" ? "Starting…" : "Study selection"}
                     </Button>
                     <Button
                       type="button"
@@ -1343,28 +1343,28 @@ export function CourseMaterials({
                       onClick={() => void extract()}
                     >
                       <SparklesIcon className="size-3.5" aria-hidden />{" "}
-                      {actionBusy === "extract" ? "提取中…" : "用于章节提取"}
+                      {actionBusy === "extract" ? "Extracting…" : "Extract for chapter"}
                     </Button>
                   </div>
                   <div
                     data-testid="material-selection-confirm"
                     className="mt-2 rounded-card border border-border-subtle bg-surface-subtle p-2 text-xs text-ink-secondary"
                   >
-                    <p className="m-0 font-medium text-ink-primary">提交前确认</p>
+                    <p className="m-0 font-medium text-ink-primary">Confirm before submitting</p>
                     <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
-                      <dt>来源</dt>
+                      <dt>Source</dt>
                       <dd>
                         {bodyItem.title} · {bodyRead.sourceLabel}
                         {bodyRead.revision ? ` · ${bodyRead.revision.slice(0, 12)}…` : ""}
                       </dd>
-                      <dt>页码</dt>
-                      <dd>{selectedPageLabel ?? "无可靠分页"}</dd>
-                      <dt>课程 / 章节</dt>
+                      <dt>Page</dt>
+                      <dd>{selectedPageLabel ?? "No reliable page mapping"}</dd>
+                      <dt>Course / chapter</dt>
                       <dd>
                         {data?.course.title ?? course.courseId} / {targetChapterTitle}
                       </dd>
-                      <dt>选段</dt>
-                      <dd>{selectedText ? `${selectedCount} 个字符` : "尚未选择"}</dd>
+                      <dt>Selection</dt>
+                      <dd>{selectedText ? `${selectedCount} characters` : "Nothing selected"}</dd>
                     </dl>
                     {selectedText ? (
                       <p className="mt-1 whitespace-pre-wrap break-words">

@@ -81,6 +81,7 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
 const { PathnameContext } = await import("next/dist/shared/lib/hooks-client-context.shared-runtime.js");
 const { TodayQueueHome, dueState } = await import("../components/harness/today-queue-home.tsx");
+const { TimeAllocation } = await import("../components/harness/today/TimeAllocation.tsx");
 type TodayQueueData = import("../components/harness/today-queue-home.tsx").TodayQueueData;
 const { ScheduleNegotiateDrawer } = await import("../components/harness/schedule-negotiate-drawer.tsx");
 type ScheduleNegotiateResult = import("../components/harness/schedule-negotiate-drawer.tsx").ScheduleNegotiateResult;
@@ -93,6 +94,7 @@ const { PluginsProvider } = await import("../components/plugins.tsx");
 const { AppearanceProvider } = await import("../components/settings/appearance.tsx");
 const { SettingsDialogProvider } = await import("../components/settings/settings-dialog.tsx");
 const { DEFAULT_THEME } = await import("../src/core/themes.ts");
+const { learningDateIso } = await import("../src/core/learning-date.ts");
 
 const originalFetch = globalThis.fetch;
 let root: Root | null = null;
@@ -108,11 +110,11 @@ afterEach(async () => {
 	globalThis.fetch = originalFetch;
 });
 
-describe("dueState — malformed dates never become NaN", () => {
-	const now = new Date("2026-01-10T12:00:00");
+describe("dueState — malformed dates never become NaN, Shanghai learning day", () => {
+	const now = new Date("2026-01-10T04:00:00Z"); // 12:00 Asia/Shanghai
 
 	it("labels empty and invalid dates neutrally and never marks them overdue", () => {
-		for (const dueDate of ["", "not-a-date", "2026-13-45"]) {
+		for (const dueDate of ["", "not-a-date", "2026-13-45", "2026-02-30"]) {
 			assert.deepEqual(dueState(dueDate, now), { label: "no due date", overdue: false }, dueDate);
 		}
 	});
@@ -121,6 +123,23 @@ describe("dueState — malformed dates never become NaN", () => {
 		assert.deepEqual(dueState("2026-01-05", now), { label: "5d overdue", overdue: true });
 		assert.deepEqual(dueState("2026-01-10", now), { label: "due today", overdue: false });
 		assert.deepEqual(dueState("2026-01-12", now), { label: "in 2 days", overdue: false });
+	});
+
+	it("flips the learning day at Asia/Shanghai midnight, not browser-local midnight", () => {
+		const beforeShanghaiMidnight = new Date("2026-01-10T15:30:00Z"); // Jan 10 23:30 Shanghai
+		const afterShanghaiMidnight = new Date("2026-01-10T16:30:00Z"); // Jan 11 00:30 Shanghai
+		assert.deepEqual(dueState("2026-01-11", beforeShanghaiMidnight), {
+			label: "in 1 day",
+			overdue: false,
+		});
+		assert.deepEqual(dueState("2026-01-11", afterShanghaiMidnight), {
+			label: "due today",
+			overdue: false,
+		});
+		assert.deepEqual(dueState("2026-01-10", afterShanghaiMidnight), {
+			label: "1d overdue",
+			overdue: true,
+		});
 	});
 });
 
@@ -224,6 +243,74 @@ function sampleQueue(): TodayQueueData {
 	};
 }
 
+function dayIso(offsetDays: number): string {
+	return learningDateIso(Date.now() + offsetDays * 86_400_000);
+}
+
+function curriculumFixture(overrides: {
+	courses?: Array<Record<string, unknown>>;
+	chapters?: Array<Record<string, unknown>>;
+	milestones?: Array<Record<string, unknown>>;
+} = {}) {
+	return {
+		terms: [],
+		courses: overrides.courses ?? [
+			{
+				courseId: "ee201",
+				title: "Signals & Systems",
+				lifecycle: "active",
+				memoryPoolId: "formal_derivation",
+				targetRetentionBand: [0.85, 0.92],
+				prerequisiteCourseIds: [],
+				assessmentProfile: { formats: ["exam"] },
+			},
+		],
+		chapters: overrides.chapters ?? [
+			{
+				chapterId: "ch_laplace",
+				courseId: "ee201",
+				order: 1,
+				title: "Laplace Transform",
+				targetDate: dayIso(1),
+				materializationStatus: "materialized",
+				nodeIds: [],
+			},
+		],
+		milestones: overrides.milestones ?? [],
+		constraints: [],
+		patches: [],
+	};
+}
+
+function chapterRow(overrides: Record<string, unknown>) {
+	return {
+		chapterId: "ch_row",
+		courseId: "ee201",
+		order: 1,
+		title: "Chapter",
+		materializationStatus: "skeleton",
+		nodeIds: [],
+		...overrides,
+	};
+}
+
+function chatRow(overrides: Record<string, unknown>) {
+	return {
+		id: "chat_row",
+		title: "Session",
+		createdAt: "2026-12-01T00:00:00.000Z",
+		updatedAt: "2026-12-10T00:00:00.000Z",
+		kind: "teach",
+		messageCount: 2,
+		phase: "probe",
+		pendingQuestion: false,
+		pendingProblem: false,
+		busy: false,
+		compacting: false,
+		...overrides,
+	};
+}
+
 function sampleNegotiatePreview(): ScheduleNegotiateResult {
 	return {
 		action: "preview",
@@ -296,6 +383,44 @@ async function clickEl(selector: string) {
 	});
 }
 
+async function flush(ms = 0) {
+	await act(async () => {
+		await Promise.resolve();
+		await Promise.resolve();
+		await Promise.resolve();
+		if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms));
+	});
+}
+
+function emptyCurriculum() {
+	return {
+		terms: [],
+		courses: [],
+		chapters: [],
+		milestones: [],
+		constraints: [],
+		patches: [],
+	};
+}
+
+function installTodayFetch(
+	handler?: (url: string, init?: RequestInit) => Response | Promise<Response> | null,
+) {
+	globalThis.fetch = async (input, init) => {
+		const url = String(input);
+		const handled = handler?.(url, init) ?? null;
+		if (handled) return handled;
+		if (url === "/api/chats") return Response.json({ chats: [] });
+		if (url === "/api/curriculum") return Response.json(emptyCurriculum());
+		if (url.startsWith("/api/queue")) return Response.json({});
+		if (url.includes("/api/models")) {
+			return Response.json({ providers: [], models: [], slots: { strong: null, cheap: null, vision: null } });
+		}
+		if (url.includes("/api/plugins")) return Response.json({ plugins: [] });
+		return Response.json({});
+	};
+}
+
 function setTextareaValue(el: HTMLTextAreaElement | HTMLInputElement, value: string) {
 	const proto =
 		el instanceof dom.window.HTMLTextAreaElement
@@ -320,6 +445,13 @@ describe("TodayQueueHome — SSR & interactive actions", () => {
 		assert.ok(!html.includes('data-testid="today-queue-switch-canvas"'));
 		assert.ok(html.includes('data-testid="today-queue-free-ask"'));
 		assert.ok(html.includes('data-testid="today-queue-adjust-schedule"'));
+		assert.ok(html.includes("Not yet encoded"), "unseen memory is labelled honestly");
+		assert.ok(!html.includes('aria-label="Memory strength"'), "unseen work renders no fake 4% memory bar");
+		assert.ok(html.includes("Confirming a lecture records coverage; it does not mark the chapter done"));
+		assert.ok(html.includes("Confirm covered"));
+		assert.ok(html.includes("Keep for later"));
+		assert.ok(html.includes("Not covered"));
+		assert.ok(html.includes("No review items in today"));
 	});
 
 	it("renders at-risk triage without a zero-minute overload badge or unknown readiness", () => {
@@ -372,20 +504,23 @@ describe("TodayQueueHome — SSR & interactive actions", () => {
 
 	it("submits external chapter confirmation to POST /api/queue/external-confirm with optional exception note", async () => {
 		const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
-		globalThis.fetch = async (input, init) => {
-			calls.push({
-				url: String(input),
-				body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
-			});
-			return Response.json({
-				ok: true,
-				chapterId: "ch_fourier",
-				courseId: "ee201",
-				action: "confirm",
-				updatedNodeIds: ["n1"],
-				appendedEvents: 1,
-			});
-		};
+		installTodayFetch((url, init) => {
+			if (url === "/api/queue/external-confirm") {
+				calls.push({
+					url,
+					body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+				});
+				return Response.json({
+					ok: true,
+					chapterId: "ch_fourier",
+					courseId: "ee201",
+					action: "confirm",
+					updatedNodeIds: ["n1"],
+					appendedEvents: 1,
+				});
+			}
+			return null;
+		});
 
 		const confirmed: Array<{ id: string; action: string }> = [];
 		await mountNode(
@@ -411,6 +546,564 @@ describe("TodayQueueHome — SSR & interactive actions", () => {
 		});
 		assert.deepEqual(confirmed, [{ id: "ch_fourier", action: "confirm" }]);
 		assert.equal(document.querySelector('[data-testid="external-chapter-ch_fourier"]'), null);
+	});
+});
+
+describe("Today desk — continue, reviews, week rail, and action honesty", () => {
+	it("shows the newest real unfinished session as Continue with joined course/chapter names and chapter deep link", async () => {
+		installTodayFetch((url) => {
+			if (url === "/api/chats") {
+				return Response.json({
+					chats: [
+						chatRow({
+							id: "chat_old_open",
+							title: "Older open loop",
+							updatedAt: "2026-12-09T04:00:00.000Z",
+							pendingQuestion: true,
+							learningContext: { courseId: "ee201", chapterId: "ch_laplace" },
+						}),
+						chatRow({
+							id: "chat_fresh_open",
+							title: "Convolution intuition",
+							updatedAt: "2026-12-11T04:00:00.000Z",
+							pendingQuestion: true,
+							learningContext: { courseId: "ee201", chapterId: "ch_laplace" },
+						}),
+						chatRow({
+							id: "chat_completed",
+							title: "Completed check",
+							updatedAt: "2026-12-12T04:00:00.000Z",
+							pendingQuestion: true,
+							completedAt: "2026-12-12T05:00:00.000Z",
+						}),
+					],
+				});
+			}
+			if (url === "/api/curriculum") return Response.json(curriculumFixture());
+			return null;
+		});
+
+		await mountNode(<TodayQueueHome queue={sampleQueue()} />);
+		await flush();
+
+		const card = document.querySelector('[data-testid="today-continue-card"]');
+		assert.ok(card, "open loop card renders");
+		assert.ok(card.textContent?.includes("Convolution intuition"));
+		assert.ok(card.textContent?.includes("Signals & Systems"));
+		assert.ok(card.textContent?.includes("Laplace Transform"));
+		assert.ok(card.textContent?.includes("Unanswered check waiting"));
+		assert.ok(card.textContent?.includes("Last active"));
+		assert.ok(!card.textContent?.includes("ee201"), "raw course slug never shown");
+		assert.ok(!card.textContent?.includes("ch_laplace"), "raw chapter slug never shown");
+		const returnLink = document.querySelector<HTMLAnchorElement>('[data-testid="today-continue-return"]');
+		assert.equal(returnLink?.getAttribute("href"), "/chat/chat_fresh_open");
+		assert.equal(returnLink?.textContent?.trim(), "Return to question");
+		const chapterLink = document.querySelector<HTMLAnchorElement>('[data-testid="today-continue-chapter"]');
+		assert.equal(chapterLink?.getAttribute("href"), "/courses?course=ee201&chapter=ch_laplace");
+		assert.equal(chapterLink?.textContent?.trim(), "Open chapter");
+	});
+
+	it("omits the Continue card when no unfinished session is waiting, and labels a pending problem honestly", async () => {
+		installTodayFetch((url) => {
+			if (url === "/api/chats") {
+				return Response.json({
+					chats: [
+						chatRow({ id: "idle", updatedAt: "2026-12-11T04:00:00.000Z" }),
+						chatRow({
+							id: "done",
+							updatedAt: "2026-12-12T04:00:00.000Z",
+							pendingProblem: true,
+							completedAt: "2026-12-12T05:00:00.000Z",
+						}),
+					],
+				});
+			}
+			if (url === "/api/curriculum") return Response.json(curriculumFixture());
+			return null;
+		});
+		await mountNode(<TodayQueueHome queue={sampleQueue()} />);
+		await flush();
+		assert.equal(document.querySelector('[data-testid="today-continue-card"]'), null);
+
+		await act(async () => root?.unmount());
+		root = null;
+		host?.remove();
+		host = null;
+
+		installTodayFetch((url) => {
+			if (url === "/api/chats") {
+				return Response.json({
+					chats: [
+						chatRow({
+							id: "problem_open",
+							title: "Eigenvalue problem",
+							pendingProblem: true,
+							updatedAt: "2026-12-11T04:00:00.000Z",
+							learningContext: { courseId: "ee201", chapterId: "ch_laplace" },
+						}),
+					],
+				});
+			}
+			if (url === "/api/curriculum") return Response.json(curriculumFixture());
+			return null;
+		});
+		await mountNode(<TodayQueueHome queue={sampleQueue()} />);
+		await flush();
+		const card = document.querySelector('[data-testid="today-continue-card"]');
+		assert.ok(card?.textContent?.includes("Problem in progress"));
+	});
+
+	it("keeps a deferred lecture-coverage row pending and triggers controlled refresh for both defer and skip", async () => {
+		const posts: Array<Record<string, unknown>> = [];
+		installTodayFetch((url, init) => {
+			if (url === "/api/queue/external-confirm") {
+				const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+				posts.push(body);
+				return Response.json({
+					ok: true,
+					chapterId: "ch_fourier",
+					courseId: "ee201",
+					action: body.action,
+					updatedNodeIds: [],
+					appendedEvents: 0,
+				});
+			}
+			return null;
+		});
+		let refreshes = 0;
+		const confirmed: Array<{ id: string; action: string }> = [];
+		await mountNode(
+			<TodayQueueHome
+				queue={sampleQueue()}
+				onExternalConfirmed={(id, action) => confirmed.push({ id, action })}
+				onRefreshQueue={() => {
+					refreshes += 1;
+				}}
+			/>,
+		);
+
+		await clickEl('[data-testid="external-defer-ch_fourier"]');
+		await flush();
+		assert.equal(posts.at(-1)?.action, "defer");
+		assert.ok(
+			document.querySelector('[data-testid="external-chapter-ch_fourier"]'),
+			"defer keeps the chapter row pending",
+		);
+		assert.ok(document.body.textContent?.includes("Kept for later"));
+		assert.equal(refreshes, 1, "controlled defer triggers parent refresh");
+
+		await clickEl('[data-testid="external-skip-ch_fourier"]');
+		await flush();
+		assert.equal(posts.at(-1)?.action, "skip");
+		assert.equal(document.querySelector('[data-testid="external-chapter-ch_fourier"]'), null);
+		assert.equal(refreshes, 2, "controlled skip triggers parent refresh");
+		assert.deepEqual(confirmed, [
+			{ id: "ch_fourier", action: "defer" },
+			{ id: "ch_fourier", action: "skip" },
+		]);
+	});
+
+	it("renders review items distinctly with real reasons while preserving solver order", () => {
+		const queue = sampleQueue();
+		queue.triageProposal = null;
+		queue.externalSyncPrompt = null;
+		queue.codeDefenseSummary = { pendingHotspots: 0, recentSnapshots: 0, projects: [], message: null };
+		queue.items = [
+			{
+				...(queue.items[0]!),
+				itemId: "q:new_encode:n_first",
+				nodeId: "n_first",
+				title: "First new concept",
+				actionKind: "new_encode",
+				phase: "encode",
+				reasons: ["outer_fringe_ready"],
+			},
+			{
+				...(queue.items[0]!),
+				itemId: "q:review_recall:n_review_a",
+				nodeId: "n_review_a",
+				title: "Review A",
+				actionKind: "review_recall",
+				phase: "encode",
+				reasons: ["fsrs_due"],
+				retrievability: 0.7,
+			},
+			{
+				...(queue.items[0]!),
+				itemId: "q:micro_repair:n_review_b",
+				nodeId: "n_review_b",
+				title: "Repair B",
+				actionKind: "micro_repair",
+				phase: "encode",
+				reasons: ["retention_below_band"],
+				retrievability: 0.4,
+			},
+		];
+		const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+		assert.ok(html.includes('data-testid="today-review-rail"'));
+		assert.ok(html.includes('data-testid="today-review-item-n_review_a"'));
+		assert.ok(html.includes('data-testid="today-review-item-n_review_b"'));
+		assert.ok(html.includes('data-testid="today-review-start-n_review_a"'));
+		assert.ok(html.includes("Ideal review window"));
+		assert.ok(html.includes("Memory strength dipping below target"));
+		assert.ok(!html.includes("No review items in today"));
+		assert.ok(html.includes('data-review="true"'));
+		const reviewStart = html.indexOf('data-testid="today-review-item-n_review_a"');
+		const nextReviewStart = html.indexOf('data-testid="today-review-item-n_review_b"', reviewStart);
+		const reviewItemHtml = html.slice(reviewStart, nextReviewStart);
+		assert.ok(!reviewItemHtml.includes("truncate"), "review rail wraps full titles and metadata");
+		assert.ok(reviewItemHtml.includes("break-words"));
+		const listStart = html.indexOf('data-testid="today-queue-list"');
+		assert.ok(listStart >= 0);
+		assert.ok(
+			html.indexOf('data-testid="today-queue-item-n_review_a"') <
+				html.indexOf('data-testid="today-queue-item-n_review_b"'),
+			"solver order is preserved in the agenda",
+		);
+	});
+
+	it("renders this week's dated chapters/milestones with personal states, overdue labels, and chapter links", async () => {
+		const curriculum = curriculumFixture({
+			chapters: [
+				chapterRow({
+					chapterId: "ch_week",
+					order: 1,
+					title: "Fourier Series",
+					targetDate: dayIso(2),
+					externallyCoveredAt: "2026-12-10T00:00:00.000Z",
+					materializationStatus: "materialized",
+				}),
+				chapterRow({
+					chapterId: "ch_overdue",
+					order: 2,
+					title: "Sampling Theorem",
+					targetDate: dayIso(-2),
+					materializationStatus: "materialized",
+				}),
+				chapterRow({
+					chapterId: "ch_undated",
+					order: 3,
+					title: "Undated chapter",
+					materializationStatus: "skeleton",
+				}),
+				chapterRow({
+					chapterId: "ch_done",
+					order: 4,
+					title: "Completed chapter",
+					targetDate: dayIso(1),
+					completedAt: "2026-12-11T00:00:00.000Z",
+					materializationStatus: "materialized",
+				}),
+				chapterRow({
+					chapterId: "ch_far",
+					order: 5,
+					title: "Far chapter",
+					targetDate: dayIso(10),
+					materializationStatus: "skeleton",
+				}),
+			],
+			milestones: [
+				{
+					milestoneId: "m_week",
+					courseId: "ee201",
+					title: "Signals Quiz",
+					kind: "quiz",
+					dueDate: dayIso(3),
+					chapterIds: [],
+				},
+			],
+		});
+		installTodayFetch((url) => {
+			if (url === "/api/curriculum") return Response.json(curriculum);
+			if (url === "/api/chats") return Response.json({ chats: [] });
+			return null;
+		});
+		await mountNode(<TodayQueueHome queue={sampleQueue()} />);
+		await flush();
+
+		const rail = document.querySelector('[data-testid="today-week-rail"]');
+		assert.ok(rail);
+		assert.ok(rail.textContent?.includes("Fourier Series"));
+		assert.ok(rail.textContent?.includes("Lecture covered"));
+		assert.ok(rail.textContent?.includes("Concepts ready"));
+		assert.ok(rail.textContent?.includes("2d overdue"));
+		assert.ok(rail.textContent?.includes("Signals Quiz"));
+		const chapterLink = document.querySelector<HTMLAnchorElement>(
+			'[data-testid="today-week-chapter-ch_week"]',
+		);
+		assert.equal(chapterLink?.getAttribute("href"), "/courses?course=ee201&chapter=ch_week");
+		assert.ok(document.querySelector('[data-testid="today-week-chapter-ch_overdue"]'));
+		assert.ok(document.querySelector('[data-testid="today-week-milestone-m_week"]'));
+		assert.equal(document.querySelector('[data-testid="today-week-chapter-ch_undated"]'), null);
+		assert.equal(document.querySelector('[data-testid="today-week-chapter-ch_done"]'), null);
+		assert.equal(document.querySelector('[data-testid="today-week-chapter-ch_far"]'), null);
+	});
+
+	it("shows an honest week-rail read error with retry instead of an empty state", async () => {
+		let fail = true;
+		installTodayFetch((url) => {
+			if (url === "/api/curriculum") {
+				return fail
+					? new Response("down", { status: 503 })
+					: Response.json(curriculumFixture());
+			}
+			if (url === "/api/chats") return Response.json({ chats: [] });
+			return null;
+		});
+		await mountNode(<TodayQueueHome queue={sampleQueue()} />);
+		await flush();
+		const rail = document.querySelector('[data-testid="today-week-rail"]');
+		assert.ok(rail?.textContent?.includes("Could not load this week"));
+		assert.ok(!rail?.textContent?.includes("No dated chapters"));
+		fail = false;
+		await clickEl('[data-testid="today-week-retry"]');
+		await flush();
+		const refreshed = document.querySelector('[data-testid="today-week-rail"]');
+		assert.ok(refreshed?.textContent?.includes("Laplace Transform"));
+	});
+
+	it("labels unknown milestone readiness 'Not yet forecast' and links Forecast incomplete to schedule negotiation", async () => {
+		const queue = sampleQueue();
+		queue.triageProposal = null;
+		queue.horizonFeasible = false;
+		queue.milestoneForecasts = [
+			{
+				milestoneId: "m_midterm",
+				courseId: "ee201",
+				title: "Signals Midterm",
+				dueDate: dayIso(5),
+				targetRetention: 0.85,
+				projectedReadiness: null,
+				coveredNodeCount: 0,
+				totalActiveNodeCount: 0,
+				deferredNodeCount: 0,
+				feasible: false,
+				status: "unknown",
+				riskStatus: "unknown",
+				scopeStatus: "unspecified",
+				evidenceStatus: "insufficient",
+				deadlineStatus: "upcoming",
+				timeAssumption: "unconfirmed",
+				riskReasons: ["scope_unspecified"],
+			},
+		];
+		installTodayFetch();
+		let negotiated = 0;
+		await mountNode(
+			<TodayQueueHome
+				queue={queue}
+				onOpenNegotiate={() => {
+					negotiated += 1;
+				}}
+			/>,
+		);
+		await flush();
+		assert.ok(document.body.textContent?.includes("Not yet forecast"));
+		assert.ok(!document.body.textContent?.includes("未知"));
+		await clickEl('[data-testid="today-forecast-incomplete"]');
+		assert.equal(negotiated, 1);
+		await clickEl('[data-testid="milestone-forecast-incomplete"]');
+		assert.equal(negotiated, 2);
+	});
+
+	it("notifies controlled energy changes without issuing a duplicate queue request", async () => {
+		let queueFetches = 0;
+		installTodayFetch((url) => {
+			if (url.startsWith("/api/queue")) {
+				queueFetches += 1;
+				return Response.json(sampleQueue());
+			}
+			return null;
+		});
+		let chosen: string | null = null;
+		await mountNode(
+			<TodayQueueHome
+				queue={sampleQueue()}
+				onEnergyChange={(energy) => {
+					chosen = String(energy);
+				}}
+			/>,
+		);
+		await clickEl('[data-testid="energy-high"]');
+		await flush();
+		assert.equal(chosen, "high");
+		assert.equal(queueFetches, 0);
+	});
+
+	it("renders a restrained first-run checklist with one primary setup CTA and no empty status or rail", () => {
+		const html = renderToStaticMarkup(<TodayQueueHome queue={null} onOpenSetup={() => {}} />);
+		assert.ok(html.includes('data-testid="today-queue-empty"'));
+		assert.ok(html.includes('data-testid="setup-cta"'));
+		assert.ok(html.includes("Connect an AI provider"));
+		assert.ok(html.includes("Import a course syllabus"));
+		assert.ok(html.includes("Start your first session"));
+		assert.ok(!html.includes("On track"), "empty unconfigured desk never claims On track");
+		assert.ok(!html.includes("Step 1"), "the step marker is not duplicated as a text label");
+		assert.ok(!html.includes("workbench"));
+		assert.ok(!html.includes('data-testid="today-rail-budget"'));
+		assert.ok(!html.includes('data-testid="today-review-rail"'));
+	});
+
+	it("keeps exactly one filled primary surface: Continue wins and Up next steps back to a restrained row", async () => {
+		installTodayFetch((url) => {
+			if (url === "/api/chats") {
+				return Response.json({
+					chats: [
+						chatRow({
+							id: "chat_open",
+							title: "Open conditional check",
+							pendingQuestion: true,
+							updatedAt: "2026-12-11T04:00:00.000Z",
+						}),
+					],
+				});
+			}
+			if (url === "/api/curriculum") return Response.json(curriculumFixture());
+			return null;
+		});
+
+		await mountNode(<TodayQueueHome queue={sampleQueue()} />);
+		await flush();
+
+		const continueCard = document.querySelector('[data-testid="today-continue-card"]');
+		const hero = document.querySelector('[data-testid="today-queue-hero"]');
+		assert.equal(continueCard?.getAttribute("data-variant"), "primary");
+		assert.ok(continueCard?.className.includes("bg-accent-subtle"));
+		assert.equal(hero?.getAttribute("data-variant"), "row");
+		assert.equal(document.querySelectorAll('[data-variant="primary"]').length, 1);
+		assert.ok(hero?.textContent?.includes("Laplace Transform Region of Convergence"));
+		assert.ok(hero?.textContent?.includes("Start session"));
+		assert.ok(hero?.className.includes("@container"));
+		assert.ok(hero?.innerHTML.includes("@sm:flex-row"), "up-next actions stack in a narrow allocated column");
+		assert.ok(!hero?.querySelector("p")?.className.includes("truncate"));
+		assert.ok(!hero?.innerHTML.includes("min-w-0 truncate"), "course and metadata wrap instead of cropping");
+		assert.ok(!hero?.innerHTML.includes("truncate text-ink-tertiary"));
+	});
+
+	it("renders the segmented time allocation from real agenda minutes with an accessible legend", async () => {
+		await mountNode(<TodayQueueHome queue={sampleQueue()} />);
+		await flush();
+
+		const rail = document.querySelector('[data-testid="today-rail-budget"]');
+		assert.ok(rail?.textContent?.includes("30 / 60 min"));
+		assert.ok(rail?.textContent?.includes("30 min left in plan"));
+		assert.ok(rail?.textContent?.includes("Planned estimate — not measured."));
+		const chart = document.querySelector('[data-testid="today-time-allocation"]');
+		assert.ok(chart);
+		const segments = chart.querySelectorAll('[data-testid^="today-budget-segment-"]');
+		assert.equal(segments.length, 2);
+		assert.equal(segments[0]?.getAttribute("data-minutes"), "20");
+		assert.equal(segments[1]?.getAttribute("data-minutes"), "10");
+		assert.match(segments[0]?.getAttribute("aria-label") ?? "", /Laplace Transform Region of Convergence: ~20 planned minutes/);
+		assert.ok((segments[0]?.getAttribute("title") ?? "").includes("~20 planned minutes"));
+		assert.match(segments[1]?.getAttribute("aria-label") ?? "", /Mutex Lock Ordering Deadlock Avoidance: ~10 planned minutes/);
+		const legend = chart.querySelectorAll('[data-testid^="today-budget-legend-"]');
+		assert.equal(legend.length, 2);
+		assert.ok(legend[0]?.textContent?.includes("Laplace Transform Region of Convergence"));
+		assert.ok(legend[0]?.textContent?.includes("20m"));
+		assert.ok(legend[1]?.textContent?.includes("10m"));
+		assert.equal(chart.querySelector('[aria-label="Planned daily budget"]'), null, "plain budget bar is replaced");
+	});
+
+	it("marks an over-budget allocation against the real planned total", () => {
+		const queue = sampleQueue();
+		queue.budgetMinutes = 60;
+		queue.totalMinutes = 90;
+		const base = queue.items[0]!;
+		queue.items = [0, 1, 2].map((index) => ({
+			...base,
+			itemId: `q:new_encode:n_over_${index}`,
+			nodeId: `n_over_${index}`,
+			title: `Over-budget item ${index + 1}`,
+			estimatedMinutes: 30,
+		}));
+		const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+		assert.ok(html.includes('data-testid="today-budget-threshold"'));
+		assert.ok(html.includes("Over budget by 30 min"));
+		assert.ok(html.includes("90 / 60 min"));
+		assert.equal(html.split('data-testid="today-budget-segment-').length - 1, 3);
+		const active = html.match(/data-testid="today-budget-active"[^>]*style="([^"]*)"/);
+		assert.match(active?.[1] ?? "", /width:\s*100(?:\.0+)?%/);
+		const threshold = html.match(/data-testid="today-budget-threshold"[^>]*style="([^"]*)"/);
+		assert.match(threshold?.[1] ?? "", /left:\s*66\.6667%/);
+	});
+
+	it("fills only the planned share of max(total, budget) for under-budget queues", () => {
+		const queue = sampleQueue();
+		queue.budgetMinutes = 120;
+		queue.totalMinutes = 87;
+		const base = queue.items[0]!;
+		queue.items = [20, 20, 20, 20, 7].map((minutes, index) => ({
+			...base,
+			itemId: `q:new_encode:n_under_${index}`,
+			nodeId: `n_under_${index}`,
+			title: `Under-budget item ${index + 1}`,
+			estimatedMinutes: minutes,
+		}));
+		const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+		assert.ok(html.includes("87 / 120 min"));
+		assert.ok(!html.includes('data-testid="today-budget-threshold"'));
+		assert.equal(html.split('data-testid="today-budget-segment-').length - 1, 5);
+		const active = html.match(/data-testid="today-budget-active"[^>]*style="([^"]*)"/);
+		assert.match(active?.[1] ?? "", /width:\s*72\.5000%/);
+	});
+
+	it("handles zero-budget and empty allocations without fake duration or NaN", () => {
+		const zeroBudget = renderToStaticMarkup(
+			<TimeAllocation items={sampleQueue().items} totalMinutes={30} budgetMinutes={0} />,
+		);
+		assert.equal(zeroBudget.split('data-testid="today-budget-segment-').length - 1, 2);
+		const active = zeroBudget.match(/data-testid="today-budget-active"[^>]*style="([^"]*)"/);
+		assert.match(active?.[1] ?? "", /width:\s*100(?:\.0+)?%/);
+		const threshold = zeroBudget.match(/data-testid="today-budget-threshold"[^>]*style="([^"]*)"/);
+		assert.match(threshold?.[1] ?? "", /left:\s*0(?:\.0+)?%/);
+
+		const empty = renderToStaticMarkup(
+			<TimeAllocation items={[]} totalMinutes={0} budgetMinutes={60} />,
+		);
+		assert.ok(empty.includes('data-testid="today-budget-track"'));
+		assert.ok(!empty.includes('data-testid="today-budget-active"'));
+		assert.ok(!empty.includes('data-testid="today-budget-segment-'));
+		assert.ok(!empty.includes('data-testid="today-budget-legend-'));
+		assert.ok(!empty.includes('data-testid="today-budget-threshold"'));
+		assert.ok(!empty.includes("NaN"));
+
+		const emptyZero = renderToStaticMarkup(
+			<TimeAllocation items={[]} totalMinutes={0} budgetMinutes={0} />,
+		);
+		assert.ok(!emptyZero.includes('data-testid="today-budget-threshold"'));
+		assert.ok(!emptyZero.includes('data-testid="today-budget-active"'));
+		assert.ok(!emptyZero.includes("NaN"));
+	});
+
+	it("keeps legend titles readable in one column and discloses large queues with details", () => {
+		const queue = sampleQueue();
+		queue.triageProposal = null;
+		queue.externalSyncPrompt = null;
+		queue.codeDefenseSummary = { pendingHotspots: 0, recentSnapshots: 0, projects: [], message: null };
+		queue.budgetMinutes = 160;
+		queue.totalMinutes = 80;
+		const base = queue.items[0]!;
+		queue.items = Array.from({ length: 8 }, (_, index) => ({
+			...base,
+			itemId: `q:new_encode:n_legend_${index}`,
+			nodeId: `n_legend_${index}`,
+			title: `A very long agenda title that must remain readable ${index + 1}`,
+			estimatedMinutes: 10,
+		}));
+		const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+		const moreDetails = html.indexOf('data-testid="today-budget-disclosure"');
+		assert.ok(moreDetails >= 0, "large queue legend has a native disclosure");
+		assert.ok(html.includes("<details"));
+		assert.ok(html.includes("<summary"));
+		assert.ok(html.includes("Show 3 more items"));
+		assert.ok(html.includes("A very long agenda title that must remain readable 8"));
+		const mainLegendStart = html.indexOf('aria-label="Time allocation legend"');
+		const mainLegend = html.slice(mainLegendStart, moreDetails);
+		assert.ok(mainLegend.includes("flex flex-col gap-y-1"), "legend is one compact column");
+		assert.ok(!mainLegend.includes("truncate"));
+		assert.equal(mainLegend.split('data-testid="today-budget-legend-').length - 1, 5);
+		assert.equal(html.split('data-testid="today-budget-legend-').length - 1, 8);
 	});
 });
 
@@ -530,5 +1223,46 @@ describe("Home — Today Focus Brief & ScheduleNegotiateDrawer", () => {
 
 		await clickEl('[data-testid="today-queue-adjust-schedule"]');
 		assert.ok(document.querySelector('[data-testid="schedule-negotiate-drawer"]'));
+	});
+
+	it("refreshes the controlled queue through Home after a successful external check-in action", async () => {
+		let queueRefreshes = 0;
+		globalThis.fetch = async (input, init) => {
+			const url = String(input);
+			if (url === "/api/models") {
+				return Response.json({ providers: [], models: [], slots: { strong: null, cheap: null, vision: null } });
+			}
+			if (url === "/api/plugins") return Response.json({ plugins: [] });
+			if (url === "/api/chats") return Response.json({ chats: [] });
+			if (url === "/api/curriculum") return Response.json(emptyCurriculum());
+			if (url === "/api/queue/external-confirm") {
+				return Response.json({
+					ok: true,
+					chapterId: "ch_fourier",
+					courseId: "ee201",
+					action: "confirm",
+					updatedNodeIds: [],
+					appendedEvents: 1,
+				});
+			}
+			if (url === "/api/queue" && (init?.method ?? "GET") === "GET") {
+				queueRefreshes += 1;
+				const updated = sampleQueue();
+				updated.items = [
+					{ ...updated.items[0]!, itemId: "q:new_encode:n_refreshed", nodeId: "n_refreshed", title: "Refreshed desk item" },
+				];
+				updated.externalSyncPrompt = null;
+				updated.triageProposal = null;
+				return Response.json(updated);
+			}
+			return Response.json({});
+		};
+		await mountNode(wrapHome(<Home initialConfigured initialQueue={sampleQueue()} />));
+		await flush();
+		assert.ok(document.querySelector('[data-testid="external-chapter-ch_fourier"]'));
+		await clickEl('[data-testid="external-confirm-ch_fourier"]');
+		await flush(10);
+		assert.ok(queueRefreshes >= 1, "controlled action refreshes the parent queue");
+		assert.ok(document.body.textContent?.includes("Refreshed desk item"));
 	});
 });

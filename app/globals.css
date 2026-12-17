@@ -29,28 +29,21 @@
 	outline: none;
 }
 :focus-visible {
-	outline: 2px solid color-mix(in oklab, var(--lh-accent) 70%, transparent);
+	outline: 2px solid color-mix(in oklab, var(--lh-accent) 82%, transparent);
 	outline-offset: 2px;
+}
+/* Sidebar controls sit inside an overflow-hidden rail: keep the ring whole. */
+[data-testid="app-sidebar"] :focus-visible {
+	outline-offset: -2px;
 }
 input:focus-visible,
 textarea:focus-visible,
 [contenteditable]:focus-visible {
 	outline: none;
 }
-
-/* Dropdown option feedback matches the session-list row: an immediate
-   accent fill on hover or keyboard focus, never a color fade. MenuShell
-   marks option panels, while the two bespoke file menus use menuitem roles.
-   Search fields, general popover content and disabled options are excluded. */
-:is([data-lh-menu-options] button, [role="menu"] [role="menuitem"]) {
-	transition: none;
-}
-:is([data-lh-menu-options] button, [role="menu"] [role="menuitem"]):not(:disabled):not([aria-disabled="true"]):focus-visible {
-	background-color: var(--accent);
-}
-@media (hover: hover) {
-	:is([data-lh-menu-options] button, [role="menu"] [role="menuitem"]):not(:disabled):not([aria-disabled="true"]):hover {
-		background-color: var(--accent);
+@media (forced-colors: active) {
+	:focus-visible {
+		outline-color: Highlight;
 	}
 }
 
@@ -1258,4 +1251,58 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 .lh-canvas-grid {
 	background-image: radial-gradient(color-mix(in oklab, var(--border) 70%, transparent) 1px, transparent 1px);
 	background-size: 20px 20px;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   STUDY LEDGER (Dtudy renewal): a restrained marginal rule and small state
+   ticks derived from real state — never decoration. Everything paints from
+   the semantic layer so all themes and custom overrides follow.
+   ───────────────────────────────────────────────────────────────────────── */
+.lh-ledger-spine {
+	position: relative;
+}
+.lh-ledger-spine::before {
+	content: "";
+	position: absolute;
+	left: 5px;
+	top: 4px;
+	bottom: 4px;
+	width: 1px;
+	background: var(--border-subtle);
+	pointer-events: none;
+}
+.lh-ledger-tick {
+	display: inline-block;
+	flex: none;
+	width: 2px;
+	height: 14px;
+	border-radius: 999px;
+	background: var(--border-strong);
+}
+.lh-ledger-tick[data-tone="accent"] {
+	background: var(--accent-solid);
+}
+.lh-ledger-tick[data-tone="pending"],
+.lh-ledger-tick[data-tone="warning"] {
+	background: var(--warning-fg);
+}
+.lh-ledger-tick[data-tone="overdue"],
+.lh-ledger-tick[data-tone="danger"] {
+	background: var(--danger-fg);
+}
+.lh-ledger-tick[data-tone="done"],
+.lh-ledger-tick[data-tone="success"] {
+	background: var(--success-fg);
+}
+.lh-sidebar-nav[aria-current="page"] {
+	box-shadow: inset 2px 0 0 var(--accent-solid);
+}
+.lh-command-item[aria-selected="true"],
+.lh-command-item[data-selected="true"] {
+	box-shadow: inset 2px 0 0 var(--accent-solid);
+}
+@media (prefers-reduced-motion: reduce) {
+	.sidebar-motion {
+		transition: none;
+	}
 }

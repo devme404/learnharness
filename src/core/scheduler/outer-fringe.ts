@@ -16,6 +16,11 @@ import { isCourseSchedulable } from "../curriculum/model.ts";
 import { computeRetrievability, FSRS_MS_PER_DAY } from "../fire/fsrs.ts";
 import { foldSccEquivalenceCliques, type FoldedHypergraph } from "../hypergraph/scc.ts";
 import { collectRetiredNodeIds, resolveTombstoneChain } from "../hypergraph/tombstones.ts";
+import {
+	buildDeferredNodeIndex,
+	isNodeDeferredAnywhere,
+	isNodeDeferredInCourse,
+} from "./deferrals.ts";
 
 export const DEFAULT_WARMUP_RETENTION_THRESHOLD = 0.75;
 
@@ -162,14 +167,10 @@ export function computeOuterFringe(input: OuterFringeInput): OuterFringeResult {
 		}
 	}
 
-	const deferredSet = new Set<string>();
-	if (input.deferredNodeIdsByCourse) {
-		for (const list of Object.values(input.deferredNodeIdsByCourse)) {
-			for (const rawId of list) {
-				deferredSet.add(resolveTombstoneChain(rawId, tombstones));
-			}
-		}
-	}
+	const deferredIndex = buildDeferredNodeIndex(
+		input.deferredNodeIdsByCourse,
+		tombstones,
+	);
 
 	const activeNodeMap = new Map<
 		string,
@@ -268,7 +269,7 @@ export function computeOuterFringe(input: OuterFringeInput): OuterFringeResult {
 
 	for (const node of activeNodes.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
 		const state = stateFor(node.id);
-		if (state?.schedulingPolicy === "dormant" || deferredSet.has(node.id)) {
+		if (state?.schedulingPolicy === "dormant") {
 			continue;
 		}
 		if (isStateGrounded(state)) {
@@ -283,6 +284,26 @@ export function computeOuterFringe(input: OuterFringeInput): OuterFringeResult {
 				return course ? isCourseSchedulable(course) : false;
 			});
 			if (!anySchedulable) continue;
+		}
+
+		// Course-scoped deferrals: blocked only when every eligible course defers it.
+		// A shared node deferred in one course remains ready through another course.
+		if (node.courseIds.length === 0) {
+			if (isNodeDeferredAnywhere(deferredIndex, node.id)) continue;
+		} else {
+			const eligibleCourseIds = node.courseIds.filter((cid) => {
+				if (!hasCourseCatalog) return true;
+				const course = courseById.get(cid);
+				return course ? isCourseSchedulable(course) : false;
+			});
+			if (
+				eligibleCourseIds.length === 0 ||
+				eligibleCourseIds.every((cid) =>
+					isNodeDeferredInCourse(deferredIndex, node.id, cid),
+				)
+			) {
+				continue;
+			}
 		}
 
 		// Natural chapter gate: if mapped to chapters, at least one chapter in an

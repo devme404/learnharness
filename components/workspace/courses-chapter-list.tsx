@@ -12,24 +12,22 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CornerDownRightIcon,
+  EllipsisIcon,
   FolderOpenIcon,
-  LayersIcon,
   ListChecksIcon,
   NetworkIcon,
   PencilIcon,
   PlayIcon,
   PlusIcon,
   RotateCcwIcon,
-  SparklesIcon,
   Trash2Icon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { StatusDot } from "@/components/ui/badge";
 import { ProgressBar } from "@/components/ui/primitives";
-import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { courseDisplayTitle } from "@/src/core";
+import { courseDisplayTitle, deriveChapterState } from "@/src/core";
 import type { CourseScope, NaturalChapter } from "@/src/core";
 import {
   chapterStatusBadge,
@@ -37,6 +35,7 @@ import {
   formatCountdown,
   humanizeId,
   milestoneKindLabel,
+  type ChapterFilter,
   type CoursesWorkspaceModel,
 } from "@/components/workspace/use-courses-workspace";
 import { CoursesOutlineRevise } from "@/components/workspace/courses-outline-revise";
@@ -69,13 +68,15 @@ export function CoursesChapterList({
     selectedTerm,
     notFoundCourseId,
     notFoundChapterId,
+    todayIso,
     selectedCourseChapters,
     selectedCourseGroups,
     selectedCourseMilestones,
+    selectedCourseNextMilestone,
     selectedCourseProgress,
-    selectedCourseExtracted,
     selectedCurrentChapter,
     selectedFirstIncomplete,
+    locatedChapterId,
     courseSessions,
     resumableSession,
     handleContinueSession,
@@ -102,6 +103,7 @@ export function CoursesChapterList({
     moveChapter,
     setCurrentChapter,
     startFirstChapter,
+    jumpToChapter,
     jumpToCurrentChapter,
     toggleComplete,
     completeAndAdvance,
@@ -111,6 +113,8 @@ export function CoursesChapterList({
     confirmDeleteChapter,
     showCompleted,
     toggleShowCompleted,
+    chapterFilter,
+    setChapterFilter,
     collapsedChapterGroups,
     toggleChapterGroup,
     expandedChapterId,
@@ -129,6 +133,7 @@ export function CoursesChapterList({
   } = model;
 
   const [deleteArmed, setDeleteArmed] = useState(false);
+  const [rowActionsId, setRowActionsId] = useState<string | null>(null);
 
   if (notFoundCourseId) {
     return (
@@ -164,7 +169,7 @@ export function CoursesChapterList({
     return (
       <div
         data-testid="courses-empty-state"
-        className="rounded-overlay border border-dashed border-border-subtle bg-surface-elevated p-10 text-center"
+        className="mx-auto w-full max-w-2xl rounded-overlay border border-dashed border-border-subtle bg-surface-elevated p-10 text-center"
       >
         <BookOpenIcon className="mx-auto size-7 text-ink-tertiary" />
         <h2 className="mt-3 font-title text-xl tracking-tight text-foreground">
@@ -199,16 +204,63 @@ export function CoursesChapterList({
   const completedChapters = selectedCourseChapters.filter(
     (chapter) => chapter.completedAt,
   );
+  const extractedChapterCount = selectedCourseChapters.filter(
+    (chapter) =>
+      chapter.materializationStatus === "materialized" &&
+      chapter.nodeIds.length > 0,
+  ).length;
+  const displayChapterState = (
+    chapter: NaturalChapter,
+  ): ReturnType<typeof deriveChapterState> => {
+    const state = deriveChapterState(chapter, todayIso);
+    if (
+      chapter.materializationStatus === "materialized" &&
+      chapter.nodeIds.length === 0
+    ) {
+      if (!state.completed && !state.lectureCovered) {
+        return {
+          ...state,
+          state: "outline",
+          label: "Outline",
+          materialized: false,
+        };
+      }
+      return { ...state, materialized: false };
+    }
+    return state;
+  };
+  const chapterStates = new Map(
+    selectedCourseChapters.map((chapter) => [
+      chapter.chapterId,
+      displayChapterState(chapter),
+    ]),
+  );
+  const overdueCount = selectedCourseChapters.filter(
+    (chapter) => chapterStates.get(chapter.chapterId)?.overdue,
+  ).length;
+  const coveredCount = selectedCourseChapters.filter(
+    (chapter) =>
+      chapterStates.get(chapter.chapterId)?.state === "lecture_covered",
+  ).length;
+  const matchesFilter = (chapter: NaturalChapter): boolean => {
+    const state = chapterStates.get(chapter.chapterId);
+    if (!state) return false;
+    if (chapterFilter === "overdue") return state.overdue && !state.completed;
+    if (chapterFilter === "covered") return state.state === "lecture_covered";
+    return showCompleted || !state.completed;
+  };
   const visibleGroups = selectedCourseGroups
-    .map((entry) => ({
-      ...entry,
-      chapters: entry.group.chapters.filter(
-        (chapter) => showCompleted || !chapter.completedAt,
-      ),
-      completedCount: entry.group.chapters.filter(
-        (chapter) => chapter.completedAt,
-      ).length,
-    }))
+    .map((entry) => {
+      const chapters = entry.group.chapters.filter(matchesFilter);
+      return {
+        ...entry,
+        chapters,
+        totalCount: entry.group.chapters.length,
+        completedCount: entry.group.chapters.filter(
+          (chapter) => chapter.completedAt,
+        ).length,
+      };
+    })
     .filter((entry) => entry.chapters.length > 0);
 
   const currentReferences = selectedCurrentChapter
@@ -217,36 +269,113 @@ export function CoursesChapterList({
   const allDone =
     selectedCourseChapters.length > 0 &&
     selectedCourseChapters.every((chapter) => Boolean(chapter.completedAt));
+  const overviewMilestone =
+    selectedCourseNextMilestone ??
+    selectedCourseMilestones[selectedCourseMilestones.length - 1] ??
+    null;
+  const overviewCountdown = overviewMilestone
+    ? formatCountdown(overviewMilestone.dueDate, todayIso)
+    : null;
+  const currentChapterState = selectedCurrentChapter
+    ? chapterStates.get(selectedCurrentChapter.chapterId)
+    : null;
+  const nextReferenceState = currentReferences
+    ? chapterStates.get(currentReferences.chapterId)
+    : null;
+  const coveredPromptChapter =
+    currentChapterState?.state === "lecture_covered"
+      ? selectedCurrentChapter
+      : nextReferenceState?.state === "lecture_covered"
+        ? currentReferences
+        : null;
+  const filterOptions: Array<{
+    id: ChapterFilter;
+    label: string;
+    count?: number;
+  }> = [
+    { id: "all", label: "All" },
+    { id: "overdue", label: "Overdue", count: overdueCount },
+    { id: "covered", label: "Lecture covered", count: coveredCount },
+  ];
+  const tickClassFor = (
+    state: ReturnType<typeof deriveChapterState>,
+  ): string => {
+    if (state.completed) return "bg-success-fg";
+    if (state.state === "lecture_covered") return "bg-info-fg";
+    if (state.state === "concepts_ready") return "bg-ink-secondary";
+    if (state.state === "skipped") return "bg-border-strong";
+    return "bg-border-strong";
+  };
+  const stateToneFor = (
+    state: ReturnType<typeof deriveChapterState>,
+  ): "success" | "info" | "neutral" => {
+    if (state.completed) return "success";
+    if (state.state === "lecture_covered") return "info";
+    return "neutral";
+  };
 
   const renderRow = (course: CourseScope, chapter: NaturalChapter) => {
+    const state =
+      chapterStates.get(chapter.chapterId) ?? displayChapterState(chapter);
     const badge = chapterStatusBadge(
       chapter.materializationStatus,
       telemetryMode,
     );
     const isCurrent = selectedCurrentChapter?.chapterId === chapter.chapterId;
-    const isCompleted = Boolean(chapter.completedAt);
+    const isCompleted = state.completed;
     const isEditing = editingChapterId === chapter.chapterId;
     const isExpanded = expandedChapterId === chapter.chapterId;
     const isStarting = startingChapterId === chapter.chapterId;
+    const isLocated = locatedChapterId === chapter.chapterId;
     const resumable = resumableSession(chapter.chapterId);
-    const canExpand = chapter.materializationStatus !== "materialized";
+    const hasConcepts = chapter.nodeIds.length > 0;
+    const actionsOpen = rowActionsId === chapter.chapterId;
+    const canExpand =
+      chapter.materializationStatus !== "materialized" || !hasConcepts;
     const own = selectedCourseChapters;
     const index = own.findIndex(
       (candidate) => candidate.chapterId === chapter.chapterId,
     );
+    const countdown = chapter.targetDate
+      ? formatCountdown(chapter.targetDate, todayIso)
+      : null;
+    const targetLabel = chapter.targetDate
+      ? `Target ${state.targetDateIso ?? chapter.targetDate.slice(0, 10)}`
+      : "No date";
 
     return (
       <li
         key={chapter.chapterId}
         data-testid={`workspace-chapter-${chapter.chapterId}`}
         data-current={isCurrent ? "true" : undefined}
+        data-state={state.state}
+        data-overdue={state.overdue ? "true" : undefined}
+        data-located={isLocated ? "true" : undefined}
         className={cn(
-          "group scroll-mt-16",
+          "group scroll-mt-20 border-b border-border-subtle transition-colors hover:bg-surface-hover",
           isCurrent &&
-            "rounded-card border-l-2 border-[var(--lh-accent)] bg-surface-subtle",
+            "border-l-2 border-l-accent-solid bg-surface-elevated",
+          isLocated && !isCurrent && "bg-surface-subtle",
         )}
       >
-        <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle px-1 py-1">
+        <div className="flex min-h-11 items-start gap-2 py-2 pr-1">
+          <span
+            aria-hidden="true"
+            className="flex w-9 shrink-0 items-center gap-1.5 self-stretch pl-2"
+          >
+            <span className="flex h-4 w-2 items-center justify-center">
+              <span
+                className={cn(
+                  "w-0.5 rounded-full",
+                  tickClassFor(state),
+                  isCompleted ? "h-4" : "h-3",
+                )}
+              />
+            </span>
+            <span className="w-5 text-right text-xs tabular-nums text-ink-tertiary">
+              {chapter.order}
+            </span>
+          </span>
           {canExpand ? (
             <button
               type="button"
@@ -259,7 +388,7 @@ export function CoursesChapterList({
               }
               aria-expanded={isExpanded}
               onClick={() => toggleMaterializePanel(chapter)}
-              className="flex size-6 shrink-0 items-center justify-center rounded-control text-ink-tertiary transition-colors hover:bg-surface-hover hover:text-ink-primary"
+              className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-control text-ink-tertiary transition-colors hover:bg-surface-hover hover:text-ink-primary"
             >
               <ChevronRightIcon
                 className={cn(
@@ -271,48 +400,110 @@ export function CoursesChapterList({
             </button>
           ) : (
             <span
-              className="flex size-6 shrink-0 items-center justify-center text-success-fg"
+              className="mt-0.5 flex size-6 shrink-0 items-center justify-center text-success-fg"
               aria-hidden="true"
             >
               <CheckCircle2Icon className="size-3.5" strokeWidth={1.7} />
             </span>
           )}
-          <span className="w-5 shrink-0 text-right text-xs tabular-nums text-ink-tertiary">
-            {chapter.order}
-          </span>
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span
-              className={cn(
-                "truncate text-base text-ink-primary",
-                isCompleted && "text-ink-secondary line-through decoration-1",
-              )}
-            >
-              {chapter.title}
-            </span>
-            {isCurrent && (
-              <StatusBadge text="Current" color="var(--lh-accent)" />
-            )}
-            {isCompleted && <StatusDot tone="success" label="Done" />}
-            <StatusDot
-              tone={chapterTone(chapter.materializationStatus)}
-              label={badge.text}
-            />
-            {chapter.groupTitle && (
-              <span className="truncate text-xs text-ink-tertiary">
-                {chapter.groupTitle}
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span
+                data-testid={`chapter-title-${chapter.chapterId}`}
+                className={cn(
+                  "min-w-0 break-words text-sm font-medium leading-5 text-ink-primary",
+                  isCompleted && "text-ink-secondary line-through decoration-1",
+                )}
+              >
+                {chapter.title}
               </span>
-            )}
+              {isCurrent && (
+                <StatusBadge text="Current" color="var(--lh-accent)" />
+              )}
+            </div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+              <StatusDot tone={stateToneFor(state)} label={state.label} />
+              {state.overdue && (
+                <StatusDot
+                  tone="danger"
+                  label={`${state.overdueDays}d overdue`}
+                />
+              )}
+              {telemetryMode && (
+                <StatusDot
+                  tone={chapterTone(chapter.materializationStatus)}
+                  label={badge.text}
+                />
+              )}
+              {state.completed && state.lectureCovered && (
+                <StatusDot tone="info" label="Lecture covered" />
+              )}
+              {state.materialized &&
+                hasConcepts &&
+                (state.completed || state.lectureCovered) && (
+                  <StatusDot tone="neutral" label="Concepts ready" />
+                )}
+              <span
+                className="text-xs tabular-nums text-ink-secondary"
+                title={countdown?.label}
+              >
+                {targetLabel}
+              </span>
+              <span className="text-xs tabular-nums text-ink-tertiary">
+                {chapter.nodeIds.length} concept
+                {chapter.nodeIds.length === 1 ? "" : "s"}
+              </span>
+            </div>
           </div>
-          <span className="hidden w-32 shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-ink-secondary sm:block">
-            {chapter.targetDate
-              ? `Target ${chapter.targetDate.slice(0, 10)}`
-              : "No date"}
-          </span>
-          <span className="hidden w-20 shrink-0 text-right text-xs tabular-nums text-ink-secondary sm:block">
-            {chapter.nodeIds.length} concept
-            {chapter.nodeIds.length === 1 ? "" : "s"}
-          </span>
-          <span className="flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-1 max-sm:shrink max-sm:basis-full max-sm:justify-start">
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-testid={`study-chapter-${chapter.chapterId}`}
+              disabled={Boolean(startingChapterId)}
+              onClick={() => void handleStudyChapter(course, chapter)}
+            >
+              <PlayIcon className="size-3" />
+              {isStarting ? "Starting…" : resumable ? "Continue" : "Study"}
+            </Button>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-label={
+                actionsOpen
+                  ? `Hide actions for ${chapter.title}`
+                  : `More actions for ${chapter.title}`
+              }
+              aria-expanded={actionsOpen}
+              aria-controls={`chapter-actions-${chapter.chapterId}`}
+              data-testid={`chapter-actions-toggle-${chapter.chapterId}`}
+              onClick={() =>
+                setRowActionsId((current) =>
+                  current === chapter.chapterId ? null : chapter.chapterId,
+                )
+              }
+            >
+              <EllipsisIcon className="size-3.5" />
+            </Button>
+          </div>
+        </div>
+
+        {actionsOpen && (
+          <div
+            id={`chapter-actions-${chapter.chapterId}`}
+            role="group"
+            aria-label={`Actions for ${chapter.title}`}
+            data-testid={`chapter-actions-${chapter.chapterId}`}
+            className="flex flex-wrap items-center gap-1 border-t border-border-subtle bg-surface-subtle py-1.5 pl-11 pr-2"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                setRowActionsId(null);
+              }
+            }}
+          >
             <Button
               type="button"
               size="xs"
@@ -324,6 +515,7 @@ export function CoursesChapterList({
               }
             >
               <PencilIcon className="size-3" />
+              Edit
             </Button>
             <Button
               type="button"
@@ -341,6 +533,7 @@ export function CoursesChapterList({
               onClick={() => void moveChapter(course, chapter, -1)}
             >
               <ArrowUpIcon className="size-3" />
+              Move up
             </Button>
             <Button
               type="button"
@@ -360,6 +553,7 @@ export function CoursesChapterList({
               onClick={() => void moveChapter(course, chapter, 1)}
             >
               <ArrowDownIcon className="size-3" />
+              Move down
             </Button>
             {!isCompleted && !isCurrent && (
               <Button
@@ -398,17 +592,6 @@ export function CoursesChapterList({
             <Button
               type="button"
               size="xs"
-              variant="outline"
-              data-testid={`study-chapter-${chapter.chapterId}`}
-              disabled={Boolean(startingChapterId)}
-              onClick={() => void handleStudyChapter(course, chapter)}
-            >
-              <PlayIcon className="size-3" />
-              {isStarting ? "Starting…" : resumable ? "Continue" : "Study"}
-            </Button>
-            <Button
-              type="button"
-              size="xs"
               variant="ghost"
               data-testid={`practice-chapter-${chapter.chapterId}`}
               disabled={Boolean(startingChapterId)}
@@ -428,9 +611,10 @@ export function CoursesChapterList({
               }}
             >
               <Trash2Icon className="size-3" />
+              Delete
             </Button>
-          </span>
-        </div>
+          </div>
+        )}
 
         {isEditing && (
           <form
@@ -593,7 +777,6 @@ export function CoursesChapterList({
       </li>
     );
   };
-
   return (
     <>
       <section
@@ -612,65 +795,85 @@ export function CoursesChapterList({
         )}
         <header
           data-testid={`course-overview-band-${selectedCourse.courseId}`}
-          className="flex flex-col gap-4 border-b border-border-subtle pb-5 md:flex-row md:items-end md:justify-between"
+          className="flex flex-col gap-3 border-b border-border-subtle pb-4"
         >
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h2 className="text-xl font-semibold tracking-tight text-ink-primary">
-                {courseDisplayTitle(selectedCourse) ||
-                  humanizeId(selectedCourse.courseId)}
-              </h2>
-              <StatusDot
-                tone={
-                  selectedCourse.lifecycle === "active" ? "success" : "neutral"
-                }
-                label={
-                  selectedCourse.lifecycle === "active"
-                    ? "Active"
-                    : selectedCourse.lifecycle[0]!.toUpperCase() +
-                      selectedCourse.lifecycle.slice(1)
-                }
-              />
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <h2 className="text-xl font-semibold tracking-tight text-ink-primary">
+                  {courseDisplayTitle(selectedCourse) ||
+                    humanizeId(selectedCourse.courseId)}
+                </h2>
+                <StatusDot
+                  tone={
+                    selectedCourse.lifecycle === "active"
+                      ? "success"
+                      : selectedCourse.lifecycle === "paused"
+                        ? "warning"
+                        : selectedCourse.lifecycle === "planned"
+                          ? "info"
+                          : "neutral"
+                  }
+                  label={
+                    selectedCourse.lifecycle === "active"
+                      ? "Active"
+                      : selectedCourse.lifecycle[0]!.toUpperCase() +
+                        selectedCourse.lifecycle.slice(1)
+                  }
+                />
+              </div>
+              {selectedCourse.goal ? (
+                <p
+                  data-testid="course-goal"
+                  className="mt-0.5 max-w-2xl text-sm text-ink-secondary"
+                >
+                  {selectedCourse.goal}
+                </p>
+              ) : null}
             </div>
-            <p className="mt-0.5 text-sm text-ink-secondary">
-              {selectedTerm?.name ?? "Self-paced"}
-              {selectedTerm && (
-                <>
-                  {" · "}
-                  <span className="tabular-nums">
-                    {selectedTerm.startDate.slice(0, 10)} →{" "}
-                    {selectedTerm.endDate.slice(0, 10)}
-                  </span>
-                </>
-              )}
-              {telemetryMode && (
-                <span>
-                  {" "}
-                  · {selectedCourse.courseId} · {selectedCourse.memoryPoolId}
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="shrink-0"
+              data-testid="course-negotiate-btn"
+              onClick={() => model.setNegotiateOpen(true)}
+            >
+              <CalendarClockIcon className="size-3.5" />
+              Adjust schedule
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-secondary">
+            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span>{selectedTerm?.name ?? "Self-paced"}</span>
+              {selectedTerm ? (
+                <span className="tabular-nums text-ink-tertiary">
+                  {selectedTerm.startDate.slice(0, 10)} →{" "}
+                  {selectedTerm.endDate.slice(0, 10)}
                 </span>
-              )}
-            </p>
-            {selectedCourse.goal ? (
-              <p
-                data-testid="course-goal"
-                className="mt-1 max-w-2xl text-sm text-ink-secondary"
-              >
-                {selectedCourse.goal}
-              </p>
+              ) : null}
+            </span>
+            {overviewMilestone && overviewCountdown ? (
+              <span className="inline-flex items-center gap-1.5">
+                <CalendarClockIcon className="size-3.5" strokeWidth={1.6} />
+                <StatusDot
+                  tone={overviewCountdown.urgent ? "danger" : "info"}
+                  label={`${overviewMilestone.title} · ${overviewCountdown.label}`}
+                />
+              </span>
             ) : null}
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-secondary">
-              <span data-testid="course-progress" className="tabular-nums">
-                {selectedCourseProgress.completed} /{" "}
-                {selectedCourseProgress.total} chapters done
+            {telemetryMode ? (
+              <span className="text-ink-tertiary">
+                {selectedCourse.courseId} · {selectedCourse.memoryPoolId}
               </span>
-              <span
-                data-testid="course-concepts"
-                className="tabular-nums text-ink-tertiary"
-              >
-                {selectedCourseExtracted.extracted} /{" "}
-                {selectedCourseExtracted.total} chapters · Concepts extracted
-              </span>
-            </div>
+            ) : null}
+            <span
+              data-testid="course-progress"
+              className="font-medium tabular-nums text-ink-primary"
+            >
+              {selectedCourseProgress.completed} /{" "}
+              {selectedCourseProgress.total} chapters done
+            </span>
             <ProgressBar
               label="Course completion"
               value={
@@ -680,80 +883,45 @@ export function CoursesChapterList({
                     100
                   : 0
               }
-              className="mt-2 h-1 max-w-md"
+              className="h-1 w-28 sm:w-40"
             />
-          </div>
-          <div className="flex shrink-0 flex-col items-start gap-2 md:items-end">
-            {selectedCourseMilestones[0] && (
-              <StatusDot
-                tone={
-                  formatCountdown(selectedCourseMilestones[0].dueDate).urgent
-                    ? "danger"
-                    : "info"
-                }
-                label={`${selectedCourseMilestones[0].title} · ${formatCountdown(selectedCourseMilestones[0].dueDate).label}`}
-              />
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                data-testid="course-negotiate-btn"
-                onClick={() => model.setNegotiateOpen(true)}
-              >
-                <CalendarClockIcon className="size-3.5" />
-                Adjust schedule
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => void refreshWorkspace()}
-                disabled={loading}
-              >
-                <LayersIcon className="size-3.5" />
-                Refresh
-              </Button>
-            </div>
+            <span
+              data-testid="course-concepts"
+              className="tabular-nums text-ink-tertiary"
+            >
+              {extractedChapterCount} of {selectedCourseChapters.length}{" "}
+              chapters have concepts extracted
+            </span>
           </div>
         </header>
 
         {/* Current chapter band: one action, no second copy of the row. */}
         <section
           data-testid="course-current-chapter"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border-subtle bg-surface-elevated px-3 py-2"
+          className="flex flex-col gap-2 border-b border-border-subtle pb-4"
         >
           {selectedCurrentChapter ? (
-            <div className="min-w-0">
-              <p className="text-xs tracking-wide text-ink-tertiary">
-                Current chapter
-              </p>
-              <p className="truncate text-sm font-medium text-ink-primary">
-                {selectedCurrentChapter.title}
-              </p>
-            </div>
-          ) : (
-            <div className="min-w-0">
-              <p className="text-xs tracking-wide text-ink-tertiary">
-                Current chapter
-              </p>
-              <p className="truncate text-sm text-ink-secondary">
-                {allDone
-                  ? "All chapters are marked done."
-                  : currentReferences
-                    ? `Next up: ${currentReferences.title}`
-                    : "No chapter selected."}
-              </p>
-            </div>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            {selectedCurrentChapter ? (
-              <>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs text-ink-tertiary">Current chapter</p>
+                <p className="break-words text-base font-medium text-ink-primary">
+                  {selectedCurrentChapter.title}
+                </p>
+                {coveredPromptChapter?.chapterId ===
+                  selectedCurrentChapter.chapterId ? (
+                  <p
+                    data-testid="lecture-covered-prompt"
+                    className="mt-0.5 text-xs text-ink-secondary"
+                  >
+                    Lecture covered — mark done when you are satisfied.
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
+                  variant="ghost"
                   onClick={jumpToCurrentChapter}
                 >
                   Locate
@@ -810,6 +978,19 @@ export function CoursesChapterList({
                 <Button
                   type="button"
                   size="sm"
+                  variant="ghost"
+                  data-testid="current-chapter-mark-done"
+                  disabled={busyAction !== null}
+                  onClick={() =>
+                    void toggleComplete(selectedCourse, selectedCurrentChapter)
+                  }
+                >
+                  <CheckCircle2Icon className="size-3.5" />
+                  Mark done
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
                   data-testid="current-chapter-complete-next"
                   disabled={busyAction !== null}
                   onClick={() =>
@@ -822,20 +1003,45 @@ export function CoursesChapterList({
                   <CheckCircle2Icon className="size-3.5" />
                   Complete &amp; Next
                 </Button>
-              </>
-            ) : currentReferences ? (
-              <Button
-                type="button"
-                size="sm"
-                data-testid="course-start-first-chapter"
-                disabled={busyAction !== null}
-                onClick={() => void startFirstChapter(selectedCourse)}
-              >
-                <CornerDownRightIcon className="size-3.5" />
-                Make “{currentReferences.title}” current
-              </Button>
-            ) : null}
-          </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs text-ink-tertiary">Current chapter</p>
+                <p
+                  data-testid="current-chapter-next"
+                  className="text-sm text-ink-secondary"
+                >
+                  {allDone
+                    ? "No current chapter set — all chapters are done."
+                    : currentReferences
+                      ? `No current chapter set — next: ${currentReferences.title}`
+                      : "No current chapter set — add a chapter to begin."}
+                </p>
+                {coveredPromptChapter ? (
+                  <p
+                    data-testid="lecture-covered-prompt"
+                    className="mt-0.5 text-xs text-ink-secondary"
+                  >
+                    Lecture covered — mark done when you are satisfied.
+                  </p>
+                ) : null}
+              </div>
+              {currentReferences ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  data-testid="course-start-first-chapter"
+                  disabled={busyAction !== null}
+                  onClick={() => void startFirstChapter(selectedCourse)}
+                >
+                  <CornerDownRightIcon className="size-3.5" />
+                  Make current
+                </Button>
+              ) : null}
+            </div>
+          )}
         </section>
 
         <nav
@@ -867,9 +1073,9 @@ export function CoursesChapterList({
         </nav>
 
         {detailTab === "outline" && (
-          <div className="flex flex-col gap-4" data-testid="course-outline-tab">
+          <div className="flex flex-col gap-3" data-testid="course-outline-tab">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <Button
                   type="button"
                   size="sm"
@@ -899,18 +1105,49 @@ export function CoursesChapterList({
                   Revise outline
                 </Button>
               </div>
-              {completedChapters.length > 0 && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  data-testid="course-toggle-completed"
-                  onClick={toggleShowCompleted}
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  role="group"
+                  aria-label="Filter chapters"
+                  className="inline-flex items-center gap-0.5 rounded-control border border-border-subtle bg-surface-subtle p-0.5"
                 >
-                  {showCompleted ? "Hide" : "Show"} completed (
-                  {completedChapters.length})
-                </Button>
-              )}
+                  {filterOptions.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      data-testid={`course-filter-${option.id}`}
+                      aria-pressed={chapterFilter === option.id}
+                      onClick={() => setChapterFilter(option.id)}
+                      className={cn(
+                        "rounded-control px-2 py-1 text-xs transition-colors",
+                        chapterFilter === option.id
+                          ? "bg-surface-elevated font-medium text-ink-primary"
+                          : "text-ink-secondary hover:bg-surface-hover hover:text-ink-primary",
+                      )}
+                    >
+                      {option.label}
+                      {option.count !== undefined ? (
+                        <span className="ml-1 tabular-nums text-ink-tertiary">
+                          {option.count}
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+                {chapterFilter === "all" && completedChapters.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    data-testid="course-toggle-completed"
+                    aria-pressed={showCompleted}
+                    onClick={toggleShowCompleted}
+                  >
+                    {showCompleted ? "Hide" : "Show"} completed (
+                    {completedChapters.length})
+                  </Button>
+                )}
+              </div>
             </div>
 
             {addingChapter && (
@@ -958,50 +1195,141 @@ export function CoursesChapterList({
                 from a syllabus.
               </div>
             ) : (
-              <div className="flex flex-col gap-3">
-                {visibleGroups.map(({ group, groupIndex }) => {
-                  const collapsed = collapsedChapterGroups.has(group.key);
-                  return (
-                    <section key={group.key} className="flex flex-col gap-2">
-                      {group.title ? (
-                        <h3
-                          data-testid={`workspace-chapter-group-${groupIndex}`}
-                          className="sticky top-0 z-10 bg-surface-canvas py-2 text-xs font-medium text-ink-tertiary"
-                        >
+              <>
+                {selectedCourseChapters.length >= 12 && (
+                  <nav
+                    aria-label="Chapter index"
+                    data-testid="chapter-spine"
+                    className="flex flex-col gap-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-tertiary">
+                      <span>Chapter index</span>
+                      <span className="tabular-nums">
+                        {selectedCourseProgress.completed} done ·{" "}
+                        {overdueCount} overdue
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-0.5 overflow-x-auto rounded-control border border-border-subtle bg-surface-subtle px-1.5 py-1.5">
+                      {selectedCourseChapters.map((chapter) => {
+                        const state =
+                          chapterStates.get(chapter.chapterId) ??
+                          displayChapterState(chapter);
+                        const isCurrent =
+                          selectedCurrentChapter?.chapterId ===
+                          chapter.chapterId;
+                        return (
                           <button
+                            key={chapter.chapterId}
                             type="button"
-                            aria-expanded={!collapsed}
-                            data-testid={`workspace-chapter-group-toggle-${groupIndex}`}
-                            onClick={() => toggleChapterGroup(group.key)}
-                            className="flex w-full items-center gap-2 text-left"
+                            data-testid={`chapter-spine-${chapter.chapterId}`}
+                            data-state={state.state}
+                            data-overdue={state.overdue ? "true" : undefined}
+                            aria-label={`Jump to chapter ${chapter.order}: ${chapter.title} (${state.label}${state.overdue ? `, ${state.overdueDays}d overdue` : ""})`}
+                            title={`${chapter.order}. ${chapter.title} — ${state.label}${state.overdue ? ` (${state.overdueDays}d overdue)` : ""}`}
+                            onClick={() => jumpToChapter(chapter.chapterId)}
+                            className={cn(
+                              "flex h-7 w-2.5 shrink-0 items-center justify-center rounded-control hover:bg-surface-hover",
+                              isCurrent &&
+                                "bg-surface-elevated ring-1 ring-accent-border",
+                            )}
                           >
-                            <ChevronDownIcon
-                              className={cn(
-                                "size-3.5 shrink-0 text-muted-foreground transition-transform",
-                                collapsed && "-rotate-90",
-                              )}
-                            />
-                            <span className="min-w-0 flex-1 truncate">
-                              {group.title}
-                            </span>
-                            <span className="shrink-0 normal-case tracking-normal">
-                              {group.chapters.length} chapter
-                              {group.chapters.length === 1 ? "" : "s"}
+                            <span
+                              aria-hidden="true"
+                              className="flex h-4 w-1.5 flex-col items-center gap-0.5"
+                            >
+                              <span
+                                className={cn(
+                                  "w-1.5 flex-1 rounded-full",
+                                  tickClassFor(state),
+                                )}
+                              />
+                              {state.overdue ? (
+                                <span className="h-0.5 w-1.5 rounded-full bg-danger-fg" />
+                              ) : null}
                             </span>
                           </button>
-                        </h3>
-                      ) : null}
-                      {!collapsed && (
-                        <ol className="flex flex-col border-t border-border-subtle">
-                          {group.chapters.map((chapter) =>
-                            renderRow(selectedCourse, chapter),
-                          )}
-                        </ol>
-                      )}
-                    </section>
-                  );
-                })}
-              </div>
+                        );
+                      })}
+                    </div>
+                  </nav>
+                )}
+                {visibleGroups.length === 0 ? (
+                  <div
+                    data-testid="course-filter-empty"
+                    className="flex flex-wrap items-center justify-between gap-2 border-y border-border-subtle py-4 text-xs text-muted-foreground"
+                  >
+                    <span>No chapters match this filter.</span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setChapterFilter("all")}
+                    >
+                      Show all chapters
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {visibleGroups.map(
+                      ({
+                        group,
+                        groupIndex,
+                        chapters: visibleChapters,
+                        totalCount,
+                        completedCount,
+                      }) => {
+                        const collapsed = collapsedChapterGroups.has(group.key);
+                        return (
+                          <section key={group.key} className="flex flex-col">
+                            {group.title ? (
+                              <h3
+                                data-testid={`workspace-chapter-group-${groupIndex}`}
+                                className="sticky top-0 z-10 border-b border-border-subtle bg-surface-canvas py-2 text-xs font-medium text-ink-tertiary"
+                              >
+                                <button
+                                  type="button"
+                                  aria-expanded={!collapsed}
+                                  data-testid={`workspace-chapter-group-toggle-${groupIndex}`}
+                                  onClick={() => toggleChapterGroup(group.key)}
+                                  className="flex w-full items-center gap-2 text-left"
+                                >
+                                  <ChevronDownIcon
+                                    className={cn(
+                                      "size-3.5 shrink-0 text-muted-foreground transition-transform",
+                                      collapsed && "-rotate-90",
+                                    )}
+                                  />
+                                  <span className="min-w-0 flex-1 truncate">
+                                    {group.title}
+                                  </span>
+                                  <span className="shrink-0 tabular-nums normal-case tracking-normal">
+                                    {chapterFilter === "all"
+                                      ? `${totalCount} chapters${completedCount > 0 ? ` · ${completedCount} done` : ""}`
+                                      : `${visibleChapters.length} of ${totalCount} chapters`}
+                                  </span>
+                                </button>
+                              </h3>
+                            ) : null}
+                            {!collapsed && (
+                              <ol
+                                className={cn(
+                                  "flex flex-col",
+                                  !group.title &&
+                                    "border-t border-border-subtle",
+                                )}
+                              >
+                                {visibleChapters.map((chapter) =>
+                                  renderRow(selectedCourse, chapter),
+                                )}
+                              </ol>
+                            )}
+                          </section>
+                        );
+                      },
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

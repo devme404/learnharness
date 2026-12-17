@@ -128,9 +128,10 @@ describe("SessionRow", () => {
 		assert.doesNotMatch(html, /Waiting for input/);
 	});
 
-	it("active row is visually marked by the background alone (owner, round 5: no weight change)", () => {
+	it("active row carries the accent surface, a ledger tick, and no weight change", () => {
 		const html = render(item({}), true);
 		assert.ok(html.includes("bg-accent"), "active background");
+		assert.ok(html.includes('data-testid="session-row-active-tick"'), "the accent ledger tick marks the current session");
 		assert.ok(!html.includes("font-medium"), "weight is not a second channel doing the same job");
 	});
 });

@@ -69,7 +69,7 @@ try {
   const require = createRequire(import.meta.url);
   const { getFontAxes } = require("next/dist/compiled/@next/font/dist/google/get-font-axes.js");
   const { getGoogleFontsUrl } = require("next/dist/compiled/@next/font/dist/google/get-google-fonts-url.js");
-  const fonts = Object.fromEntries(["JetBrains Mono", "Source Sans 3"].map(family => [getGoogleFontsUrl(family, getFontAxes(family, ["variable"], ["normal"]), "swap"), `@font-face { font-family:'${family}';src:local('Arial');font-weight:100 900; }`]));
+  const fonts = Object.fromEntries(["Inter", "JetBrains Mono", "Source Sans 3"].map(family => [getGoogleFontsUrl(family, getFontAxes(family, ["variable"], ["normal"]), "swap"), `@font-face { font-family:'${family}';src:local('Arial');font-weight:100 900; }`]));
   fs.writeFileSync(path.join(home, "fonts.cjs"), `module.exports=${JSON.stringify(fonts)};`);
   const listener = net.createServer(); listener.listen(0, "127.0.0.1"); await once(listener, "listening");
   const port = listener.address().port; await new Promise(resolve => listener.close(resolve));
@@ -117,19 +117,39 @@ try {
   const action = '[aria-label="Open Notes"]', close = '[aria-label="Close Notes"]';
   const composer = '[data-testid="composer"] [contenteditable="true"]';
   const visible = selector => page.waitForSelector(selector, { visible: true });
-  const click = async selector => { await visible(selector); await page.click(selector); };
+  const click = async selector => {
+    await visible(selector);
+    if (selector === action) {
+      const hit = await page.$eval(selector, button => {
+        const rect = button.getBoundingClientRect();
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        const target = document.elementFromPoint(x, y);
+        return {
+          visible: rect.width > 0 && rect.height > 0 && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight,
+          hitsButton: !!target && (target === button || button.contains(target)),
+          target: target ? `${target.tagName.toLowerCase()}${target.id ? `#${target.id}` : ""}` : null,
+          rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+        };
+      });
+      assert.ok(hit.visible, `Open Notes action must be visible inside the viewport: ${JSON.stringify(hit)}`);
+      assert.ok(hit.hitsButton, `Open Notes action center must receive the hit: ${JSON.stringify(hit)}`);
+    }
+    await page.click(selector);
+  };
   const lineIncludes = text => page.waitForFunction(text => [...document.querySelectorAll('.lh-session-notes .cm-line')].some(line => line.textContent.includes(text)), {}, text);
   const errorBanner = '.lh-session-notes-error';
   const notice = text => page.waitForFunction((selector, text) => document.querySelector(`${selector}:not([hidden]) [role=status]`)?.textContent.includes(text), {}, errorBanner, text);
   const noError = () => page.waitForSelector(`${errorBanner}:not([hidden])`, { hidden: true });
   const goto = session => page.goto(`${origin}/chat/chat_notes_${session}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
   const focused = selector => page.waitForFunction(selector => document.activeElement?.matches(selector), {}, selector);
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  const modKey = mod === "Meta" ? { metaKey: true } : { ctrlKey: true };
   async function openWithShortcut() {
     // Dispatch to the actual host keyboard handler, not Chrome's reserved
     // incognito accelerator, and prove that the configured default claimed it.
-    const claimed = await page.evaluate(() => !(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", {
-      key: "N", code: "KeyN", shiftKey: true, metaKey: true, bubbles: true, cancelable: true,
-    })));
+    const claimed = await page.evaluate(modKey => !(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", {
+      key: "N", code: "KeyN", shiftKey: true, ...modKey, bubbles: true, cancelable: true,
+    })), modKey);
     assert.equal(claimed, true, "the host dispatches the default Notes shortcut");
     await focused(edit);
     await settlePaint();
@@ -139,7 +159,6 @@ try {
     const timeout = setTimeout(() => { holdRead = undefined; reject(new Error("No Notes read to hold")); }, 15_000);
     holdRead = request => { clearTimeout(timeout); resolve(request); };
   });
-  const mod = process.platform === "darwin" ? "Meta" : "Control";
   const chord = async (key, shift = false, commands) => {
     await page.keyboard.down(mod); if (shift) await page.keyboard.down("Shift");
     try { await page.keyboard.press(key, { commands }); } finally { if (shift) await page.keyboard.up("Shift"); await page.keyboard.up(mod); }
@@ -340,17 +359,24 @@ try {
   await chord(","); await visible(settings);
   const handoffRead = pauseNextRead();
   // Dispatch after Settings unmounts and before its deferred focus return.
-  const accepted = await page.evaluate(settings => new Promise(resolve => {
-    const observer = new MutationObserver(() => {
-      if (document.querySelector(settings)) return;
-      observer.disconnect();
-      queueMicrotask(() => resolve(!document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
-        key: "N", code: "KeyN", shiftKey: true, metaKey: true, bubbles: true, cancelable: true,
-      }))));
+  await page.evaluate((settings, modKey) => {
+    window.__notesSettingsHandoff = new Promise(resolve => {
+      const observer = new MutationObserver(() => {
+        if (document.querySelector(settings)) return;
+        observer.disconnect();
+        queueMicrotask(() => resolve(!document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+          key: "N", code: "KeyN", shiftKey: true, ...modKey, bubbles: true, cancelable: true,
+        }))));
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
     });
-    observer.observe(document.body, { childList: true, subtree: true });
-    document.querySelector('[data-testid="settings-close"]').click();
-  }), settings);
+  }, settings, modKey);
+  await click('[data-testid="settings-close"]');
+  const accepted = await page.evaluate(async () => {
+    const result = await window.__notesSettingsHandoff;
+    delete window.__notesSettingsHandoff;
+    return result;
+  });
   assert.equal(accepted, true, "the shortcut is accepted as Settings closes");
   const pendingRead = await handoffRead;
   await focused(composer); // Settings' own focus return, without learner input.
@@ -359,7 +385,12 @@ try {
   assert.equal(await page.$eval(edit, node => document.activeElement === node), true, "Settings' delayed return must not cancel an accepted Open Notes");
   assert.deepEqual(await page.evaluate(() => [getSelection().isCollapsed, getSelection().focusNode?.textContent, getSelection().focusOffset]),
     [true, passage, passage.length], "Notes receives the caret at the end after Settings closes");
-  await visible(heading); await lineIncludes(passage);
+  // The merged prose leading (1.65) puts the heading outside CodeMirror's
+  // rendered viewport at the end of this long note; scroll each end into view.
+  await page.$eval('.lh-session-notes .cm-scroller', scroller => { scroller.scrollTop = 0; });
+  await visible(heading);
+  await page.$eval('.lh-session-notes .cm-scroller', scroller => { scroller.scrollTop = scroller.scrollHeight; });
+  await lineIncludes(passage);
   await page.$eval(edit, editor => editor.blur());
   const literalLines = escapeCases.flatMap(([literal]) => literal.split("\n"));
   // Ignore the trailing spaces in Markdown's hard-break syntax, not any

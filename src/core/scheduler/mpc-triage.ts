@@ -34,6 +34,11 @@ import {
 	type DayBudgetResolution,
 } from "./budget.ts";
 import {
+	buildDeferredNodeIndex,
+	isNodeDeferredAnywhere,
+	isNodeDeferredInCourse,
+} from "./deferrals.ts";
+import {
 	DEFAULT_DAILY_BUDGET_MINUTES,
 	solveDailyQueue,
 	type EnergyLevel,
@@ -351,6 +356,29 @@ function computeDagMetrics(
 	return { outDegreeByNode, downstreamReachByNode };
 }
 
+function canonicalPatchValue(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonicalPatchValue);
+	if (value && typeof value === "object") {
+		const record = value as Record<string, unknown>;
+		const out: Record<string, unknown> = {};
+		for (const key of Object.keys(record).sort()) {
+			if (record[key] !== undefined) out[key] = canonicalPatchValue(record[key]);
+		}
+		return out;
+	}
+	return value;
+}
+
+function stableDigest(value: unknown): string {
+	const text = JSON.stringify(canonicalPatchValue(value));
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < text.length; i += 1) {
+		hash ^= text.charCodeAt(i);
+		hash = Math.imul(hash, 0x01000193) >>> 0;
+	}
+	return hash.toString(16).padStart(8, "0");
+}
+
 function runSimulationCore(
 	input: MpcSimulationInput,
 	includeTriage: boolean,
@@ -398,14 +426,32 @@ function runSimulationCore(
 		if (current) return current;
 		return own.length === 1 ? own[0] : undefined;
 	};
+	const deferredIndex = buildDeferredNodeIndex(
+		input.deferredNodeIdsByCourse,
+		tombstones,
+	);
+	const lookupScopedState = (
+		nodeId: string,
+		courseId: string | undefined,
+	): DerivedNodeState | undefined => {
+		if (
+			courseId &&
+			input.courseStates &&
+			Object.prototype.hasOwnProperty.call(input.courseStates, courseId)
+		) {
+			return lookupNodeState(input.courseStates[courseId], nodeId);
+		}
+		return lookupNodeState(input.states, nodeId, courseId);
+	};
 	const pickPrimaryCourseForNode = (
 		nodeId: string,
 		courseIds: ReadonlyArray<string>,
 	): string | undefined => {
 		if (courseIds.length === 0) return undefined;
-		if (!hasCourseCatalog) return [...new Set(courseIds)].sort()[0];
 		const eligible = [...new Set(courseIds)]
 			.filter((cid) => {
+				if (isNodeDeferredInCourse(deferredIndex, nodeId, cid)) return false;
+				if (!hasCourseCatalog) return true;
 				const c = courseById.get(cid);
 				return c ? isCourseSchedulable(c) : false;
 			})
@@ -418,7 +464,11 @@ function runSimulationCore(
 				(ch) => ch.courseId === cid && ch.chapterId === currentId,
 			);
 		});
-		return currentMatch ?? eligible[0];
+		if (currentMatch) return currentMatch;
+		const groundedMatch = eligible.find((cid) =>
+			isStateGrounded(lookupScopedState(nodeId, cid)),
+		);
+		return groundedMatch ?? eligible[0];
 	};
 
 	const activeNodeMap = new Map<string, SchedulableNode>();
@@ -429,24 +479,35 @@ function runSimulationCore(
 		const courseIds = [...new Set([...(raw.courseIds ?? []), ...chapterCourses])];
 		const existing = activeNodeMap.get(id);
 		if (existing) {
+			const mergedRole =
+				[existing.nodeRole, raw.nodeRole].find(
+					(role) => role !== undefined && role !== "supporting",
+				) ??
+				(existing.nodeRole === "supporting" && raw.nodeRole === "supporting"
+					? "supporting"
+					: undefined);
+			const { nodeRole: _droppedRole, ...existingWithoutRole } = existing;
 			activeNodeMap.set(id, {
-				...existing,
+				...existingWithoutRole,
+				...(mergedRole ? { nodeRole: mergedRole } : {}),
 				courseIds: [...new Set([...(existing.courseIds ?? []), ...courseIds])],
 			});
 		} else {
 			activeNodeMap.set(id, { ...raw, id, courseIds });
 		}
 	}
-	const activeNodes = hasCourseCatalog
-		? [...activeNodeMap.values()].filter((node) => pickPrimaryCourseForNode(node.id, node.courseIds ?? []) !== undefined)
-		: [...activeNodeMap.values()];
-
-	const deferredSet = new Set<string>();
-	if (input.deferredNodeIdsByCourse) {
-		for (const list of Object.values(input.deferredNodeIdsByCourse)) {
-			for (const rawId of list) deferredSet.add(resolveTombstoneChain(rawId, tombstones));
+	const activeNodes = [...activeNodeMap.values()].filter((node) => {
+		const courseIds = node.courseIds ?? [];
+		if (hasCourseCatalog) {
+			return pickPrimaryCourseForNode(node.id, courseIds) !== undefined;
 		}
-	}
+		if (courseIds.length === 0) {
+			return !isNodeDeferredAnywhere(deferredIndex, node.id);
+		}
+		return courseIds.some(
+			(cid) => !isNodeDeferredInCourse(deferredIndex, node.id, cid),
+		);
+	});
 
 	const cloneState = (id: string, state: DerivedNodeState | undefined): DerivedNodeState =>
 		state
@@ -477,16 +538,7 @@ function runSimulationCore(
 	for (const node of activeNodes) {
 		const id = resolveTombstoneChain(node.id, tombstones);
 		const primary = pickPrimaryCourseForNode(id, node.courseIds ?? []);
-		let state: DerivedNodeState | undefined;
-		if (
-			primary &&
-			input.courseStates &&
-			Object.prototype.hasOwnProperty.call(input.courseStates, primary)
-		) {
-			state = lookupNodeState(input.courseStates[primary], id);
-		} else {
-			state = lookupNodeState(input.states, id, primary);
-		}
+		const state = lookupScopedState(id, primary);
 		simStates.set(id, cloneState(id, state));
 	}
 
@@ -563,7 +615,7 @@ function runSimulationCore(
 			) {
 				continue;
 			}
-			if (deferredSet.has(nid)) {
+			if (isNodeDeferredInCourse(deferredIndex, nid, def.m.courseId)) {
 				deferredNodeCount += 1;
 				continue;
 			}
@@ -820,12 +872,12 @@ function runSimulationCore(
 	const forgettingRiskNodeIds: string[] = [];
 
 	for (const node of activeNodes) {
+		if (node.nodeRole === "supporting") continue;
 		const st = simStates.get(node.id);
 		if (!st) continue;
 		if (
 			st.schedulingPolicy === "shadow_retired" ||
-			st.schedulingPolicy === "dormant" ||
-			deferredSet.has(node.id)
+			st.schedulingPolicy === "dormant"
 		) {
 			continue;
 		}
@@ -876,11 +928,11 @@ function runSimulationCore(
 		const deferrableCandidates: TriageCandidate[] = [];
 
 		for (const node of activeNodes) {
+			if (node.nodeRole === "supporting") continue;
 			const st = simStates.get(resolveTombstoneChain(node.id, tombstones)) ?? lookupNodeState(input.states, node.id);
 			if (
 				st?.schedulingPolicy === "shadow_retired" ||
-				st?.schedulingPolicy === "dormant" ||
-				deferredSet.has(node.id)
+				st?.schedulingPolicy === "dormant"
 			) {
 				continue;
 			}
@@ -962,15 +1014,20 @@ function runSimulationCore(
 				.map(([courseId, nodeIds]) => ({
 					op: "triage_defer_nodes",
 					courseId,
-					nodeIds,
+					nodeIds: [...new Set(nodeIds)].sort(),
 					reason: "MPC horizon triage: defer peripheral nodes to protect core hubs.",
 				}));
 
 			const atRiskTitles = milestoneDefs
 				.filter((def) => atRiskMilestoneIds.includes(def.m.milestoneId))
 				.map((def) => def.m.title);
+			const proposalDigest = stableDigest({
+				date: todayIso,
+				horizonDays,
+				operations,
+			});
 			const suggestedPatch: SchedulePatch = {
-				patchId: `triage_${horizonDays}d_${Math.round(nowMs)}`,
+				patchId: `triage_${horizonDays}d_${proposalDigest}`,
 				summary: `Defer ${recommendedDeferrals.length} peripheral node(s) (~${estimatedMinutesSaved} min) to protect ${preservedHubNodeIds.length} core hub(s).`,
 				reason:
 					atRiskMilestoneIds.length > 0

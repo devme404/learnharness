@@ -57,6 +57,7 @@ export function AppSidebar() {
 	return (
 		<aside
 			data-testid="app-sidebar"
+			data-sidebar-state={open ? "open" : "collapsed"}
 			aria-label="Workspace sidebar"
 			className={cn(
 				"sidebar-motion relative flex shrink-0 flex-col overflow-hidden border-r border-border-subtle bg-surface-subtle duration-200",
@@ -65,14 +66,19 @@ export function AppSidebar() {
 		>
 			<div className={cn("flex h-full flex-col", open ? "w-60" : "w-14")}>
 				{open ? (
-					<header className="lh-drag lh-lights-gutter flex h-14 shrink-0 items-center justify-between gap-2 px-3">
+					<header className="lh-drag lh-lights-gutter flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3">
 						<Link
 							href="/"
 							aria-label="Home"
-							className="lh-no-drag flex min-w-0 items-center gap-2 rounded-control px-1 py-1 transition-colors hover:bg-surface-hover"
+							className="lh-no-drag flex min-w-0 items-center gap-2.5 rounded-control px-1 py-1 transition-colors hover:bg-surface-hover"
 						>
-							<LhMark className="size-5 shrink-0" />
-							<span className="truncate text-sm font-semibold tracking-tight text-ink-primary">Dtudy</span>
+							<span
+								aria-hidden="true"
+								className="flex size-7 shrink-0 items-center justify-center rounded-control border border-border-subtle bg-surface-elevated"
+							>
+								<LhMark className="size-4" />
+							</span>
+							<span className="min-w-0 truncate text-sm font-semibold tracking-tight text-ink-primary">Dtudy</span>
 						</Link>
 						<Hint label="Collapse sidebar" action="toggle-sidebar">
 							<button
@@ -89,9 +95,15 @@ export function AppSidebar() {
 				) : (
 					<>
 						<div aria-hidden="true" className="lh-drag lh-rail-top-clearance w-full shrink-0" />
-						<Link href="/" aria-label="Home" className="lh-no-drag flex h-10 shrink-0 items-center justify-center">
-							<LhMark className="size-5" />
-						</Link>
+						<div className="lh-drag flex h-10 shrink-0 items-center justify-center">
+							<Link
+								href="/"
+								aria-label="Home"
+								className="lh-no-drag flex size-8 items-center justify-center rounded-control border border-border-subtle bg-surface-elevated"
+							>
+								<LhMark className="size-4" />
+							</Link>
+						</div>
 					</>
 				)}
 				<WorkspaceNav collapsed={!open} />

@@ -591,6 +591,13 @@ export class GraphCanvasRenderer {
 	private transform: ZoomTransform = zoomIdentity;
 	/** Set once the first fit happens; the camera then survives setData. */
 	private hasFit = false;
+	/** True while the camera is still the automatic initial fit: pane/sidebar
+	 *  resizes re-frame instead of center-anchoring a stale fit scale. Any
+	 *  user pan/zoom (or a restored persisted camera) clears it. */
+	private autoFit = true;
+	/** Guards the programmatic fit transform from looking like a user move
+	 *  (which would clear autoFit and persist a derived camera). */
+	private applyingFit = false;
 	/** Last-synced CSS size — the resize anchor computes the world point
 	 *  under the PRE-resize viewport center from these (ResizeObserver
 	 *  callbacks already see the NEW size in clientWidth/Height). */
@@ -699,8 +706,11 @@ export class GraphCanvasRenderer {
 			.on("zoom", ({ transform }) => {
 				this.transform = transform;
 				this.markDirty();
-				// The transform doubles as the persistence payload (view state).
-				this.callbacks.onCameraMove(transform);
+				if (!this.applyingFit) {
+					this.autoFit = false;
+					// The transform doubles as the persistence payload (view state).
+					this.callbacks.onCameraMove(transform);
+				}
 			});
 		select(canvas)
 			.call(this.zoomBehavior)
@@ -731,10 +741,16 @@ export class GraphCanvasRenderer {
 			typeof initialCamera.y === "number" && Number.isFinite(initialCamera.y)
 		) {
 			this.hasFit = true;
-			select(canvas).call(
-				this.zoomBehavior.transform,
-				zoomIdentity.translate(initialCamera.x, initialCamera.y).scale(initialCamera.k),
-			);
+			this.autoFit = false;
+			this.applyingFit = true;
+			try {
+				select(canvas).call(
+					this.zoomBehavior.transform,
+					zoomIdentity.translate(initialCamera.x, initialCamera.y).scale(initialCamera.k),
+				);
+			} finally {
+				this.applyingFit = false;
+			}
 		}
 
 		this.resizeObserver = new ResizeObserver(() => {
@@ -747,7 +763,7 @@ export class GraphCanvasRenderer {
 			const wx = (prevW / 2 - tx) / k;
 			const wy = (prevH / 2 - ty) / k;
 			this.syncSize();
-			if (!this.hasFit) this.fit(); // first real size → fit once
+			if (!this.hasFit || this.autoFit) this.fit(); // first real size, or still auto-framed
 			else {
 				this.refreshFitZoom(); // the gate's "1×" is viewport-bound
 				// Center-anchor (2026-09-17, owner): same world point under
@@ -786,7 +802,7 @@ export class GraphCanvasRenderer {
 			if (n.y > maxY) maxY = n.y;
 		}
 		this.worldBBox = { minX, maxX, minY, maxY };
-		if (!this.hasFit && data.nodes.length > 0) this.fit();
+		if (data.nodes.length > 0 && (!this.hasFit || this.autoFit)) this.fit();
 		// The camera may be user-restored (constructor initialCamera) — the
 		// gate's "1×" reference still needs the fresh bbox's fit zoom.
 		else this.refreshFitZoom();
@@ -906,10 +922,16 @@ export class GraphCanvasRenderer {
 		const t = fitTransform(this.worldBBox, w, h, 40);
 		this.kFit = t.k;
 		this.hasFit = true;
-		select(this.canvas).call(
-			this.zoomBehavior.transform,
-			zoomIdentity.translate(t.x, t.y).scale(t.k),
-		);
+		this.autoFit = true;
+		this.applyingFit = true;
+		try {
+			select(this.canvas).call(
+				this.zoomBehavior.transform,
+				zoomIdentity.translate(t.x, t.y).scale(t.k),
+			);
+		} finally {
+			this.applyingFit = false;
+		}
 	}
 
 	/** Refresh the label-gate's "1×" reference from the current bbox +

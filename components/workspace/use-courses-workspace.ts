@@ -15,7 +15,10 @@ import { SessionStarter } from "@/components/start-session";
 import { useSidebar } from "@/components/sidebar-context";
 import {
   findResumableSession as findResumableSessionShared,
+  formatLearningCountdown,
   groupChapters,
+  learningDateIso,
+  normalizeCalendarDate,
   parseSyllabusOutline,
 } from "@/src/core";
 import type {
@@ -38,6 +41,7 @@ export interface CoursesWorkspaceProps {
 
 export type CourseDetailTab =
   "outline" | "assignments" | "materials" | "sessions" | "knowledge";
+export type ChapterFilter = "all" | "overdue" | "covered";
 export type CourseCreateSource = "blank" | "text" | "file";
 
 interface DraftMilestone {
@@ -125,13 +129,13 @@ export function chapterStatusBadge(
 
   switch (status) {
     case "materialized":
-      return { text: "Ready", color: "var(--lh-success)" };
+      return { text: "Concepts ready" };
     case "skipped":
       return { text: "Skipped" };
     case "queued":
     case "skeleton":
     default:
-      return { text: "Outline", color: "var(--lh-warning)" };
+      return { text: "Outline" };
   }
 }
 
@@ -183,31 +187,11 @@ export function humanizeId(id: string): string {
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : id;
 }
 
-export function formatCountdown(dueDate: string): {
-  label: string;
-  urgent: boolean;
-} {
-  const dueMs = Date.parse(dueDate);
-  if (!Number.isFinite(dueMs))
-    return { label: dueDate.slice(0, 10), urgent: false };
-  const today = new Date();
-  const todayUtc = Date.UTC(
-    today.getUTCFullYear(),
-    today.getUTCMonth(),
-    today.getUTCDate(),
-  );
-  const dueObj = new Date(dueMs);
-  const dueUtc = Date.UTC(
-    dueObj.getUTCFullYear(),
-    dueObj.getUTCMonth(),
-    dueObj.getUTCDate(),
-  );
-  const days = Math.round((dueUtc - todayUtc) / 86_400_000);
-  if (days < 0) return { label: `${Math.abs(days)}d overdue`, urgent: true };
-  if (days === 0) return { label: "Due today", urgent: true };
-  if (days === 1) return { label: "Due tomorrow", urgent: true };
-  if (days <= 7) return { label: `In ${days}d`, urgent: true };
-  return { label: `In ${days}d`, urgent: false };
+export function formatCountdown(
+  dueDate: string,
+  todayIso: string = learningDateIso(),
+) {
+  return formatLearningCountdown(dueDate, todayIso);
 }
 
 export function isPdfFile(file: File): boolean {
@@ -488,8 +472,29 @@ export function useCoursesWorkspace({
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [loading, setLoading] = useState(initialCurriculum === null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNoticeState] = useState<string | null>(null);
+  const [noticeAction, setNoticeAction] = useState<{
+    label: string;
+    run: () => void;
+  } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const refreshSeqRef = useRef(0);
+  const pendingRefreshRef = useRef<{ preserveError: boolean } | null>(null);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastLocatedKeyRef = useRef<string | null>(null);
+
+  const setNotice = useCallback((text: string | null) => {
+    setNoticeState(text);
+    setNoticeAction(null);
+  }, []);
+
+  const showNoticeAction = useCallback(
+    (text: string, label: string, run: () => void) => {
+      setNoticeState(text);
+      setNoticeAction({ label, run });
+    },
+    [],
+  );
 
   // Study / materialize
   const starterRef = useRef(new SessionStarter());
@@ -508,6 +513,11 @@ export function useCoursesWorkspace({
     ReadonlySet<string>
   >(() => new Set());
   const [showCompleted, setShowCompleted] = useState(false);
+  const [chapterFilter, setChapterFilter] = useState<ChapterFilter>("all");
+  const [pendingScrollChapterId, setPendingScrollChapterId] = useState<
+    string | null
+  >(null);
+  const [locatedChapterId, setLocatedChapterId] = useState<string | null>(null);
   const [sourceText, setSourceText] = useState("");
   const [deterministic, setDeterministic] = useState(true);
   const [materializing, setMaterializing] = useState(false);
@@ -590,6 +600,7 @@ export function useCoursesWorkspace({
     () => [...allMilestones].sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
     [allMilestones],
   );
+  const todayIso = learningDateIso();
 
   const selectedCourseId = resolveInitialCourseId(curriculum, explicitCourseId);
   const selectedCourse = useMemo(
@@ -613,16 +624,6 @@ export function useCoursesWorkspace({
     )
       ? explicitChapterId
       : null;
-
-  useEffect(() => {
-    if (!explicitChapterId || notFoundChapterId) return;
-    const handle = requestAnimationFrame(() => {
-      document
-        .querySelector(`[data-testid="workspace-chapter-${explicitChapterId}"]`)
-        ?.scrollIntoView?.({ block: "center" });
-    });
-    return () => cancelAnimationFrame(handle);
-  }, [explicitChapterId, notFoundChapterId, selectedCourse?.courseId]);
 
   const selectedCourseChapters = useMemo(
     () => (selectedCourse ? chaptersOf(chapters, selectedCourse.courseId) : []),
@@ -669,6 +670,112 @@ export function useCoursesWorkspace({
         : null,
     [chapters, selectedCourse],
   );
+  const selectedCourseNextMilestone = useMemo(() => {
+    if (!selectedCourse) return null;
+    return (
+      selectedCourseMilestones.find((milestone) => {
+        const iso = normalizeCalendarDate(milestone.dueDate);
+        return iso !== null && iso >= todayIso;
+      }) ?? null
+    );
+  }, [selectedCourse, selectedCourseMilestones, todayIso]);
+
+  // Deep links and the chapter spine reveal the exact row, even when it is a
+  // completed chapter hidden behind “Show completed” or inside a collapsed
+  // module. Once per link/page target; manual filters are preserved afterwards.
+  useEffect(() => {
+    if (!explicitChapterId || notFoundChapterId || !selectedCourse) {
+      if (!explicitChapterId) lastLocatedKeyRef.current = null;
+      return;
+    }
+    const key = `${selectedCourse.courseId}:${explicitChapterId}`;
+    if (lastLocatedKeyRef.current === key) return;
+    const chapter = selectedCourseChapters.find(
+      (candidate) => candidate.chapterId === explicitChapterId,
+    );
+    if (!chapter) return;
+    const groupEntry = selectedCourseGroups.find((entry) =>
+      entry.group.chapters.some(
+        (candidate) => candidate.chapterId === explicitChapterId,
+      ),
+    );
+    if (chapter.completedAt && !showCompleted) {
+      setShowCompleted(true);
+      return;
+    }
+    if (groupEntry && collapsedChapterGroups.has(groupEntry.group.key)) {
+      setCollapsedChapterGroups((prev) => {
+        const next = new Set(prev);
+        next.delete(groupEntry.group.key);
+        return next;
+      });
+      return;
+    }
+    if (chapterFilter !== "all") {
+      setChapterFilter("all");
+      return;
+    }
+    lastLocatedKeyRef.current = key;
+    setPendingScrollChapterId(explicitChapterId);
+  }, [
+    chapterFilter,
+    collapsedChapterGroups,
+    explicitChapterId,
+    notFoundChapterId,
+    selectedCourse,
+    selectedCourseChapters,
+    selectedCourseGroups,
+    showCompleted,
+  ]);
+
+  useEffect(() => {
+    if (!pendingScrollChapterId) return;
+    const chapter = selectedCourseChapters.find(
+      (candidate) => candidate.chapterId === pendingScrollChapterId,
+    );
+    if (!chapter) {
+      setPendingScrollChapterId(null);
+      return;
+    }
+    const groupEntry = selectedCourseGroups.find((entry) =>
+      entry.group.chapters.some(
+        (candidate) => candidate.chapterId === pendingScrollChapterId,
+      ),
+    );
+    if (chapter.completedAt && !showCompleted) {
+      setShowCompleted(true);
+      return;
+    }
+    if (groupEntry && collapsedChapterGroups.has(groupEntry.group.key)) {
+      setCollapsedChapterGroups((prev) => {
+        const next = new Set(prev);
+        next.delete(groupEntry.group.key);
+        return next;
+      });
+      return;
+    }
+    const scroll = () => {
+      setLocatedChapterId(pendingScrollChapterId);
+      document
+        .querySelector(
+          `[data-testid="workspace-chapter-${pendingScrollChapterId}"]`,
+        )
+        ?.scrollIntoView?.({ block: "center" });
+      setPendingScrollChapterId(null);
+    };
+    if (typeof requestAnimationFrame === "function") {
+      const handle = requestAnimationFrame(scroll);
+      return () => cancelAnimationFrame(handle);
+    }
+    const handle = setTimeout(scroll, 0);
+    return () => clearTimeout(handle);
+  }, [
+    collapsedChapterGroups,
+    pendingScrollChapterId,
+    selectedCourseChapters,
+    selectedCourseGroups,
+    showCompleted,
+  ]);
 
   const courseSessions = useMemo(() => {
     if (!selectedCourse) return [];
@@ -705,13 +812,13 @@ export function useCoursesWorkspace({
     () =>
       courses.map((course) => {
         const progress = personalProgress(chapters, course.courseId);
-        const nextExam = sortedMilestones.find(
-          (ms) =>
-            ms.courseId === course.courseId &&
-            ms.kind === "exam" &&
-            /^\d{4}-\d{2}-\d{2}/.test(ms.dueDate) &&
-            Date.parse(ms.dueDate) >= Date.now() - 86_400_000,
-        );
+        const nextExam = sortedMilestones.find((ms) => {
+          if (ms.courseId !== course.courseId || ms.kind !== "exam") {
+            return false;
+          }
+          const dueIso = normalizeCalendarDate(ms.dueDate);
+          return dueIso !== null && dueIso >= todayIso;
+        });
         return {
           course,
           completed: progress.completed,
@@ -721,7 +828,7 @@ export function useCoursesWorkspace({
           selfPaced: !course.termId,
         };
       }),
-    [chapters, courses, sortedMilestones],
+    [chapters, courses, sortedMilestones, todayIso],
   );
 
   const railGroups = useMemo(() => {
@@ -765,6 +872,10 @@ export function useCoursesWorkspace({
       setEditingChapterId(null);
       setPendingDelete(null);
       setExplicitChapterId(null);
+      setChapterFilter("all");
+      setPendingScrollChapterId(null);
+      setLocatedChapterId(null);
+      lastLocatedKeyRef.current = null;
       setReviseOpen(false);
       contentScrollRef.current?.scrollTo?.({ top: 0 });
       syncUrl(courseId, "courses");
@@ -799,6 +910,7 @@ export function useCoursesWorkspace({
   }, []);
 
   const refreshWorkspace = useCallback(async (preserveError = false) => {
+    const seq = ++refreshSeqRef.current;
     setLoading(true);
     if (!preserveError) setError(null);
     try {
@@ -807,39 +919,62 @@ export function useCoursesWorkspace({
         fetch("/api/queue", { cache: "no-store" }).catch(() => null),
         fetch("/api/chats", { cache: "no-store" }).catch(() => null),
       ]);
-      const currData = (await currRes
-        .json()
-        .catch(() => ({}))) as CurriculumOverviewData & {
-        error?: string;
-      };
+      const [currData, chatsData, queueData] = await Promise.all([
+        currRes.json().catch(() => ({})) as Promise<
+          CurriculumOverviewData & { error?: string }
+        >,
+        chatsRes?.ok
+          ? (chatsRes.json().catch(() => null) as Promise<{
+              chats?: ChatListItem[];
+            } | null>)
+          : Promise.resolve(null),
+        queueRes?.ok
+          ? (queueRes.json().catch(() => null) as Promise<{
+              milestoneForecasts?: MilestoneForecast[];
+            } | null>)
+          : Promise.resolve(null),
+      ]);
+      // A newer refresh (or an unmount) wins; stale failures never overwrite
+      // the fresher response already on screen.
+      if (seq !== refreshSeqRef.current) return;
       if (!currRes.ok) {
         throw new Error(
           currData.error || `Failed to load courses (${currRes.status})`,
         );
       }
       setCurriculum(currData);
-      if (chatsRes?.ok) {
-        const chatsData = (await chatsRes.json().catch(() => null)) as {
-          chats?: ChatListItem[];
-        } | null;
-        if (Array.isArray(chatsData?.chats)) setChats(chatsData.chats);
-      }
-      if (queueRes?.ok) {
-        const queueData = (await queueRes.json().catch(() => null)) as {
-          milestoneForecasts?: MilestoneForecast[];
-        } | null;
-        if (Array.isArray(queueData?.milestoneForecasts)) {
-          setForecasts(queueData.milestoneForecasts);
-        }
+      if (Array.isArray(chatsData?.chats)) setChats(chatsData.chats);
+      if (Array.isArray(queueData?.milestoneForecasts)) {
+        setForecasts(queueData.milestoneForecasts);
       }
     } catch (err) {
+      if (seq !== refreshSeqRef.current) return;
       setError(
         err instanceof Error ? err.message : "Failed to load curriculum",
       );
     } finally {
-      setLoading(false);
+      if (seq === refreshSeqRef.current) setLoading(false);
     }
   }, []);
+
+  const scheduleWorkspaceRefresh = useCallback(
+    (preserveError: boolean) => {
+      const pending = pendingRefreshRef.current;
+      pendingRefreshRef.current = {
+        // Only chat-only invalidations keep an existing error; any curriculum
+        // or queue event clears it like a manual refresh.
+        preserveError: (pending ? pending.preserveError : true) && preserveError,
+      };
+      if (refreshTimerRef.current !== null) return;
+      refreshTimerRef.current = setTimeout(() => {
+        refreshTimerRef.current = null;
+        const next = pendingRefreshRef.current;
+        pendingRefreshRef.current = null;
+        if (next) void refreshWorkspace(next.preserveError);
+      }, 0);
+    },
+    [refreshWorkspace],
+  );
 
   useEffect(() => {
     if (initialCurriculum === null) {
@@ -865,14 +1000,32 @@ export function useCoursesWorkspace({
   useEffect(() => {
     if (!notifyHub) return;
     const offs = [
-      notifyHub.subscribe("curriculum-changed", () => void refreshWorkspace()),
-      notifyHub.subscribe("queue-changed", () => void refreshWorkspace()),
-      notifyHub.subscribe("chats-changed", () => void refreshWorkspace(true)),
+      notifyHub.subscribe("curriculum-changed", () =>
+        scheduleWorkspaceRefresh(false),
+      ),
+      notifyHub.subscribe("queue-changed", () =>
+        scheduleWorkspaceRefresh(false),
+      ),
+      notifyHub.subscribe("chats-changed", () =>
+        scheduleWorkspaceRefresh(true),
+      ),
     ];
     return () => {
       for (const off of offs) off();
+      if (refreshTimerRef.current !== null) {
+        clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
     };
-  }, [notifyHub, refreshWorkspace]);
+  }, [notifyHub, scheduleWorkspaceRefresh]);
+
+  useEffect(
+    () => () => {
+      // Invalidate any in-flight refresh when the workspace unmounts.
+      refreshSeqRef.current += 1;
+    },
+    [],
+  );
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.location) return;
@@ -925,7 +1078,7 @@ export function useCoursesWorkspace({
         setBusyAction(null);
       }
     },
-    [],
+    [setNotice],
   );
 
   /** Course fields the detail page edits in place (sources, directory). */
@@ -1040,7 +1193,7 @@ export function useCoursesWorkspace({
 
   const setCurrentChapter = useCallback(
     async (courseId: string, chapterId: string | null) => {
-      await runAction("current:" + (chapterId ?? "clear"), {
+      return runAction("current:" + (chapterId ?? "clear"), {
         action: "setCurrentChapter",
         courseId,
         chapterId,
@@ -1053,35 +1206,56 @@ export function useCoursesWorkspace({
     async (course: CourseScope) => {
       const next = firstIncompleteChapterOf(chapters, course.courseId);
       if (!next) return;
-      await setCurrentChapter(course.courseId, next.chapterId);
-      requestAnimationFrame(() => {
-        document
-          .querySelector(`[data-testid="workspace-chapter-${next.chapterId}"]`)
-          ?.scrollIntoView?.({ block: "center" });
-      });
+      const value = await setCurrentChapter(course.courseId, next.chapterId);
+      if (value !== null) setPendingScrollChapterId(next.chapterId);
     },
     [chapters, setCurrentChapter],
   );
 
+  const jumpToChapter = useCallback((chapterId: string) => {
+    setPendingScrollChapterId(chapterId);
+  }, []);
+
   const jumpToCurrentChapter = useCallback(() => {
     if (!selectedCurrentChapter) return;
-    document
-      .querySelector(
-        `[data-testid="workspace-chapter-${selectedCurrentChapter.chapterId}"]`,
-      )
-      ?.scrollIntoView?.({ block: "center" });
+    setPendingScrollChapterId(selectedCurrentChapter.chapterId);
   }, [selectedCurrentChapter]);
+
+  const setChapterCompleted = useCallback(
+    async (course: CourseScope, chapter: NaturalChapter, completed: boolean) =>
+      runAction<{ chapter: NaturalChapter; courseId: string }>(
+        "complete:" + chapter.chapterId,
+        {
+          action: "completeChapter",
+          courseId: course.courseId,
+          chapterId: chapter.chapterId,
+          completed,
+        },
+      ),
+    [runAction],
+  );
 
   const toggleComplete = useCallback(
     async (course: CourseScope, chapter: NaturalChapter) => {
-      await runAction("complete:" + chapter.chapterId, {
-        action: "completeChapter",
-        courseId: course.courseId,
-        chapterId: chapter.chapterId,
-        completed: !chapter.completedAt,
-      });
+      const completed = !chapter.completedAt;
+      const value = await setChapterCompleted(course, chapter, completed);
+      if (value === null) return;
+      if (completed) {
+        const message = showCompleted
+          ? `Marked "${chapter.title}" done.`
+          : `Marked "${chapter.title}" done. Hidden under Show completed.`;
+        showNoticeAction(message, "Undo", () => {
+          void setChapterCompleted(course, chapter, false).then((restored) => {
+            if (restored !== null) {
+              setNotice(`Restored "${chapter.title}" to the outline.`);
+            }
+          });
+        });
+      } else {
+        setNotice(`Restored "${chapter.title}" to the outline.`);
+      }
     },
-    [runAction],
+    [setChapterCompleted, setNotice, showCompleted, showNoticeAction],
   );
 
   const completeAndAdvance = useCallback(
@@ -1102,9 +1276,27 @@ export function useCoursesWorkspace({
         setNotice(
           "Outline complete. Mark another chapter current whenever you come back.",
         );
+      } else {
+        const message = showCompleted
+          ? `Marked "${chapter.title}" done.`
+          : `Marked "${chapter.title}" done. Hidden under Show completed.`;
+        showNoticeAction(message, "Undo", () => {
+          void setChapterCompleted(course, chapter, false).then((restored) => {
+            if (restored !== null) {
+              setNotice(`Restored "${chapter.title}" to the outline.`);
+            }
+          });
+        });
       }
     },
-    [chapters, runAction],
+    [
+      chapters,
+      runAction,
+      setChapterCompleted,
+      setNotice,
+      showCompleted,
+      showNoticeAction,
+    ],
   );
 
   const confirmDeleteChapter = useCallback(async () => {
@@ -1728,12 +1920,14 @@ export function useCoursesWorkspace({
     error,
     setError,
     notice,
+    noticeAction,
     setNotice,
     busyAction,
     refreshWorkspace,
     contentScrollRef,
     // data
     curriculum,
+    todayIso,
     terms,
     courses,
     chapters,
@@ -1754,10 +1948,12 @@ export function useCoursesWorkspace({
     selectedCourseChapters,
     selectedCourseGroups,
     selectedCourseMilestones,
+    selectedCourseNextMilestone,
     selectedCourseProgress,
     selectedCourseExtracted,
     selectedCurrentChapter,
     selectedFirstIncomplete,
+    locatedChapterId,
     courseSessions,
     resumableSession,
     handleContinueSession,
@@ -1781,6 +1977,7 @@ export function useCoursesWorkspace({
     moveChapter,
     setCurrentChapter,
     startFirstChapter,
+    jumpToChapter,
     jumpToCurrentChapter,
     toggleComplete,
     completeAndAdvance,
@@ -1790,6 +1987,8 @@ export function useCoursesWorkspace({
     confirmDeleteChapter,
     showCompleted,
     toggleShowCompleted,
+    chapterFilter,
+    setChapterFilter,
     collapsedChapterGroups,
     toggleChapterGroup,
     // study + materialize
