@@ -428,6 +428,31 @@ describe("A1.3 forecast states and risk grading", () => {
     assert.ok(forecast.riskReasons.includes("scope_unspecified"));
   });
 
+  it("does not emit a triage proposal for unknown or beyond-horizon forecasts without a real shortfall", () => {
+    const unknown = simulateHorizonFeasibility({
+      ...base,
+      chapters: [],
+      milestones: [milestone({ chapterIds: [] })],
+    });
+    assert.equal(unknown.feasible, false);
+    assert.equal(unknown.milestoneForecasts[0]!.status, "unknown");
+    assert.equal(unknown.triageProposal, null);
+
+    const beyond = simulateHorizonFeasibility({
+      ...base,
+      states: new Map([["n1", grounded("n1")]]),
+      milestones: [
+        milestone({
+          dueDate: new Date(NOW_MS + 30 * MS_PER_DAY).toISOString(),
+        }),
+      ],
+    });
+    assert.equal(beyond.feasible, false);
+    assert.equal(beyond.milestoneForecasts[0]!.status, "beyond_horizon");
+    assert.equal(beyond.deficitMinutes, 0);
+    assert.equal(beyond.triageProposal, null);
+  });
+
   it("separates all skipped and all deferred targets", () => {
     const skipped = simulateHorizonFeasibility({
       ...base,

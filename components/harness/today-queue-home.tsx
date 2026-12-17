@@ -427,7 +427,8 @@ export function TodayQueueHome({
   ).filter((ch) => !resolvedChapterIds.has(ch.chapterId));
   const triage =
     activeQueue?.triageProposal &&
-    activeQueue.triageProposal.proposalId !== dismissedTriageId
+    activeQueue.triageProposal.proposalId !== dismissedTriageId &&
+    activeQueue.triageProposal.suggestedPatch.operations.length > 0
       ? activeQueue.triageProposal
       : null;
   const codeDefense = activeQueue?.codeDefenseSummary;
@@ -450,6 +451,18 @@ export function TodayQueueHome({
     courseId ? (courseNames[courseId] ?? humanizeCourseId(courseId)) : "";
   const hasOverdueMilestone = milestones.some(
     (m) => dueState(m.dueDate).overdue,
+  );
+  const hasAtRiskMilestone = milestones.some((m) => m.status === "at_risk");
+  const forecastIncomplete = Boolean(
+    activeQueue &&
+      !activeQueue.horizonFeasible &&
+      !hasOverdueMilestone &&
+      !hasAtRiskMilestone &&
+      !triage &&
+      milestones.length > 0 &&
+      milestones.every(
+        (m) => m.status === "unknown" || m.status === "beyond_horizon",
+      ),
   );
   const step1Done = Boolean(configured);
   const step2Done = Boolean(
@@ -522,14 +535,18 @@ export function TodayQueueHome({
                 ? "danger"
                 : activeQueue.horizonFeasible
                   ? "success"
-                  : "warning"
+                  : forecastIncomplete
+                    ? "neutral"
+                    : "warning"
             }
             label={
               hasOverdueMilestone
                 ? "Milestone overdue"
                 : activeQueue.horizonFeasible
                   ? "On track"
-                  : "Schedule tight"
+                  : forecastIncomplete
+                    ? "Forecast incomplete"
+                    : "Schedule tight"
             }
           />
         )}
@@ -1036,29 +1053,47 @@ export function TodayQueueHome({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-base font-medium text-ink-primary">
-                      {telemetry
-                        ? `Schedule overload (${triage.proposalId})`
-                        : "Schedule overload"}
+                      {triage.deficitMinutes > 0
+                        ? telemetry
+                          ? `Schedule overload (${triage.proposalId})`
+                          : "Schedule overload"
+                        : telemetry
+                          ? `Milestone at risk (${triage.proposalId})`
+                          : "Milestone at risk"}
                     </h3>
-                    <span className="rounded-control border border-warning-border px-1.5 py-0.5 text-xs font-medium text-warning-fg">
-                      −{triage.deficitMinutes} min
-                    </span>
+                    {triage.deficitMinutes > 0 ? (
+                      <span className="rounded-control border border-warning-border px-1.5 py-0.5 text-xs font-medium text-warning-fg">
+                        −{triage.deficitMinutes} min
+                      </span>
+                    ) : triage.atRiskMilestoneIds.length > 0 ? (
+                      <span className="rounded-control border border-warning-border px-1.5 py-0.5 text-xs font-medium text-warning-fg">
+                        {triage.atRiskMilestoneIds.length} at risk
+                      </span>
+                    ) : null}
                   </div>
                   <p className="mt-1 text-sm text-ink-secondary">
                     {triage.reason}
                   </p>
                   <p className="mt-2 text-sm leading-relaxed text-ink-primary">
-                    Defer {triage.recommendedDeferrals.length} lower-leverage
+                    Defer {triage.recommendedDeferrals.length} lower-priority
                     topic
                     {triage.recommendedDeferrals.length === 1 ? "" : "s"} (~
                     {triage.estimatedMinutesSaved} min saved) to protect{" "}
-                    {triage.preservedHubNodeIds.length} core foundation
+                    {triage.preservedHubNodeIds.length} core topic
                     {triage.preservedHubNodeIds.length === 1 ? "" : "s"}.
-                    Projected readiness:{" "}
-                    <span className="tabular-nums font-medium">
-                      {triage.projectedReadinessAfterTriage === null ? "未知" : `${Math.round(triage.projectedReadinessAfterTriage * 100)}%`}
-                    </span>
-                    .
+                    {triage.projectedReadinessAfterTriage !== null && (
+                      <>
+                        {" "}
+                        Projected readiness after applying:{" "}
+                        <span className="tabular-nums font-medium">
+                          {Math.round(
+                            triage.projectedReadinessAfterTriage * 100,
+                          )}
+                          %
+                        </span>
+                        .
+                      </>
+                    )}
                   </p>
                 </div>
               </div>

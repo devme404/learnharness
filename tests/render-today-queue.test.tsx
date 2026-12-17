@@ -322,6 +322,54 @@ describe("TodayQueueHome — SSR & interactive actions", () => {
 		assert.ok(html.includes('data-testid="today-queue-adjust-schedule"'));
 	});
 
+	it("renders at-risk triage without a zero-minute overload badge or unknown readiness", () => {
+		const queue = sampleQueue();
+		queue.triageProposal = {
+			...queue.triageProposal!,
+			reason: "Milestone at risk within 21 days: Midterm Exam",
+			deficitMinutes: 0,
+			atRiskMilestoneIds: ["m_midterm"],
+			projectedReadinessAfterTriage: null,
+		};
+		const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+		assert.ok(html.includes("Milestone at risk"));
+		assert.ok(!html.includes("Schedule overload"));
+		assert.ok(!html.includes("−0 min"));
+		assert.ok(!html.includes("Projected readiness"));
+		assert.ok(!html.includes("未知"));
+	});
+
+	it("distinguishes an incomplete forecast from a tight schedule", () => {
+		const queue = sampleQueue();
+		queue.triageProposal = null;
+		queue.horizonFeasible = false;
+		queue.milestoneForecasts = [
+			{
+				milestoneId: "m_midterm",
+				courseId: "ee201",
+				title: "Signals Midterm",
+				dueDate: "2026-12-20",
+				targetRetention: 0.85,
+				projectedReadiness: null,
+				coveredNodeCount: 0,
+				totalActiveNodeCount: 0,
+				deferredNodeCount: 0,
+				feasible: false,
+				status: "unknown",
+				riskStatus: "unknown",
+				scopeStatus: "unspecified",
+				evidenceStatus: "insufficient",
+				deadlineStatus: "upcoming",
+				timeAssumption: "unconfirmed",
+				riskReasons: ["scope_unspecified"],
+			},
+		];
+		const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+		assert.ok(html.includes("Forecast incomplete"));
+		assert.ok(!html.includes("Schedule tight"));
+		assert.ok(!html.includes('data-testid="triage-proposal-banner"'));
+	});
+
 	it("submits external chapter confirmation to POST /api/queue/external-confirm with optional exception note", async () => {
 		const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
 		globalThis.fetch = async (input, init) => {

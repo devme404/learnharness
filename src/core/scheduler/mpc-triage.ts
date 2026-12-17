@@ -865,7 +865,7 @@ function runSimulationCore(
 		milestoneForecasts.every((forecast) => forecast.status === "feasible");
 	let triageProposal: TriageProposal | null = null;
 
-	if (!feasible && includeTriage) {
+	if ((deficitMinutes > 0 || atRiskMilestoneIds.length > 0) && includeTriage) {
 		const { outDegreeByNode, downstreamReachByNode } = computeDagMetrics(
 			activeNodes,
 			input.chains,
@@ -949,87 +949,92 @@ function runSimulationCore(
 			estimatedMinutesSaved += cand.estimatedMinutes;
 		}
 
-		const byCourse = new Map<string, string[]>();
-		for (const cand of recommendedDeferrals) {
-			const list = byCourse.get(cand.courseId);
-			if (list) list.push(cand.nodeId);
-			else byCourse.set(cand.courseId, [cand.nodeId]);
-		}
-
-		const operations: SchedulePatchOp[] = [...byCourse.entries()]
-			.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-			.map(([courseId, nodeIds]) => ({
-				op: "triage_defer_nodes",
-				courseId,
-				nodeIds,
-				reason: "MPC horizon triage: defer peripheral nodes to protect core hubs.",
-			}));
-
-		const suggestedPatch: SchedulePatch = {
-			patchId: `triage_${horizonDays}d_${Math.round(nowMs)}`,
-			summary: `Defer ${recommendedDeferrals.length} peripheral node(s) (~${estimatedMinutesSaved} min) to protect ${preservedHubNodeIds.length} core hub(s).`,
-			reason:
-				atRiskMilestoneIds.length > 0
-					? `Milestone(s) at risk under ${horizonDays}-day budget: ${atRiskMilestoneIds.join(", ")}`
-					: `Horizon budget deficit of ${deficitMinutes} minutes`,
-			operations,
-			estimatedDeltaMinutes: -estimatedMinutesSaved,
-			createdAt: new Date(nowMs).toISOString(),
-		};
-
-		let projectedReadinessAfterTriage: number | null = null;
-		if (operations.length > 0) {
-			const nextCurriculum = applySchedulePatch(
-				{
-					terms: [],
-					courses: [...courses],
-					chapters: [...chapters],
-					milestones: [...milestones],
-					constraints: [...constraints],
-					deferredNodeIdsByCourse: input.deferredNodeIdsByCourse
-						? Object.fromEntries(
-								Object.entries(input.deferredNodeIdsByCourse).map(([k, v]) => [k, [...v]]),
-							)
-						: {},
-				},
-				suggestedPatch,
-			);
-			const afterSim = runSimulationCore(
-				{
-					...input,
-					courses: nextCurriculum.courses,
-					chapters: nextCurriculum.chapters,
-					milestones: nextCurriculum.milestones,
-					constraints: nextCurriculum.constraints,
-					deferredNodeIdsByCourse: nextCurriculum.deferredNodeIdsByCourse,
-				},
-				false,
-			);
-			const readinessValues = afterSim.milestoneForecasts
-				.map((forecast) => forecast.projectedReadiness)
-				.filter((value): value is number => value !== null);
-			if (readinessValues.length > 0) {
-				projectedReadinessAfterTriage = +(
-					readinessValues.reduce((sum, value) => sum + value, 0) /
-					readinessValues.length
-				).toFixed(4);
+		if (recommendedDeferrals.length > 0) {
+			const byCourse = new Map<string, string[]>();
+			for (const cand of recommendedDeferrals) {
+				const list = byCourse.get(cand.courseId);
+				if (list) list.push(cand.nodeId);
+				else byCourse.set(cand.courseId, [cand.nodeId]);
 			}
-		}
 
-		triageProposal = {
-			proposalId: suggestedPatch.patchId,
-			reason: suggestedPatch.reason ?? "Horizon capacity exceeded",
-			horizonDays,
-			totalRequiredMinutes,
-			totalAvailableMinutes,
-			deficitMinutes,
-			atRiskMilestoneIds,
-			preservedHubNodeIds: preservedHubNodeIds.sort(),
-			recommendedDeferrals,
-			estimatedMinutesSaved,
-			projectedReadinessAfterTriage,
-			suggestedPatch,
-		};
+			const operations: SchedulePatchOp[] = [...byCourse.entries()]
+				.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+				.map(([courseId, nodeIds]) => ({
+					op: "triage_defer_nodes",
+					courseId,
+					nodeIds,
+					reason: "MPC horizon triage: defer peripheral nodes to protect core hubs.",
+				}));
+
+			const atRiskTitles = milestoneDefs
+				.filter((def) => atRiskMilestoneIds.includes(def.m.milestoneId))
+				.map((def) => def.m.title);
+			const suggestedPatch: SchedulePatch = {
+				patchId: `triage_${horizonDays}d_${Math.round(nowMs)}`,
+				summary: `Defer ${recommendedDeferrals.length} peripheral node(s) (~${estimatedMinutesSaved} min) to protect ${preservedHubNodeIds.length} core hub(s).`,
+				reason:
+					atRiskMilestoneIds.length > 0
+						? `Milestone${atRiskMilestoneIds.length === 1 ? "" : "s"} at risk within ${horizonDays} days: ${atRiskTitles.join(", ")}`
+						: `${horizonDays}-day plan is over budget by ${deficitMinutes} min`,
+				operations,
+				estimatedDeltaMinutes: -estimatedMinutesSaved,
+				createdAt: new Date(nowMs).toISOString(),
+			};
+
+			let projectedReadinessAfterTriage: number | null = null;
+			if (operations.length > 0) {
+				const nextCurriculum = applySchedulePatch(
+					{
+						terms: [],
+						courses: [...courses],
+						chapters: [...chapters],
+						milestones: [...milestones],
+						constraints: [...constraints],
+						deferredNodeIdsByCourse: input.deferredNodeIdsByCourse
+							? Object.fromEntries(
+									Object.entries(input.deferredNodeIdsByCourse).map(([k, v]) => [k, [...v]]),
+								)
+							: {},
+					},
+					suggestedPatch,
+				);
+				const afterSim = runSimulationCore(
+					{
+						...input,
+						courses: nextCurriculum.courses,
+						chapters: nextCurriculum.chapters,
+						milestones: nextCurriculum.milestones,
+						constraints: nextCurriculum.constraints,
+						deferredNodeIdsByCourse: nextCurriculum.deferredNodeIdsByCourse,
+					},
+					false,
+				);
+				const readinessValues = afterSim.milestoneForecasts
+					.map((forecast) => forecast.projectedReadiness)
+					.filter((value): value is number => value !== null);
+				if (readinessValues.length > 0) {
+					projectedReadinessAfterTriage = +(
+						readinessValues.reduce((sum, value) => sum + value, 0) /
+						readinessValues.length
+					).toFixed(4);
+				}
+			}
+
+			triageProposal = {
+				proposalId: suggestedPatch.patchId,
+				reason: suggestedPatch.reason ?? "Horizon capacity exceeded",
+				horizonDays,
+				totalRequiredMinutes,
+				totalAvailableMinutes,
+				deficitMinutes,
+				atRiskMilestoneIds,
+				preservedHubNodeIds: preservedHubNodeIds.sort(),
+				recommendedDeferrals,
+				estimatedMinutesSaved,
+				projectedReadinessAfterTriage,
+				suggestedPatch,
+			};
+		}
 	}
 
 	const finalStates: Record<string, DerivedNodeState> = {};
