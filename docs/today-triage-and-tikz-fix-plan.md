@@ -1,6 +1,6 @@
 # Today triage false-positive and TikZ fence rendering fix
 
-Status: phase 1 complete; phase 2 complete; phase 3 pending
+Status: complete (verified and deployed locally)
 
 ## Scope and decisions
 
@@ -32,4 +32,16 @@ Status: phase 1 complete; phase 2 complete; phase 3 pending
    prompts and instructions require the exact `tikz` fence and ASCII labels;
    plugin README reflects the repair loop and alias behavior. Targeted host,
    prompt, and plugin contract tests pass, as do all 33 plugin unit tests.
-3. Run full verification, package, smoke-test, and deploy locally.
+3. **Done** — Full verification passed: `npm run plugins:build-core`,
+   `npm run typecheck`, `npm run lint`, full `tests/*.test.ts(x)` (7001 pass,
+   4 skipped), plugin unit tests (33 pass), plugin browser
+   `--tikz-blue-only` (pass), `npm run build`, `scripts/build-server.mjs`,
+   and `scripts/smoke-server.mjs --electron`. Packaged with
+   `electron-builder --linux --x64 --publish never`; backed up the installed
+   AppImage to `LearnHarness-0.8.0-x86_64.AppImage.bak-20261217T0904`,
+   installed the new `LearnHarness-0.8.0-x86_64.AppImage` (matching SHA-256
+   `301f8d00...`), and restarted the packaged app (new server on `127.0.0.1:36715`).
+   Note: the full upstream plugin browser suite still hits an unrelated
+   pre-existing authoring-case assertion (`commutative-authoring` expects a
+   failure after `\[...\]` wrapping, while the fork's healing strips that
+   wrapper); it was not changed here.
