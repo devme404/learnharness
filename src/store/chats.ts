@@ -212,7 +212,7 @@ function getChat(id: string): StoredChatRecord | null {
 export async function* readSavedChatsForEvidence(
 	maxFileBytes: number,
 	signal: AbortSignal,
-	options?: { sessionId?: string; ordered?: boolean },
+	options?: { sessionId?: string; ordered?: boolean; newestFirst?: boolean },
 ): AsyncGenerator<ChatRecord | null> {
 	signal.throwIfAborted();
 	let directory: fs.Dir;
@@ -234,7 +234,18 @@ export async function* readSavedChatsForEvidence(
 	}
 	// Grep exposes source order and can stop at its hit cap. Sort IDs before
 	// reading bodies, so first matches don't depend on directory enumeration.
-	const entries = options?.ordered
+	// Course evidence is capped. Read recent files first so that an arbitrary
+	// filesystem enumeration cannot crowd out the latest attempts.
+	async function newestFirst() {
+		const files = [];
+		for await (const entry of candidates()) {
+			if (!entry.isFile || !/^[A-Za-z0-9_-]+$/.test(entry.id)) continue;
+			const stat = await fs.promises.lstat(/* turbopackIgnore: true */ chatFile(entry.id)).catch(() => null);
+			if (stat?.isFile()) files.push({ ...entry, modified: stat.mtimeMs });
+		}
+		return files.sort((a, b) => b.modified - a.modified || b.id.localeCompare(a.id));
+	}
+	const entries = options?.newestFirst ? await newestFirst() : options?.ordered
 		? (await Array.fromAsync(candidates())).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 		: candidates();
 	for await (const { id, isFile } of entries) {

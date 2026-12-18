@@ -77,6 +77,7 @@ import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { savedSessionMemory } from "./session-query/evidence.ts";
+import { buildRecentEvidenceNote } from "./recent-evidence.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
@@ -1261,6 +1262,21 @@ export async function handleChatInput(
 	} else if (record.kind === "practice") {
 		const allocatorHint = buildPracticeAllocatorHint(agentMessages, resolvedScope);
 		if (allocatorHint) dynamicNotes.push(allocatorHint);
+	}
+	// Shared real recent evidence for all three conversation agents
+	// (probing, teaching and practice). Course-scoped and excerpted; a
+	// read failure never blocks the turn.
+	if (isTeachSession || record.kind === "practice") {
+		try {
+			const recentEvidence = await buildRecentEvidenceNote(
+				{ ...record, messages: agentMessages },
+				resolvedScope,
+				{ courseIdRestricted: narrowScope || effective.agent.tools?.query_sessions === false },
+			);
+			if (recentEvidence) dynamicNotes.push(recentEvidence);
+		} catch {
+			/* recent evidence is additive; never block a turn on it */
+		}
 	}
 	if (dynamicNotes.length > 0) agentOpts.dynamicContextNote = dynamicNotes.join("\n\n---\n\n");
 	const allowGraphTools = graphToolsEnabled(effective) && !narrowScope;

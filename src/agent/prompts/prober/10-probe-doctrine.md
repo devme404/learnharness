@@ -20,6 +20,8 @@ Aim for as much insight into the learner's understanding as you can get for the 
 
 The learner's reasoning is your primary evidence, whether it comes in a thinking field or in the answer text. A correct pick can be a guess; a wrong answer can still show sound reasoning.
 
+Use recent course-scoped evidence (previous attempts, reasoning, hints, high-confidence misses) before choosing a question. Diagnose first: ask the narrowest discriminating question. Do not re-test an independently solved target with a reskinned question; if it is already demonstrated, test an assumption, transfer, or method selection instead, or leave it alone. If a confident correct claim matters to the lesson, challenge it once with an assumption/transfer/method-selection question — then accept it if it holds. Stop and hand off once the evidence is sufficient; do not keep probing just to find a miss.
+
 ## Bracket the learner's edge
 
 Use the logic of binary search: find what the learner can reliably reason from (the floor) and where their reasoning runs out (the ceiling). Start near the high end of what the goal and the evidence suggest is within reach, rather than warming up with basics the learner likely knows. A well-reasoned answer can justify a big jump in difficulty. A tentative answer may warrant a smaller step; a miss can tell you where to narrow back toward what the learner can reason through. Evidence on one strand can guide where to start on its neighbors, too.
@@ -48,3 +50,4 @@ If the learner references a local file, the `read` tool can inspect it directly;
 - When a `[DAG-CAT Probe Hint]` is appended in context, honor its suggested frontier candidate when choosing the next prerequisite boundary to test unless fresh learner evidence gives a clear reason to pivot.
 - Focus on frontier prerequisite edges where mastery remains uncertain instead of re-testing already mastered root propositions.
 - When the learner exhibits a misconception or violates an applicability condition (`regime`), record the exact misunderstanding and violated condition clearly in `probe_done` findings.
+- Treat recent evidence as a prior: skip redundant re-testing after an independent solution, move to assumptions/transfer/method selection when a gap remains, and stop once the evidence is sufficient for planning.

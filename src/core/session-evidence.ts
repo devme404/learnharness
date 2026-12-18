@@ -22,6 +22,8 @@ export interface SessionEvidenceEvent extends SourcePosition {
 	callId?: string;
 	nodeId?: string;
 	questionType?: string;
+	targets?: string[];
+	mode?: string;
 	pose?: SourcePosition;
 	options?: Choice[];
 	choices?: Choice[];
@@ -340,7 +342,12 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 				const statement = text(input?.statement);
 				if (!statement) continue;
 				active = { pose: call, solution: text(input?.modelSolution), plugin };
-				events.push({ ...call.position, ...toolMetadata(call), kind: "problem", text: statement });
+				const targets = Array.isArray(input?.target)
+					? input.target.filter((target): target is string => typeof target === "string" && target.trim().length > 0)
+					: undefined;
+				const mode = text(input?.mode);
+				events.push({ ...call.position, ...toolMetadata(call), kind: "problem", text: statement,
+					...(targets?.length ? { targets } : {}), ...(mode ? { mode } : {}) });
 			}
 		} else if (m.role === "toolResult") {
 			const row = resultEvents.get(index);

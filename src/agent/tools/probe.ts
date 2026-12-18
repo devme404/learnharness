@@ -57,7 +57,9 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 				"plan a path. A topic request alone isn't that evidence. The input IS the learner assessment: for the " +
 				"strands the lesson depends on, report what the learner can reason from, how they connect the ideas, " +
 				"where their reasoning ran out, and what still needs checking. Report bounds supported by the evidence; " +
-				"don't force a miss once the learner has demonstrated what the lesson needs. The assessment streams to the learner live and " +
+				"don't force a miss once the learner has demonstrated what the lesson needs. Use recent course-scoped evidence, diagnose first, " +
+				"skip redundant re-testing after an independent solution, test assumptions/transfer/method selection rather than merely harder math, " +
+				"and stop once the evidence is sufficient. The assessment streams to the learner live and " +
 				"becomes the handoff artifact the teacher plans from. Refused while a question is still open, and after " +
 				"the probe is already concluded. Calling it cleanly ends your turn immediately and hands off to the teaching phase — do not send a duplicate closing summary.",
 			// The core-owned schema (contracts/probe.ts) — the SAME schema the UI

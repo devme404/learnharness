@@ -301,7 +301,7 @@ export const CONCLUDE_ACK_TEXT =
  *  like THINKING_LABEL. The button/Enter-on-empty path appends the
  *  marker; the model reads this and poses (or wraps) per the doctrine. */
 export const NEXT_PROBLEM_TEXT =
-	"[NEXT PROBLEM] — the learner's explicit go-ahead: pose the next problem now per the selection rules, or wrap the session in text if the arc is complete.";
+	"[NEXT PROBLEM] — the learner's explicit go-ahead: use recent evidence and pose the next problem now per the selection rules — diagnose first, skip redundant explanations and reskinned exercises after an independent solution, and test assumptions, transfer, or method selection instead of merely harder math — or wrap the session in text when the evidence is sufficient and the arc is complete.";
 
 /** The compaction marker's model-facing header (owner round 14,
  *  2026-10-05). The marker's content is this header + the summary — the
