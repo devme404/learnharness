@@ -31,9 +31,18 @@ export interface DrillAttemptRecord {
 export interface DrillSubmissionFeedback {
 	ok: true;
 	drillId: string;
-	correct: boolean;
+	graded: boolean;
+	ungraded: boolean;
+	correct: boolean | null;
 	expectedAnswer: string;
 	latencyMs: number;
+	rationale?: string;
+	matchedConcepts?: string[];
+	missedConcepts?: string[];
+	conditionsSatisfied?: string[];
+	conditionsMissed?: string[];
+	retry?: boolean;
+	reason?: string;
 }
 
 export interface DrillSessionStats {
@@ -233,26 +242,61 @@ export function QuickDrillModal({
 			if (!res.ok) {
 				throw new Error(payload.error || `Drill submission failed (${res.status})`);
 			}
+			const graded =
+				payload.graded === true ||
+				(payload.graded === undefined && typeof payload.correct === "boolean");
+			const normalizedCorrect =
+				graded && typeof payload.correct === "boolean" ? payload.correct : null;
 			const resolvedFeedback: DrillSubmissionFeedback = {
 				ok: true,
 				drillId: payload.drillId ?? currentDrill.drillId,
-				correct: Boolean(payload.correct),
+				graded,
+				ungraded: !graded,
+				correct: normalizedCorrect,
 				expectedAnswer: typeof payload.expectedAnswer === "string" ? payload.expectedAnswer : "",
 				latencyMs: typeof payload.latencyMs === "number" ? payload.latencyMs : measuredMs,
+				...(typeof payload.rationale === "string" ? { rationale: payload.rationale } : {}),
+				...(Array.isArray(payload.matchedConcepts)
+					? { matchedConcepts: payload.matchedConcepts }
+					: {}),
+				...(Array.isArray(payload.missedConcepts)
+					? { missedConcepts: payload.missedConcepts }
+					: {}),
+				...(Array.isArray(payload.conditionsSatisfied)
+					? { conditionsSatisfied: payload.conditionsSatisfied }
+					: {}),
+				...(Array.isArray(payload.conditionsMissed)
+					? { conditionsMissed: payload.conditionsMissed }
+					: {}),
+				...(typeof payload.retry === "boolean" ? { retry: payload.retry } : {}),
+				...(typeof payload.reason === "string" ? { reason: payload.reason } : {}),
 			};
 			setFeedback(resolvedFeedback);
-			setAttempts((prev) => [
-				...prev,
-				{
-					drillId: resolvedFeedback.drillId,
-					correct: resolvedFeedback.correct,
-					latencyMs: resolvedFeedback.latencyMs,
-				},
-			]);
+			if (resolvedFeedback.graded && resolvedFeedback.correct !== null) {
+				setAttempts((prev) => [
+					...prev,
+					{
+						drillId: resolvedFeedback.drillId,
+						correct: resolvedFeedback.correct!,
+						latencyMs: resolvedFeedback.latencyMs,
+					},
+				]);
+			}
 		} catch (err) {
 			setSubmitError(err instanceof Error ? err.message : "Failed to grade drill attempt");
 		} finally {
 			setSubmitting(false);
+		}
+	};
+
+	const handleRetryDrill = () => {
+		setFeedback(null);
+		setSubmitError(null);
+		setAnswerText("");
+		setConfidenceLevel(null);
+		setElapsedMs(0);
+		if (typeof requestAnimationFrame !== "undefined") {
+			requestAnimationFrame(() => inputRef.current?.focus());
 		}
 	};
 
@@ -391,7 +435,7 @@ export function QuickDrillModal({
 								No compiled drills available yet.
 							</p>
 							<p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-								Instant recall drills are compiled from your active courses and due review items.
+								Recall, discrimination, application, and transfer drills are compiled from your active courses and due review items; free-text answers are graded semantically with rationale.
 							</p>
 							{generateError && (
 								<p
@@ -551,33 +595,57 @@ export function QuickDrillModal({
 							{feedback && (
 								<div
 									data-testid="quick-drill-feedback"
+									data-graded={feedback.graded ? "true" : "false"}
 									className="flex flex-col gap-2.5 rounded-card border p-3.5 text-xs"
 									style={{
-										borderColor: feedback.correct
-											? "color-mix(in oklab, var(--lh-success) 45%, transparent)"
-											: "color-mix(in oklab, var(--lh-error) 45%, transparent)",
-										backgroundColor: feedback.correct
-											? "color-mix(in oklab, var(--lh-success) 10%, transparent)"
-											: "color-mix(in oklab, var(--lh-error) 10%, transparent)",
+										borderColor: !feedback.graded
+											? "color-mix(in oklab, var(--lh-warning) 45%, transparent)"
+											: feedback.correct
+												? "color-mix(in oklab, var(--lh-success) 45%, transparent)"
+												: "color-mix(in oklab, var(--lh-error) 45%, transparent)",
+										backgroundColor: !feedback.graded
+											? "color-mix(in oklab, var(--lh-warning) 10%, transparent)"
+											: feedback.correct
+												? "color-mix(in oklab, var(--lh-success) 10%, transparent)"
+												: "color-mix(in oklab, var(--lh-error) 10%, transparent)",
 									}}
 								>
 									<div className="flex flex-wrap items-center justify-between gap-2">
 										<div className="flex items-center gap-1.5 font-medium">
-											{feedback.correct ? (
+											{!feedback.graded ? (
+												<RotateCcwIcon className="size-4 text-[var(--lh-warning)]" aria-hidden />
+											) : feedback.correct ? (
 												<CheckCircle2Icon className="size-4 text-[var(--lh-success)]" aria-hidden />
 											) : (
 												<XCircleIcon className="size-4 text-[var(--lh-error)]" aria-hidden />
 											)}
 											<StatusBadge
-												text={feedback.correct ? "Correct" : "Incorrect"}
-												color={feedback.correct ? "var(--lh-success)" : "var(--lh-error)"}
+												text={
+													!feedback.graded
+														? "Ungraded"
+														: feedback.correct
+															? "Correct"
+															: "Incorrect"
+												}
+												color={
+													!feedback.graded
+														? "var(--lh-warning)"
+														: feedback.correct
+															? "var(--lh-success)"
+															: "var(--lh-error)"
+												}
 											/>
 										</div>
 										<span className="font-mono tabular-nums text-muted-foreground">
 											{feedback.latencyMs} ms
 										</span>
 									</div>
-									{feedback.expectedAnswer && (
+									{!feedback.graded && (
+										<p className="text-xs text-muted-foreground">
+											Not graded; no evidence was recorded. Retry this drill.
+										</p>
+									)}
+									{feedback.graded && feedback.expectedAnswer && (
 										<p className="text-xs text-muted-foreground">
 											Expected:{" "}
 											<span className="font-medium text-foreground">
@@ -585,14 +653,39 @@ export function QuickDrillModal({
 											</span>
 										</p>
 									)}
+									{feedback.rationale && (
+										<div data-testid="quick-drill-rationale" className="flex flex-col gap-1 rounded-control bg-background/50 p-2.5">
+											<p className="text-xs text-foreground">{feedback.rationale}</p>
+											{feedback.matchedConcepts && feedback.matchedConcepts.length > 0 && (
+												<p className="text-[11px] text-muted-foreground">
+													Matched concepts: {feedback.matchedConcepts.join(", ")}
+												</p>
+											)}
+											{feedback.missedConcepts && feedback.missedConcepts.length > 0 && (
+												<p className="text-[11px] text-muted-foreground">
+													Missed concepts: {feedback.missedConcepts.join(", ")}
+												</p>
+											)}
+											{feedback.conditionsSatisfied && feedback.conditionsSatisfied.length > 0 && (
+												<p className="text-[11px] text-muted-foreground">
+													Conditions satisfied: {feedback.conditionsSatisfied.join(", ")}
+												</p>
+											)}
+											{feedback.conditionsMissed && feedback.conditionsMissed.length > 0 && (
+												<p className="text-[11px] text-muted-foreground">
+													Conditions missed: {feedback.conditionsMissed.join(", ")}
+												</p>
+											)}
+										</div>
+									)}
 									<div className="flex justify-end">
 										<Button
 											type="button"
 											size="sm"
-											data-testid="quick-drill-next-btn"
-											onClick={handleNextDrill}
+											data-testid={feedback.graded ? "quick-drill-next-btn" : "quick-drill-retry-btn"}
+											onClick={feedback.graded ? handleNextDrill : handleRetryDrill}
 										>
-											Next Drill
+											{feedback.graded ? "Next Drill" : "Retry Drill"}
 										</Button>
 									</div>
 								</div>

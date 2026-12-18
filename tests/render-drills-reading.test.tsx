@@ -289,6 +289,80 @@ describe("QuickDrillModal — SSR rendering, stats helper, and interactive drill
 		await clickEl('[data-testid="quick-drill-next-btn"]');
 		assert.ok(document.querySelector('[data-testid="quick-drill-answer-input"]'));
 	});
+
+	it("shows ungraded retry feedback without recording attempts, then renders semantic rationale after retry", async () => {
+		const postedPayloads: Array<Record<string, unknown>> = [];
+		let postCount = 0;
+		globalThis.fetch = async (input, init) => {
+			const url = String(input);
+			if (url === "/api/drills" && init?.method === "POST") {
+				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+				postedPayloads.push(body);
+				postCount += 1;
+				if (postCount === 1) {
+					return Response.json({
+						ok: true,
+						drillId: body.drillId,
+						graded: false,
+						ungraded: true,
+						correct: null,
+						expectedAnswer: "",
+						rationale: "Model uncertain about this answer.",
+						latencyMs: body.latencyMs,
+						retry: true,
+						reason: "uncertain",
+					});
+				}
+				return Response.json({
+					ok: true,
+					drillId: body.drillId,
+					graded: true,
+					ungraded: false,
+					correct: true,
+					expectedAnswer: "CR3",
+					rationale: "Chinese/English equivalence accepted.",
+					matchedConcepts: ["CR3"],
+					latencyMs: body.latencyMs,
+				});
+			}
+			return Response.json({});
+		};
+
+		await mountNode(
+			<QuickDrillModal
+				open={true}
+				onClose={() => {}}
+				initialDrills={[SEEDED_DRILLS[1]!]}
+			/>,
+		);
+		await act(async () => {
+			setFieldValue('[data-testid="quick-drill-answer-input"]', "CR3 (maybe)");
+		});
+		await clickEl('[data-testid="quick-drill-submit-btn"]');
+
+		const ungradedFeedback =
+			document.querySelector('[data-testid="quick-drill-feedback"]')?.textContent ?? "";
+		assert.ok(ungradedFeedback.includes("Ungraded"));
+		assert.ok(ungradedFeedback.includes("no evidence"));
+		assert.ok(ungradedFeedback.includes("Model uncertain"));
+		assert.ok(document.querySelector('[data-testid="quick-drill-retry-btn"]'));
+		assert.equal(document.querySelector('[data-testid="quick-drill-next-btn"]'), null);
+
+		await clickEl('[data-testid="quick-drill-retry-btn"]');
+		assert.equal(document.querySelector('[data-testid="quick-drill-feedback"]'), null);
+		await act(async () => {
+			setFieldValue('[data-testid="quick-drill-answer-input"]', "CR3");
+		});
+		await clickEl('[data-testid="quick-drill-submit-btn"]');
+		const gradedFeedback =
+			document.querySelector('[data-testid="quick-drill-feedback"]')?.textContent ?? "";
+		assert.ok(gradedFeedback.includes("Correct"));
+		assert.ok(gradedFeedback.includes("Chinese/English equivalence accepted."));
+		assert.ok(document.querySelector('[data-testid="quick-drill-next-btn"]'));
+		assert.equal(postedPayloads.length, 2);
+		assert.equal(postedPayloads[0]!.answer, "CR3 (maybe)");
+		assert.equal(postedPayloads[1]!.answer, "CR3");
+	});
 });
 
 describe("ReadingSummaryDrawer — rendering and submission flow", () => {

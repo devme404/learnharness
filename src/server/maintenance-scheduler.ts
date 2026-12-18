@@ -14,7 +14,7 @@
  *     for `app/api/drills/route.ts`.
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { PATHS } from "../../config.ts";
@@ -25,6 +25,8 @@ import type {
 } from "../core/contracts/epistemic.ts";
 import type { CompiledDrillItem } from "../core/contracts/lab.ts";
 import { applyIncrementalEvent } from "../core/epistemic/incremental.ts";
+import { replayEpistemicState } from "../core/epistemic/replay.ts";
+import { VERIFIED_DRILL_EVENT_ID_PREFIX } from "../core/epistemic/evidence.ts";
 import { emit } from "../core/events.ts";
 import { resolveTombstoneChain } from "../core/hypergraph/tombstones.ts";
 import type {
@@ -34,11 +36,20 @@ import type {
   MaterialRevalidateFn,
   ProposedScopedNodeInput,
 } from "../agent/consolidation/chapter-materialize.ts";
-import type {
-  DrillCandidate,
-  DrillCompilationTarget,
-  DrillGenerateFn,
+import {
+  buildDeterministicDrillCandidates,
+  buildStrongDrillGenerationPrompt,
+  normalizeGeneratedDrillCandidates,
+  type DrillCandidate,
+  type DrillCompilationTarget,
+  type DrillGenerateFn,
 } from "../agent/drill-compiler/index.ts";
+import {
+  buildSemanticDrillGradingPrompt,
+  parseSemanticDrillGrade,
+  type SemanticDrillGradeFn,
+  type SemanticDrillGradeRequest,
+} from "../agent/drill-compiler/grader.ts";
 import { piEngineForSpec } from "../agent/models.ts";
 import { runSubagent } from "../agent/subagents/pi-run.ts";
 import type { EmbeddingClientPort } from "../core/ports.ts";
@@ -710,28 +721,8 @@ function buildStrongModelChapterExtractor(): ChapterExtractFn {
 }
 
 function buildDeterministicDrillGenerator(): DrillGenerateFn {
-  return ({ target }): DrillCandidate[] => {
-    const hash = createHash("sha256")
-      .update(`${target.nodeId}:${target.statement}`)
-      .digest("hex")
-      .slice(0, 8);
-    return [
-      {
-        drill: {
-          drillId: `q6_${target.nodeId}_${hash}`,
-          nodeId: target.nodeId,
-          ...(target.courseId ? { courseId: target.courseId } : {}),
-          questionType: "Q6",
-          prompt: `Recall the exact principle for "${target.name}".`,
-          correctAnswer: target.statement,
-          expectedTimeLimitMs: 15_000,
-          tier: target.tier ?? 1,
-          verifiedBy: "manual",
-          ...(target.seed !== undefined ? { seed: target.seed } : {}),
-        },
-      },
-    ];
-  };
+  return ({ target }): DrillCandidate[] =>
+    buildDeterministicDrillCandidates(target);
 }
 
 function buildStrongModelDrillGenerator(): DrillGenerateFn {
@@ -746,12 +737,11 @@ function buildStrongModelDrillGenerator(): DrillGenerateFn {
   const engine = piEngineForSpec(strongSpec, true);
 
   return async ({ target, signal }): Promise<DrillCandidate[]> => {
+    const { systemPrompt, prompt } = buildStrongDrillGenerationPrompt(target);
     const res = await runSubagent([], {
       engine,
-      systemPrompt:
-        "Generate 1 concise Q6 timed recall micro-drill as a JSON array of objects: " +
-        '[{"drill":{"drillId","nodeId","courseId?","questionType":"Q6","prompt","correctAnswer","rubric","expectedTimeLimitMs":15000,"verifiedBy":"rubric_adversarial"}}]. Raw JSON only.',
-      prompt: JSON.stringify(target),
+      systemPrompt,
+      prompt,
       maxTurns: 1,
       abortSignal: signal,
     });
@@ -763,7 +753,7 @@ function buildStrongModelDrillGenerator(): DrillGenerateFn {
         "invalid_drill_output",
       );
     }
-    return parsed as DrillCandidate[];
+    return normalizeGeneratedDrillCandidates(parsed, target);
   };
 }
 
@@ -1334,7 +1324,7 @@ export async function tickNightMaintenance(
   };
 }
 
-// ─── Q6 Drills Bank & 0-LLM Grading Helpers ───────────────────────────────────
+// ─── Q6 Drills Bank & Semantic Grading Helpers ───────────────────────────────
 
 export interface ListDrillsInput {
   courseId?: string;
@@ -1368,50 +1358,98 @@ export interface GradeDrillAttemptInput {
   latencyMs: number;
   confidence?: number;
   nowIso?: string;
+  /** Optional semantic grader override (tests / composition seam). */
+  gradeFn?: SemanticDrillGradeFn;
 }
 
 export interface GradeDrillAttemptResult {
   ok: true;
   drillId: string;
-  correct: boolean;
+  graded: boolean;
+  ungraded: boolean;
+  correct: boolean | null;
   expectedAnswer: string;
+  rationale?: string;
+  matchedConcepts?: string[];
+  missedConcepts?: string[];
+  conditionsSatisfied?: string[];
+  conditionsMissed?: string[];
   latencyMs: number;
+  retry?: boolean;
+  reason?: string;
 }
 
-function normalizeDrillAnswer(value: string): string {
-  return value.trim().replace(/\s+/g, " ").toLowerCase();
-}
-
-function isDrillAnswerCorrect(
-  drill: CompiledDrillItem,
-  answer: string,
-): boolean {
-  const expected = drill.correctAnswer;
-  if (typeof expected !== "string") return false;
-  const normAnswer = normalizeDrillAnswer(answer);
-  const normExpected = normalizeDrillAnswer(expected);
-  if (normAnswer === normExpected) return true;
-
-  if (Array.isArray(drill.options) && drill.options.length > 0) {
-    const matchedOption = drill.options.find(
-      (opt) =>
-        normalizeDrillAnswer(opt.id) === normExpected ||
-        normalizeDrillAnswer(opt.label) === normExpected,
-    );
-    if (matchedOption) {
-      return (
-        normAnswer === normalizeDrillAnswer(matchedOption.id) ||
-        normAnswer === normalizeDrillAnswer(matchedOption.label)
-      );
-    }
+function defaultSemanticDrillGradeFn(
+  request: SemanticDrillGradeRequest,
+): Promise<unknown> {
+  const strongSpec = effectiveSettings().models.strong;
+  if (!strongSpec) {
+    throw new Error("No strong model slot configured for semantic drill grading");
   }
-  return false;
+  const engine = piEngineForSpec(strongSpec, true);
+  const { systemPrompt, prompt } = buildSemanticDrillGradingPrompt(request);
+  return runSubagent([], {
+    engine,
+    systemPrompt,
+    prompt,
+    maxTurns: 1,
+  }).then((res) => res.text);
+}
+
+function uniqueGradingStrings(values: ReadonlyArray<unknown>): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const value of values) {
+    if (typeof value !== "string") continue;
+    const trimmed = value.trim();
+    if (!trimmed) continue;
+    const key = trimmed.normalize("NFKC").toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function ungradedDrillResult(input: {
+  drillId: string;
+  latencyMs: number;
+  reason: string;
+  rationale: string;
+  grade?: {
+    matchedConcepts: string[];
+    missedConcepts: string[];
+    conditionsSatisfied: string[];
+    conditionsMissed: string[];
+  };
+}): GradeDrillAttemptResult {
+  return {
+    ok: true,
+    drillId: input.drillId,
+    graded: false,
+    ungraded: true,
+    correct: null,
+    expectedAnswer: "",
+    rationale: input.rationale,
+    ...(input.grade
+      ? {
+          matchedConcepts: input.grade.matchedConcepts,
+          missedConcepts: input.grade.missedConcepts,
+          conditionsSatisfied: input.grade.conditionsSatisfied,
+          conditionsMissed: input.grade.conditionsMissed,
+        }
+      : {}),
+    latencyMs: input.latencyMs,
+    retry: true,
+    reason: input.reason,
+  };
 }
 
 /**
- * Deterministically grades a Q6 drill attempt (0-LLM), appends an
- * `EpistemicEvent` under `withLedgerWriteLock`, updates `derivedIndex`, and
- * emits `"epistemic-changed"` + `"queue-changed"`.
+ * Grades a Q6 drill attempt. Fixed-option drills accept only the exact option
+ * id; free-text drills are graded semantically by the configured strong model
+ * using concepts, conditions, and multilingual reasoning. Uncertain or
+ * unavailable grading returns an ungraded/retry result and records no evidence.
  */
 export async function gradeAndRecordDrillAttempt(
   input: GradeDrillAttemptInput,
@@ -1451,7 +1489,6 @@ export async function gradeAndRecordDrillAttempt(
   }
 
   const expectedAnswer = drill.correctAnswer ?? "";
-  const correct = isDrillAnswerCorrect(drill, input.answer);
   const latencyMs = Math.round(input.latencyMs);
   const nowIso = input.nowIso ?? new Date().toISOString();
   const confidence =
@@ -1463,8 +1500,128 @@ export async function gradeAndRecordDrillAttempt(
   const crossEdges = stores.graphStore.readCrossEdges();
   const resolvedNodeId = resolveTombstoneChain(drill.nodeId, tombstones);
 
+  const hasFixedOptions = Array.isArray(drill.options) && drill.options.length > 0;
+  let result: GradeDrillAttemptResult;
+
+  if (hasFixedOptions) {
+    // Older banks may have stored a label as the answer key. Resolve only
+    // unique keys and always compare the submitted option by ID.
+    const options = drill.options!;
+    const key = expectedAnswer.trim();
+    const ids = options.filter(opt => opt.id === key);
+    const matches = ids.length ? ids : options.filter(opt => opt.label.trim() === key);
+    if (!key || matches.length !== 1 || !matches[0]?.id ||
+        new Set(options.map(opt => opt.id)).size !== options.length) {
+      return ungradedDrillResult({
+        drillId, latencyMs, reason: "uncertain",
+        rationale: "The saved answer key is ambiguous. Skip this drill or regenerate it.",
+      });
+    }
+    const expectedId = matches[0].id;
+    const correct = input.answer.trim() === expectedId;
+    result = {
+      ok: true,
+      drillId: drill.drillId,
+      graded: true,
+      ungraded: false,
+      correct,
+      expectedAnswer: expectedId,
+      latencyMs,
+    };
+  } else {
+    const targetNode =
+      stores.graphStore.readScopedNodes().find((node) => node.id === resolvedNodeId) ??
+      null;
+    const drillConcepts = Array.isArray(drill.concepts)
+      ? uniqueGradingStrings(drill.concepts)
+      : [];
+    const concepts =
+      drillConcepts.length > 0
+        ? drillConcepts
+        : targetNode
+          ? uniqueGradingStrings([targetNode.name, targetNode.statement])
+          : uniqueGradingStrings([drill.prompt]);
+    const conditions = Array.isArray(drill.conditions)
+      ? uniqueGradingStrings(drill.conditions)
+      : uniqueGradingStrings(targetNode?.regime ?? []);
+    const request: SemanticDrillGradeRequest = {
+      drill: {
+        drillId: drill.drillId,
+        nodeId: drill.nodeId,
+        prompt: drill.prompt,
+        correctAnswer: drill.correctAnswer,
+        rubric: drill.rubric,
+        concepts,
+        conditions,
+        drillKind: drill.drillKind ?? "recall",
+      },
+      concepts,
+      conditions,
+      learnerAnswer: input.answer,
+      targetNode: targetNode
+        ? {
+            name: targetNode.name,
+            statement: targetNode.statement,
+            regime: targetNode.regime,
+            corePolarity: targetNode.corePolarity,
+            aliases: targetNode.aliases,
+          }
+        : null,
+    };
+
+    let rawGrade: unknown;
+    try {
+      rawGrade = await (input.gradeFn ?? defaultSemanticDrillGradeFn)(request);
+    } catch {
+      return ungradedDrillResult({
+        drillId: drill.drillId,
+        latencyMs,
+        reason: "unavailable",
+        rationale:
+          "Semantic grader is unavailable; no evidence was recorded. Retry this drill.",
+      });
+    }
+
+    const parsed = parseSemanticDrillGrade(rawGrade);
+    if (!parsed) {
+      return ungradedDrillResult({
+        drillId: drill.drillId,
+        latencyMs,
+        reason: "unavailable",
+        rationale:
+          "Semantic grading was inconclusive; no evidence was recorded. Retry this drill.",
+      });
+    }
+    if (parsed.verdict === "uncertain") {
+      return ungradedDrillResult({
+        drillId: drill.drillId,
+        latencyMs,
+        reason: "uncertain",
+        rationale: parsed.rationale,
+        grade: parsed,
+      });
+    }
+
+    const correct = parsed.verdict === "correct";
+    result = {
+      ok: true,
+      drillId: drill.drillId,
+      graded: true,
+      ungraded: false,
+      correct,
+      expectedAnswer,
+      rationale: parsed.rationale,
+      matchedConcepts: parsed.matchedConcepts,
+      missedConcepts: parsed.missedConcepts,
+      conditionsSatisfied: parsed.conditionsSatisfied,
+      conditionsMissed: parsed.conditionsMissed,
+      latencyMs,
+    };
+  }
+
+  const correct = result.correct === true;
   const event: EpistemicEvent = {
-    eventId: `drill:${drill.drillId}:${nowIso}:${randomBytes(4).toString("hex")}`,
+    eventId: `verified_drill:${drill.drillId}:${nowIso}:${randomBytes(4).toString("hex")}`,
     timestamp: nowIso,
     ...(drill.courseId ? { courseId: drill.courseId } : {}),
     sourceKind: "practice",
@@ -1490,11 +1647,24 @@ export async function gradeAndRecordDrillAttempt(
       const workingStates = new Map<string, DerivedNodeState>();
       if (cached[resolvedNodeId]) {
         workingStates.set(resolvedNodeId, cached[resolvedNodeId]);
-      }
-      applyIncrementalEvent(workingStates, event, { tombstones, crossEdges });
-      const updated = workingStates.get(resolvedNodeId);
-      if (updated) {
-        await stores.derivedIndex.upsertNodeStateDelta([updated]);
+        applyIncrementalEvent(workingStates, event, { tombstones, crossEdges });
+        const updated = workingStates.get(resolvedNodeId);
+        if (updated) {
+          await stores.derivedIndex.upsertNodeStateDelta([updated]);
+        }
+      } else {
+        // Cache was invalidated/unbuilt: rebuild this node from authoritative
+        // raw history (which already contains the appended verified_drill event).
+        const replayed = replayEpistemicState(
+          stores.epistemicStore.readEvents(),
+          tombstones,
+          crossEdges,
+          Date.parse(nowIso),
+        );
+        const updated = replayed.get(resolvedNodeId);
+        if (updated) {
+          await stores.derivedIndex.upsertNodeStateDelta([updated]);
+        }
       }
     } catch (err) {
       console.warn("[drills] derivedIndex state update failed:", err);
@@ -1506,11 +1676,5 @@ export async function gradeAndRecordDrillAttempt(
     ...(drill.courseId ? { courseId: drill.courseId } : {}),
   });
 
-  return {
-    ok: true,
-    drillId: drill.drillId,
-    correct,
-    expectedAnswer,
-    latencyMs,
-  };
+  return result;
 }

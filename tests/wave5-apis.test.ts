@@ -309,7 +309,36 @@ describe("Wave 5A APIs: Graph Promote, Maintenance, Drills, Syllabus Import", ()
 			result: { appendedCount: number };
 		};
 		assert.equal(drillGenBody.ok, true);
-		assert.equal(drillGenBody.result.appendedCount, 2);
+		// 2 materialized concepts × recall/discrimination/application/transfer.
+		assert.equal(drillGenBody.result.appendedCount, 8);
+		const generatedKinds = new Set(
+			stores.drillBankStore.readDrills({ courseId: "cs_sys" }).map((d) => d.drillKind),
+		);
+		assert.deepEqual(
+			[...generatedKinds].sort(),
+			["application", "discrimination", "recall", "transfer"],
+		);
+
+		// Re-running precompile deduplicates cleanly (no duplicate ids/prompts).
+		const drillGenAgain = await maintenanceRoute.POST(
+			new Request("http://localhost/api/maintenance", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					action: "run",
+					kind: "drill_precompile",
+					courseId: "cs_sys",
+					deterministic: true,
+				}),
+			}),
+		);
+		assert.equal(drillGenAgain.status, 200);
+		const drillGenAgainBody = (await drillGenAgain.json()) as {
+			ok: boolean;
+			result: { appendedCount: number; rejected: Array<{ reason: string }> };
+		};
+		assert.equal(drillGenAgainBody.result.appendedCount, 0);
+		assert.ok(drillGenAgainBody.result.rejected.every((r) => r.reason === "duplicate_drill"));
 
 		// Reconcile epistemic + migrate_v1
 		const recRes = await maintenanceRoute.POST(
@@ -353,13 +382,13 @@ describe("Wave 5A APIs: Graph Promote, Maintenance, Drills, Syllabus Import", ()
 		assert.equal(secondTick.reason, "already_ran_today");
 
 		const statusAfter = await getMaintenanceStatus();
-		assert.equal(statusAfter.drillCount, 2);
+		assert.equal(statusAfter.drillCount, 8);
 		assert.equal(statusAfter.unmaterializedChapters, 4);
 		assert.ok(statusAfter.lastRuns.consolidation_batch?.ok);
 		assert.ok(statusAfter.lastRuns.llama_embed_batch?.ok);
 	});
 
-	it("GET/POST /api/drills lists drills and deterministically grades 0-LLM attempts into EpistemicStore", async () => {
+	it("GET/POST /api/drills lists drills, enforces fixed option ids, and grades into EpistemicStore", async () => {
 		stores.drillBankStore.appendDrills([
 			{
 				drillId: "q6_mc_1",
@@ -387,20 +416,20 @@ describe("Wave 5A APIs: Graph Promote, Maintenance, Drills, Syllabus Import", ()
 			drills: Array<{ drillId: string }>;
 			total: number;
 		};
-		assert.equal(listBody.total, 3);
-		assert.equal(listBody.drills.length, 3);
+		assert.equal(listBody.total, 9);
+		assert.equal(listBody.drills.length, 9);
 
 		const eventsSeen: string[] = [];
 		const unsub = subscribe((ev) => eventsSeen.push(ev.type));
 
-		// Correct answer (matching option label case-insensitively)
+		// Correct answer must be the exact fixed option id.
 		const okRes = await drillsRoute.POST(
 			new Request("http://localhost/api/drills", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					drillId: "q6_mc_1",
-					answer: "  global lock ordering ",
+					answer: " a ",
 					latencyMs: 3200,
 					confidence: 0.9,
 				}),
@@ -410,34 +439,41 @@ describe("Wave 5A APIs: Graph Promote, Maintenance, Drills, Syllabus Import", ()
 		const okBody = (await okRes.json()) as {
 			ok: boolean;
 			drillId: string;
+			graded: boolean;
+			ungraded: boolean;
 			correct: boolean;
 			expectedAnswer: string;
 			latencyMs: number;
 		};
-		assert.deepEqual(okBody, {
-			ok: true,
-			drillId: "q6_mc_1",
-			correct: true,
-			expectedAnswer: "a",
-			latencyMs: 3200,
-		});
+		assert.equal(okBody.ok, true);
+		assert.equal(okBody.drillId, "q6_mc_1");
+		assert.equal(okBody.graded, true);
+		assert.equal(okBody.ungraded, false);
+		assert.equal(okBody.correct, true);
+		assert.equal(okBody.expectedAnswer, "a");
+		assert.equal(okBody.latencyMs, 3200);
 		assert.ok(eventsSeen.includes("epistemic-changed"));
 		assert.ok(eventsSeen.includes("queue-changed"));
 
-		// Wrong answer
-		const wrongRes = await drillsRoute.POST(
+		// Option label is NOT a valid answer: fixed-option drills use ids only.
+		const labelRes = await drillsRoute.POST(
 			new Request("http://localhost/api/drills", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					drillId: "q6_mc_1",
-					answer: "b",
+					answer: "Global lock ordering",
 					latencyMs: 4100,
 				}),
 			}),
 		);
-		assert.equal(wrongRes.status, 200);
-		const wrongBody = (await wrongRes.json()) as { correct: boolean; expectedAnswer: string };
+		assert.equal(labelRes.status, 200);
+		const wrongBody = (await labelRes.json()) as {
+			graded: boolean;
+			correct: boolean;
+			expectedAnswer: string;
+		};
+		assert.equal(wrongBody.graded, true);
 		assert.equal(wrongBody.correct, false);
 		assert.equal(wrongBody.expectedAnswer, "a");
 
@@ -462,7 +498,9 @@ describe("Wave 5A APIs: Graph Promote, Maintenance, Drills, Syllabus Import", ()
 		assert.equal(recorded[0]!.status, "demonstrated");
 		assert.equal(recorded[0]!.latencyMs, 3200);
 		assert.equal(recorded[0]!.confidence, 0.9);
+		assert.ok(recorded[0]!.eventId.startsWith("verified_drill:"));
 		assert.equal(recorded[1]!.status, "failed");
+		assert.ok(recorded[1]!.eventId.startsWith("verified_drill:"));
 
 		const replayed = replayEpistemicState(stores.epistemicStore.readEvents());
 		assert.ok(replayed.has("n_mc_target"));

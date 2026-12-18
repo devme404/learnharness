@@ -116,7 +116,7 @@ const ACTION_SPECS: readonly MaintenanceActionSpec[] = [
 	{
 		kind: "drill_precompile",
 		title: "Precompile Q6 Drills",
-		description: "Precompiles deterministic Q6 timed recall micro-drills for active scoped concepts.",
+		description: "Precompiles Q6 recall, discrimination, application, and transfer drills for active scoped concepts.",
 		icon: ZapIcon,
 		payload: { deterministic: true },
 	},

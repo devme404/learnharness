@@ -8,7 +8,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import type { CompiledDrillItem } from "../src/core/contracts/lab.ts";
-import { compileMicroDrillsBatch } from "../src/agent/drill-compiler/index.ts";
+import {
+	buildDeterministicDrillCandidates,
+	compileMicroDrillsBatch,
+} from "../src/agent/drill-compiler/index.ts";
 
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-drill-compiler-test-"));
 process.env.LH_DATA_DIR = TMP_DATA;
@@ -195,5 +198,54 @@ describe("compileMicroDrillsBatch", () => {
 			stored.map((d) => d.drillId),
 			["q6_existing_1", "q6_verified_ok", "q6_rubric_ok"],
 		);
+	});
+
+	it("generates recall/discrimination/application/transfer candidates and dedups repeated precompiles", async () => {
+		const drillsFile = path.join(TMP_DATA, "drills", "compiled-modes.jsonl");
+		const store = createDrillBankStore(drillsFile);
+		const runner = createLabRunner({
+			cacheRootDir: path.join(TMP_DATA, "lab-cache"),
+			allowBwrap: false,
+		});
+		const target = {
+			nodeId: "n_modes",
+			courseId: "cs_modes",
+			name: "Deadlock prevention",
+			statement: "Break circular wait via a global lock order.",
+			regime: ["multi_threaded", "blocking_locks"],
+			tier: 2 as const,
+		};
+		const generateFn = ({ target: t }: { target: typeof target }) =>
+			buildDeterministicDrillCandidates(t);
+
+		const first = await compileMicroDrillsBatch({
+			targets: [target],
+			runner,
+			store,
+			nowIso: () => "2027-02-02T00:00:00.000Z",
+			generateFn: generateFn as never,
+		});
+		assert.equal(first.accepted.length, 4);
+		assert.deepEqual(
+			first.accepted.map((d) => d.drillKind),
+			["recall", "discrimination", "application", "transfer"],
+		);
+		assert.equal(new Set(first.accepted.map((d) => d.drillId)).size, 4);
+		assert.equal(new Set(first.accepted.map((d) => d.prompt)).size, 4);
+		assert.ok(first.accepted.every((d) => d.concepts?.includes("Deadlock prevention")));
+		assert.ok(first.accepted.every((d) => d.conditions?.includes("multi_threaded")));
+		assert.equal(first.appendedCount, 4);
+
+		const second = await compileMicroDrillsBatch({
+			targets: [target],
+			runner,
+			store,
+			nowIso: () => "2027-02-02T00:00:01.000Z",
+			generateFn: generateFn as never,
+		});
+		assert.equal(second.accepted.length, 0);
+		assert.equal(second.appendedCount, 0);
+		assert.equal(second.rejected.length, 4);
+		assert.ok(second.rejected.every((r) => r.reason === "duplicate_drill"));
 	});
 });

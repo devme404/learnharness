@@ -81,6 +81,12 @@ export type DrillVerificationKind =
 	| "rubric_adversarial"
 	| "manual";
 
+export type DrillGenerationKind =
+	| "recall"
+	| "discrimination"
+	| "application"
+	| "transfer";
+
 export interface CompiledDrillItem {
 	drillId: string;
 	nodeId: string;
@@ -88,7 +94,14 @@ export interface CompiledDrillItem {
 	questionType: string;
 	prompt: string;
 	options?: Array<{ id: string; label: string }>;
+	/** Correct option id for fixed-option drills; reference answer for semantic drills. */
 	correctAnswer?: string;
+	/** Concepts the answer must demonstrate (semantic grading). */
+	concepts?: string[];
+	/** Applicability conditions / regime predicates the answer must respect. */
+	conditions?: string[];
+	/** Generation mode; legacy drills without this field are treated as recall. */
+	drillKind?: DrillGenerationKind;
 	rubric?: string;
 	expectedTimeLimitMs?: number;
 	repTag?: string;

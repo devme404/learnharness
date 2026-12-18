@@ -264,25 +264,49 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 				if (!res.ok) {
 					throw new Error(payload.error || `Drill submission failed (${res.status})`);
 				}
+				const graded =
+					payload.graded === true ||
+					(payload.graded === undefined && typeof payload.correct === "boolean");
+				const normalizedCorrect =
+					graded && typeof payload.correct === "boolean" ? payload.correct : null;
 				const resolvedFeedback: DrillSubmissionFeedback = {
 					ok: true,
 					drillId: payload.drillId ?? currentDrill.drillId,
-					correct: Boolean(payload.correct),
+					graded,
+					ungraded: !graded,
+					correct: normalizedCorrect,
 					expectedAnswer: typeof payload.expectedAnswer === "string" ? payload.expectedAnswer : "",
 					latencyMs: typeof payload.latencyMs === "number" ? payload.latencyMs : measuredMs,
+					...(typeof payload.rationale === "string" ? { rationale: payload.rationale } : {}),
+					...(Array.isArray(payload.matchedConcepts)
+						? { matchedConcepts: payload.matchedConcepts }
+						: {}),
+					...(Array.isArray(payload.missedConcepts)
+						? { missedConcepts: payload.missedConcepts }
+						: {}),
+					...(Array.isArray(payload.conditionsSatisfied)
+						? { conditionsSatisfied: payload.conditionsSatisfied }
+						: {}),
+					...(Array.isArray(payload.conditionsMissed)
+						? { conditionsMissed: payload.conditionsMissed }
+						: {}),
+					...(typeof payload.retry === "boolean" ? { retry: payload.retry } : {}),
+					...(typeof payload.reason === "string" ? { reason: payload.reason } : {}),
 				};
 				setFeedback(resolvedFeedback);
-				setAttempts((prev) => [
-					...prev,
-					{
-						drillId: resolvedFeedback.drillId,
-						correct: resolvedFeedback.correct,
-						latencyMs: resolvedFeedback.latencyMs,
-						prompt: currentDrill.prompt,
-						questionType: currentDrill.questionType,
-						expectedTimeLimitMs: currentDrill.expectedTimeLimitMs,
-					},
-				]);
+				if (resolvedFeedback.graded && resolvedFeedback.correct !== null) {
+					setAttempts((prev) => [
+						...prev,
+						{
+							drillId: resolvedFeedback.drillId,
+							correct: resolvedFeedback.correct!,
+							latencyMs: resolvedFeedback.latencyMs,
+							prompt: currentDrill.prompt,
+							questionType: currentDrill.questionType,
+							expectedTimeLimitMs: currentDrill.expectedTimeLimitMs,
+						},
+					]);
+				}
 			} catch (err) {
 				setSubmitError(err instanceof Error ? err.message : "Failed to grade drill attempt");
 			} finally {
@@ -291,6 +315,17 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 		},
 		[currentDrill, submitting, feedback, sessionComplete, elapsedMs, confidenceLevel],
 	);
+
+	const handleRetry = useCallback(() => {
+		setFeedback(null);
+		setSubmitError(null);
+		setAnswerText("");
+		setConfidenceLevel(null);
+		setElapsedMs(0);
+		if (typeof requestAnimationFrame !== "undefined") {
+			requestAnimationFrame(() => inputRef.current?.focus());
+		}
+	}, []);
 
 	const handleAdvance = useCallback(() => {
 		if (drills.length === 0) return;
@@ -386,7 +421,8 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 
 			if (feedback && e.key === "Enter" && !e.repeat) {
 				e.preventDefault();
-				handleAdvance();
+				if (feedback.graded) handleAdvance();
+				else handleRetry();
 				return;
 			}
 
@@ -400,7 +436,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [feedback, submitting, sessionComplete, currentDrill, handleAdvance]);
+	}, [feedback, submitting, sessionComplete, currentDrill, handleAdvance, handleRetry]);
 
 	const stats = useMemo(() => computeDrillSessionStats(attempts), [attempts]);
 	const bestStreak = useMemo(() => computeBestStreak(attempts), [attempts]);
@@ -558,7 +594,7 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 							testid="drills-empty"
 							icon={ZapIcon}
 							title="No timed drills ready"
-							description="Instant-recall drills are compiled from your active courses and due reviews."
+							description="Recall, discrimination, application, and transfer drills are compiled from your active courses and due reviews; free-text answers are graded semantically."
 							actions={
 								<>
 									<Button
@@ -832,19 +868,26 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 								{feedback && (
 									<div
 										data-testid="drills-feedback"
+										data-graded={feedback.graded ? "true" : "false"}
 										className="flex flex-col gap-3 rounded-card border p-4 text-xs"
 										style={{
-											borderColor: feedback.correct
-												? "color-mix(in oklab, var(--lh-success) 45%, transparent)"
-												: "color-mix(in oklab, var(--lh-error) 45%, transparent)",
-											backgroundColor: feedback.correct
-												? "color-mix(in oklab, var(--lh-success) 10%, transparent)"
-												: "color-mix(in oklab, var(--lh-error) 10%, transparent)",
+											borderColor: !feedback.graded
+												? "color-mix(in oklab, var(--lh-warning) 45%, transparent)"
+												: feedback.correct
+													? "color-mix(in oklab, var(--lh-success) 45%, transparent)"
+													: "color-mix(in oklab, var(--lh-error) 45%, transparent)",
+											backgroundColor: !feedback.graded
+												? "color-mix(in oklab, var(--lh-warning) 10%, transparent)"
+												: feedback.correct
+													? "color-mix(in oklab, var(--lh-success) 10%, transparent)"
+													: "color-mix(in oklab, var(--lh-error) 10%, transparent)",
 										}}
 									>
 										<div className="flex flex-wrap items-center justify-between gap-2">
 											<div className="flex items-center gap-2 font-medium">
-												{feedback.correct ? (
+												{!feedback.graded ? (
+													<RotateCcwIcon className="size-4 text-[var(--lh-warning)]" aria-hidden />
+												) : feedback.correct ? (
 													<CheckCircle2Icon
 														className="size-4 text-[var(--lh-success)]"
 														aria-hidden
@@ -856,8 +899,20 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 													/>
 												)}
 												<StatusBadge
-													text={feedback.correct ? "Correct" : "Incorrect"}
-													color={feedback.correct ? "var(--lh-success)" : "var(--lh-error)"}
+													text={
+														!feedback.graded
+															? "Ungraded"
+															: feedback.correct
+																? "Correct"
+																: "Incorrect"
+													}
+													color={
+														!feedback.graded
+															? "var(--lh-warning)"
+															: feedback.correct
+																? "var(--lh-success)"
+																: "var(--lh-error)"
+													}
 												/>
 											</div>
 											<span className="tabular-nums text-ink-secondary">
@@ -865,7 +920,12 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 											</span>
 										</div>
 
-										{feedback.expectedAnswer && (
+										{!feedback.graded && (
+											<p className="text-sm text-muted-foreground">
+												Not graded; no evidence was recorded. Retry this drill.
+											</p>
+										)}
+										{feedback.graded && feedback.expectedAnswer && (
 											<p className="text-sm text-muted-foreground">
 												Expected:{" "}
 												<span className="font-medium text-foreground">
@@ -876,19 +936,48 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 												</span>
 											</p>
 										)}
+										{feedback.rationale && (
+											<div data-testid="drills-rationale" className="flex flex-col gap-1 rounded-card bg-surface-canvas p-3">
+												<p className="text-sm text-foreground">{feedback.rationale}</p>
+												{feedback.matchedConcepts && feedback.matchedConcepts.length > 0 && (
+													<p className="text-xs text-muted-foreground">
+														Matched concepts: {feedback.matchedConcepts.join(", ")}
+													</p>
+												)}
+												{feedback.missedConcepts && feedback.missedConcepts.length > 0 && (
+													<p className="text-xs text-muted-foreground">
+														Missed concepts: {feedback.missedConcepts.join(", ")}
+													</p>
+												)}
+												{feedback.conditionsSatisfied && feedback.conditionsSatisfied.length > 0 && (
+													<p className="text-xs text-muted-foreground">
+														Conditions satisfied: {feedback.conditionsSatisfied.join(", ")}
+													</p>
+												)}
+												{feedback.conditionsMissed && feedback.conditionsMissed.length > 0 && (
+													<p className="text-xs text-muted-foreground">
+														Conditions missed: {feedback.conditionsMissed.join(", ")}
+													</p>
+												)}
+											</div>
+										)}
 
 										<div className="flex items-center justify-between gap-2 pt-1">
 											<span className="text-xs text-ink-tertiary">
-												Press Enter to continue
+												Press Enter to {feedback.graded ? "continue" : "retry"}
 											</span>
 											<Button
 												type="button"
 												size="sm"
-												data-testid="drills-next-btn"
-												onClick={handleAdvance}
+												data-testid={feedback.graded ? "drills-next-btn" : "drills-retry-btn"}
+												onClick={feedback.graded ? handleAdvance : handleRetry}
 											>
-												{currentIndex + 1 >= drills.length ? "Finish Session" : "Next Drill"}
-												<ArrowRightIcon className="size-3.5" aria-hidden />
+												{feedback.graded
+													? currentIndex + 1 >= drills.length
+														? "Finish Session"
+														: "Next Drill"
+													: "Retry Drill"}
+												{feedback.graded && <ArrowRightIcon className="size-3.5" aria-hidden />}
 											</Button>
 										</div>
 									</div>

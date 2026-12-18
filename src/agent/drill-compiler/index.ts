@@ -9,9 +9,11 @@
  * Hexagonal rule: `src/agent/**` never imports `src/server` or `src/store`.
  */
 
+import { createHash } from "node:crypto";
 import type { EpistemicTier } from "../../core/contracts/epistemic.ts";
 import type {
 	CompiledDrillItem,
+	DrillGenerationKind,
 	DrillVerificationKind,
 	LabExecutionResult,
 	LabExecutionSpec,
@@ -72,7 +74,7 @@ const PROGRAMMATIC_KINDS: ReadonlySet<DrillVerificationKind> = new Set([
 ]);
 
 function normalizePromptKey(nodeId: string, prompt: string): string {
-	return `${nodeId}\0${prompt.trim().replace(/\s+/g, " ").toLowerCase()}`;
+	return `${nodeId}\0${prompt.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase()}`;
 }
 
 function isAbortError(error: unknown): boolean {
@@ -230,4 +232,191 @@ export async function compileMicroDrillsBatch(
 
 	const appendedCount = accepted.length > 0 ? store.appendDrills(accepted) : 0;
 	return { attempted, accepted, rejected, appendedCount };
+}
+
+
+// ─── Reusable drill generation (deterministic scaffold + model prompt) ──────
+
+export const DRILL_GENERATION_KINDS: ReadonlyArray<DrillGenerationKind> = [
+	"recall",
+	"discrimination",
+	"application",
+	"transfer",
+];
+
+function uniqueStrings(values: ReadonlyArray<string | undefined>): string[] {
+	const out: string[] = [];
+	const seen = new Set<string>();
+	for (const value of values) {
+		if (typeof value !== "string") continue;
+		const trimmed = value.trim();
+		if (!trimmed) continue;
+		const key = trimmed.normalize("NFKC").toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push(trimmed);
+	}
+	return out;
+}
+
+function buildDeterministicPrompt(
+	target: DrillCompilationTarget,
+	kind: DrillGenerationKind,
+	conditions: ReadonlyArray<string>,
+): string {
+	const conditionClause =
+		conditions.length > 0
+			? ` Applicability conditions: ${conditions.join(", ")}.`
+			: " State any assumptions or applicability conditions that matter.";
+	switch (kind) {
+		case "discrimination":
+			return `Distinguish "${target.name}" from a plausible confusable claim. State the correct proposition and the boundary that separates them.${conditionClause}`;
+		case "application":
+			return `Apply "${target.name}" to a concrete example. Explain what follows and why.${conditionClause}`;
+		case "transfer":
+			return `Transfer "${target.name}" to a different domain or representation while preserving the underlying reasoning.${conditionClause}`;
+		case "recall":
+		default:
+			return `Recall and explain "${target.name}" in your own words.${conditionClause}`;
+	}
+}
+
+/**
+ * Builds deterministic, mode-diverse Q6 drill candidates for one target.
+ * Stable ids and prompts make repeated precompiles deduplicate cleanly through
+ * `compileMicroDrillsBatch`'s id + normalized-prompt gates.
+ */
+export function buildDeterministicDrillCandidates(
+	target: DrillCompilationTarget,
+): DrillCandidate[] {
+	const concepts = uniqueStrings([target.name, target.statement]);
+	const conditions = uniqueStrings(target.regime ?? []);
+	const seenIds = new Set<string>();
+	const seenPrompts = new Set<string>();
+	const out: DrillCandidate[] = [];
+	for (const kind of DRILL_GENERATION_KINDS) {
+		const prompt = buildDeterministicPrompt(target, kind, conditions);
+		const hash = createHash("sha256")
+			.update(`${target.nodeId}:${target.statement}:${kind}`)
+			.digest("hex")
+			.slice(0, 8);
+		const drillId = `q6_${target.nodeId}_${kind}_${hash}`;
+		const promptKey = normalizePromptKey(target.nodeId, prompt);
+		if (seenIds.has(drillId) || seenPrompts.has(promptKey)) continue;
+		seenIds.add(drillId);
+		seenPrompts.add(promptKey);
+		out.push({
+			drill: {
+				drillId,
+				nodeId: target.nodeId,
+				...(target.courseId ? { courseId: target.courseId } : {}),
+				questionType: "Q6",
+				drillKind: kind,
+				prompt,
+				correctAnswer: target.statement,
+				concepts,
+				conditions,
+				rubric: `Demonstrates ${target.name}: ${target.statement}${conditions.length > 0 ? ` under ${conditions.join(", ")}` : ""}. Accept semantically equivalent answers in any language.`,
+				expectedTimeLimitMs: 15_000,
+				tier: target.tier ?? 1,
+				verifiedBy: "manual",
+				...(target.repTags && target.repTags.length > 0 ? { repTag: target.repTags[0] } : {}),
+				...(target.seed !== undefined ? { seed: target.seed } : {}),
+			},
+		});
+	}
+	return out;
+}
+
+/**
+ * Prompt for the configured strong model to generate discrimination,
+ * application, and transfer drills with concepts/conditions and a rubric.
+ */
+export function buildStrongDrillGenerationPrompt(
+	target: DrillCompilationTarget,
+): { systemPrompt: string; prompt: string } {
+	const systemPrompt = [
+		"You generate verified Q6 micro-drills for offline practice and semantic grading.",
+		"Return raw JSON array only, no prose or markdown.",
+		"Generate exactly one discrimination drill, one application drill, and one transfer drill for the target.",
+		"Each drill must be distinct (no duplicate prompts or duplicate drillKind) and include concepts and applicability conditions.",
+		"Prefer free-text prompts that require explaining or applying the concept; semantic grading accepts equivalent answers in any language.",
+		"If a drill is fixed-option, every option needs a short stable id and correctAnswer must be exactly one option id.",
+		'Shape: [{"drill":{"drillId":string,"nodeId":string,"courseId"?:string,"questionType":"Q6","drillKind":"discrimination"|"application"|"transfer","prompt":string,"correctAnswer":string,"concepts":string[],"conditions":string[],"rubric":string,"expectedTimeLimitMs":number,"verifiedBy":"rubric_adversarial"}}]',
+	].join(" ");
+	return {
+		systemPrompt,
+		prompt: JSON.stringify(
+			{
+				target: {
+					nodeId: target.nodeId,
+					courseId: target.courseId,
+					name: target.name,
+					statement: target.statement,
+					regime: target.regime ?? [],
+					corePolarity: target.corePolarity,
+					repTags: target.repTags ?? [],
+				},
+			},
+			null,
+			2,
+		),
+	};
+}
+
+export function normalizeGeneratedDrillCandidates(
+	rawCandidates: unknown,
+	target: DrillCompilationTarget,
+): DrillCandidate[] {
+	if (!Array.isArray(rawCandidates)) return [];
+	const fallbackConcepts = uniqueStrings([target.name, target.statement]);
+	const fallbackConditions = uniqueStrings(target.regime ?? []);
+	return rawCandidates.map((entry) => {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			Array.isArray(entry) ||
+			typeof (entry as { drill?: unknown }).drill !== "object" ||
+			(entry as { drill?: unknown }).drill === null ||
+			Array.isArray((entry as { drill?: unknown }).drill)
+		) {
+			return entry as DrillCandidate;
+		}
+		const candidate = entry as DrillCandidate;
+		const rawDrill = candidate.drill as unknown as Record<string, unknown>;
+		const concepts = Array.isArray(rawDrill.concepts)
+			? uniqueStrings(rawDrill.concepts.filter((x): x is string => typeof x === "string"))
+			: [];
+		const conditions = Array.isArray(rawDrill.conditions)
+			? uniqueStrings(rawDrill.conditions.filter((x): x is string => typeof x === "string"))
+			: [];
+		return {
+			...candidate,
+			drill: {
+				...candidate.drill,
+				nodeId:
+					typeof rawDrill.nodeId === "string" && rawDrill.nodeId.trim()
+						? rawDrill.nodeId
+						: target.nodeId,
+				...(typeof rawDrill.courseId === "string" && rawDrill.courseId.trim()
+					? { courseId: rawDrill.courseId }
+					: target.courseId
+						? { courseId: target.courseId }
+						: {}),
+				questionType:
+					typeof rawDrill.questionType === "string" && rawDrill.questionType.trim()
+						? rawDrill.questionType
+						: "Q6",
+				concepts: concepts.length > 0 ? concepts : fallbackConcepts,
+				conditions: conditions.length > 0 ? conditions : fallbackConditions,
+				verifiedBy:
+					rawDrill.verifiedBy === "sympy" ||
+					rawDrill.verifiedBy === "unit_test" ||
+					rawDrill.verifiedBy === "rubric_adversarial" ||
+					rawDrill.verifiedBy === "manual"
+						? rawDrill.verifiedBy
+						: "rubric_adversarial",
+			},
+		};
+	});
 }
