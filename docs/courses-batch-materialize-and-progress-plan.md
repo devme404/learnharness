@@ -1,6 +1,6 @@
 # Courses batch materialization and chapter progress
 
-Status: in progress (owner-approved plan, 2026-12-18)
+Status: complete (verified and committed, 2026-12-18)
 
 ## Decisions
 
@@ -27,7 +27,31 @@ Status: in progress (owner-approved plan, 2026-12-18)
 - [x] Phase 0 — decisions recorded (above).
 - [x] Phase 1 — range selection + serial LLM materialization UI; fix `addedNodeIds` feedback count (tests: render-editorial-overhaul batch suite).
 - [x] Phase 2 — pure `deriveChapterProgress`, read-only `/api/curriculum/progress`, Courses progress UI (tests: chapter-progress + chapter-progress-api + Courses workspace progress row).
-- [ ] Phase 3 — verification, docs update, commit.
+- [x] Phase 3 — verification, docs update, commit.
+
+## Implementation notes
+
+- Batch UI lives in `components/workspace/use-courses-workspace.ts` and
+  `components/workspace/courses-chapter-list.tsx`: per-row checkbox,
+  Shift-click range over course `order`, toolbar progress, per-chapter
+  outcomes, strict stop-on-first-failure, preflight model/source checks, and
+  the `addedNodeIds` feedback count fix.
+- Progress core is `src/core/curriculum/chapter-progress.ts`; server projection
+  is `src/server/chapter-progress.ts` backed by shared
+  `src/server/course-scoped-state.ts` (also used by `queue-service.ts`); route
+  is `GET /api/curriculum/progress`.
+
+## Verification results
+
+- `npm run typecheck` — pass.
+- `npm run lint` — pass (`UI tokens OK`).
+- Focused tests: `tests/chapter-progress.test.ts`,
+  `tests/chapter-progress-api.test.ts`, `tests/render-editorial-overhaul.test.tsx`,
+  `tests/courses-workspace-actions.test.tsx`, `tests/queue-routes.test.ts`,
+  `tests/course-state-isolation.test.ts`, `tests/chapter-state.test.ts`,
+  `tests/chapter-continuation.test.ts` — all pass.
+- Full `npm test` — 7409 tests, 7405 pass, 0 fail, 4 skipped.
+- `npm run build` — pass, route `/api/curriculum/progress` present.
 
 ## Verification
 
