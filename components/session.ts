@@ -120,6 +120,10 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		(problemCallId: string) => void model.dismissProblem(problemCallId),
 		[model],
 	);
+	const undoProblemDismissal = useCallback(
+		(problemCallId: string) => model.undoProblemDismissal(problemCallId),
+		[model],
+	);
 	const questionDraft = useCallback((questionKey: string) => model.questionDraft(questionKey), [model]);
 	const questionImageDraft = useCallback((questionKey: string) => model.questionImageDraft(questionKey), [model]);
 	const saveQuestionDraft = useCallback((questionKey: string, draft: Parameters<SessionModel["saveQuestionDraft"]>[1]) => model.saveQuestionDraft(questionKey, draft), [model]);
@@ -161,6 +165,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		submitAnswer,
 		dismissQuestion,
 		dismissProblem,
+		undoProblemDismissal,
 		questionDraft,
 		questionImageDraft,
 		saveQuestionDraft,

@@ -112,6 +112,7 @@ export interface LhMarkerMessage {
     | "plugin-problem-submission"
     | "practice-next"
     | "problem-dismissed"
+    | "problem-dismissal-undone"
     | "compaction"
     | "side-question"
     | "side-question-told";
@@ -591,6 +592,23 @@ export function newProblemDismissedMarker(
   };
 }
 
+/** Retracts an accidental skip before the learner's next input. Append-only:
+ *  the original problem-dismissed marker remains in the record; this UI-only
+ *  marker tells every fold to treat that dismissal as undone. */
+export function newProblemDismissalUndoneMarker(
+  problemCallId: string,
+): LhMarkerMessage {
+  return {
+    id: newMessageId(),
+    role: "custom",
+    customType: "problem-dismissal-undone",
+    content: "",
+    display: true,
+    details: { problemCallId },
+    timestamp: Date.now(),
+  };
+}
+
 /** The dismissal's deferred conclude (owner ruling 2026-10-04): the pair
  *  prepended to the user's NEXT input — a synthetic assistant message
  *  carrying a conclude call (outcome "dismissed") plus its ack result, so
@@ -858,6 +876,7 @@ export function activeProblemOccurrenceOf(
 function activeProblemCallOf(
   messages: readonly LhMessage[],
   includeBlocked = false,
+  initiallyRetracted?: ReadonlySet<string>,
 ): {
   occurrence: PluginSubmissionOccurrence;
   input: unknown;
@@ -868,12 +887,22 @@ function activeProblemCallOf(
   // clean ack, a conclude frees on its clean ack; errored and dangling
   // calls are skipped ("either it goes through or it doesn't").
   const cleanCallIds = cleanToolCallIds(messages);
+  const retractedDismissals = new Set(initiallyRetracted ?? []);
   for (let mi = messages.length - 1; mi >= 0; mi--) {
     const m = messages[mi]!;
     const role = (m as { role?: string }).role;
     if (role === "custom") {
       const marker = m as LhMarkerMessage;
-      if (marker.customType === "problem-dismissed") return null;
+      if (marker.customType === "problem-dismissal-undone") {
+        const id = (marker.details as { problemCallId?: unknown } | null)?.problemCallId;
+        if (typeof id === "string" && id) retractedDismissals.add(id);
+        continue;
+      }
+      if (marker.customType === "problem-dismissed") {
+        const id = (marker.details as { problemCallId?: unknown } | null)?.problemCallId;
+        if (typeof id === "string" && retractedDismissals.has(id)) continue;
+        return null;
+      }
       continue;
     }
     if (role === "assistant") {
@@ -907,19 +936,29 @@ function activeProblemCallOf(
 /** Is a problem-dismissal marker waiting for its conclude synthesis? The
  *  text/continue appends read this: the pair rides the user's next input
  *  (input-events). Newest-marker-wins scan: the first dismissal marker or
- *  conclude call from the end decides. */
-export function pendingProblemDismissalOf(
+ *  conclude call from the end decides; an undo marker retracts the earlier
+ *  dismissal. */
+function pendingProblemDismissalEntryOf(
   messages: readonly LhMessage[],
-): string | null {
+): { problemCallId: string; index: number } | null {
   const cleanCallIds = cleanToolCallIds(messages);
+  const retractedDismissals = new Set<string>();
   for (let mi = messages.length - 1; mi >= 0; mi--) {
     const m = messages[mi]!;
     const role = (m as { role?: string }).role;
     if (role === "custom") {
       const marker = m as LhMarkerMessage;
+      if (marker.customType === "problem-dismissal-undone") {
+        const id = (marker.details as { problemCallId?: unknown } | null)
+          ?.problemCallId;
+        if (typeof id === "string" && id) retractedDismissals.add(id);
+        continue;
+      }
       if (marker.customType === "problem-dismissed") {
-        return (marker.details as { problemCallId?: unknown })
+        const id = (marker.details as { problemCallId?: unknown })
           .problemCallId as string;
+        if (typeof id === "string" && retractedDismissals.has(id)) continue;
+        return { problemCallId: id, index: mi };
       }
       continue;
     }
@@ -951,6 +990,54 @@ export function pendingProblemDismissalOf(
     }
   }
   return null;
+}
+
+export function pendingProblemDismissalOf(
+  messages: readonly LhMessage[],
+): string | null {
+  return pendingProblemDismissalEntryOf(messages)?.problemCallId ?? null;
+}
+
+/** The standard native practice problem that may be brought back by undoing
+ *  its skip. Only the window before the learner's next input qualifies: the
+ *  dismissal marker must still be the effective tail, no later activity may
+ *  have landed, the problem must be the standard `problem` tool (never a
+ *  plugin problem), and no clean conclusion may already have settled it. */
+export function problemDismissalUndoTargetOf(
+  messages: readonly LhMessage[],
+): { problemCallId: string; input: unknown } | null {
+  const pending = pendingProblemDismissalEntryOf(messages);
+  if (!pending) return null;
+  for (let i = messages.length - 1; i > pending.index; i--) {
+    const m = messages[i]!;
+    if ((m as { role?: string }).role === "custom" && isNeutralTailMarker(m))
+      continue;
+    return null; // the learner's next input (or new activity) closed the window
+  }
+  const restored = activeProblemCallOf(
+    messages,
+    false,
+    new Set([pending.problemCallId]),
+  );
+  if (
+    !restored ||
+    restored.occurrence.toolCallId !== pending.problemCallId ||
+    restored.pluginProblem
+  )
+    return null;
+  const owner = messages.find(
+    (m) =>
+      m.id === restored.occurrence.messageId &&
+      (m as { role?: string }).role === "assistant",
+  ) as (AssistantMessage & { id: string }) | undefined;
+  const block = owner?.content[restored.occurrence.contentIndex];
+  if (
+    !block ||
+    block.type !== "toolCall" ||
+    block.name !== PRACTICE_PROBLEM_TOOL
+  )
+    return null;
+  return { problemCallId: pending.problemCallId, input: restored.input };
 }
 
 // ─── the one model-facing seam (the agent's convertToLlm) ────────────────────
@@ -1048,7 +1135,8 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
       // Empty side markers carry no model-facing exchange.
       if (
         marker.customType === "plan-block" ||
-        marker.customType === "problem-dismissed"
+        marker.customType === "problem-dismissed" ||
+        marker.customType === "problem-dismissal-undone"
       )
         continue;
       if (marker.customType === "side-question" && !marker.content) continue;
@@ -1564,6 +1652,7 @@ export function nativeInputCause(
       "graph-context",
       "plan-block",
       "problem-dismissed",
+      "problem-dismissal-undone",
       "compaction",
       "side-question",
       "side-question-told",

@@ -295,13 +295,22 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 	const events: SessionEvidenceEvent[] = [];
 	const resultEvents = new Map<number, SessionEvidenceEvent>();
 	let active: ActiveProblem | undefined;
+	// An undone skip before the learner's next input retracts its dismissal:
+	// while the dismissal is still the effective tail (only UI-neutral markers
+	// may intervene), a later undone marker removes the dismissed outcome and
+	// restores the original problem for later work/answer evidence.
+	let retractedDismissal:
+		| { problemCallId: string; active: ActiveProblem; eventIndex: number }
+		| undefined;
 	for (const [index, m] of messages.entries()) {
 		if (m.role === "user") {
+			retractedDismissal = undefined;
 			const content = typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content;
 			for (const [part, block] of content.entries()) {
 				if (block?.type === "text" && text(block.text)) events.push({ ...position(m, index, part), kind: "learner_text", text: block.text });
 			}
 		} else if (m.role === "assistant") {
+			retractedDismissal = undefined;
 			for (const [part, block] of m.content.entries()) {
 				if (block.type === "text" && text(block.text)) {
 					events.push({ ...position(m, index, part), kind: "tutor_text", text: block.text });
@@ -350,23 +359,42 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 					...(targets?.length ? { targets } : {}), ...(mode ? { mode } : {}) });
 			}
 		} else if (m.role === "toolResult") {
+			retractedDismissal = undefined;
 			const row = resultEvents.get(index);
 			if (row) events.push(row);
 		} else if (m.role === "custom") {
 			const details = obj(m.details);
 			if (m.customType === "practice-thinking" && text(details?.text)) {
+				retractedDismissal = undefined;
 				const pose = active?.pose.block.id === details?.problemCallId ? active?.pose : undefined;
 				events.push({ ...position(m, index), kind: "work", text: string(details?.text), pose: pose?.position });
 			} else if (m.customType === "plugin-problem-submission" && active?.plugin) {
+				retractedDismissal = undefined;
 				const plugin = active.plugin;
 				const saved = readPluginProblemSubmission(m.details);
 				if (saved?.problemId === plugin.problemId && saved.pluginId === plugin.pluginId && saved.typeId === plugin.typeId && saved.contractVersion === plugin.contractVersion && text(saved.thinking)) {
 					events.push({ ...position(m, index), kind: "work", text: saved.thinking, pose: active.pose.position });
 				}
 			} else if (m.customType === "problem-dismissed" && text(details?.problemCallId)) {
-				const pose = active?.pose.block.id === details?.problemCallId ? active?.pose : undefined;
-				events.push({ ...position(m, index), kind: "outcome", outcome: "dismissed", dismissed: true, pose: pose?.position });
-				if (pose) active = undefined;
+				const problemCallId = text(details?.problemCallId)!;
+				const pose = active?.pose.block.id === problemCallId ? active?.pose : undefined;
+				const event: SessionEvidenceEvent = { ...position(m, index), kind: "outcome", outcome: "dismissed", dismissed: true, pose: pose?.position };
+				events.push(event);
+				if (pose && active) {
+					retractedDismissal = { problemCallId, active, eventIndex: events.length - 1 };
+					active = undefined;
+				} else {
+					retractedDismissal = undefined;
+				}
+			} else if (m.customType === "problem-dismissal-undone") {
+				const problemCallId = text(details?.problemCallId);
+				if (problemCallId && retractedDismissal?.problemCallId === problemCallId) {
+					events.splice(retractedDismissal.eventIndex, 1);
+					active = retractedDismissal.active;
+					retractedDismissal = undefined;
+				}
+			} else if (m.customType !== "side-question" && m.customType !== "side-question-told" && m.customType !== "compaction" && m.customType !== "plan-block") {
+				retractedDismissal = undefined;
 			}
 		}
 	}

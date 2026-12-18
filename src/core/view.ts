@@ -496,8 +496,10 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			// conversation in the floating/docked companion.
 			return;
 		case "problem-dismissed":
-			// UI-only (the ask-style dismissal): the synthesized conclude
-			// pair — which rides the NEXT input — carries the record's face.
+		case "problem-dismissal-undone":
+			// UI-only (the ask-style dismissal and its explicit retraction):
+			// the synthesized conclude pair — which rides the NEXT input —
+			// carries the dismissal's face; an undone skip leaves no extra card.
 			return;
 		case "compaction": {
 			// THE MOMENT DIVIDER (owner round 14): minimal centered small

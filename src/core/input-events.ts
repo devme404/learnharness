@@ -40,6 +40,7 @@ import {
 	danglingQuestionOf,
 	newAnswerResult,
 	newNextMessage,
+	newProblemDismissalUndoneMarker,
 	newProblemDismissedMarker,
 	newThinkingMessage,
 	newUserMessage,
@@ -47,6 +48,7 @@ import {
 	questionCallsOf,
 	pluginQuestionCallsOf,
 	pendingProblemDismissalOf,
+	problemDismissalUndoTargetOf,
 } from "./native-messages.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
 import { isPluginQuestionJson, type JsonValue, type PluginQuestionOccurrence } from "./plugin-questions.ts";
@@ -175,6 +177,46 @@ export function dismissAppends(record: { messages: LhMessage[] }, input: Dismiss
 		throw new ChatInputError("dismiss input's answer kind does not match the question");
 	}
 	return [newAnswerResult(input.toolCallId, pending.tool, input.answer)];
+}
+
+/** Undo an accidental skip of a standard practice problem before the
+ *  learner's next input. Silent like the dismissal itself: appends one clear
+ *  retraction marker, never removes or rewrites the original marker. */
+export type UndoProblemDismissalInput = {
+	type: "undo-problem-dismissal";
+	problemCallId: string;
+};
+
+/** Parse and validate the silent undo-skip event off a request body. */
+export function parseUndoProblemDismissalInput(
+	input: unknown,
+): UndoProblemDismissalInput {
+	if (typeof input !== "object" || input === null)
+		throw new ChatInputError("input must be an object");
+	const i = input as Record<string, unknown>;
+	if (i.type !== "undo-problem-dismissal")
+		throw new ChatInputError(`unknown input type: ${String(i.type)}`);
+	if (typeof i.problemCallId !== "string" || i.problemCallId.length === 0) {
+		throw new ChatInputError("undo-problem-dismissal input requires problemCallId");
+	}
+	return { type: "undo-problem-dismissal", problemCallId: i.problemCallId };
+}
+
+/** The native appends for undoing a skipped standard practice problem.
+ *  Pure: validates current truth (the pending dismissal must still be the
+ *  effective tail, unexpired by later input, and target a standard native
+ *  problem — never a plugin problem or an already-settled problem). */
+export function undoProblemDismissalAppends(
+	record: { messages: LhMessage[] },
+	input: UndoProblemDismissalInput,
+): LhMessage[] {
+	const target = problemDismissalUndoTargetOf(record.messages);
+	if (!target || target.problemCallId !== input.problemCallId) {
+		throw new ChatInputError(
+			"This skipped problem can no longer be undone. Refresh the session before trying again.",
+		);
+	}
+	return [newProblemDismissalUndoneMarker(input.problemCallId)];
 }
 
 /** A malformed input event (the honest 400 — the orphan-trap discipline). */

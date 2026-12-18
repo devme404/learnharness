@@ -331,6 +331,22 @@ export function DockOverlay({
 }) {
 	const controller = useOptionalInteractionLayers();
 	const { isAtBottom, scrollToBottom, scrollRef } = useStickToBottomContext();
+	// Ephemeral native-practice drafts rescued from Skip, scoped to this mounted
+	// chat and exact problem occurrence. Never persisted or shared with plugins.
+	const nativePracticeDrafts = useRef(new Map<string, string>());
+	useEffect(() => { nativePracticeDrafts.current.clear(); }, [chatId]);
+	const nativePracticeDraftKey = practice && !pluginPractice
+		? JSON.stringify([chatId, examShieldActive, practiceDraftKey ?? practice.toolCallId])
+		: null;
+	const preservedNativeThinking = nativePracticeDraftKey ? nativePracticeDrafts.current.get(nativePracticeDraftKey) : undefined;
+	const preserveNativeThinking = (text: string) => {
+		if (!nativePracticeDraftKey) return;
+		if (text) nativePracticeDrafts.current.set(nativePracticeDraftKey, text);
+		else nativePracticeDrafts.current.delete(nativePracticeDraftKey);
+	};
+	const clearNativeThinking = () => {
+		if (nativePracticeDraftKey) nativePracticeDrafts.current.delete(nativePracticeDraftKey);
+	};
 	// Render-fresh bottom state (flicker round): the arrival block below reads
 	// it DURING RENDER — the same value the after-paint effect used to read a
 	// frame too late. Assigned per render like the other refs below.
@@ -927,6 +943,9 @@ export function DockOverlay({
 										onEscape={dictationCancel}
 										compactionRunning={compactionRunning}
 										onSkip={onSkipProblem}
+										initialNativeThinking={preservedNativeThinking}
+										onPreserveNativeThinking={preserveNativeThinking}
+										onClearNativeThinking={clearNativeThinking}
 									/>
 								</>
 							) : (

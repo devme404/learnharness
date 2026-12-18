@@ -21,10 +21,12 @@ import {
 	activeProblemOf,
 	activeProblemOccurrenceOf,
 	pendingQuestionOf,
+	problemDismissalUndoTargetOf,
 	failedResponseAtEnd,
 	measuredContextTokens,
 	newAnswerResult,
 	newNextMessage,
+	newProblemDismissalUndoneMarker,
 	newProblemDismissedMarker,
 	newThinkingMessage,
 	newUserMessage,
@@ -343,6 +345,10 @@ export class SessionModel {
 	private imagePreview: { owner: AbortController; ids: ReadonlySet<string> } | null = null;
 	/** Only learner answers submitted through send(), never silent dismissals. */
 	private unconfirmedAnswers = new Map<string, string>();
+	/** The latest silent problem-skip POST (undo waits for its write first). */
+	private pendingProblemDismissal: { problemCallId: string; promise: Promise<void> } | null = null;
+	/** An in-flight undo-skip silent write (learner input waits for it). */
+	private pendingProblemUndo: Promise<void> | null = null;
 	// The live turn's execution layer (view model mid-turn states):
 	private executions = new Map<string, LiveExecution>();
 	private streamingIds = new Set<string>();
@@ -914,6 +920,9 @@ export class SessionModel {
 	 * server's 409 + identity retry covers the wake-race window).
 	 */
 	async send(input: ChatInput, onAccepted?: () => void, questionKey?: string, onDeliverySettled?: () => void): Promise<boolean> {
+		// A restored problem's answer must reach the server after the silent
+		// undo marker has landed; wait only for an in-flight undo POST.
+		if (this.pendingProblemUndo) await this.pendingProblemUndo;
 		let deliverySettled = false;
 		const settleDelivery = () => { if (!deliverySettled) { deliverySettled = true; onDeliverySettled?.(); } };
 		const refused = () => { settleDelivery(); return false; };
@@ -1185,23 +1194,112 @@ export class SessionModel {
 	/** The problem discard (practice sessions, owner 2026-10-04): the
 	 *  ask-style dismissal — the UI-only marker lands optimistically, then
 	 *  the SILENT route persists it (no turn, no wake). The composer
-	 *  returns; the conclude synthesis rides the user's next input. */
+	 *  returns; the conclude synthesis rides the user's next input.
+	 *
+	 *  A standard practice problem can also be skipped while this view's own
+	 *  thinking turn is streaming (the skip aborts it): the route parks the
+	 *  dismissal and the settle applies it, so the optimistic marker remains
+	 *  the honest local preview. Plugin problems keep their existing gate. */
 	async dismissProblem(problemCallId: string): Promise<void> {
-		if (!this.readyRef) return;
+		if (this.pendingProblemUndo) await this.pendingProblemUndo;
+		const active = activeProblemOf(this.nativeHistory());
+		const ownTurn = (this.statusValue === "submitted" || this.statusValue === "streaming") && this.reconciliationValue === "ready";
+		if (!this.readyRef && !(ownTurn && active && !active.pluginProblem)) return;
 		this.invalidateCanonicalReads();
 		this.mutate(() => {
 			this.tail = [...this.tail, { ...newProblemDismissedMarker(problemCallId), id: localId() }];
 		});
+		const pending = (async () => {
+			try {
+				const res = await this.fetch(`/api/chats/${this.chatId}/dismiss`, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ input: { type: "dismiss-problem", problemCallId } }),
+				});
+				if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
+				this.invalidateCanonicalReads();
+			} catch (err) {
+				this.setError((err as Error).message);
+			}
+		})();
+		this.pendingProblemDismissal = { problemCallId, promise: pending };
 		try {
-			const res = await this.fetch(`/api/chats/${this.chatId}/dismiss`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ input: { type: "dismiss-problem", problemCallId } }),
-			});
-			if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
+			await pending;
+		} finally {
+			if (this.pendingProblemDismissal?.promise === pending) this.pendingProblemDismissal = null;
+		}
+	}
+
+	/** Undo an accidental Skip problem before the learner's next input: the
+	 *  retraction marker lands optimistically (the dock and problem return
+	 *  immediately), the SILENT undo route persists the append-only
+	 *  retraction, and a running turn is waited out and revalidated against
+	 *  current truth. A stale/failed target removes only our optimistic
+	 *  retraction and surfaces the honest error; original records stay. */
+	async undoProblemDismissal(problemCallId: string): Promise<void> {
+		if (this.pendingProblemUndo) await this.pendingProblemUndo;
+		const task = (async () => {
+			if (this.pendingProblemDismissal?.problemCallId === problemCallId) {
+				await this.pendingProblemDismissal.promise;
+			}
+			if (!this.readyRef && this.reconciliationValue !== "ready") return;
+			const target = problemDismissalUndoTargetOf(this.nativeHistory());
+			if (!target || target.problemCallId !== problemCallId) return;
 			this.invalidateCanonicalReads();
-		} catch (err) {
-			this.setError((err as Error).message);
+			const optimisticId = localId();
+			this.mutate(() => {
+				this.tail = [
+					...this.tail,
+					{ ...newProblemDismissalUndoneMarker(problemCallId), id: optimisticId },
+				];
+			});
+			try {
+				const body = JSON.stringify({
+					input: { type: "undo-problem-dismissal", problemCallId },
+				});
+				const post = () =>
+					this.fetch(`/api/chats/${this.chatId}/undo-skip`, {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body,
+					});
+				let res = await post();
+				let waited = 0;
+				while (res.status === 409) {
+					await res.body?.cancel().catch(() => {});
+					if (waited >= this.waitMaxMs) break;
+					await delay(this.pollMs);
+					waited += this.pollMs;
+					if ((await turnInFlight(this)) !== false) continue;
+					res = await post();
+				}
+				if (!res.ok) {
+					let message =
+						(await res.text()) ||
+						`The skipped problem could not be undone (${res.status}).`;
+					try {
+						const refusal = JSON.parse(message) as { error?: unknown } | null;
+						if (typeof refusal?.error === "string" && refusal.error)
+							message = refusal.error;
+					} catch {
+						/* non-envelope failure keeps its original text */
+					}
+					throw new Error(message);
+				}
+				await res.text().catch(() => {});
+				this.invalidateCanonicalReads();
+			} catch (err) {
+				this.mutate(() => {
+					this.tail = this.tail.filter((m) => m.id !== optimisticId);
+				});
+				this.setError((err as Error).message);
+			}
+		})();
+		this.pendingProblemUndo = task;
+		try {
+			await task;
+		} finally {
+			if (this.pendingProblemUndo === task) this.pendingProblemUndo = null;
 		}
 	}
 

@@ -67,13 +67,19 @@ export interface PracticeDockProps {
 	/** A one-click escape from the dock (owner, 2026-12-12): silently skips
 	 *  the problem and returns the learner to the plain composer. */
 	onSkip?: () => void;
+	/** Parent-owned ephemeral draft restoration for native undo-skip. */
+	initialNativeThinking?: string;
+	/** Preserve the latest unsent native thinking when Skip is invoked. */
+	onPreserveNativeThinking?: (thinking: string) => void;
+	/** Drop any preserved native thinking once an accepted submit clears it. */
+	onClearNativeThinking?: () => void;
 }
 
-export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false, onSkip }: PracticeDockProps) {
+export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false, onSkip, initialNativeThinking, onPreserveNativeThinking, onClearNativeThinking }: PracticeDockProps) {
 	const controller = useOptionalInteractionLayers();
 	const clipboard = useLearnerImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput));
 	const rootRef = useRef<HTMLElement>(null);
-	const [nativeThinking, setNativeThinking] = useState("");
+	const [nativeThinking, setNativeThinking] = useState(initialNativeThinking ?? "");
 	const custom = useRef(customInput); custom.current = customInput;
 	const thinking = customInput ? customInput.thinking : nativeThinking;
 	const setThinking = (value: string) => { if (custom.current) custom.current.onThinkingChange(value); else setNativeThinking(value); };
@@ -109,7 +115,10 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 			if (customInput ? !customInput.ready : (!thinkingRef.current.trim() && !hasPendingInput && !clipboard.images.length)) return;
 			let capturedRevision = editRevision.current;
 			prepare(() => { capturedRevision = editRevision.current; return customInput ? thinkingRef.current : thinkingRef.current.trim(); }, captured => {
-				if (editRevision.current === capturedRevision && (customInput ? thinkingRef.current : thinkingRef.current.trim()) === captured) { thinkingRef.current = ""; setThinking(""); }
+				if (editRevision.current === capturedRevision && (customInput ? thinkingRef.current : thinkingRef.current.trim()) === captured) {
+					thinkingRef.current = ""; setThinking("");
+					if (!customInput) onClearNativeThinking?.();
+				}
 			}, customInput ? undefined : clipboard.capture);
 			return;
 		}
@@ -117,6 +126,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 		if (text.length === 0) return;
 		thinkingRef.current = "";
 		setThinking("");
+		if (!customInput) onClearNativeThinking?.();
 		onSubmit(text);
 	};
 
@@ -216,7 +226,10 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 							data-testid="practice-skip-btn"
 							disabled={compactionRunning || preparing}
 							onClick={() => {
-								void finishDictation().then(() => onSkip(), () => {});
+								void finishDictation().then(() => {
+									if (!customInput) onPreserveNativeThinking?.(thinkingRef.current);
+									onSkip();
+								}, () => {});
 							}}
 							className="ml-auto h-9 rounded-control px-2.5 font-ui text-xs text-ink-secondary hover:text-ink-primary"
 						>
