@@ -9,6 +9,7 @@ import type { DerivedNodeState, EpistemicEvent } from "../contracts/epistemic.ts
 import type { CrossScopeEdge, TombstoneEntry } from "../contracts/hypergraph.ts";
 import { resolveTombstoneChain } from "../hypergraph/tombstones.ts";
 import { createInitialDerivedNodeState, reduceNodeStateWithEvent } from "./replay.ts";
+import { isMasteryEvidenceEvent } from "./evidence.ts";
 
 export interface FireAncestorTarget {
 	nodeId: string;
@@ -52,6 +53,7 @@ export function applyIncrementalEvent(
 	event: EpistemicEvent,
 	options: IncrementalApplyOptions = {},
 ): Map<string, DerivedNodeState> {
+	if (!isMasteryEvidenceEvent(event)) return states;
 	const nowMs = options.nowMs ?? Date.now();
 	const targetNodeId = options.tombstones
 		? resolveTombstoneChain(event.nodeId, options.tombstones)

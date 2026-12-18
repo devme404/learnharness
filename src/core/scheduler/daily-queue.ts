@@ -45,6 +45,7 @@ import {
 	lookupNodeState,
 	type NodeStateLookup,
 } from "./outer-fringe.ts";
+import { isDeadlineRisk, microRepairCapMinutes } from "./micro-repair.ts";
 
 const MS_PER_DAY = 86_400_000;
 export const WARMUP_REVIEW_MINUTES = 5;
@@ -133,6 +134,8 @@ export interface DailyQueueInput {
 	energyLevel?: EnergyLevel;
 	nowMs?: number;
 	warmupRetentionThreshold?: number;
+	/** Override automatic deadline-risk detection (tests/callers with forecasts). */
+	deadlineRisk?: boolean;
 }
 
 export interface DailyQueueResult {
@@ -150,6 +153,14 @@ export interface DailyQueueResult {
 	unplacedItems: UnplacedQueueItem[];
 	outerFringeCount: number;
 	skippedNodeIds: string[];
+	/** Whether this day used the stricter deadline-risk repair cap. */
+	deadlineRisk: boolean;
+	/** Maximum auto micro_repair minutes allowed for this day. */
+	microRepairCapMinutes: number;
+	/** Auto micro_repair minutes actually selected for this day. */
+	microRepairMinutes: number;
+	/** Unassigned time for cross-course reviews, excluding course-owned slots. */
+	generalMinutesLeft: number;
 }
 
 interface CandidateBundle {
@@ -161,6 +172,7 @@ interface CandidateBundle {
 	courseKey: string;
 	/** Due/relearning obligation protected from optional probes/new work. */
 	obligation: boolean;
+	highConfidenceRepair?: boolean;
 }
 
 export function normalizeEnergyLevel(energy: EnergyLevel | undefined): number {
@@ -601,6 +613,14 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		: resolution.minutes;
 	const rawBudgetMinutes = resolution.rawMinutes;
 	const blockedByConstraints = [...resolution.blockedByConstraints];
+	const deadlineRisk =
+		input.deadlineRisk ??
+		isDeadlineRisk({
+			milestones,
+			courses,
+			nowMs,
+		});
+	const repairCapMinutes = microRepairCapMinutes(budgetMinutes, { deadlineRisk });
 
 	const chaptersByNodeId = new Map<string, NaturalChapter[]>();
 	for (const ch of chapters) {
@@ -873,7 +893,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 				continue;
 			}
 			const weakState = lookupState(weakId, weakPrimary);
-			if (weakState?.schedulingPolicy === "shadow_retired") continue;
+			if (weakState?.schedulingPolicy === "shadow_retired" || weakState?.microRepair?.active) continue;
 			const weakR = estimateStateRetrievability(weakState, nowMs);
 			const weakGain = computeExpectedReadinessGain({
 				nodeId: weakId,
@@ -959,13 +979,22 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		const course = primaryCourseId ? courseById.get(primaryCourseId) : undefined;
 		const minBand = course?.targetRetentionBand[0] ?? 0.82;
 		const isDue = state.fsrs.due > 0 && state.fsrs.due <= nowMs + MS_PER_DAY;
-		const hasMisconception = state.activeMisconceptions.length > 0 || !state.regimeVerified;
+		const repairState = state.microRepair;
+		const repairActive = repairState?.active === true;
+		const repairDue = repairActive && repairState.dueAtMs !== null && repairState.dueAtMs <= nowMs;
+		// A near-due FSRS review must not requeue a pending repair under another name.
+		if (repairActive && !repairDue) continue;
 		const needsExternalProbe =
 			state.grounding === "externally_covered" &&
 			state.tier === 0 &&
 			state.fsrs.reps === 0;
 
-		if (!isDue && r >= minBand && !hasMisconception && !needsExternalProbe) {
+		if (
+			!isDue &&
+			r >= minBand &&
+			!repairDue &&
+			!needsExternalProbe
+		) {
 			continue;
 		}
 
@@ -977,12 +1006,16 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			actionKind = "l2_probe";
 			estMinutes = 6;
 			reasons.push("external_coverage_probe");
-		} else if (hasMisconception) {
+		} else if (repairDue) {
 			actionKind = "micro_repair";
 			estMinutes = 7;
 			reasons.push(
 				state.activeMisconceptions.length > 0 ? "active_misconception" : "unverified_regime",
+				"micro_repair_due",
 			);
+			if (repairState?.highConfidence === true) {
+				reasons.push("high_confidence_error_delayed_retest");
+			}
 		} else if (state.tier >= 1 && state.fsrs.reps >= 1) {
 			actionKind = "practice_interleave";
 			estMinutes = 8;
@@ -1008,7 +1041,12 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 
 		const isReviewObligation =
 			actionKind !== "l2_probe" && (isDue || state.fsrs.state === 3);
-		const repairBoost = hasMisconception ? 1.25 : 1.0;
+		const repairBoost =
+			actionKind === "micro_repair"
+				? repairState?.highConfidence === true
+					? 1.6
+					: 1.25
+				: 1.0;
 		const { priorityScore, deferredByEnergy } = applyEnergyAndPriority(
 			node,
 			actionKind,
@@ -1043,6 +1081,9 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			bundleScore: priorityScore,
 			courseKey: primaryCourseId ?? "__general__",
 			obligation: isReviewObligation,
+			...(actionKind === "micro_repair"
+				? { highConfidenceRepair: repairState?.highConfidence === true }
+				: {}),
 		});
 	}
 
@@ -1051,6 +1092,9 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	//    constraints, then each group keeps unified Priority(a) ordering.
 	bundles.sort((a, b) => {
 		if (a.obligation !== b.obligation) return a.obligation ? -1 : 1;
+		if (!!a.highConfidenceRepair !== !!b.highConfidenceRepair) {
+			return a.highConfidenceRepair ? -1 : 1;
+		}
 		return b.bundleScore !== a.bundleScore
 			? b.bundleScore - a.bundleScore
 			: a.primary.nodeId < b.primary.nodeId
@@ -1061,6 +1105,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	});
 
 	let remainingMinutes = budgetMinutes;
+	let repairUsedMinutes = 0;
 	const courseUsedMinutes = new Map<string, number>();
 	const scheduledWarmupNodeIds = new Set<string>();
 	const encodeUnits: Array<{ courseKey: string; priority: number; items: QueueItem[] }> = [];
@@ -1113,6 +1158,18 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			bundle.primary.actionKind !== "new_encode" &&
 			scheduledWarmupNodeIds.has(bundle.primary.nodeId)
 		) {
+			continue;
+		}
+
+		const isAutoRepair = bundle.primary.actionKind === "micro_repair";
+		if (isAutoRepair && repairUsedMinutes + bundle.primary.estimatedMinutes > repairCapMinutes) {
+			unplacedItems.push({
+				itemId: bundle.primary.itemId,
+				title: bundle.primary.title,
+				actionKind: bundle.primary.actionKind,
+				estimatedMinutes: bundle.primary.estimatedMinutes,
+				reason: "micro_repair_cap",
+			});
 			continue;
 		}
 
@@ -1227,6 +1284,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		}
 
 		remainingMinutes -= netCost;
+		if (isAutoRepair) repairUsedMinutes += bundle.primary.estimatedMinutes;
 		if (cid) {
 			courseUsedMinutes.set(
 				cid,
@@ -1259,5 +1317,11 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		unplacedItems,
 		outerFringeCount: fringe.fringeNodes.length,
 		skippedNodeIds: [...new Set(skippedNodeIds)].sort(),
+		deadlineRisk,
+		microRepairCapMinutes: repairCapMinutes,
+		microRepairMinutes: repairUsedMinutes,
+		generalMinutesLeft: Math.max(0, Math.min(budgetMinutes - totalMinutes, hasSlots
+			? slotCursors.reduce((sum, slot) => sum + (slot.courseId ? 0 : slot.end - slot.cursor), 0)
+			: budgetMinutes)),
 	};
 }

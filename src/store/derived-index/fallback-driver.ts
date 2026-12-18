@@ -46,8 +46,12 @@ interface VectorFileMeta {
 	updatedAt: string;
 }
 
+/** Bump when mastery-evidence projection rules change so cached node states are invalidated. */
+const MASTERY_PROJECTION_VERSION = 2;
+
 interface FallbackPersistedState {
 	version: 1;
+	masteryProjectionVersion?: number;
 	generation: number;
 	nodes: Record<string, IndexedNodeRecord>;
 	passages: Record<string, IndexedPassageRecord>;
@@ -83,6 +87,7 @@ function buildNodeSearchVariants(node: IndexedNodeRecord): string[] {
 function emptyState(): FallbackPersistedState {
 	return {
 		version: 1,
+		masteryProjectionVersion: MASTERY_PROJECTION_VERSION,
 		generation: 0,
 		nodes: {},
 		passages: {},
@@ -132,6 +137,9 @@ function loadState(stateFile: string): FallbackPersistedState {
 		if (parsed && parsed.version === 1) {
 			return {
 				version: 1,
+				...(typeof parsed.masteryProjectionVersion === "number"
+					? { masteryProjectionVersion: parsed.masteryProjectionVersion }
+					: {}),
 				generation: typeof parsed.generation === "number" ? parsed.generation : 0,
 				nodes: parsed.nodes ?? {},
 				passages: parsed.passages ?? {},
@@ -152,6 +160,15 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 	fs.mkdirSync(indexDir, { recursive: true });
 	const stateFile = path.join(/* turbopackIgnore: true */ indexDir, STATE_FILE_NAME);
 	let state = loadState(stateFile);
+	let projectionVersionStale = state.masteryProjectionVersion !== MASTERY_PROJECTION_VERSION;
+	if (projectionVersionStale) {
+		state = {
+			...state,
+			masteryProjectionVersion: MASTERY_PROJECTION_VERSION,
+			derivedNodeStates: {},
+			derivedCourseNodeStates: {},
+		};
+	}
 
 	// Contiguous flat pre-normalized Float32Array memory buffer for node vectors.
 	let nodeVecIds: string[] = [];
@@ -171,6 +188,10 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 		fs.mkdirSync(indexDir, { recursive: true });
 		writeFileAtomicSync(stateFile, JSON.stringify(state));
 		removeLeftoverTemps(stateFile);
+	}
+	if (projectionVersionStale) {
+		projectionVersionStale = false;
+		saveState();
 	}
 
 	function ensureNodeVectorBuffer(): void {

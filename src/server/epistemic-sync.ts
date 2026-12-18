@@ -24,6 +24,7 @@ import type {
 	RecurringErrorEntry,
 	TombstoneEntry,
 } from "../core/contracts.ts";
+import { quizConfidence } from "../core/epistemic/quiz-confidence.ts";
 import { emit } from "../core/events.ts";
 import {
 	INTERRUPTED_TEXT,
@@ -650,13 +651,7 @@ export function extractEffectiveChatEpistemicRecords(
 				const qType = typeof args.type === "string" ? args.type : "";
 				const tierEvaluated: EpistemicTier =
 					qType === "predict" || qType === "apply" ? 2 : 1;
-				const confidence =
-					typeof details.confidence === "number" &&
-					Number.isFinite(details.confidence) &&
-					details.confidence >= 0 &&
-					details.confidence <= 1
-						? details.confidence
-						: undefined;
+				const confidence = dontKnow ? undefined : quizConfidence(details.confidence);
 
 				events.push({
 					eventId,
@@ -846,6 +841,27 @@ export async function syncChatEpistemicEvents(
 			const cached = await deps.derivedIndex.getCachedNodeStates([...affectedIds]);
 			for (const [id, st] of Object.entries(cached)) {
 				if (!workingStates.has(id)) workingStates.set(id, st);
+			}
+		}
+		const missingAffectedIds = [...affectedIds].filter((id) => !workingStates.has(id));
+		if (missingAffectedIds.length > 0) {
+			// The derived index cache can be empty/stale after a projection-version
+			// invalidation. Rebuild the missing nodes from raw history excluding the
+			// newly appended events that will be applied incrementally below.
+			const appendedIds = new Set(newlyAppendedEvents.map((ev) => ev.eventId));
+			const priorEvents = epistemicStore
+				.readEvents()
+				.filter((ev) => !appendedIds.has(ev.eventId));
+			const replayed = replayEpistemicState(
+				priorEvents,
+				tombstones,
+				scopedCrossEdges,
+				Date.now(),
+			);
+			for (const id of missingAffectedIds) {
+				const resolved = resolveTombstoneChain(id, tombstones);
+				const st = replayed.get(resolved) ?? replayed.get(id);
+				if (st) workingStates.set(resolved, st);
 			}
 		}
 

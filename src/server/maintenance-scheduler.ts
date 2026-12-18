@@ -1621,7 +1621,7 @@ export async function gradeAndRecordDrillAttempt(
 
   const correct = result.correct === true;
   const event: EpistemicEvent = {
-    eventId: `verified_drill:${drill.drillId}:${nowIso}:${randomBytes(4).toString("hex")}`,
+    eventId: `${VERIFIED_DRILL_EVENT_ID_PREFIX}${drill.drillId}:${nowIso}:${randomBytes(4).toString("hex")}`,
     timestamp: nowIso,
     ...(drill.courseId ? { courseId: drill.courseId } : {}),
     sourceKind: "practice",

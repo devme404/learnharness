@@ -22,6 +22,7 @@ import type { GraphChain } from "../contracts/graph.ts";
 import type { TombstoneEntry } from "../contracts/hypergraph.ts";
 import { applySchedulePatch, isCourseSchedulable } from "../curriculum/model.ts";
 import { createInitialDerivedNodeState } from "../epistemic/replay.ts";
+import { createInitialMicroRepairState } from "../epistemic/micro-repair.ts";
 import { learningDateIso } from "../learning-date.ts";
 import { foldSccEquivalenceCliques } from "../hypergraph/scc.ts";
 import { collectRetiredNodeIds, resolveTombstoneChain } from "../hypergraph/tombstones.ts";
@@ -88,6 +89,8 @@ export interface MpcSimulationInput {
 	horizonDays?: number;
 	energyLevel?: EnergyLevel;
 	nowMs?: number;
+	/** Override per-day automatic deadline-risk detection for repair caps. */
+	deadlineRisk?: boolean;
 }
 
 export type MilestoneForecastStatus =
@@ -162,6 +165,7 @@ export interface TriageProposal {
 }
 
 export interface MpcSimulationResult {
+	strictRepairCap?: boolean;
 	feasible: boolean;
 	horizonDays: number;
 	nowMs: number;
@@ -192,6 +196,7 @@ function cloneStateMap(
 				fsrs: { ...st.fsrs },
 				repCoverage: { ...st.repCoverage },
 				activeMisconceptions: [...st.activeMisconceptions],
+				...(st.microRepair ? { microRepair: { ...st.microRepair } } : {}),
 			});
 		}
 	} else if (states) {
@@ -203,6 +208,7 @@ function cloneStateMap(
 				fsrs: { ...st.fsrs },
 				repCoverage: { ...st.repCoverage },
 				activeMisconceptions: [...st.activeMisconceptions],
+				...(st.microRepair ? { microRepair: { ...st.microRepair } } : {}),
 			});
 		}
 	}
@@ -237,6 +243,7 @@ function advanceSimulatedState(
 				state: 2,
 			},
 			fluencyEma: Math.max(prev.fluencyEma, 0.75),
+			microRepair: createInitialMicroRepairState(),
 		});
 		return;
 	}
@@ -259,6 +266,7 @@ function advanceSimulatedState(
 		},
 		fluencyEma: Math.max(prev.fluencyEma, 0.85),
 		activeMisconceptions: [],
+		microRepair: createInitialMicroRepairState(),
 	});
 }
 
@@ -488,6 +496,7 @@ function runSimulationCore(
 					fsrs: { ...state.fsrs },
 					repCoverage: { ...state.repCoverage },
 					activeMisconceptions: [...state.activeMisconceptions],
+					...(state.microRepair ? { microRepair: { ...state.microRepair } } : {}),
 				}
 			: createInitialDerivedNodeState(id);
 	const simStates = new Map<string, DerivedNodeState>();
@@ -787,6 +796,7 @@ function runSimulationCore(
 			slots: input.slotsByDate?.[dateIso],
 			energyLevel: input.energyLevel,
 			nowMs: dayMs,
+			...(input.deadlineRisk !== undefined ? { deadlineRisk: input.deadlineRisk } : {}),
 		});
 		totalAvailableMinutes += dayResult.budgetMinutes;
 		totalScheduledMinutes += dayResult.totalMinutes;
@@ -1097,5 +1107,12 @@ function runSimulationCore(
  * `TriageProposal` when full milestone readiness is infeasible.
  */
 export function simulateHorizonFeasibility(input: MpcSimulationInput): MpcSimulationResult {
-	return runSimulationCore(input, true);
+	const plan = runSimulationCore(input, true);
+	// A forecast can identify risk before the seven-day proximity window.
+	// Replan once with the tighter cap, even if this resolves the shortfall.
+	if (input.deadlineRisk === undefined &&
+		plan.milestoneForecasts.some(f => f.riskStatus === "at_risk")) {
+		return { ...runSimulationCore({ ...input, deadlineRisk: true }, true), strictRepairCap: true };
+	}
+	return plan;
 }

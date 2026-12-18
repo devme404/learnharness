@@ -82,6 +82,21 @@ export interface EpistemicEvent {
 	fireCredit?: { fromConclusionId: string; proofDistance: number; weight: number };
 }
 
+export interface MicroRepairState {
+	/** True while an error cycle is awaiting a clean independent pass. */
+	active: boolean;
+	/** Number of spaced retest intervals already consumed (0 = first next-day repair). */
+	stage: number;
+	/** Earliest epoch ms when the next auto micro_repair may be scheduled. */
+	dueAtMs: number | null;
+	/** Timestamp of the latest qualifying error in this cycle. */
+	lastErrorAtMs: number | null;
+	/** Strongest learner confidence reported on a qualifying error in this cycle. */
+	confidence: number | null;
+	/** High-confidence errors are prioritized for the delayed retest. */
+	highConfidence: boolean;
+}
+
 export interface DerivedNodeState {
 	nodeId: string;
 	grounding: EpistemicGrounding;
@@ -95,6 +110,8 @@ export interface DerivedNodeState {
 	/** Hint reliance EMA ∈ [0, 1]. */
 	hintReliance: number;
 	activeMisconceptions: string[];
+	/** Spaced auto micro-repair schedule derived from mastery evidence. */
+	microRepair?: MicroRepairState;
 }
 
 export interface RecurringErrorEntry {

@@ -34,6 +34,9 @@ import { createBm25Index } from "../../core/search/bm25.ts";
 import { cosineSimilarity, fuseBm25AndVectorRankings } from "../../core/search/rrf.ts";
 import { tokenizeMultilingual } from "../../core/search/tokenize.ts";
 
+/** Bump when mastery-evidence projection rules change so cached node states are invalidated. */
+const MASTERY_PROJECTION_VERSION = "2";
+
 export interface DerivedIndexDriver {
 	readonly level: DerivedIndexDriverLevel;
 	getStatus(): DerivedIndexStatus;
@@ -179,6 +182,28 @@ function probeFts5(db: DatabaseSyncType): boolean {
 	}
 }
 
+function ensureMasteryProjectionVersion(db: DatabaseSyncType): void {
+	const row = db
+		.prepare("SELECT value FROM index_meta WHERE key = ?")
+		.get("mastery_projection_version") as { value?: string } | undefined;
+	if (row?.value === MASTERY_PROJECTION_VERSION) return;
+	db.exec("BEGIN IMMEDIATE");
+	try {
+		db.exec("DELETE FROM derived_node_states; DELETE FROM derived_course_node_states;");
+		db.prepare(
+			"INSERT INTO index_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+		).run("mastery_projection_version", MASTERY_PROJECTION_VERSION);
+		db.exec("COMMIT");
+	} catch (error) {
+		try {
+			db.exec("ROLLBACK");
+		} catch {
+			// Ignore rollback failure.
+		}
+		throw error;
+	}
+}
+
 function initSchema(db: DatabaseSyncType, withFts5: boolean): void {
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS nodes (
@@ -240,6 +265,10 @@ function initSchema(db: DatabaseSyncType, withFts5: boolean): void {
 			mtime_ms REAL NOT NULL,
 			updated_at TEXT NOT NULL
 		);
+		CREATE TABLE IF NOT EXISTS index_meta (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL
+		);
 	`);
 
 	if (withFts5) {
@@ -278,6 +307,7 @@ export function createSqliteDriver(
 		const hasFts5 = options.forceLevel === 2 ? false : probeFts5(instance);
 		const driverLevel: 1 | 2 = hasFts5 ? 1 : 2;
 		initSchema(instance, driverLevel === 1);
+		ensureMasteryProjectionVersion(instance);
 		// Quick sanity query to detect truncated or corrupt existing database files.
 		instance.prepare("SELECT COUNT(*) AS cnt FROM watermarks").get();
 		return { db: instance, level: driverLevel };

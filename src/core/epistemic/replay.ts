@@ -19,6 +19,12 @@ import type {
 } from "../contracts/epistemic.ts";
 import type { CrossScopeEdge, TombstoneEntry } from "../contracts/hypergraph.ts";
 import { resolveTombstoneChain } from "../hypergraph/tombstones.ts";
+import { isMasteryEvidenceEvent } from "./evidence.ts";
+import {
+	advanceMicroRepairState,
+	createInitialMicroRepairState,
+	mergeMicroRepairStates,
+} from "./micro-repair.ts";
 
 const MS_PER_DAY = 86_400_000;
 const FLUENCY_ALPHA = 0.3;
@@ -56,6 +62,7 @@ export function createInitialDerivedNodeState(nodeId: string): DerivedNodeState 
 		fluencyEma: 0,
 		hintReliance: 0,
 		activeMisconceptions: [],
+		microRepair: createInitialMicroRepairState(),
 	};
 }
 
@@ -110,8 +117,10 @@ export function reduceNodeStateWithEvent(
 	nowMs: number,
 	confusableNeighborIds: ReadonlyArray<string> = [],
 ): DerivedNodeState {
+	if (!isMasteryEvidenceEvent(event)) return prev;
 	const eventMs = parseTimestampMs(event.timestamp, nowMs);
 	const fsrs = { ...prev.fsrs };
+	const microRepair = advanceMicroRepairState(prev.microRepair, event, eventMs);
 	const repCoverage = { ...prev.repCoverage };
 	const activeMisconceptions = [...prev.activeMisconceptions];
 	const priorReps = fsrs.reps;
@@ -302,6 +311,7 @@ export function reduceNodeStateWithEvent(
 		fluencyEma,
 		hintReliance,
 		activeMisconceptions,
+		microRepair,
 	};
 }
 
@@ -384,6 +394,7 @@ export function replayEpistemicState(
 	const dedupedEvents: EpistemicEvent[] = [];
 	const seenEventIds = new Set<string>();
 	for (const event of events) {
+		if (!isMasteryEvidenceEvent(event)) continue;
 		if (options.courseId !== undefined && event.courseId !== options.courseId) continue;
 		if (
 			options.allowedNodeIds !== undefined &&
@@ -551,6 +562,10 @@ export function replayEpistemicState(
 					replayed.tier,
 					...seenStates.map((s) => s.tier),
 				) as EpistemicTier;
+				const mergedMicroRepair = mergeMicroRepairStates([
+					replayed.microRepair,
+					...seenStates.map((s) => s.microRepair),
+				]);
 
 				finalState = {
 					...replayed,
@@ -570,12 +585,17 @@ export function replayEpistemicState(
 					fluencyEma: minFluency,
 					hintReliance: maxHintReliance,
 					activeMisconceptions: [...mergedMisconceptions],
+					microRepair: mergedMicroRepair,
 				};
 			} else {
 				finalState = {
 					...replayed,
 					repCoverage: mergedRepCoverage,
 					activeMisconceptions: [...mergedMisconceptions],
+					microRepair: mergeMicroRepairStates([
+						replayed.microRepair,
+						...participatingStates.map((s) => s.microRepair),
+					]),
 				};
 			}
 

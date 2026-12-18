@@ -10,7 +10,7 @@
 
 import type { ScheduleConstraint, Term } from "../contracts/curriculum.ts";
 import { learningDateIso } from "../learning-date.ts";
-export const DEFAULT_DAILY_BUDGET_MINUTES = 60;
+export const DEFAULT_DAILY_BUDGET_MINUTES = 180;
 
 export type BudgetAssumption =
   | "manual_today"
@@ -88,22 +88,31 @@ function isConstraintActiveOnDate(constraint: ScheduleConstraint, dateIso: strin
   return true;
 }
 
-/** The term default that applies on a given business date, if any. */
-export function resolveTermBudget(
+/** The term whose default budget applies on a given business date. */
+export function resolveBudgetTerm(
   terms: ReadonlyArray<Term> | undefined,
   dateIso: string,
-): TermBudgetResolution {
+): Term | undefined {
   const list = terms ?? [];
   const inWindow = list.filter((term) => {
     const start = term.startDate?.slice(0, 10);
     const end = term.endDate?.slice(0, 10);
     return (!start || dateIso >= start) && (!end || dateIso <= end);
   });
-  const term =
+  return (
     inWindow.find((candidate) => candidate.active) ??
     inWindow[0] ??
     list.find((candidate) => candidate.active) ??
-    list[0];
+    list[0]
+  );
+}
+
+/** The term default that applies on a given business date, if any. */
+export function resolveTermBudget(
+  terms: ReadonlyArray<Term> | undefined,
+  dateIso: string,
+): TermBudgetResolution {
+  const term = resolveBudgetTerm(terms, dateIso);
   if (
     term &&
     typeof term.dailyBudgetMinutes === "number" &&

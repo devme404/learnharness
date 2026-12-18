@@ -15,6 +15,7 @@ import {
 	previewSchedulePatch,
 	queueItemActivityRef,
 	replayEpistemicState,
+	resolveBudgetTerm,
 	resolveDayBudget,
 	resolveTermBudget,
 	resolveTombstoneChain,
@@ -135,6 +136,8 @@ export interface ExternalSyncPrompt {
 }
 
 export interface TodayQueueResponse {
+	deadlineRisk?: boolean;
+	generalMinutesLeft?: number;
 	items: QueueItem[];
 	totalMinutes: number;
 	/** Effective available budget after slots and authorization ceilings. */
@@ -151,6 +154,15 @@ export interface TodayQueueResponse {
 	codeDefenseSummary: CodeDefenseSummary;
 	horizonFeasible: boolean;
 	budgetAssumption: BudgetAssumption;
+	/** Persisted default on the selected term (null when unset). */
+	termDefaultMinutes: number | null;
+	/** Selected term identity, when the curriculum has a term. */
+	termId: string | null;
+	termName: string | null;
+	/** Today's explicit override file value (null when none; 0 is real). */
+	todayOverrideMinutes: number | null;
+	/** Fallback used when neither a term default nor a today override exists. */
+	fallbackBudgetMinutes: number;
 	timeSource: "ps-follow-slots" | "dtudy-autonomous";
 	dayBudgets: DayBudgetPlan[];
 	milestoneForecasts: MilestoneForecast[];
@@ -417,6 +429,9 @@ export async function getTodayQueue(
 	);
 
 	const todayDateIso = learningDateIso(nowMs);
+	const selectedTerm = resolveBudgetTerm(state.terms, todayDateIso);
+	const termBudget = resolveTermBudget(state.terms, todayDateIso);
+	const storedTodayOverride = readExplicitBudget(nowMs);
 	const followInput = await loadFollowTimeInput(resolved, nowMs, todayDateIso);
 	const todayBudget = resolveTodayBudget(
 		options.budgetMinutes,
@@ -426,24 +441,6 @@ export async function getTodayQueue(
 		nowMs,
 	);
 	const budgetMinutes = todayBudget.minutes;
-
-	const queueResult: DailyQueueResult = solveDailyQueue({
-		nodes,
-		chains,
-		states,
-		courseStates: courseStatesByCourse,
-		courses: state.courses,
-		chapters: state.chapters,
-		milestones: state.milestones,
-		constraints: state.constraints,
-		tombstones,
-		deferredNodeIdsByCourse: state.deferredNodeIdsByCourse,
-		dayBudget: todayBudget,
-		budgetMinutes,
-		...(followInput.active ? { slots: followInput.todaySlots ?? [] } : {}),
-		energyLevel: options.energyLevel,
-		nowMs,
-	});
 
 	const simulation = simulateHorizonFeasibility({
 		nodes,
@@ -465,6 +462,25 @@ export async function getTodayQueue(
 			  }
 			: {}),
 		horizonDays: options.horizonDays ?? (followInput.active ? 14 : undefined),
+		energyLevel: options.energyLevel,
+		nowMs,
+	});
+
+	const queueResult: DailyQueueResult = solveDailyQueue({
+		...(simulation.strictRepairCap ? { deadlineRisk: true } : {}),
+		nodes,
+		chains,
+		states,
+		courseStates: courseStatesByCourse,
+		courses: state.courses,
+		chapters: state.chapters,
+		milestones: state.milestones,
+		constraints: state.constraints,
+		tombstones,
+		deferredNodeIdsByCourse: state.deferredNodeIdsByCourse,
+		dayBudget: todayBudget,
+		budgetMinutes,
+		...(followInput.active ? { slots: followInput.todaySlots ?? [] } : {}),
 		energyLevel: options.energyLevel,
 		nowMs,
 	});
@@ -528,6 +544,8 @@ export async function getTodayQueue(
 		budgetMinutes: queueResult.budgetMinutes,
 		rawBudgetMinutes: queueResult.rawBudgetMinutes,
 		remainingMinutes: queueResult.remainingMinutes,
+		deadlineRisk: queueResult.deadlineRisk,
+		generalMinutesLeft: queueResult.generalMinutesLeft,
 		energyLevel: queueResult.energyLevel,
 		blockedByConstraints: queueResult.blockedByConstraints,
 		outerFringeCount: queueResult.outerFringeCount,
@@ -537,6 +555,11 @@ export async function getTodayQueue(
 		codeDefenseSummary,
 		horizonFeasible: simulation.feasible,
 		budgetAssumption: todayBudget.assumption,
+		termDefaultMinutes: termBudget.minutes ?? null,
+		termId: selectedTerm?.termId ?? null,
+		termName: selectedTerm?.name ?? null,
+		todayOverrideMinutes: storedTodayOverride ?? null,
+		fallbackBudgetMinutes: DEFAULT_DAILY_BUDGET_MINUTES,
 		timeSource: followInput.active ? "ps-follow-slots" : "dtudy-autonomous",
 		dayBudgets: simulation.dayBudgets,
 		milestoneForecasts: simulation.milestoneForecasts,

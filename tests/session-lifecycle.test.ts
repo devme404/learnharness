@@ -267,7 +267,7 @@ function queueHasNode(items: ReadonlyArray<{ itemId: string }>, nodeId: string):
 }
 
 describe("completeChatSession", () => {
-	it("records the recall summary and settles the bound node out of Today Queue", async () => {
+	it("records the recall summary as diagnostic history without mastering the bound node", async () => {
 		const nodeId = "n_lifecycle_summary";
 		stores.graphStore.appendScopedNode(scopedNode(nodeId, "Chain rule", ["course_lifecycle_summary"]));
 		await seedCurriculum("course_lifecycle_summary", "ch_lifecycle_summary", [nodeId]);
@@ -309,7 +309,11 @@ describe("completeChatSession", () => {
 		assert.equal(record.updatedAt, stamp, "updatedAt is NOT bumped by completion");
 
 		const afterQueue = await getTodayQueue({ nowMs: Date.parse(NOW) });
-		assert.equal(queueHasNode(afterQueue.items, nodeId), false, "a completed node leaves Today Queue");
+		assert.equal(
+			queueHasNode(afterQueue.items, nodeId),
+			true,
+			"diagnostic section_summary history does not remove a node from Today Queue",
+		);
 	});
 
 	it("finishing without a summary writes no session_complete demonstration", async () => {

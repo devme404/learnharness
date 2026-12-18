@@ -8,6 +8,7 @@
 
 import { chatStore } from "../store/chats.ts";
 import { graphStore } from "../store/graph.ts";
+import { recoverQuizConfidence } from "../core/epistemic/quiz-confidence.ts";
 import { epistemicStore } from "../store/epistemic.ts";
 import { curriculumStore } from "../store/curriculum.ts";
 import { drillBankStore } from "../store/drill-bank.ts";
@@ -19,6 +20,7 @@ import { sourceOrganizationStore } from "../store/source-organization.ts";
 import { jobStore } from "../store/jobs.ts";
 import { settingsStore } from "../store/settings.ts";
 import { themeStore } from "../store/themes.ts";
+import { diagnosticStore } from "../store/diagnostics.ts";
 import { resolveSettings, type EffectiveSettings } from "../core/settings-resolution.ts";
 import { syncCustomProvider } from "./custom-provider.ts";
 import { configureWorkerRequestAdmission } from "../agent/worker-request-admission.ts";
@@ -28,7 +30,12 @@ import { startHarnessStartup } from "./startup.ts";
 export const stores = {
 	chatStore,
 	graphStore,
-	epistemicStore,
+	epistemicStore: {
+		...epistemicStore,
+		readEvents(includeArchived = false) {
+			return recoverQuizConfidence(epistemicStore.readEvents(includeArchived), chatStore.getChat);
+		},
+	},
 	curriculumStore,
 	drillBankStore,
 	derivedIndex,
@@ -39,6 +46,7 @@ export const stores = {
 	jobStore,
 	settingsStore,
 	themeStore,
+	diagnosticStore,
 };
 
 export { localProjectStore };

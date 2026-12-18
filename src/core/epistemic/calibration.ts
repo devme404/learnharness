@@ -7,6 +7,7 @@
 
 import type { EpistemicEvent, EpistemicSourceKind } from "../contracts/epistemic.ts";
 import type { MemoryPoolId } from "../contracts/hypergraph.ts";
+import { isMasteryEvidenceEvent } from "./evidence.ts";
 
 export interface CalibrationBucket {
 	scopeId: string;
@@ -147,6 +148,7 @@ export function computeCalibrationStats(
 	let totalHintSum = 0;
 
 	for (const event of events) {
+		if (!isMasteryEvidenceEvent(event)) continue;
 		const scope = resolveScope(event, options);
 		const key = `${scope.scopeKind}:${scope.scopeId}:${event.sourceKind}`;
 		let acc = accumulators.get(key);

@@ -248,8 +248,8 @@ describe("learning summary", () => {
     assert.equal(raw.version, 1);
     assert.match(raw.generatedAt, /^2030-03-05T18:00:00\+08:00$/);
     assert.equal(raw.date, summaryDate(nowMs));
-    assert.equal(raw.budgetMinutes, 60);
-    assert.equal(raw.availableMinutes, 60);
+    assert.equal(raw.budgetMinutes, 180);
+    assert.equal(raw.availableMinutes, 180);
     assert.equal(raw.budgetAssumption, "fallback_default");
     assert.equal(raw.nextAction, undefined);
     assert.deepEqual(
@@ -495,10 +495,10 @@ describe("learning summary", () => {
     assert.equal(stored.date, "2030-03-06");
     assert.equal(
       stored.budgetMinutes,
-      60,
-      "the active term default applies on the new day",
+      180,
+      "the 180-minute fallback applies on the new day",
     );
-    assert.equal(stored.availableMinutes, 60);
+    assert.equal(stored.availableMinutes, 180);
     assert.equal(stored.budgetAssumption, "fallback_default");
     setLearningSummaryClock(null);
     stopLearningSummaryExport();
