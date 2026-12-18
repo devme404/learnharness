@@ -168,17 +168,11 @@ export function Home({
 	};
 
 	const startQueueItem = (item: QueueItem) => {
-		const isPractice =
-			item.actionKind === "practice_interleave" ||
-			item.actionKind === "review_recall" ||
-			item.actionKind === "micro_repair" ||
-			item.actionKind === "closed_book_drill" ||
-			item.actionKind === "warmup_review";
 		const payload = queueItemLaunchPayload(item);
 		if (!item.activityRef) {
 			void launchSession({
 				title: payload.title,
-				...(isPractice ? { kind: "practice" as const } : {}),
+				...(payload.kind ? { kind: payload.kind } : {}),
 				graphContext: payload.graphContext,
 				...(payload.learningContext ? { learningContext: payload.learningContext } : {}),
 			});

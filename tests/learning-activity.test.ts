@@ -353,3 +353,13 @@ describe("queue activity resolution and starts", () => {
     assert.equal(invalid.status, 400);
   });
 });
+
+it("launches external coverage and delayed repairs as single diagnostic problems", async () => {
+  const { queueItemLaunchPayload } = await import("../src/core/learning-activity.ts");
+  for (const actionKind of ["l2_probe", "micro_repair"] as const) {
+    const payload = queueItemLaunchPayload({ actionKind, nodeId: "n", courseId: "c", title: "Charge" });
+    assert.equal(payload.kind, "practice");
+    assert.match(payload.learningContext?.goal ?? "", /一道.*结束/);
+    assert.deepEqual(payload.graphContext.propositions.map(node => node.id), ["n"]);
+  }
+});

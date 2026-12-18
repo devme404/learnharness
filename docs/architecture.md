@@ -149,6 +149,8 @@ A matching successful `probe_done` result ends the prober's turn, selects the te
 
 Practice uses the same turn/persistence/recovery path, not a separate problem-set service. [`tools/practice.ts`](../src/agent/tools/practice.ts) commits a statement and solution with `problem`; `conclude` records the outcome and reveals that solution. A turn-scoped gate enforces one active problem. The post-conclusion pause is doctrine, not a terminating `conclude` result. Next adds an explicit marker. Practice outcomes are session evidence, not graph mastery; ordinary practice settlement skips extraction.
 
+All three conversation agents receive a bounded, course-scoped **recent evidence** note built from the same saved-session evidence projection as `query_sessions` (current transcript for free sessions; same-course teaching/practice sessions for course-bound sessions). It keeps recent attempts, reasoning excerpts, hint/outcome metadata and high-confidence misses, never raw unrelated transcripts or other courses, and tells the agent to diagnose first, skip redundant explanations and reskinned exercises after an independent solution, test assumptions/transfer/method selection instead of merely harder math, stop once evidence is sufficient, and challenge a confident claim once. The next-problem marker carries the same requirements; no new store or scheduler state is introduced by this note.
+
 ### Session completion, probing fast lane, and pace
 
 A finished session carries `ChatRecord.completedAt`; absent means in progress. `POST /api/chats/:id/complete` silently settles a dangling question or problem, stamps the timestamp without reordering the sidebar, and hands a Teach session's tail to extraction. When the learner supplies a recall summary, the existing evaluator records `section_summary` evidence only for the session's scoped targets; clicking Finish without one writes no synthetic `session_complete` demonstration. Manual chapter completion remains a separate learner action. Evidence writes from questions/practice require an actually evaluated target inside the fixed scope; out-of-scope attributions and chains are skipped, FIRe propagation stays inside scope, and duplicate sync is idempotent by event key. `DELETE` on the same route reopens by clearing the stamp; the transcript and ledgers stay. A running turn refuses either direction with 409. A new learner submission clears the stamp, and a completed session shows no pending docks.
@@ -590,7 +592,11 @@ when scheduled study existed but was clipped away.
 
 The explicit daily budget lives in `data/learning-budget.json` and applies to
 every queue read for that local day — `0` is a real budget. Reads never write
-it; only a deliberate learner action (a deep link or Today) does.
+it; only a deliberate learner action (a deep link or Today) does. Today can
+also edit or clear the selected term's persistent `dailyBudgetMinutes`
+independently of today's override; when neither exists the fallback default is
+180 minutes. Saving either control validates integers 0–1440, emits queue
+(and curriculum, for the term) events, and republishes the learning summary.
 
 ### Results, risks, time source and activity settlement (B5/C8)
 

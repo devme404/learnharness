@@ -126,7 +126,7 @@ export interface QueueLaunchPayload {
 	graphContext: {
 		propositions: Array<{ id: string; name: string; statement: string }>;
 	};
-	learningContext?: { courseId: string; chapterId?: string };
+	learningContext?: { courseId: string; chapterId?: string; goal?: string };
 }
 
 /** The single payload builder shared by Home's start action and deep links. */
@@ -136,7 +136,13 @@ export function queueItemLaunchPayload(
 		"title" | "actionKind" | "nodeId" | "courseId" | "chapterId"
 	>,
 ): QueueLaunchPayload {
+	const goal = item.actionKind === "l2_probe"
+		? "用一道无提示的概念辨析或迁移题快速诊断所选知识点。独立答对就结束，答错只澄清具体缺口。不要重复讲解或追加同型题。"
+		: item.actionKind === "micro_repair"
+			? "针对上次出错的关键条件，用一道新情境题延迟复测。先让学习者独立判断，结论后结束，本轮不追加同型练习。"
+			: undefined;
 	const isPractice =
+		item.actionKind === "l2_probe" ||
 		item.actionKind === "practice_interleave" ||
 		item.actionKind === "review_recall" ||
 		item.actionKind === "micro_repair" ||
@@ -154,6 +160,7 @@ export function queueItemLaunchPayload(
 			? {
 					learningContext: {
 						courseId: item.courseId,
+						...(goal ? { goal } : {}),
 						...(item.chapterId ? { chapterId: item.chapterId } : {}),
 					},
 				}
