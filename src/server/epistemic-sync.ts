@@ -28,6 +28,7 @@ import { quizConfidence } from "../core/epistemic/quiz-confidence.ts";
 import { emit } from "../core/events.ts";
 import {
 	INTERRUPTED_TEXT,
+	practiceProblemForCall,
 	problemInputForConclude,
 	type LhMessage,
 } from "../core/native-messages.ts";
@@ -178,6 +179,75 @@ function extractThinkingTextForSpan(
 		}
 	}
 	return parts.join("\n");
+}
+
+function hasFormalLearnerSubmission(
+	messages: readonly LhMessage[],
+	fromIndexExclusive: number,
+	toIndexExclusive: number,
+): boolean {
+	const start = Math.max(0, fromIndexExclusive + 1);
+	for (let i = start; i < toIndexExclusive; i++) {
+		const msg = messages[i]!;
+		if (msg.role !== "custom") continue;
+		if (msg.customType === "practice-thinking") {
+			const rawText = (msg.details as { text?: unknown } | null)?.text;
+			if (typeof rawText === "string" ? rawText.trim().length > 0 : msg.content.trim().length > 0) {
+				return true;
+			}
+		} else if (msg.customType === "plugin-problem-submission" && msg.content.trim().length > 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/** Find the practice pose problemInputForConclude selects, retaining whether
+ *  it was the native `problem` tool (not a plugin problem). */
+function findPrecedingPracticeProblemPose(
+	messages: readonly LhMessage[],
+	concludeCallId: string,
+): { messageIndex: number; native: boolean } | undefined {
+	let mi = messages.findIndex(
+		(m) =>
+			m.role === "assistant" &&
+			(m as AssistantMessage).content.some(
+				(b) => b.type === "toolCall" && b.id === concludeCallId,
+			),
+	);
+	if (mi < 0) return undefined;
+	const concludeMessageIndex = mi;
+	const cleanIds = new Set<string>();
+	for (const m of messages) {
+		if (m.role === "toolResult" && !m.isError) cleanIds.add(m.toolCallId);
+	}
+	for (; mi >= 0; mi--) {
+		const m = messages[mi]!;
+		if (m.role !== "assistant") continue;
+		const assistant = m as LhMessage & AssistantMessage;
+		const lastIndex =
+			mi === concludeMessageIndex
+				? assistant.content.findIndex(
+						(b) => b.type === "toolCall" && b.id === concludeCallId,
+					) - 1
+				: assistant.content.length - 1;
+		for (let bi = lastIndex; bi >= 0; bi--) {
+			const block = assistant.content[bi]!;
+			if (block.type !== "toolCall" || !cleanIds.has(block.id)) continue;
+			const problem = practiceProblemForCall(messages, {
+				messageId: assistant.id,
+				contentIndex: bi,
+				toolCallId: block.id,
+				toolName: block.name,
+			});
+			if (!problem) continue;
+			return {
+				messageIndex: mi,
+				native: block.name === "problem" && !problem.pluginProblem,
+			};
+		}
+	}
+	return undefined;
 }
 
 function findPrecedingProblemMessageIndex(
@@ -443,6 +513,7 @@ export function extractEffectiveChatEpistemicRecords(
 				const outcome = typeof args.outcome === "string" ? args.outcome : "";
 				if (outcome === "dismissed") continue;
 
+				const problemPose = findPrecedingPracticeProblemPose(messages, block.id);
 				const problemInput = problemInputForConclude(messages, block.id) as
 					| (Record<string, unknown> & {
 							target?: unknown;
@@ -468,20 +539,37 @@ export function extractEffectiveChatEpistemicRecords(
 						? problemInput.targetChainId
 						: undefined;
 
+				const problemTargetIds = new Set<string>();
+				if (Array.isArray(problemInput?.target)) {
+					for (const rawTarget of problemInput.target) {
+						if (typeof rawTarget !== "string" || rawTarget.trim().length === 0) continue;
+						problemTargetIds.add(resolveId(rawTarget.trim()));
+					}
+				}
+				// Practice evidence is explicit per tested target only: an
+				// explicit attribution outside this problem's targets is not
+				// credited, and a missing list only falls back for an
+				// unambiguous single-target native problem with a formal
+				// learner submission. Multi-target native probes never receive
+				// blanket fallback credit, and explicit empty attributions
+				// claim nothing.
 				const rawAttributions = Array.isArray(args.nodeAttributions) ? args.nodeAttributions : [];
 				if (rawAttributions.length > 0) {
 					for (const rawAttr of rawAttributions) {
 						if (!rawAttr || typeof rawAttr !== "object") continue;
 						const attr = rawAttr as Record<string, unknown>;
 						if (typeof attr.nodeId !== "string" || attr.nodeId.trim().length === 0) continue;
-
-						let status: AttributionStatus =
-							attr.status === "demonstrated" ||
-							attr.status === "bypassed" ||
-							attr.status === "slipped" ||
-							attr.status === "failed"
-								? attr.status
-								: "failed";
+						if (
+							attr.status !== "demonstrated" &&
+							attr.status !== "bypassed" &&
+							attr.status !== "slipped" &&
+							attr.status !== "failed"
+						) {
+							// Missing/malformed classification is skipped, never
+							// coerced into a false failure.
+							continue;
+						}
+						let status: AttributionStatus = attr.status;
 						let errorKind: ErrorKind | undefined =
 							typeof attr.errorKind === "string"
 								? (attr.errorKind as ErrorKind)
@@ -493,7 +581,10 @@ export function extractEffectiveChatEpistemicRecords(
 						}
 
 						const resolvedNodeId = resolveId(attr.nodeId.trim());
-						if (!allowedTarget(resolvedNodeId)) {
+						if (
+							!allowedTarget(resolvedNodeId) ||
+							(problemTargetIds.size > 0 && !problemTargetIds.has(resolvedNodeId))
+						) {
 							skippedOutOfScope.push(resolvedNodeId);
 							continue;
 						}
@@ -540,45 +631,49 @@ export function extractEffectiveChatEpistemicRecords(
 								: {}),
 						});
 					}
-				} else if (Array.isArray(problemInput?.target)) {
-					let fallbackStatus: AttributionStatus =
-						outcome === "solved" || outcome === "solvedWithHints"
-							? "demonstrated"
-							: baseErrorKind === "execution_slip"
-								? "slipped"
-								: "failed";
-					let fallbackErrorKind = baseErrorKind;
-					if (exactQuoteDowngraded && fallbackStatus === "demonstrated") {
-						fallbackStatus = "bypassed";
-						fallbackErrorKind = fallbackErrorKind ?? "structural";
-					}
-
-					const tierEvaluated = inferTierFromOutcome(problemInput.mode, outcome, fallbackStatus);
-					const scopedLockedChainId = chainAllowed(lockedChainId);
-					for (const rawTarget of problemInput.target) {
-						if (typeof rawTarget !== "string" || rawTarget.trim().length === 0) continue;
-						const resolvedNodeId = resolveId(rawTarget.trim());
-						if (!allowedTarget(resolvedNodeId)) {
-							skippedOutOfScope.push(resolvedNodeId);
-							continue;
+				} else if (
+					args.nodeAttributions === undefined &&
+					problemTargetIds.size === 1 &&
+					problemPose?.native === true &&
+					hasFormalLearnerSubmission(messages, problemPose.messageIndex, mi)
+				) {
+					const fallbackNodeId = [...problemTargetIds][0]!;
+					if (allowedTarget(fallbackNodeId)) {
+						let fallbackStatus: AttributionStatus =
+							outcome === "solved" || outcome === "solvedWithHints"
+								? "demonstrated"
+								: baseErrorKind === "execution_slip"
+									? "slipped"
+									: "failed";
+						let fallbackErrorKind = baseErrorKind;
+						if (exactQuoteDowngraded && fallbackStatus === "demonstrated") {
+							fallbackStatus = "bypassed";
+							fallbackErrorKind = fallbackErrorKind ?? "structural";
 						}
-						const eventId = `${record.id}:${block.id}:${resolvedNodeId}`;
-						if (seenEventIds.has(eventId)) continue;
-						seenEventIds.add(eventId);
 
-						events.push({
-							eventId,
-							timestamp: eventTimestamp,
-							...courseTag,
-							sourceKind: "practice",
-							nodeId: resolvedNodeId,
-							status: fallbackStatus,
-							...(fallbackErrorKind ? { errorKind: fallbackErrorKind } : {}),
-							...(scopedLockedChainId ? { targetChainId: scopedLockedChainId } : {}),
-							tierEvaluated,
-							directAttempt: hintRung === 0 && outcome !== "surrendered",
-							hintRung,
-						});
+						const tierEvaluated = inferTierFromOutcome(
+							problemInput?.mode,
+							outcome,
+							fallbackStatus,
+						);
+						const scopedLockedChainId = chainAllowed(lockedChainId);
+						const eventId = `${record.id}:${block.id}:${fallbackNodeId}`;
+						if (!seenEventIds.has(eventId)) {
+							seenEventIds.add(eventId);
+							events.push({
+								eventId,
+								timestamp: eventTimestamp,
+								...courseTag,
+								sourceKind: "practice",
+								nodeId: fallbackNodeId,
+								status: fallbackStatus,
+								...(fallbackErrorKind ? { errorKind: fallbackErrorKind } : {}),
+								...(scopedLockedChainId ? { targetChainId: scopedLockedChainId } : {}),
+								tierEvaluated,
+								directAttempt: hintRung === 0 && outcome !== "surrendered",
+								hintRung,
+							});
+						}
 					}
 				}
 

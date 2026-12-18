@@ -160,7 +160,8 @@ export function problemTool(
 			"arguments and stays hidden from the learner until you conclude (conclude shows it verbatim — the " +
 			"reveal needs no new field). Only one problem may be active — conclude it before posing the next. " +
 			"Use recent course-scoped evidence first: diagnose, skip reskinned exercises after an independent solution, " +
-			"test assumptions/transfer/method selection rather than merely harder math, and stop when evidence is sufficient.",
+			"test assumptions/transfer/method selection rather than merely harder math, and stop when evidence is sufficient. " +
+			"For chapter/diagnostic probes, set target only to the propositions this problem actually exercises — never tag every listed target by default.",
 		parameters: problemInputObject,
 		executionMode: "sequential",
 		prepareArguments: (args: unknown) => {
@@ -287,7 +288,7 @@ export const concludeInputObject = Type.Object({
 				regimeTag: Type.Optional(Type.String()),
 				misconceptionTag: Type.Optional(Type.String()),
 			}),
-			{ description: "Optional per-node attribution outcomes for epistemic ledger synchronization." },
+			{ description: "Per-node attribution outcomes for epistemic ledger synchronization; for chapter/diagnostic probes list only the propositions actually tested (never all listed targets by fallback)." },
 		),
 	),
 	extractedClaims: Type.Optional(
@@ -345,7 +346,8 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 			"the learner's composer. After the result, say your closing words about the learner's work if useful, then " +
 			"END YOUR TURN — no further tool calls. The next problem is NEVER posed here: it waits for the learner's " +
 			"explicit go-ahead (a *Next problem* message, or their own words asking for the next one). Between problems, " +
-			"answer their questions about the concluded one. Nothing may conclude unless a problem is active.",
+			"answer their questions about the concluded one. Nothing may conclude unless a problem is active. " +
+			"For chapter/diagnostic probes, include nodeAttributions only for propositions actually tested; untested targets receive no fallback credit.",
 		parameters: concludeInputObject,
 		prepareArguments: (args: unknown) => healEncodedArguments(args, concludeInputObject) as never,
 		executionMode: "sequential",

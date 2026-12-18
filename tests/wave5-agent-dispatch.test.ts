@@ -38,7 +38,7 @@ const {
 	createProberAgent,
 } = await import("../src/agent/teacher-agent.ts");
 const { createPracticeGate, practiceTools } = await import("../src/agent/tools/practice.ts");
-const { newGraphContextMessage } = await import("../src/core/native-messages.ts");
+const { newGraphContextMessage, newThinkingMessage } = await import("../src/core/native-messages.ts");
 const chatsRoute = await import("../app/api/chats/route.ts");
 const defendRoute = await import("../app/api/local-projects/defend/route.ts");
 
@@ -593,6 +593,11 @@ describe("Wave 5A: runHarnessStartupHooks", () => {
 			isError: false,
 			timestamp: 11,
 		};
+		const thinkingMsg: LhMessage = {
+			...newThinkingMessage("call_prob_startup", "I treated acquire and release as independent operations, so another thread can interleave between them."),
+			id: "msg_think_startup",
+			timestamp: 12,
+		};
 		const concludeMsg: LhMessage & AssistantMessage = {
 			id: "msg_c1",
 			role: "assistant",
@@ -607,6 +612,7 @@ describe("Wave 5A: runHarnessStartupHooks", () => {
 						rung: null,
 						missClass: null,
 						retest: false,
+						nodeAttributions: [{ nodeId: "node_startup_1", status: "demonstrated" }],
 					},
 				},
 			],
@@ -622,7 +628,7 @@ describe("Wave 5A: runHarnessStartupHooks", () => {
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 			},
 			stopReason: "toolUse",
-			timestamp: 12,
+			timestamp: 13,
 		};
 		const concludeAck: LhMessage & ToolResultMessage = {
 			id: "msg_cr1",
@@ -632,9 +638,9 @@ describe("Wave 5A: runHarnessStartupHooks", () => {
 			content: [{ type: "text", text: "Problem concluded." }],
 			details: null,
 			isError: false,
-			timestamp: 13,
+			timestamp: 14,
 		};
-		chatStore.saveMessages(startupChat.id, [problemMsg, problemAck, concludeMsg, concludeAck]);
+		chatStore.saveMessages(startupChat.id, [problemMsg, problemAck, thinkingMsg, concludeMsg, concludeAck]);
 
 		const legacyNode = {
 			id: "node_startup_1",

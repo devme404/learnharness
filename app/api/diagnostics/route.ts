@@ -40,11 +40,16 @@ export async function POST(req: Request) {
 	if (typeof body !== "object" || body === null || Array.isArray(body)) {
 		return Response.json({ error: "Invalid request body" }, { status: 400 });
 	}
-	const record = body as { action?: unknown; courseId?: unknown };
+	const record = body as {
+		action?: unknown;
+		courseId?: unknown;
+		chapterId?: unknown;
+	};
 	try {
 		const result = await runDiagnosticAction({
 			action: record.action,
 			courseId: record.courseId,
+			chapterId: record.chapterId,
 		});
 		return Response.json(result);
 	} catch (err) {

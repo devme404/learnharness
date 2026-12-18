@@ -105,6 +105,7 @@ async function resolveActivityLink(
       status?: string;
       chatId?: string;
       title?: string;
+      openingPrompt?: string;
       message?: string;
     };
     if (
@@ -112,7 +113,10 @@ async function resolveActivityLink(
       typeof data.chatId === "string" &&
       /^[A-Za-z0-9_-]+$/.test(data.chatId)
     ) {
-      stashOpeningPrompt(data.chatId, data.title ?? "Learning session");
+      stashOpeningPrompt(
+        data.chatId,
+        data.openingPrompt ?? data.title ?? "Learning session",
+      );
       setNotice(null);
       navigate(`/chat/${data.chatId}`);
       return;

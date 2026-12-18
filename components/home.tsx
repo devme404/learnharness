@@ -202,6 +202,7 @@ export function Home({
 					status?: string;
 					chatId?: string;
 					title?: string;
+					openingPrompt?: string;
 					message?: string;
 				};
 				if (
@@ -209,7 +210,12 @@ export function Home({
 					typeof data.chatId === "string" &&
 					/^[A-Za-z0-9_-]+$/.test(data.chatId)
 				) {
-					if (!stashOpeningPrompt(data.chatId, data.title ?? payload.title)) {
+					if (
+						!stashOpeningPrompt(
+							data.chatId,
+							data.openingPrompt ?? data.title ?? payload.title,
+						)
+					) {
 						throw new Error("opening prompt");
 					}
 					router.push(`/chat/${data.chatId}`);

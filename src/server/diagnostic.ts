@@ -34,6 +34,7 @@ import {
 	filterDiagnosticEvidenceEvents,
 	hasRealDiagnosticResponse,
 	resolveExistingCourseNodeIds,
+	selectChapterProbeTargets,
 	selectMixedPracticeTargets,
 	sortCourseChapters,
 	type DiagnosticActionResponse,
@@ -46,6 +47,10 @@ import {
 import { courseScopedCrossEdges } from "../core/epistemic/course-scope.ts";
 import { replayEpistemicState } from "../core/epistemic/replay.ts";
 import { resolveTombstoneChain } from "../core/hypergraph/tombstones.ts";
+import {
+  CHAPTER_PROBE_GOAL,
+  CHAPTER_PROBE_OPENING_PROMPT,
+} from "../core/learning-activity.ts";
 import { createChatFromBody } from "./chat-creation.ts";
 import { readHypergraphData } from "./course-scoped-state.ts";
 import { stores } from "./stores.ts";
@@ -325,6 +330,7 @@ function openingPromptForChat(
 	const record = deps.chatStore.getChat(chatId);
 	if (chatHasConversation(record)) return undefined;
 	const title = input.title;
+	if (title.startsWith("Chapter probe")) return CHAPTER_PROBE_OPENING_PROMPT;
 	if (title.startsWith("Mixed practice")) return openingPromptForMixed(input.ctx.courseTitle);
 	if (title.startsWith("Delayed error retest")) return openingPromptForDelayedRetest(input.ctx.courseTitle);
 	if (input.targetNodeIds.length > 0) {
@@ -631,6 +637,7 @@ function requireCourseId(raw: unknown): string {
 export interface DiagnosticActionRequest {
 	action?: unknown;
 	courseId?: unknown;
+	chapterId?: unknown;
 }
 
 export async function runDiagnosticAction(
@@ -807,6 +814,73 @@ export async function runDiagnosticAction(
 			action,
 			overview: buildCourseOverview(ctx.course, resolved, nowMs),
 			session,
+		};
+	}
+
+	if (action === "start_chapter_probe") {
+		const chapterId =
+			typeof request.chapterId === "string" ? request.chapterId.trim() : "";
+		if (!chapterId) {
+			throw new DiagnosticServiceError(
+				"chapterId is required",
+				400,
+				"missing_chapter_id",
+			);
+		}
+		const ctx = loadCourseContext(courseId, resolved, nowMs);
+		const chapter = ctx.chapters.find(
+			(candidate) => candidate.chapterId === chapterId,
+		);
+		if (!chapter) {
+			throw new DiagnosticServiceError(
+				`Chapter not found in ${courseId}: ${chapterId}`,
+				404,
+				"chapter_not_found",
+			);
+		}
+		const chapterNodes = chapterExistingNodeIds(
+			chapter,
+			ctx.allowedNodeIds,
+			ctx.tombstones,
+		);
+		const targetIds = selectChapterProbeTargets({
+			chapter,
+			nodes: ctx.nodes,
+			states: ctx.states,
+			tombstones: ctx.tombstones,
+		}).filter((id) => chapterNodes.includes(id));
+		if (targetIds.length === 0) {
+			return {
+				ok: true,
+				action,
+				overview: buildCourseOverview(ctx.course, resolved, nowMs),
+				message:
+					chapterNodes.length === 0
+						? `Chapter "${chapter.title?.trim() || chapter.chapterId}" has no concepts available for a probe yet.`
+						: `No chapter gaps are waiting for a probe in "${chapter.title?.trim() || chapter.chapterId}".`,
+			};
+		}
+		const label = chapter.title?.trim() || chapter.chapterId;
+		const title = `Chapter probe · ${label}`;
+		const created = await createPracticeChat(
+			{
+				title,
+				courseId,
+				chapterId,
+				goal: CHAPTER_PROBE_GOAL,
+				targetNodeIds: targetIds,
+				ctx,
+			},
+			resolved,
+		);
+		return {
+			ok: true,
+			action,
+			overview: buildCourseOverview(ctx.course, resolved, nowMs),
+			session: {
+				...created,
+				openingPrompt: CHAPTER_PROBE_OPENING_PROMPT,
+			},
 		};
 	}
 

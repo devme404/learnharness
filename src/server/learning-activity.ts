@@ -9,9 +9,12 @@
  */
 
 import {
+  CHAPTER_PROBE_GOAL,
+  CHAPTER_PROBE_OPENING_PROMPT,
   decodeActivityReference,
   learningDateIso,
   queueItemLaunchPayload,
+  queueItemOpeningPrompt,
   type QueueItem,
 } from "../core/index.ts";
 import type { ChatSummary } from "../core/contracts.ts";
@@ -37,6 +40,8 @@ export interface QueueActivityResolution {
   item?: QueueItem;
   chatId?: string;
   title?: string;
+  /** Explicit first-message instructions for activities that own one. */
+  openingPrompt?: string;
 }
 
 function messageFor(status: QueueActivityStatus): string | undefined {
@@ -115,6 +120,9 @@ export async function resolveQueueActivity(
       activityRef,
       chatId: existing.id,
       title: existing.title,
+      ...(existing.learningContext?.goal === CHAPTER_PROBE_GOAL
+        ? { openingPrompt: CHAPTER_PROBE_OPENING_PROMPT }
+        : {}),
     };
   }
   let queue;
@@ -139,7 +147,13 @@ export async function resolveQueueActivity(
       message: messageFor("expired"),
     };
   }
-  return { status: "ready", activityRef, item };
+  const openingPrompt = queueItemOpeningPrompt(item);
+  return {
+    status: "ready",
+    activityRef,
+    item,
+    ...(openingPrompt ? { openingPrompt } : {}),
+  };
 }
 
 interface ActivityStartGlobals {
@@ -208,11 +222,14 @@ export async function startQueueActivity(
         message: messageFor("unavailable"),
       };
     }
+    const openingPrompt =
+      queueItemOpeningPrompt(resolved.item) ?? resolved.openingPrompt;
     return {
       ...resolved,
       status: "started",
       chatId: id,
       title,
+      ...(openingPrompt ? { openingPrompt } : {}),
     };
   });
 }

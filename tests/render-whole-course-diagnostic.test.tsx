@@ -297,4 +297,59 @@ describe("WholeCourseDiagnostic", () => {
 		assert.equal(setupOpened, 1);
 		assert.equal(fetchCount, 0);
 	});
+
+	it("starts a voluntary chapter gap probe from the accessible chapter selector", async () => {
+		const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+		globalThis.fetch = (async (input, init) => {
+			const url = String(input);
+			if (init?.method === "POST") {
+				const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
+				calls.push({ url, body });
+				return Response.json({
+					ok: true,
+					action: body.action,
+					overview: overview(),
+					session: {
+						chatId: "chat_chapter_probe",
+						title: "Chapter probe · Fourier",
+						openingPrompt: "One integrated no-hint problem.",
+					},
+				});
+			}
+			return Response.json(responsePayload());
+		}) as typeof fetch;
+		const opened: Array<{ chatId: string; openingPrompt?: string }> = [];
+		await mount(
+			<WholeCourseDiagnostic
+				configured
+				onOpenSetup={() => {}}
+				onOpenSession={(session) => opened.push(session)}
+			/>,
+		);
+		const select = document.querySelector<HTMLSelectElement>(
+			'select[aria-label="Chapter to probe"]',
+		);
+		assert.ok(select);
+		const probeButton = document.querySelector<HTMLButtonElement>(
+			'[data-testid="diagnostic-start-chapter-probe"]',
+		);
+		assert.ok(probeButton);
+		assert.equal(probeButton!.disabled, false);
+		await act(async () => {
+			probeButton!.dispatchEvent(
+				new dom.window.Event("click", { bubbles: true, cancelable: true }),
+			);
+		});
+		await flush();
+		assert.deepEqual(calls[0], {
+			url: "/api/diagnostics",
+			body: {
+				action: "start_chapter_probe",
+				courseId: "c_diag",
+				chapterId: "ch1",
+			},
+		});
+		assert.equal(opened[0]?.chatId, "chat_chapter_probe");
+		assert.equal(opened[0]?.openingPrompt, "One integrated no-hint problem.");
+	});
 });

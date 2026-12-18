@@ -120,13 +120,69 @@ export function queueItemActivityRef(
 	});
 }
 
+export interface QueueProbeTarget {
+	id: string;
+	name: string;
+	statement: string;
+}
+
+/** Explicit instructions for a chapter coverage probe: one integrated problem
+ * over every listed target, no hints, and attribution only for targets the
+ * problem actually exercises. */
+export const CHAPTER_PROBE_GOAL =
+	"用一道整合所列全部目标的综合无提示诊断题（ONE integrated, no-hint problem）快速诊断这些知识点；只把题目目标标为它实际考查的节点，未实际考查的目标不记分。独立答对就结束，答错只澄清具体缺口，不重复讲解或追加同型题。";
+
+export const CHAPTER_PROBE_OPENING_PROMPT =
+	"Start a chapter coverage probe. Pose ONE integrated, no-hint problem that exercises every proposition listed in context together. " +
+	"Do not explain or hint before the problem. Tag the problem only to the propositions it actually exercises. " +
+	"When you conclude, attribute evidence only to targets actually tested — never credit every listed target by fallback. " +
+	"If the answer is wrong or incomplete, clarify only the specific gaps you observed and stop.";
+
 export interface QueueLaunchPayload {
 	title: string;
 	kind?: "practice";
 	graphContext: {
-		propositions: Array<{ id: string; name: string; statement: string }>;
+		propositions: QueueProbeTarget[];
 	};
 	learningContext?: { courseId: string; chapterId?: string; goal?: string };
+}
+
+/** Validated chapter-probe targets; malformed entries are dropped, never
+ * replaced with title-as-statement placeholders. */
+export function normalizeQueueProbeTargets(raw: unknown): QueueProbeTarget[] {
+	if (!Array.isArray(raw)) return [];
+	const targets: QueueProbeTarget[] = [];
+	const seen = new Set<string>();
+	for (const entry of raw) {
+		if (!entry || typeof entry !== "object") continue;
+		const { id, name, statement } = entry as {
+			id?: unknown;
+			name?: unknown;
+			statement?: unknown;
+		};
+		if (
+			typeof id !== "string" ||
+			typeof name !== "string" ||
+			typeof statement !== "string" ||
+			!id.trim() ||
+			!name.trim() ||
+			!statement.trim() ||
+			seen.has(id)
+		) {
+			continue;
+		}
+		seen.add(id);
+		targets.push({ id, name, statement });
+	}
+	return targets;
+}
+
+/** Opening message for a queue activity when the server owns one, so Today
+ * and deep links send the same explicit instructions. */
+export function queueItemOpeningPrompt(
+	item: Pick<QueueItem, "actionKind">,
+): string | undefined {
+	return item.actionKind === "l2_probe" ? CHAPTER_PROBE_OPENING_PROMPT : undefined;
 }
 
 /** The single payload builder shared by Home's start action and deep links. */
@@ -134,10 +190,10 @@ export function queueItemLaunchPayload(
 	item: Pick<
 		QueueItem,
 		"title" | "actionKind" | "nodeId" | "courseId" | "chapterId"
-	>,
+	> & { probeTargets?: ReadonlyArray<QueueProbeTarget> },
 ): QueueLaunchPayload {
 	const goal = item.actionKind === "l2_probe"
-		? "用一道无提示的概念辨析或迁移题快速诊断所选知识点。独立答对就结束，答错只澄清具体缺口。不要重复讲解或追加同型题。"
+		? CHAPTER_PROBE_GOAL
 		: item.actionKind === "micro_repair"
 			? "针对上次出错的关键条件，用一道新情境题延迟复测。先让学习者独立判断，结论后结束，本轮不追加同型练习。"
 			: undefined;
@@ -148,13 +204,17 @@ export function queueItemLaunchPayload(
 		item.actionKind === "micro_repair" ||
 		item.actionKind === "closed_book_drill" ||
 		item.actionKind === "warmup_review";
+	const probeTargets = item.actionKind === "l2_probe"
+		? normalizeQueueProbeTargets(item.probeTargets)
+		: [];
+	const propositions: QueueProbeTarget[] = probeTargets.length > 0
+		? probeTargets
+		: [{ id: item.nodeId, name: item.title, statement: item.title }];
 	return {
 		title: `${item.title} (${item.actionKind.replace(/_/g, " ")})`,
 		...(isPractice ? { kind: "practice" as const } : {}),
 		graphContext: {
-			propositions: [
-				{ id: item.nodeId, name: item.title, statement: item.title },
-			],
+			propositions,
 		},
 		...(item.courseId
 			? {

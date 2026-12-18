@@ -214,6 +214,32 @@ export function isKnownDiagnosticNode(state: DerivedNodeState | undefined): bool
 	);
 }
 
+export interface SelectChapterProbeInput {
+	chapter: Pick<NaturalChapter, "nodeIds">;
+	nodes: ReadonlyArray<DiagnosticCourseNode>;
+	states?: ReadonlyMap<string, DerivedNodeState>;
+	tombstones?: ReadonlyArray<TombstoneEntry>;
+}
+
+/** Existing chapter nodes that are still gaps (not strongly known), preserving
+ * chapter order. Used for voluntary extra chapter probes and focused repair. */
+export function selectChapterProbeTargets(input: SelectChapterProbeInput): string[] {
+	const tombstones = input.tombstones ?? [];
+	const existing = new Set(
+		input.nodes
+			.map((node) => resolveTombstoneChain(node.id, tombstones))
+			.filter((id) => id.length > 0),
+	);
+	const targets: string[] = [];
+	for (const rawId of input.chapter.nodeIds) {
+		const id = resolveTombstoneChain(rawId, tombstones);
+		if (!existing.has(id) || targets.includes(id)) continue;
+		if (isKnownDiagnosticNode(input.states?.get(id))) continue;
+		targets.push(id);
+	}
+	return targets;
+}
+
 /** Hidden mixed-method choice for one node: the learner never picks it and the
  *  public overview never lists it. */
 export function selectHiddenDiagnosticMethod(

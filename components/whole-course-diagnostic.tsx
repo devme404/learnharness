@@ -57,6 +57,7 @@ export function WholeCourseDiagnostic({
 	const notifyHub = useNotifyHub();
 	const [data, setData] = useState<DiagnosticOverviewResponse | null>(null);
 	const [selectedCourseId, setSelectedCourseId] = useState<string | undefined>(undefined);
+	const [selectedChapterId, setSelectedChapterId] = useState<string>("");
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
@@ -111,7 +112,15 @@ export function WholeCourseDiagnostic({
 	const overview = data?.overview ?? null;
 
 	const runAction = useCallback(
-		async (action: "start" | "advance" | "start_mixed" | "start_delayed_retest") => {
+		async (
+			action:
+				| "start"
+				| "advance"
+				| "start_mixed"
+				| "start_delayed_retest"
+				| "start_chapter_probe",
+			options: { chapterId?: string } = {},
+		) => {
 			if (!overview || busy) return;
 			if (!configured) {
 				onOpenSetup();
@@ -124,7 +133,11 @@ export function WholeCourseDiagnostic({
 				const response = await fetch("/api/diagnostics", {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ action, courseId: overview.courseId }),
+					body: JSON.stringify({
+						action,
+						courseId: overview.courseId,
+						...(options.chapterId ? { chapterId: options.chapterId } : {}),
+					}),
 				});
 				const payload = (await response.json().catch(() => ({}))) as
 					| DiagnosticActionResponse
@@ -147,7 +160,13 @@ export function WholeCourseDiagnostic({
 				}
 				if (result.message) setNotice(result.message);
 				if (result.session) onOpenSession(result.session);
-				else if (action === "advance" || action === "start") void load(overview.courseId);
+				else if (
+					action === "advance" ||
+					action === "start" ||
+					action === "start_chapter_probe"
+				) {
+					void load(overview.courseId);
+				}
 			} catch (err) {
 				if (!mountedRef.current) return;
 				setError(err instanceof Error ? err.message : "Diagnostic action failed");
@@ -170,6 +189,13 @@ export function WholeCourseDiagnostic({
 		activeRun && run ? run.currentBatchIndex === run.totalBatches - 1 : false;
 	const courseById = new Map(data.courses.map((course) => [course.courseId, course]));
 	const chapterTitle = new Map(overview.chapters.map((chapter) => [chapter.chapterId, chapter.title]));
+	const chapterProbeId =
+		selectedChapterId &&
+		overview.chapters.some((chapter) => chapter.chapterId === selectedChapterId)
+			? selectedChapterId
+			: overview.chapters[0]?.chapterId ?? "";
+	const selectedChapter =
+		overview.chapters.find((chapter) => chapter.chapterId === chapterProbeId) ?? null;
 	const pendingDelayed = overview.delayedRetestEntries.slice(0, 5);
 
 	return (
@@ -343,6 +369,56 @@ export function WholeCourseDiagnostic({
 					</div>
 
 					<div className="flex min-w-0 flex-col gap-2">
+						<div
+							data-testid="diagnostic-chapter-probe"
+							className="rounded-card border border-border-subtle bg-surface-subtle px-3 py-2"
+						>
+							<p className="m-0 text-xs font-medium text-ink-secondary">
+								Extra chapter probe
+							</p>
+							<div className="mt-1.5 flex flex-wrap items-center gap-2">
+								<select
+									aria-label="Chapter to probe"
+									data-testid="diagnostic-chapter-select"
+									value={chapterProbeId}
+									onChange={(event) => setSelectedChapterId(event.target.value)}
+									className="h-8 max-w-[16rem] rounded-control border border-border-subtle bg-surface-elevated px-2 text-xs text-ink-primary"
+								>
+									{overview.chapters.map((chapter) => (
+										<option key={chapter.chapterId} value={chapter.chapterId}>
+											{chapter.title}
+											{chapter.nodeCount === 0 ? " (outline only)" : ""}
+										</option>
+									))}
+								</select>
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									data-testid="diagnostic-start-chapter-probe"
+									disabled={
+										busy !== null ||
+										!chapterProbeId ||
+										!selectedChapter ||
+										selectedChapter.skeleton ||
+										selectedChapter.nodeCount === 0
+									}
+									onClick={() =>
+										void runAction("start_chapter_probe", {
+											chapterId: chapterProbeId,
+										})
+									}
+								>
+									{busy === "start_chapter_probe"
+										? "Starting…"
+										: "Start chapter probe"}
+								</Button>
+							</div>
+							<p className="m-0 mt-1 text-xs text-ink-tertiary">
+								Voluntary one-problem probe over this chapter&apos;s gaps, independent of automatic caps.
+							</p>
+						</div>
+
 						<div className="flex flex-wrap items-center gap-2">
 							<Button
 								type="button"
