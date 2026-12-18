@@ -22,6 +22,7 @@ import { TodayHero } from "@/components/harness/today/TodayHero";
 import { FirstRunChecklist } from "@/components/harness/today/FirstRunChecklist";
 import { AgendaList } from "@/components/harness/today/AgendaList";
 import { ExternalCheckIn } from "@/components/harness/today/ExternalCheckIn";
+import { NextChapters } from "@/components/harness/today/NextChapters";
 import { TriageBanner } from "@/components/harness/today/TriageBanner";
 import { ReviewRail } from "@/components/harness/today/ReviewRail";
 import { TodayFlashcards } from "@/components/flashcards/today-flashcards";
@@ -760,6 +761,13 @@ export function TodayQueueHome({
               chapterName={chapterName}
               telemetry={telemetry}
               onStartItem={onStartItem}
+            />
+          )}
+
+          {!loading && (
+            <NextChapters
+              chapters={activeQueue?.nextChapters ?? []}
+              courseName={courseName}
             />
           )}
 

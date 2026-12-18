@@ -25,6 +25,13 @@ export interface CodeDefenseSummary {
   latestSnapshotId?: string;
 }
 
+export interface NextChapter {
+  courseId: string;
+  chapterId: string;
+  order: number;
+  title: string;
+}
+
 export type TodayTimeSource = "ps-follow-slots" | "dtudy-autonomous";
 
 export interface TodayQueueData {
@@ -56,6 +63,8 @@ export interface TodayQueueData {
   codeDefenseSummary: CodeDefenseSummary;
   horizonFeasible: boolean;
   milestoneForecasts: MilestoneForecast[];
+  /** Outline-only next chapter per active schedulable course, awaiting materialization. */
+  nextChapters?: NextChapter[];
   /** courseId → title from the queue payload (absent on legacy seeds). */
   courseTitles?: Record<string, string>;
 }

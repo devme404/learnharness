@@ -34,6 +34,7 @@ import {
 	type Milestone,
 	type MilestoneForecast,
 	type NaturalChapter,
+	type NextChapter,
 	type QueueItem,
 	type ScheduleConstraint,
 	type SchedulePatch,
@@ -170,6 +171,8 @@ export interface TodayQueueResponse {
 	timeSource: "ps-follow-slots" | "dtudy-autonomous";
 	dayBudgets: DayBudgetPlan[];
 	milestoneForecasts: MilestoneForecast[];
+	/** Outline-only next chapter per active schedulable course, awaiting materialization. */
+	nextChapters?: NextChapter[];
 	/** courseId → the user's course title, so surfaces never show a slug. */
 	courseTitles: Record<string, string>;
 }
@@ -619,6 +622,7 @@ export async function getTodayQueue(
 		timeSource: followInput.active ? "ps-follow-slots" : "dtudy-autonomous",
 		dayBudgets: simulation.dayBudgets,
 		milestoneForecasts: simulation.milestoneForecasts,
+		nextChapters: queueResult.nextChapters ?? [],
 		courseTitles: Object.fromEntries(
 			state.courses.flatMap((course) =>
 				typeof course.title === "string" && course.title.trim()

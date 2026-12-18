@@ -161,6 +161,13 @@ export interface DailyQueueInput {
 	deadlineRisk?: boolean;
 }
 
+export interface NextChapter {
+	courseId: string;
+	chapterId: string;
+	order: number;
+	title: string;
+}
+
 export interface DailyQueueResult {
 	items: QueueItem[];
 	totalMinutes: number;
@@ -184,6 +191,8 @@ export interface DailyQueueResult {
 	microRepairMinutes: number;
 	/** Unassigned time for cross-course reviews, excluding course-owned slots. */
 	generalMinutesLeft: number;
+	/** Outline-only next confirmed chapter per active schedulable course. */
+	nextChapters?: NextChapter[];
 }
 
 interface CandidateBundle {
@@ -923,6 +932,37 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			break;
 		}
 	}
+
+	// The outline-only frontier is visible without generating or scheduling
+	// anything: active, unblocked/unfrozen courses whose earliest uncovered
+	// chapter still needs materialization.
+	const nextChapters: NextChapter[] = [];
+	for (const course of courses) {
+		if (!isCourseSchedulable(course)) continue;
+		if (blockedCourseIds.has(course.courseId)) continue;
+		if (globalFreezeNew || frozenNewCourseIds.has(course.courseId)) continue;
+		const chapter = earliestUncoveredChapterByCourse.get(course.courseId);
+		if (!chapter) continue;
+		if (
+			chapter.materializationStatus !== "skeleton" &&
+			chapter.materializationStatus !== "queued"
+		) {
+			continue;
+		}
+		nextChapters.push({
+			courseId: course.courseId,
+			chapterId: chapter.chapterId,
+			order: chapter.order,
+			title: chapter.title,
+		});
+	}
+	nextChapters.sort((a, b) =>
+		a.courseId !== b.courseId
+			? a.courseId < b.courseId
+				? -1
+				: 1
+			: a.order - b.order || a.chapterId.localeCompare(b.chapterId),
+	);
 
 	const isNewEncodeAllowedByChapterGate = (
 		nodeId: string,
@@ -1711,5 +1751,6 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		generalMinutesLeft: Math.max(0, Math.min(budgetMinutes - totalMinutes, hasSlots
 			? slotCursors.reduce((sum, slot) => sum + (slot.courseId ? 0 : slot.end - slot.cursor), 0)
 			: budgetMinutes)),
+		nextChapters,
 	};
 }

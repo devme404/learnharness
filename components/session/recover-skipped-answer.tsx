@@ -245,7 +245,7 @@ export function RecoverSkippedAnswer({ chatId }: { chatId: string }) {
 			data-testid="recover-skipped-answer"
 			className="rounded-card border border-border-subtle bg-surface-elevated p-4 text-sm text-ink-primary shadow-[var(--shadow-card)]"
 		>
-			<div className="mb-1 font-ui text-xs font-medium uppercase tracking-wide text-ink-secondary">
+			<div className="mb-1 font-ui text-xs font-medium tracking-wide text-ink-secondary">
 				Recover skipped answer
 			</div>
 			{!linked && preview && (
