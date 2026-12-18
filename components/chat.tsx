@@ -82,6 +82,7 @@ import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { FinishSessionDialog } from "@/components/session/finish-session-dialog";
+import { RecoverSkippedAnswer } from "@/components/session/recover-skipped-answer";
 import { SessionResumeCue, type SessionResumeTarget } from "@/components/session/session-resume-cue";
 import { onSettingsSaved } from "@/components/settings-signal";
 import { ArrowRightIcon, BookOpenIcon, CheckCircle2Icon, Code2Icon, DumbbellIcon, LockIcon, MessageCircleQuestionIcon, PanelRightIcon, SparklesIcon, WaypointsIcon } from "lucide-react";
@@ -149,6 +150,7 @@ import { Button } from "@/components/ui/button";
 import {
 	activeProblemOf,
 	pendingQuestionOf,
+	problemDismissalUndoTargetOf,
 	malformedQuestionsOf,
 	dismissedAnswer,
 	endsInFailedTurn,
@@ -270,6 +272,79 @@ export function retryFailedResponse(
 /** useLayoutEffect that is silent during SSR (client components still render on the server in Next). */
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
+/** Plain learner text, never a custom marker or an image-bearing turn. */
+function plainLearnerAnswerText(message: LhMessage): string | null {
+	if ((message as { role?: string }).role !== "user") return null;
+	const content = (message as { content?: unknown }).content;
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return null;
+	let text = "";
+	for (const block of content) {
+		if (!block || typeof block !== "object") return null;
+		const part = block as { type?: unknown; text?: unknown };
+		if (part.type !== "text" || typeof part.text !== "string") return null;
+		text += part.text;
+	}
+	return text;
+}
+
+/** Host-side mount gate for historical recovery: a dismissed native problem
+ * followed by non-empty plain learner text, not retracted by an Undo Skip. */
+function hasRecoverableSkippedAnswerText(messages: readonly LhMessage[]): boolean {
+	let awaitingProblemCallId: string | null = null;
+	for (const message of messages) {
+		const role = (message as { role?: string }).role;
+		if (role === "custom") {
+			const marker = message as { customType?: unknown; details?: unknown };
+			const details =
+				marker.details && typeof marker.details === "object"
+					? (marker.details as { problemCallId?: unknown })
+					: undefined;
+			const problemCallId =
+				typeof details?.problemCallId === "string" ? details.problemCallId : null;
+			if (marker.customType === "problem-dismissed") {
+				awaitingProblemCallId = problemCallId;
+			} else if (
+				marker.customType === "problem-dismissal-undone" &&
+				problemCallId !== null &&
+				problemCallId === awaitingProblemCallId
+			) {
+				awaitingProblemCallId = null;
+			}
+			continue;
+		}
+		if (role === "assistant" && awaitingProblemCallId !== null) {
+			const content = (message as { content?: unknown }).content;
+			if (!Array.isArray(content)) continue;
+			for (const block of content) {
+				if (!block || typeof block !== "object") continue;
+				const call = block as { type?: unknown; name?: unknown; arguments?: unknown };
+				if (call.type !== "toolCall") continue;
+				if (call.name === "problem") {
+					awaitingProblemCallId = null;
+					break;
+				}
+				if (call.name === "conclude") {
+					const outcome =
+						call.arguments && typeof call.arguments === "object"
+							? (call.arguments as { outcome?: unknown }).outcome
+							: undefined;
+					if (outcome !== "dismissed") {
+						awaitingProblemCallId = null;
+						break;
+					}
+				}
+			}
+			continue;
+		}
+		if (role === "user" && awaitingProblemCallId !== null) {
+			const text = plainLearnerAnswerText(message);
+			if (text !== null && text.trim().length > 0) return true;
+		}
+	}
+	return false;
+}
+
 /**
  * The teaching session. All chat state lives in useChat; the server persists
  * the canonical transcript after every turn.
@@ -349,7 +424,7 @@ export function Chat({
 	// (core/view.ts projectView); sends are ONE explicit input event each
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
-	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
+	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, undoProblemDismissal, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, selectedModel });
 
 	const controller = useOptionalInteractionLayers();
@@ -691,6 +766,10 @@ export function Chat({
 	// the gate the tools themselves read), not the projected view.
 	const activeProblem = activeProblemOf(nativeMessages);
 	const activeProblemOccurrence = activeProblemOccurrenceOf(nativeMessages);
+	/** A standard practice problem whose skip is still undoable (before the
+	 *  learner's next input, including after reload from the saved record). */
+	const skippedProblemUndo = problemDismissalUndoTargetOf(nativeMessages);
+	const [undoingSkippedProblem, setUndoingSkippedProblem] = useState(false);
 	const activeProblemRef = useRef(activeProblem);
 	activeProblemRef.current = activeProblem;
 	// The real open loop: a pending question or active problem, in the same
@@ -1308,6 +1387,16 @@ export function Chat({
 		if (busyRef.current) abortInFlightTurn();
 		requestAnimationFrame(() => composerInputRef.current?.focus());
 	}, [abortInFlightTurn, dismissProblem]);
+	const undoSkipProblem = useCallback(async () => {
+		const target = skippedProblemUndo;
+		if (!target || undoingSkippedProblem) return;
+		setUndoingSkippedProblem(true);
+		try {
+			await undoProblemDismissal(target.problemCallId);
+		} finally {
+			setUndoingSkippedProblem(false);
+		}
+	}, [skippedProblemUndo, undoingSkippedProblem, undoProblemDismissal]);
 
 	// CITE (2026-10-31): selected tutor text → a citation chip in the
 	// composer, then its comment popover. The transcript's scroll element
@@ -2294,6 +2383,29 @@ export function Chat({
 		});
 	};
 
+	const latestUserMessageId = useMemo(() => {
+		for (let i = nativeMessages.length - 1; i >= 0; i--) {
+			const message = nativeMessages[i]!;
+			if (message.role === "user") return message.id;
+		}
+		return null;
+	}, [nativeMessages]);
+	const canRecoverSkippedAnswer =
+		kind === "practice" &&
+		!scopeRestricted &&
+		!examActive &&
+		!examShieldActive &&
+		!busy &&
+		!compacting &&
+		(status === "ready" || status === "error") &&
+		reconciliation === "ready" &&
+		!pending &&
+		!activeProblem &&
+		!pluginOwnsDock &&
+		malformedQuestions.length === 0 &&
+		latestUserMessageId !== null &&
+		hasRecoverableSkippedAnswerText(nativeMessages);
+
 	return (
 		<ChatActionsContext.Provider
 			value={{
@@ -2626,6 +2738,12 @@ export function Chat({
 									</Button>
 								</div>
 							)}
+						{canRecoverSkippedAnswer && (
+							<RecoverSkippedAnswer
+								key={`${chatId}:${latestUserMessageId}`}
+								chatId={chatId}
+							/>
+						)}
 						{completedAt && (
 							<div
 								data-testid="session-completed-banner"
@@ -2749,30 +2867,51 @@ export function Chat({
 						)
 					}
 					composer={
-						<ChatSessionComposer
-							// Stop aborts ANY in-flight turn (stream-reattach wave): the
-							// square renders while a reattached/wake turn runs too — the
-							// abort channel kills it server-side; stop() alone would
-							// only detach our view.
-							busy={busy}
-							value={textRef.current}
-							pendingInput={pendingTextInput}
-							clipboard={composerClipboard}
-							revision={composerDraftRevision}
-							onChange={recordComposerText}
-							inputRef={composerInputRef}
-							onSend={onSend}
-							onStop={abortInFlightTurn}
-							sendAllowed={sendAllowed}
-							dictationActive={dictation.active}
-							onEscape={dictation.active ? dictation.cancel : undefined}
-							// The pause affordance (owner round 16): the placeholder
-							// IS the hint — empty state, exactly where Enter-on-empty
-							// applies.
-							nextProblem={nextReady}
-							onNext={sendNext}
-							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
-						/>
+						<>
+							{skippedProblemUndo && !activeProblem && !pending && !pluginOwnsDock && (
+								<div
+									data-testid="problem-skip-undo"
+									role="status"
+									className="flex items-center justify-between gap-2 border-b border-border-subtle px-4 py-2 text-xs text-ink-secondary"
+								>
+									<span>Problem skipped.</span>
+									<Button
+										type="button"
+										variant="outline"
+										size="xs"
+										data-testid="problem-skip-undo-btn"
+										disabled={undoingSkippedProblem}
+										onClick={() => void undoSkipProblem()}
+									>
+										{undoingSkippedProblem ? "Undoing…" : "Undo"}
+									</Button>
+								</div>
+							)}
+							<ChatSessionComposer
+								// Stop aborts ANY in-flight turn (stream-reattach wave): the
+								// square renders while a reattached/wake turn runs too — the
+								// abort channel kills it server-side; stop() alone would
+								// only detach our view.
+								busy={busy}
+								value={textRef.current}
+								pendingInput={pendingTextInput}
+								clipboard={composerClipboard}
+								revision={composerDraftRevision}
+								onChange={recordComposerText}
+								inputRef={composerInputRef}
+								onSend={onSend}
+								onStop={abortInFlightTurn}
+								sendAllowed={sendAllowed}
+								dictationActive={dictation.active}
+								onEscape={dictation.active ? dictation.cancel : undefined}
+								// The pause affordance (owner round 16): the placeholder
+								// IS the hint — empty state, exactly where Enter-on-empty
+								// applies.
+								nextProblem={nextReady}
+								onNext={sendNext}
+								placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
+							/>
+						</>
 					}
 					onSubmitAnswer={(output) => {
 						if (!pending) return;

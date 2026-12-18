@@ -74,6 +74,30 @@ and version policy.
 - **Finish session** saves the session and handles chapter handoff explicitly.
   Finishing never marks a chapter done.
 
+## Practice rotation, budgets, and skipped answers
+
+- Daily rotation advances each course's earliest uncovered chapter in chapter
+  order. Graph prerequisites still gate dependent concepts, and skipped
+  chapters or deferred nodes stay retired without starving later chapters.
+  Each course's warm-ups, new teaching, probes, and practice/reviews run in one
+  continuous block. Extra practice remains optional.
+- The Today queue, probes, and repairs share the available daily minutes after
+  confirmed slots and limits clip the raw budget. Automatic chapter-level
+  external probes group a chapter's eligible gaps into one integrated no-hint
+  problem, are ordered by chapter, and share an aggregate cap of 20% of
+  available minutes; already-started probes stay reserved. Micro repairs keep
+  their own 20% cap, dropping to 10% for deadline risk.
+- Whole-course diagnostic also offers a voluntary **Extra chapter probe**:
+  pick a chapter and start an independent one-problem check over its existing
+  gaps. It is outside the automatic probe cap and is unavailable when the
+  chapter has no gaps yet (outline-only chapters included).
+- After **Skip problem**, **Undo** restores the problem only before the next
+  learner input; it appends a retraction and leaves the original record intact.
+  Once ordinary text has been sent after the skip, **Recover skipped answer**
+  previews the skipped problem and submitted text (including in completed
+  sessions after reload). Confirming creates a linked practice session for
+  normal grading without changing the original session.
+
 ## Chapters, lecture coverage, and schedules
 
 Chapter state comes from separate stored facts. Sessions do not set it.
