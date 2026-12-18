@@ -271,6 +271,103 @@ function activate(ctx) {
   }
   register('create-card', input => createManualCard(input, true));
   register('create-cue', input => createManualCard(input, false));
+  function candidateInput(input) {
+    const kind = String(input.kind ?? 'missed_question').trim().replace(/-/g, '_');
+    if (!['missed_question', 'key_condition'].includes(kind)) fail('Unsupported candidate source kind.');
+    const nodeId = typeof input.nodeId === 'string' && input.nodeId.trim() ? input.nodeId.trim() : undefined;
+    const nodeName = typeof input.nodeName === 'string' ? input.nodeName.trim() : '';
+    const condition = typeof input.condition === 'string' ? input.condition.trim() : '';
+    let question = typeof input.question === 'string' ? input.question : '';
+    let answer = typeof input.answer === 'string' ? input.answer : '';
+    if (kind === 'key_condition') {
+      if (!answer && condition) answer = condition;
+      if (!question && condition) question = nodeName ? `When does ${nodeName} apply?` : 'When does this condition apply?';
+    }
+    requiredText(question, 'Question'); requiredText(answer, 'Answer');
+    const sourceKey = typeof input.sourceKey === 'string' && input.sourceKey.trim()
+      ? input.sourceKey.trim()
+      : `${kind}:${fingerprint({ kind, nodeId: nodeId ?? null, condition, question, answer }).slice(0, 24)}`;
+    const requestedName = typeof input.name === 'string' ? input.name.trim() : '';
+    const deckId = typeof input.deckId === 'string' && input.deckId.trim() ? input.deckId.trim() : undefined;
+    const deckName = typeof input.deckName === 'string' && input.deckName.trim()
+      ? input.deckName.trim()
+      : (kind === 'key_condition' ? 'Key conditions' : 'Session review');
+    return { kind, nodeId, condition, question, answer, sourceKey, requestedName, deckId, deckName };
+  }
+  function createCandidate(input) {
+    const requestId = requiredText(input.requestId, 'Request ID');
+    const data = candidateInput(input);
+    const graph = data.nodeId ? graphNow() : null;
+    const graphNode = graph ? graph.propositions.find(n => n.id === data.nodeId) ?? null : null;
+    const name = data.requestedName || graphNode?.name || data.question.replace(/\s+/g, ' ').trim().slice(0, 80) || 'Flashcard';
+    const hash = fingerprint({ kind: data.kind, sourceKey: data.sourceKey, deckId: data.deckId ?? null, deckName: data.deckName, nodeId: data.nodeId ?? null, name, question: data.question, answer: data.answer });
+    const prior = store.get().creationReceipts?.find(r => r.requestId === requestId);
+    if (prior) {
+      if (prior.hash !== hash) fail('This request ID was already used for different work.');
+      return { state: view(), propositionId: prior.propositionId, cueId: prior.cueId, sourceKey: data.sourceKey, deduplicated: true };
+    }
+    const savedSource = (store.get().candidateSources ?? []).find(entry => entry.sourceKey === data.sourceKey);
+    if (savedSource) {
+      const p = store.get().propositions[savedSource.propositionId];
+      const c = p?.cues.find(cue => cue.id === savedSource.cueId && !cue.deleted);
+      if (p && c) return { state: view(), propositionId: p.id, cueId: c.id, sourceKey: data.sourceKey, deduplicated: true };
+    }
+    const created = change(s => {
+      const existingSource = (s.candidateSources ?? []).find(entry => entry.sourceKey === data.sourceKey);
+      if (existingSource) {
+        const p = s.propositions[existingSource.propositionId];
+        const c = p?.cues.find(cue => cue.id === existingSource.cueId && !cue.deleted);
+        if (p && c) return { propositionId: p.id, cueId: c.id, deduplicated: true };
+      }
+      const destinationDeck = () => {
+        if (data.deckId) return deck(s, data.deckId);
+        let d = s.decks.find(candidate => candidate.name === data.deckName);
+        if (!d) { d = { id: randomUUID(), name: data.deckName, newLimit: 20, propositionIds: [] }; s.decks.push(d); }
+        return d;
+      };
+      let p;
+      if (data.nodeId && graphNode) {
+        p = s.propositions[data.nodeId];
+        if (!p) {
+          const d = destinationDeck();
+          p = { id: data.nodeId, origin: 'graph', name, statement: graphNode.statement ?? '', snapshot: graphNode, cues: [], schedule: scheduler.createSchedule(), firstReviewedAt: null, learningCueId: null, version: 0 };
+          s.propositions[p.id] = p; d.propositionIds.push(p.id);
+        }
+      } else {
+        const d = destinationDeck();
+        p = { id: `manual:${randomUUID()}`, origin: 'manual', name, statement: '', cues: [], schedule: scheduler.createSchedule(), firstReviewedAt: null, learningCueId: null, version: 0, ...(data.nodeId ? { sourceNodeId: data.nodeId } : {}) };
+        s.propositions[p.id] = p; d.propositionIds.push(p.id);
+      }
+      if (!isLocal(p) && !graphNode) fail('The target is no longer in the graph.');
+      const cue = { id: randomUUID(), question: data.question, answer: data.answer, latestRating: null, sourceKey: data.sourceKey };
+      p.cues.push(cue); p.version++;
+      s.creationReceipts ??= [];
+      s.creationReceipts.push({ requestId, hash, propositionId: p.id, cueId: cue.id, sourceKey: data.sourceKey });
+      s.candidateSources ??= [];
+      s.candidateSources = s.candidateSources.filter(entry => entry.sourceKey !== data.sourceKey);
+      s.candidateSources.push({ sourceKey: data.sourceKey, propositionId: p.id, cueId: cue.id });
+      return { propositionId: p.id, cueId: cue.id, deduplicated: false };
+    }, 'changed');
+    return { state: view(), ...created, sourceKey: data.sourceKey };
+  }
+  for (const name of ['create-candidate', 'save-candidate', 'confirm-candidate']) register(name, createCandidate);
+  function candidateStatus(input) {
+    const keys = input.sourceKeys === undefined ? undefined : input.sourceKeys;
+    if (keys !== undefined && (!Array.isArray(keys) || keys.some(key => typeof key !== 'string' || !key.trim()))) fail('Invalid source keys.');
+    const wanted = keys ? new Set(keys.map(key => key.trim())) : null;
+    const s = store.get(), saved = {}, sources = [];
+    for (const entry of s.candidateSources ?? []) {
+      if (wanted && !wanted.has(entry.sourceKey)) continue;
+      const p = s.propositions[entry.propositionId];
+      const c = p?.cues.find(cue => cue.id === entry.cueId && !cue.deleted);
+      if (!p || !c) continue;
+      saved[entry.sourceKey] = { propositionId: p.id, cueId: c.id };
+      sources.push({ sourceKey: entry.sourceKey, propositionId: p.id, cueId: c.id });
+    }
+    return { saved, sources };
+  }
+  register('candidate-status', candidateStatus);
+  register('get-candidate-status', candidateStatus);
   register('save-deck', patch => {
     change(s => {
       const d = deck(s, patch.id);
@@ -322,6 +419,11 @@ function activate(ctx) {
         delete s.fileSources[source.id];
         s.pendingSourceRemovals ??= [];
         if (!s.pendingSourceRemovals.includes(source.id)) s.pendingSourceRemovals.push(source.id);
+      }
+      if (Array.isArray(s.candidateSources)) {
+        const liveCues = new Set(Object.values(s.propositions).flatMap(p => p.cues.filter(c => !c.deleted).map(c => c.id)));
+        const remaining = s.candidateSources.filter(entry => liveCues.has(entry.cueId));
+        if (remaining.length) s.candidateSources = remaining; else delete s.candidateSources;
       }
       s.deletionReceipts ??= []; s.deletionReceipts.push({ requestId, hash });
     });
@@ -542,6 +644,58 @@ function activate(ctx) {
     tickets.set(id, { id, propositionId: p.id, cueId: chosen.id, version: p.version, settingsHash: reviewConfiguration(s.settings), day: scheduler.studyDay(now, s.settings.dayStart), scope: structuredClone(scope), admittingDeckId, revealed: false });
     return { ticket: { id, propositionId: p.id, cueId: chosen.id, question: chosen.question, propositionName: p.name }, remaining };
   });
+  function todayReview(input) {
+    let maxCards = Infinity;
+    if (input.maxCards !== undefined) {
+      if (!Number.isSafeInteger(input.maxCards) || input.maxCards < 0) fail('maxCards must be a nonnegative safe whole number.');
+      maxCards = input.maxCards;
+    }
+    const excludeNodeIds = input.excludeNodeIds === undefined ? [] : input.excludeNodeIds;
+    if (!Array.isArray(excludeNodeIds) || excludeNodeIds.some(id => typeof id !== 'string')) fail('excludeNodeIds must be an array of node IDs.');
+    const now = input.nowMs === undefined ? Date.now() : input.nowMs;
+    if (!Number.isFinite(now)) fail('nowMs must be a finite timestamp.');
+    const exclude = new Set(excludeNodeIds.filter(id => id.trim()));
+    const scope = input.scope && typeof input.scope === 'object' && !Array.isArray(input.scope) ? input.scope : {};
+    const s = store.get(), live = liveIds(s);
+    const selection = scopeIds(s, scope), used = counts(s, now);
+    const all = selection.ids.map(id => s.propositions[id]).filter(p => p && live.has(p.id) && reviewCues(p, scope).length);
+    const nodeKeys = p => [p.id, p.sourceNodeId, p.nodeId, p.snapshot?.id].filter(key => typeof key === 'string' && key);
+    const excluded = all.filter(p => nodeKeys(p).some(key => exclude.has(key)));
+    const candidates = all.filter(p => !nodeKeys(p).some(key => exclude.has(key)));
+    const ready = candidates.filter(p => p.schedule.state !== 0 && scheduler.isDue(p.schedule, now, s.settings.dayStart));
+    ready.sort((a, b) => ((a.schedule.state === 1 || a.schedule.state === 3) ? 0 : 1) - ((b.schedule.state === 1 || b.schedule.state === 3) ? 0 : 1) || a.schedule.due - b.schedule.due);
+    const simulated = { ...used }, introduced = new Set(), newIds = [];
+    for (;;) {
+      let picked = null;
+      for (const d of selection.decks) {
+        if (simulated[d.id] >= d.newLimit) continue;
+        picked = candidates.find(p => p.schedule.state === 0 && !introduced.has(p.id) && d.propositionIds.includes(p.id));
+        if (picked) { for (const id of memberships(s, picked.id)) simulated[id] = (simulated[id] ?? 0) + 1; break; }
+      }
+      if (!picked) break;
+      introduced.add(picked.id); newIds.push(picked.id);
+    }
+    const allIds = [...ready.map(p => p.id), ...newIds];
+    // Count ratings in the Today panel across reloads. Manual plugin sessions
+    // have their own limits and never consume the automatic scheduling share.
+    const today = Math.floor((now + 8 * 3600000) / 86400000);
+    const spent = s.reviews.filter(r => r.requestId?.startsWith('today-review-') &&
+      Math.floor((r.at + 8 * 3600000) / 86400000) === today).length;
+    const propositionIds = Number.isFinite(maxCards) ? allIds.slice(0, Math.max(0, maxCards - spent)) : allIds;
+    const excludedNodeIdsFound = [...new Set(excluded.flatMap(p => nodeKeys(p).filter(key => exclude.has(key))))];
+    return {
+      ready: allIds.length,
+      due: ready.length,
+      new: newIds.length,
+      maxCards: Number.isFinite(maxCards) ? maxCards : allIds.length,
+      boundedCount: propositionIds.length,
+      estimatedMinutes: propositionIds.length,
+      propositionIds,
+      excludedNodeIds: excludedNodeIdsFound,
+      skippedDuplicateNodeIds: [...new Set(excluded.map(p => p.id))],
+    };
+  }
+  for (const name of ['today-review', 'today-review-summary', 'get-today-review']) register(name, todayReview);
   register('reveal-review', ({ ticketId }) => {
     const now = Date.now();
     const { t, p, c, s } = validTicket(ticketId, false, now); t.revealed = true;

@@ -46,6 +46,14 @@ function migrate(state) {
   }
   // Ratings/timing/schedule snapshots suffice for statistics and retry receipts.
   for (const r of state.reviews) for (const key of ['question', 'answer']) if (Object.hasOwn(r, key)) { delete r[key]; changed = true; }
+  if (Array.isArray(state.candidateSources)) {
+    const liveCues = new Set(Object.values(state.propositions).flatMap(p => p.cues.filter(c => !c.deleted).map(c => c.id)));
+    const remaining = state.candidateSources.filter(entry => entry && typeof entry.sourceKey === 'string' && liveCues.has(entry.cueId) && state.propositions[entry.propositionId]);
+    if (remaining.length !== state.candidateSources.length) {
+      if (remaining.length) state.candidateSources = remaining; else delete state.candidateSources;
+      changed = true;
+    }
+  }
   return changed;
 }
 const defaults = () => ({ retention: 0.9, learningSteps: [1, 10], relearningSteps: [10], dayStart: 4, fuzz: false, chunkBudget: 4000, modelOverride: null });
