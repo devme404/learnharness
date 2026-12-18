@@ -33,6 +33,9 @@ const {
 } = await import("../src/server/learning-channel.ts");
 const { CURRICULUM_FILES } = await import("../config.ts");
 const { waitForHarnessStartup } = await import("../src/server/startup.ts");
+const { writeExplicitBudget, clearExplicitBudget } = await import(
+  "../src/server/daily-budget.ts"
+);
 
 const NOW_MS = Date.parse("2030-03-05T02:00:00.000Z");
 
@@ -454,5 +457,125 @@ describe("R3 learning channel", () => {
     );
     assert.equal(compared.candidates.length, 12);
     seed();
+  });
+
+  it("preserves course slot labels, recovers raw budget and protects manual zero", () => {
+    seed();
+    const today = "2030-03-05";
+    const compared = compareTimeCandidates(
+      {
+        nowMs: NOW_MS,
+        timezone: "Asia/Shanghai",
+        horizonDays: 14,
+        days: [
+          {
+            date: today,
+            budgetMinutes: 60,
+            slots: [
+              { start: "09:00", end: "09:20", courseId: "course_a" },
+              { start: "10:00", end: "10:20" },
+            ],
+          },
+        ],
+        candidates: [
+          {
+            id: "add-general",
+            addedSlots: [{ date: today, start: "11:00", end: "11:40" }],
+          },
+          {
+            id: "wrong-label-remove",
+            removedSlots: [
+              { date: today, start: "10:00", end: "10:20", courseId: "course_a" },
+            ],
+          },
+          {
+            id: "remove-specific",
+            removedSlots: [
+              { date: today, start: "09:00", end: "09:20", courseId: "course_a" },
+            ],
+          },
+          {
+            id: "remove-general",
+            removedSlots: [{ date: today, start: "10:00", end: "10:20" }],
+          },
+          {
+            id: "unknown-course",
+            addedSlots: [
+              { date: today, start: "11:00", end: "11:40", courseId: "ghost" },
+            ],
+          },
+        ],
+      },
+      { now: () => NOW_MS },
+    );
+    const baselineDay = compared.baseline.dayBudgets.find((day) => day.date === today)!;
+    assert.equal(baselineDay.rawBudgetMinutes, 60);
+    assert.equal(baselineDay.budgetMinutes, 40);
+    const dayFor = (id: string) =>
+      compared.candidates
+        .find((candidate) => candidate.id === id)!
+        .summary.dayBudgets.find((day) => day.date === today)!;
+    const added = dayFor("add-general");
+    assert.equal(added.rawBudgetMinutes, 60);
+    assert.equal(added.budgetMinutes, 60);
+    assert.equal(dayFor("wrong-label-remove").budgetMinutes, 40);
+    assert.equal(dayFor("remove-specific").budgetMinutes, 20);
+    assert.equal(dayFor("remove-general").budgetMinutes, 20);
+    assert.equal(dayFor("unknown-course").budgetMinutes, 40);
+
+    assert.throws(
+      () =>
+        compareTimeCandidates(
+          {
+            nowMs: NOW_MS,
+            timezone: "Asia/Shanghai",
+            days: [
+              {
+                date: today,
+                slots: [{ start: "09:00", end: "09:20", courseId: "" }],
+              },
+            ],
+          },
+          { now: () => NOW_MS },
+        ),
+      (err: unknown) =>
+        err instanceof LearningChannelError && err.code === "invalid_params",
+    );
+
+    writeExplicitBudget(0, NOW_MS);
+    try {
+      const manual = compareTimeCandidates(
+        {
+          nowMs: NOW_MS,
+          timezone: "Asia/Shanghai",
+          horizonDays: 14,
+          days: [{ date: today, budgetMinutes: 60, slots: [] }],
+          candidates: [
+            {
+              id: "add-despite-manual-zero",
+              addedSlots: [{ date: today, start: "09:00", end: "10:00" }],
+            },
+          ],
+        },
+        { now: () => NOW_MS },
+      );
+      const baseline = manual.baseline.dayBudgets.find((day) => day.date === today)!;
+      assert.equal(baseline.assumption, "manual_today");
+      assert.equal(baseline.rawBudgetMinutes, 0);
+      assert.equal(baseline.budgetMinutes, 0);
+      const candidate = manual.candidates[0]!.summary.dayBudgets.find(
+        (day) => day.date === today,
+      )!;
+      assert.equal(candidate.assumption, "manual_today");
+      assert.equal(candidate.rawBudgetMinutes, 0);
+      assert.equal(candidate.budgetMinutes, 0);
+      assert.equal(
+        manual.candidates[0]!.summary.totalAvailableMinutes,
+        manual.baseline.totalAvailableMinutes,
+      );
+    } finally {
+      clearExplicitBudget();
+      seed();
+    }
   });
 });

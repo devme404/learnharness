@@ -21,7 +21,10 @@ export type BudgetAssumption =
 
 export interface DayBudgetResolution {
   date: string;
+  /** Effective budget after authorization/availability hard ceilings. */
   minutes: number;
+  /** Budget before time-slot or authorization hard ceilings are applied. */
+  rawMinutes: number;
   assumption: BudgetAssumption;
   blockedByConstraints: string[];
   hardBlocked: boolean;
@@ -159,6 +162,12 @@ export function resolveDayBudget(input: ResolveDayBudgetInput): DayBudgetResolut
       }
     }
   }
+  const needed = Math.max(minFloor, Math.min(base, maxCap));
+  // Raw budget keeps manual zero, blackout, daily caps and minimum floors, but
+  // is never clipped by time slots or authorization/availability ceilings.
+  const rawMinutes = Number.isFinite(hardCeiling)
+    ? Math.min(hardCeiling, needed)
+    : needed;
   if (
     typeof input.hardMaxMinutes === "number" &&
     Number.isFinite(input.hardMaxMinutes)
@@ -166,11 +175,11 @@ export function resolveDayBudget(input: ResolveDayBudgetInput): DayBudgetResolut
     hardCeiling = Math.min(hardCeiling, normalizeMinutes(input.hardMaxMinutes));
   }
   const ceiling = Math.min(hardCeiling, maxCap);
-  const needed = Math.max(minFloor, Math.min(base, maxCap));
   const minutes = Number.isFinite(ceiling) ? Math.min(ceiling, needed) : needed;
   return {
     date: input.dateIso,
     minutes: normalizeMinutes(minutes),
+    rawMinutes: normalizeMinutes(rawMinutes),
     assumption,
     blockedByConstraints: blocked,
     hardBlocked: hardCeiling === 0,

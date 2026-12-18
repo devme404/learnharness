@@ -127,6 +127,66 @@ describe("DeepLinkBridge", () => {
     assert.equal(recorder.refreshed, 1);
   });
 
+  it("revalidates the current Today Continue candidate and resumes it, or falls back to Today", async () => {
+    let response: { status?: number; body?: unknown } = {
+      status: 200,
+      body: {
+        chats: [
+          {
+            id: "chat_closed",
+            title: "Closed",
+            updatedAt: "2030-01-03T00:00:00.000Z",
+            pendingQuestion: false,
+            pendingProblem: false,
+            completedAt: "2030-01-03T00:01:00.000Z",
+          },
+          {
+            id: "chat_open",
+            title: "Waiting",
+            updatedAt: "2030-01-02T00:00:00.000Z",
+            pendingQuestion: true,
+            pendingProblem: false,
+            learningContext: { courseId: "MATH1207" },
+          },
+          {
+            id: "chat_old",
+            title: "Older",
+            updatedAt: "2030-01-01T00:00:00.000Z",
+            pendingQuestion: false,
+            pendingProblem: true,
+          },
+        ],
+      },
+    };
+    const calls: Array<{ url: string; method?: string }> = [];
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      calls.push({ url: String(input), method: init?.method });
+      if (response.status && response.status >= 400) {
+        return Response.json({}, { status: response.status });
+      }
+      return Response.json(response.body ?? {});
+    }) as typeof fetch;
+    const recorder = { pushed: [], refreshed: 0 };
+    await mountBridge(recorder);
+    await deliver({ kind: "continue" });
+    assert.deepEqual(recorder.pushed, ["/chat/chat_open"]);
+    assert.ok(
+      calls.every((call) => call.url.startsWith("/api/chats") && call.method === undefined),
+      "only reads the current chat summaries; never creates or starts a session",
+    );
+
+    response = { status: 200, body: { chats: [] } };
+    await deliver({ kind: "continue" });
+    assert.deepEqual(recorder.pushed, ["/chat/chat_open", "/"]);
+
+    response = { status: 503, body: {} };
+    await deliver({ kind: "continue" });
+    assert.deepEqual(recorder.pushed, ["/chat/chat_open", "/", "/"]);
+  });
+
   it("opens a course and a chapter without creating anything", async () => {
     const recorder = { pushed: [], refreshed: 0 };
     await mountBridge(recorder);

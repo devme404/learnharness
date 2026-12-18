@@ -603,7 +603,7 @@ export async function readCourseAssignmentsSource(
 
 export interface SourcePlannerDay {
   date: string;
-  slots: Array<{ start: string; end: string }>;
+  slots: Array<{ start: string; end: string; courseId?: string }>;
   hardMaxMinutes?: number;
   budgetMinutes?: number;
 }
@@ -684,7 +684,22 @@ export async function readPsPlannerInput(
           reason: "Personal System returned an invalid planner slot",
         };
       }
-      slots.push({ start: slot.start, end: slot.end });
+      if (slot.courseId !== undefined) {
+        if (typeof slot.courseId !== "string" || !slot.courseId.trim()) {
+          // Keep the confirmed follow input and preserve the invalid
+          // designation as an empty marker so the scheduler reserves its
+          // interval instead of downgrading it to general or disabling follow.
+          slots.push({ start: slot.start, end: slot.end, courseId: "" });
+          continue;
+        }
+        slots.push({
+          start: slot.start,
+          end: slot.end,
+          courseId: slot.courseId.trim(),
+        });
+      } else {
+        slots.push({ start: slot.start, end: slot.end });
+      }
     }
     const day: SourcePlannerDay = { date: raw.date, slots };
     if (typeof raw.hardMaxMinutes === "number" && Number.isFinite(raw.hardMaxMinutes)) {

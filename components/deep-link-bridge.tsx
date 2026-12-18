@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { findResumableSession } from "@/src/core";
+import { findResumableSession, findTodayContinueSession } from "@/src/core";
 import { useRouter } from "next/navigation";
 import { stashOpeningPrompt } from "./opening-prompt";
 
@@ -15,6 +15,7 @@ import { stashOpeningPrompt } from "./opening-prompt";
  */
 export type DesktopDeepLink =
   | { kind: "today"; budgetMinutes?: number }
+  | { kind: "continue" }
   | { kind: "course"; courseId: string }
   | { kind: "course-resume"; courseId: string }
   | { kind: "course-chapter"; courseId: string; chapterId: string }
@@ -62,6 +63,30 @@ async function resolveResumeCourse(courseId: string): Promise<string> {
     return resumable ? `/chat/${resumable.id}` : target;
   } catch {
     return target;
+  }
+}
+
+async function resolveContinueSession(): Promise<string | null> {
+  try {
+    const response = await fetch("/api/chats", { cache: "no-store" });
+    if (!response.ok) return null;
+    const data = (await response.json()) as {
+      chats?: Array<{
+        id: string;
+        title?: string;
+        completedAt?: string;
+        updatedAt: string;
+        pendingQuestion?: boolean;
+        pendingProblem?: boolean;
+        learningContext?: { courseId?: string; chapterId?: string };
+      }>;
+    };
+    const candidate = findTodayContinueSession(data.chats ?? []);
+    return candidate && typeof candidate.id === "string" && candidate.id
+      ? candidate.id
+      : null;
+  } catch {
+    return null;
   }
 }
 
@@ -143,6 +168,13 @@ export function DeepLinkBridge() {
               return;
             }
             router.push("/");
+            return;
+          case "continue":
+            void resolveContinueSession().then((chatId) =>
+              router.push(
+                chatId ? `/chat/${encodeURIComponent(chatId)}` : "/",
+              ),
+            );
             return;
           case "course":
             router.push(`/courses?course=${encodeURIComponent(link.courseId)}`);

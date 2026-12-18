@@ -116,6 +116,39 @@ describe("follow confirmed slots", () => {
     assert.ok(result.totalMinutes <= 20);
   });
 
+  it("exports raw budget alongside the effective available budget for course slots", async () => {
+    clearExplicitBudget();
+    const result = await getTodayQueue(
+      { nowMs: NOW_MS, onBeforeQueueRead: () => {} },
+      {
+        timeInputLoader: async () => ({
+          status: "ready" as const,
+          followConfirmed: true,
+          timezone: "Asia/Shanghai",
+          days: [
+            {
+              date: TODAY,
+              slots: [{ start: "09:00", end: "09:20", courseId: "c1" }],
+              hardMaxMinutes: 20,
+            },
+          ],
+        }),
+      },
+    );
+    assert.equal(result.budgetMinutes, 20);
+    assert.equal(result.rawBudgetMinutes, 60);
+    assert.equal(result.budgetAssumption, "term_default");
+    const todayPlan = result.dayBudgets.find((day) => day.date === TODAY)!;
+    assert.equal(todayPlan.rawBudgetMinutes, 60);
+    assert.equal(todayPlan.budgetMinutes, 20);
+    assert.equal(todayPlan.assumption, "term_default");
+    assert.ok(result.items.length >= 1);
+    for (const item of result.items) {
+      assert.equal(item.courseId, "c1");
+      assert.ok(item.slot!.start >= "09:00" && item.slot!.end <= "09:20");
+    }
+  });
+
   it("keeps a same-day manual zero budget even with confirmed slots", async () => {
     writeExplicitBudget(0, NOW_MS);
     try {
@@ -156,6 +189,59 @@ describe("follow confirmed slots", () => {
     }
   });
 
+  it("keeps enabled follow active and blocks illegal course slots instead of autonomously scheduling", async () => {
+    clearExplicitBudget();
+    const invalidOnly = await getTodayQueue(
+      { nowMs: NOW_MS, onBeforeQueueRead: () => {} },
+      {
+        timeInputLoader: async () =>
+          followInput({
+            days: [
+              {
+                date: TODAY,
+                slots: [
+                  { start: "09:00", end: "09:20", courseId: "" },
+                ],
+                hardMaxMinutes: 20,
+              },
+            ],
+          }),
+      },
+    );
+    assert.equal(invalidOnly.timeSource, "ps-follow-slots");
+    assert.equal(invalidOnly.rawBudgetMinutes, 60);
+    assert.equal(invalidOnly.budgetMinutes, 0);
+    assert.deepEqual(invalidOnly.items, []);
+
+    const blockedOverlap = await getTodayQueue(
+      { nowMs: NOW_MS, onBeforeQueueRead: () => {} },
+      {
+        timeInputLoader: async () =>
+          followInput({
+            days: [
+              {
+                date: TODAY,
+                slots: [
+                  { start: "09:00", end: "09:40" },
+                  { start: "09:00", end: "09:10", courseId: "ghost" },
+                  { start: "09:10", end: "09:15", courseId: " " },
+                ],
+                hardMaxMinutes: 40,
+              },
+            ],
+          }),
+      },
+    );
+    assert.equal(blockedOverlap.timeSource, "ps-follow-slots");
+    assert.equal(blockedOverlap.rawBudgetMinutes, 60);
+    assert.equal(blockedOverlap.budgetMinutes, 25);
+    assert.ok(blockedOverlap.items.length >= 1);
+    for (const item of blockedOverlap.items) {
+      assert.ok(item.slot);
+      assert.ok(item.slot!.start >= "09:15" && item.slot!.end <= "09:40");
+    }
+  });
+
   it("parses the Personal System planner input and treats failures as unavailable", async () => {
     const originalFetch = globalThis.fetch;
     try {
@@ -179,6 +265,42 @@ describe("follow confirmed slots", () => {
       assert.equal(parsed.followConfirmed, true);
       assert.deepEqual(parsed.days[0]!.slots, [{ start: "09:00", end: "09:20" }]);
       assert.equal(parsed.days[0]!.hardMaxMinutes, 20);
+
+      globalThis.fetch = (async () =>
+        Response.json({
+          followConfirmed: true,
+          timezone: "Asia/Shanghai",
+          date: TODAY,
+          days: [
+            {
+              date: TODAY,
+              slots: [{ start: "09:00", end: "09:20", courseId: "c1" }],
+            },
+          ],
+        })) as typeof fetch;
+      const withCourse = await readPsPlannerInput(NOW_MS);
+      assert.deepEqual(withCourse.days[0]!.slots, [
+        { start: "09:00", end: "09:20", courseId: "c1" },
+      ]);
+
+      globalThis.fetch = (async () =>
+        Response.json({
+          followConfirmed: true,
+          timezone: "Asia/Shanghai",
+          date: TODAY,
+          days: [
+            {
+              date: TODAY,
+              slots: [{ start: "09:00", end: "09:20", courseId: " " }],
+            },
+          ],
+        })) as typeof fetch;
+      const invalidSlot = await readPsPlannerInput(NOW_MS);
+      assert.equal(invalidSlot.status, "ready");
+      assert.equal(invalidSlot.followConfirmed, true);
+      assert.deepEqual(invalidSlot.days[0]!.slots, [
+        { start: "09:00", end: "09:20", courseId: "" },
+      ]);
 
       globalThis.fetch = (async () => {
         throw new Error("connect ECONNREFUSED");

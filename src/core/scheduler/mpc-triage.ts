@@ -40,6 +40,7 @@ import {
 } from "./deferrals.ts";
 import {
 	DEFAULT_DAILY_BUDGET_MINUTES,
+	effectiveSlotMinutes,
 	solveDailyQueue,
 	type EnergyLevel,
 	type QueueItem,
@@ -123,7 +124,10 @@ export interface MilestoneForecast {
 
 export interface DayBudgetPlan {
 	date: string;
+	/** Effective available budget after slots and hard ceilings. */
 	budgetMinutes: number;
+	/** Raw budget before slot or authorization/availability ceilings. */
+	rawBudgetMinutes: number;
 	plannedMinutes: number;
 	assumption: BudgetAssumption;
 	blockedByConstraints: string[];
@@ -258,40 +262,7 @@ function advanceSimulatedState(
 	});
 }
 
-function slotClock(value: string): number | null {
-	const match = /^(\d{2}):(\d{2})$/.exec(value);
-	if (!match) return null;
-	const hour = Number(match[1]);
-	const minute = Number(match[2]);
-	if (hour < 0 || hour > 24 || minute < 0 || minute > 59) return null;
-	if (hour === 24 && minute !== 0) return null;
-	return hour * 60 + minute;
-}
 
-function sumSlotMinutes(slots: ReadonlyArray<TimeSlot>): number {
-	const windows: Array<{ start: number; end: number }> = [];
-	for (const slot of slots) {
-		const start = slotClock(slot.start);
-		const end = slotClock(slot.end);
-		if (start === null || end === null || start >= end) continue;
-		windows.push({ start, end });
-	}
-	windows.sort((a, b) => a.start - b.start || a.end - b.end);
-	let total = 0;
-	let current: { start: number; end: number } | undefined;
-	for (const window of windows) {
-		if (!current) {
-			current = { ...window };
-		} else if (window.start <= current.end) {
-			current.end = Math.max(current.end, window.end);
-		} else {
-			total += current.end - current.start;
-			current = { ...window };
-		}
-	}
-	if (current) total += current.end - current.start;
-	return total;
-}
 
 function computeDagMetrics(
 	nodes: ReadonlyArray<SchedulableNode>,
@@ -766,8 +737,12 @@ function runSimulationCore(
 			const adopted = input.dayBudgetMinutes?.[dateIso] ?? input.dailyBudgetMinutes;
 			const term = resolveTermBudget(input.terms, dateIso);
 			const slots = input.slotsByDate?.[dateIso] ?? [];
-			const slotHardCap = slots.length
-				? sumSlotMinutes(slots)
+			const hasConfirmedSlots =
+				input.slotsByDate !== undefined &&
+				Object.prototype.hasOwnProperty.call(input.slotsByDate, dateIso);
+			const knownCourseIds = hasCourseCatalog ? new Set(courseById.keys()) : undefined;
+			const slotHardCap = hasConfirmedSlots
+				? effectiveSlotMinutes(slots, knownCourseIds)
 				: undefined;
 			const configuredHardMax = input.hardMaxMinutesByDate?.[dateIso];
 			const hardMaxMinutes =
@@ -818,6 +793,7 @@ function runSimulationCore(
 		dayBudgets.push({
 			date: dateIso,
 			budgetMinutes: dayResult.budgetMinutes,
+			rawBudgetMinutes: dayResult.rawBudgetMinutes,
 			plannedMinutes: dayResult.totalMinutes,
 			assumption: dayBudget.assumption,
 			blockedByConstraints: dayBudget.blockedByConstraints,

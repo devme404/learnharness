@@ -1,4 +1,6 @@
 import type {
+  BudgetAssumption,
+  DayBudgetPlan,
   MilestoneForecast,
   QueueItem,
   TriageProposal,
@@ -23,10 +25,18 @@ export interface CodeDefenseSummary {
   latestSnapshotId?: string;
 }
 
+export type TodayTimeSource = "ps-follow-slots" | "dtudy-autonomous";
+
 export interface TodayQueueData {
   items: QueueItem[];
   totalMinutes: number;
+  /** Effective available minutes after slot and hard-ceiling clipping. */
   budgetMinutes: number;
+  /** Raw budget before slot/availability clipping; legacy seeds fall back to budgetMinutes. */
+  rawBudgetMinutes?: number;
+  budgetAssumption?: BudgetAssumption;
+  timeSource?: TodayTimeSource;
+  dayBudgets?: DayBudgetPlan[];
   remainingMinutes: number;
   energyLevel: number;
   blockedByConstraints: string[];

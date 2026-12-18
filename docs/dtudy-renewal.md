@@ -9,10 +9,33 @@ and version policy.
 
 - The Today desk opens with **Continue** when an unfinished session is waiting
   for you on an unanswered check or an active problem. Otherwise it shows the
-  first queue item as **Up next**, followed by the rest of the agenda.
+  first queue item as **Up next**, followed by the rest of the agenda. The
+  learning summary exports the same choice as `nextAction`: `continue` from the
+  same real pending-question/problem signals, otherwise `activity` for the
+  first queue item carrying an opaque activity reference.
+- `dtudy://continue` is a revalidation link, not a saved session id. Dtudy
+  re-checks its current Today Continue candidate and opens that existing session
+  with the normal resume flow; when no candidate remains it returns to Today
+  and creates nothing.
 - Planned minutes on the agenda, hero, daily budget, and time-allocation bar are
   estimates. They are not measured study time, and Dtudy does not log study
-  durations. **Last active** is a timestamp and not a time-on-task total.
+  durations. **Last active** is a timestamp and not a time-on-task total. The
+  Today daily budget rail shows planned minutes against available time and
+  labels the raw budget separately from clipped availability; the
+  time-allocation bar scales against available time. When confirmed slots or
+  time limits clip availability, it explains the cap or zero-gap day instead of
+  calling a zero plan fully planned, labels an explicit zero budget by its
+  source or blackout, and stays visible when budget attention is needed even
+  with no agenda items. The published summary keeps the raw daily budget in
+  `budgetMinutes`, the clipped available amount in `availableMinutes`, and the
+  budget source in `budgetAssumption`.
+- Confirmed slots keep course ownership on Today: a course-specific slot admits
+  only that course, general slots are free for any course, and conflicting or
+  invalid/unknown course designations are never opened to another course. When
+  Personal System follow is enabled, an invalid or unknown designation stays in
+  follow mode and blocks its interval rather than falling back to unlimited
+  autonomous scheduling; an unavailable Personal System or disabled follow
+  leaves Dtudy's standalone scheduling independent.
 - The right rail collects planned budget and energy pacing, milestone forecasts,
   due reviews, dated work due in the next seven days plus overdue items, and
   code-defense status. The dated window is not a calendar week. Schedule triage
@@ -56,7 +79,8 @@ Chapter state comes from separate stored facts. Sessions do not set it.
 
 - The fork retains the LearnHarness desktop `appId` and `productName` and the
   same existing profile while integrating upstream runtime changes. Fork builds
-  are local, disable the upstream auto-updater, and add `dtudy://` links. The
+  are local, disable the upstream auto-updater, and add `dtudy://` links
+  (including `dtudy://continue`). The
   README download and release links point to upstream LearnHarness. See
   [Local Linux build and install](local-linux-install.md) and
   [Development](development.md).

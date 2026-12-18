@@ -32,11 +32,11 @@ const MAX_VISIBLE_LEGEND = 5;
 export function TimeAllocation({
   items,
   totalMinutes,
-  budgetMinutes,
+  availableMinutes,
 }: {
   items: QueueItem[];
   totalMinutes: number;
-  budgetMinutes: number;
+  availableMinutes: number;
 }) {
   const segments = items
     .map((item, index) => ({
@@ -55,14 +55,14 @@ export function TimeAllocation({
     Number.isFinite(totalMinutes) ? totalMinutes : 0,
     segmentTotal,
   );
-  const budget = Math.max(
+  const available = Math.max(
     0,
-    Number.isFinite(budgetMinutes) ? budgetMinutes : 0,
+    Number.isFinite(availableMinutes) ? availableMinutes : 0,
   );
-  const scale = Math.max(plannedTotal, budget, 1);
+  const scale = Math.max(plannedTotal, available, 1);
   const activePct = Math.max(0, Math.min(100, (segmentTotal / scale) * 100));
-  const overBudget = plannedTotal > budget;
-  const thresholdPct = Math.max(0, Math.min(100, (budget / scale) * 100));
+  const overBudget = plannedTotal > available;
+  const thresholdPct = Math.max(0, Math.min(100, (available / scale) * 100));
   const visibleSegments = segments.slice(0, MAX_VISIBLE_LEGEND);
   const hiddenSegments = segments.slice(MAX_VISIBLE_LEGEND);
   const legendItem = (segment: (typeof segments)[number]) => (
@@ -91,8 +91,9 @@ export function TimeAllocation({
       <div className="relative">
         <div
           role="group"
-          aria-label="Planned minutes by agenda item"
+          aria-label="Planned minutes by agenda item against available time"
           data-testid="today-budget-track"
+          data-available-minutes={available}
           className="flex h-2.5 w-full items-stretch overflow-hidden rounded-control bg-surface-hover p-0.5"
         >
           {segments.length > 0 && (
@@ -131,7 +132,7 @@ export function TimeAllocation({
           <span
             data-testid="today-budget-threshold"
             aria-hidden="true"
-            title={`Planned budget: ${budgetMinutes} min`}
+            title={`Available time: ${available} min`}
             className="pointer-events-none absolute top-0 h-full w-px bg-ink-primary"
             style={{ left: `${thresholdPct.toFixed(4)}%` }}
           />

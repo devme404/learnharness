@@ -109,7 +109,7 @@ export interface QueueServiceDeps {
 		timezone?: string;
 		days: Array<{
 			date: string;
-			slots: Array<{ start: string; end: string }>;
+			slots: Array<{ start: string; end: string; courseId?: string }>;
 			hardMaxMinutes?: number;
 		}>;
 	} | null>;
@@ -137,7 +137,10 @@ export interface ExternalSyncPrompt {
 export interface TodayQueueResponse {
 	items: QueueItem[];
 	totalMinutes: number;
+	/** Effective available budget after slots and authorization ceilings. */
 	budgetMinutes: number;
+	/** Raw resolved budget before slot or authorization ceilings. */
+	rawBudgetMinutes: number;
 	remainingMinutes: number;
 	energyLevel: number;
 	blockedByConstraints: string[];
@@ -364,10 +367,36 @@ async function loadFollowTimeInput(
 	const slotsByDate: Record<string, TimeSlot[]> = {};
 	const hardMaxMinutesByDate: Record<string, number> = {};
 	for (const day of input.days) {
-		slotsByDate[day.date] = day.slots.map((slot) => ({ ...slot }));
+		const slots: TimeSlot[] = [];
+		for (const slot of day.slots) {
+			const rawCourseId: unknown = (slot as { courseId?: unknown }).courseId;
+			if (rawCourseId !== undefined) {
+				if (typeof rawCourseId !== "string" || !rawCourseId.trim()) {
+					// Keep following active and reserve the interval as an invalid
+					// designation. Dropping it or disabling follow would either open
+					// the window to other courses or fall back to unlimited autonomous
+					// scheduling.
+					slots.push({ start: slot.start, end: slot.end, courseId: "" });
+				} else {
+					slots.push({
+						start: slot.start,
+						end: slot.end,
+						courseId: rawCourseId.trim(),
+					});
+				}
+			} else {
+				slots.push({ start: slot.start, end: slot.end });
+			}
+		}
+		slotsByDate[day.date] = slots;
 		if (typeof day.hardMaxMinutes === "number" && Number.isFinite(day.hardMaxMinutes)) {
 			hardMaxMinutesByDate[day.date] = Math.max(0, Math.round(day.hardMaxMinutes));
 		}
+	}
+	// Today's execution queue always uses confirmed slots; keep the simulation
+	// on the same input even when the loader omitted today from its day list.
+	if (!Object.prototype.hasOwnProperty.call(slotsByDate, dateIso)) {
+		slotsByDate[dateIso] = [];
 	}
 	return {
 		active: true,
@@ -560,6 +589,7 @@ export async function getTodayQueue(
 		})),
 		totalMinutes: queueResult.totalMinutes,
 		budgetMinutes: queueResult.budgetMinutes,
+		rawBudgetMinutes: queueResult.rawBudgetMinutes,
 		remainingMinutes: queueResult.remainingMinutes,
 		energyLevel: queueResult.energyLevel,
 		blockedByConstraints: queueResult.blockedByConstraints,

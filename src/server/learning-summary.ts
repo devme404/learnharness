@@ -21,13 +21,17 @@ import {
   calibrateActivityDurations,
   courseDisplayTitle,
   courseProgress,
+  findTodayContinueSession,
   resolveCurrentChapter,
+  type BudgetAssumption,
   type DurationCalibrationResult,
   type CourseScope,
   type NaturalChapter,
   type QueueItem,
+  type TodayContinueCandidate,
 } from "../core/index.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
+import { projectNativePoseMessages } from "./antigravity-pose.ts";
 import { getCurriculumOverview } from "./curriculum-service.ts";
 import { stores } from "./stores.ts";
 import { getTodayQueue } from "./queue-service.ts";
@@ -40,6 +44,20 @@ import {
 
 export const SUMMARY_VERSION = 1;
 export const SUMMARY_LANGUAGE = "Asia/Shanghai";
+
+export type LearningSummaryBudgetAssumption = Exclude<
+  BudgetAssumption,
+  "scenario_override"
+>;
+
+export type LearningSummaryNextAction =
+  | { kind: "continue"; title: string; courseId?: string }
+  | {
+      kind: "activity";
+      title: string;
+      courseId?: string;
+      activityRef: string;
+    };
 
 export interface LearningSummaryCourse {
   id: string;
@@ -108,9 +126,14 @@ export interface LearningSummaryFile {
   version: typeof SUMMARY_VERSION;
   generatedAt: string;
   date: string;
+  /** Raw resolved budget before confirmed-slot or authorization-cap clipping. */
   budgetMinutes: number;
+  /** Budget actually available after slots/caps; never exceeds budgetMinutes. */
+  availableMinutes?: number;
+  budgetAssumption?: LearningSummaryBudgetAssumption;
   courses: LearningSummaryCourse[];
   today: LearningSummaryTodayItem[];
+  nextAction?: LearningSummaryNextAction;
   associations?: LearningSummaryAssociation[];
   timeSource?: "ps-follow-slots" | "dtudy-autonomous";
   goalRisks?: LearningSummaryGoalRisk[];
@@ -201,6 +224,43 @@ function summaryItem(item: QueueItem): LearningSummaryTodayItem {
   };
 }
 
+/**
+ * The one next-action projection shared with Today's Continue rule.
+ * A real pending question/problem wins; otherwise only the first queue item
+ * with a valid opaque, date-bound activity reference becomes actionable.
+ */
+export function nextAction<
+  T extends TodayContinueCandidate & { title?: string },
+>(
+  chats: readonly T[],
+  items: readonly Pick<
+    LearningSummaryTodayItem,
+    "title" | "courseId" | "activityRef"
+  >[],
+): LearningSummaryNextAction | undefined {
+  const candidate = findTodayContinueSession(chats);
+  if (candidate) {
+    const title = candidate.title?.trim() || "Untitled session";
+    const courseId = candidate.learningContext?.courseId?.trim();
+    return {
+      kind: "continue",
+      title,
+      ...(courseId ? { courseId } : {}),
+    };
+  }
+  const first = items[0];
+  if (!first?.activityRef) return undefined;
+  const title = first.title.trim();
+  if (!title) return undefined;
+  const courseId = first.courseId?.trim();
+  return {
+    kind: "activity",
+    title,
+    ...(courseId ? { courseId } : {}),
+    activityRef: first.activityRef,
+  };
+}
+
 function summaryActivity(
   chat: ReturnType<typeof stores.chatStore.listChats>[number],
 ): LearningSummaryActivity | null {
@@ -233,8 +293,16 @@ export async function computeLearningSummary(
   // A no-op hook for the same reason `GET /api/queue` may take one: the export
   // is a read, not another consumer of the inbox check.
   const queue = await getTodayQueue({ nowMs, onBeforeQueueRead: () => {} });
-  const activities = stores.chatStore
-    .listChats()
+  const budgetMinutes = Math.max(0, Math.round(queue.rawBudgetMinutes));
+  const availableMinutes = Math.max(0, Math.round(queue.budgetMinutes));
+  const budgetAssumption: LearningSummaryBudgetAssumption =
+    queue.budgetAssumption === "scenario_override"
+      ? "fallback_default"
+      : queue.budgetAssumption;
+  const chats = stores.chatStore.listChats((record) =>
+    projectNativePoseMessages(record),
+  );
+  const activities = chats
     .map(summaryActivity)
     .filter((activity): activity is LearningSummaryActivity => activity !== null);
   const completedActivities = activities
@@ -248,16 +316,21 @@ export async function computeLearningSummary(
   const termsById = new Map(
     curriculum.terms.map((term) => [term.termId, term.name]),
   );
+  const today = queue.items.map(summaryItem);
+  const action = nextAction(chats, today);
   return {
     version: SUMMARY_VERSION,
     generatedAt: summaryTimestamp(nowMs),
     date: summaryDate(nowMs),
-    budgetMinutes: queue.budgetMinutes,
+    budgetMinutes,
+    availableMinutes,
+    budgetAssumption,
     courses: curriculum.courses.map((course) => ({
       ...summaryCourse(course, curriculum.chapters, termsById),
       ...(course.goal ? { goal: course.goal } : {}),
     })),
-    today: queue.items.map(summaryItem),
+    today,
+    ...(action ? { nextAction: action } : {}),
     associations: exportAssignmentAssociations(),
     timeSource: queue.timeSource,
     goalRisks: queue.milestoneForecasts.map((forecast) => ({
@@ -305,6 +378,13 @@ const ACTIONS = new Set([
   "closed_book_drill",
 ]);
 
+const BUDGET_ASSUMPTIONS = new Set([
+  "manual_today",
+  "adopted",
+  "term_default",
+  "fallback_default",
+]);
+
 function parseSummary(value: unknown): LearningSummaryFile | null {
   if (!isRecord(value)) return null;
   if (value.version !== SUMMARY_VERSION) return null;
@@ -318,9 +398,35 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
     return null;
   if (
     typeof value.budgetMinutes !== "number" ||
-    !Number.isInteger(value.budgetMinutes)
+    !Number.isInteger(value.budgetMinutes) ||
+    value.budgetMinutes < 0 ||
+    value.budgetMinutes > 1440
   )
     return null;
+  let availableMinutes: number | undefined;
+  if (value.availableMinutes !== undefined) {
+    if (
+      typeof value.availableMinutes !== "number" ||
+      !Number.isInteger(value.availableMinutes) ||
+      value.availableMinutes < 0 ||
+      value.availableMinutes > 1440 ||
+      value.availableMinutes > value.budgetMinutes
+    ) {
+      return null;
+    }
+    availableMinutes = value.availableMinutes;
+  }
+  let budgetAssumption: LearningSummaryBudgetAssumption | undefined;
+  if (value.budgetAssumption !== undefined) {
+    if (
+      typeof value.budgetAssumption !== "string" ||
+      !BUDGET_ASSUMPTIONS.has(value.budgetAssumption)
+    ) {
+      return null;
+    }
+    budgetAssumption =
+      value.budgetAssumption as LearningSummaryBudgetAssumption;
+  }
   if (!Array.isArray(value.courses) || !Array.isArray(value.today)) return null;
 
   const ids = new Set<string>();
@@ -424,6 +530,47 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
         : {}),
       ...(Array.isArray(raw.reasons) ? { reasons: [...raw.reasons] as string[] } : {}),
     });
+  }
+
+  let parsedNextAction: LearningSummaryNextAction | undefined;
+  if (value.nextAction !== undefined) {
+    if (!isRecord(value.nextAction)) return null;
+    const raw = value.nextAction;
+    if (typeof raw.title !== "string" || !raw.title.trim()) return null;
+    if (
+      raw.courseId !== undefined &&
+      (typeof raw.courseId !== "string" || !raw.courseId.trim())
+    ) {
+      return null;
+    }
+    const courseId = typeof raw.courseId === "string" ? raw.courseId : undefined;
+    if (raw.kind === "continue") {
+      if (raw.activityRef !== undefined) return null;
+      parsedNextAction = {
+        kind: "continue",
+        title: raw.title,
+        ...(courseId ? { courseId } : {}),
+      };
+    } else if (raw.kind === "activity") {
+      if (typeof raw.activityRef !== "string") return null;
+      const decoded = decodeActivityReference(raw.activityRef);
+      if (!decoded || decoded.date !== value.date) return null;
+      const matched = today.find(
+        (item) => item.activityRef === raw.activityRef,
+      );
+      if (!matched) return null;
+      const itemCourseId = matched.courseId;
+      if ((decoded.courseId ?? undefined) !== itemCourseId) return null;
+      if (courseId !== undefined && courseId !== itemCourseId) return null;
+      parsedNextAction = {
+        kind: "activity",
+        title: raw.title,
+        ...(courseId ? { courseId } : {}),
+        activityRef: raw.activityRef,
+      };
+    } else {
+      return null;
+    }
   }
 
   let associations: LearningSummaryAssociation[] | undefined;
@@ -756,8 +903,11 @@ function parseSummary(value: unknown): LearningSummaryFile | null {
     generatedAt: value.generatedAt,
     date: value.date,
     budgetMinutes: value.budgetMinutes,
+    ...(availableMinutes !== undefined ? { availableMinutes } : {}),
+    ...(budgetAssumption !== undefined ? { budgetAssumption } : {}),
     courses,
     today,
+    ...(parsedNextAction !== undefined ? { nextAction: parsedNextAction } : {}),
     ...(associations !== undefined ? { associations } : {}),
     ...(timeSource !== undefined ? { timeSource } : {}),
     ...(goalRisks !== undefined ? { goalRisks } : {}),
@@ -853,6 +1003,28 @@ function writeSummary(summary: LearningSummaryFile): void {
   writeFileAtomicSync(file, `${JSON.stringify(summary, null, "\t")}\n`);
 }
 
+const PS_FOLLOW_FRESHNESS_MS = 30 * 60 * 1000;
+
+function courseMappingKey(summary: LearningSummaryFile): string {
+  return JSON.stringify(
+    [...summary.courses]
+      .map((course) => [course.id, course.canvasCourseId ?? null] as const)
+      .sort((a, b) => a[0].localeCompare(b[0])),
+  );
+}
+
+/** The mapping Personal System could actually use from the previously published file. */
+function psVisibleCourseMapping(
+  result: LearningSummaryReadResult,
+  nowMs: number,
+): string | null {
+  if (result.status !== "current" || !result.summary) return null;
+  const generated = Date.parse(result.summary.generatedAt);
+  if (!Number.isFinite(generated)) return null;
+  if (nowMs - generated > PS_FOLLOW_FRESHNESS_MS) return null;
+  return courseMappingKey(result.summary);
+}
+
 /**
  * Serializes one export batch. Concurrent callers share the same chain, so a
  * burst of curriculum/queue events produces at most one trailing write.
@@ -864,6 +1036,10 @@ export function refreshLearningSummary(nowMs?: number): Promise<void> {
     .then(async () => {
       try {
         const startedAt = nowMs ?? nowProvider();
+        const previousMapping = psVisibleCourseMapping(
+          readLearningSummary(startedAt),
+          startedAt,
+        );
         let summary = await computeLearningSummary(startedAt);
         // A compute that started before midnight must not publish the old day
         // after the clock has already advanced.
@@ -874,6 +1050,25 @@ export function refreshLearningSummary(nowMs?: number): Promise<void> {
         }
         writeSummary(summary);
         lastError = null;
+        const mapping = courseMappingKey(summary);
+        const mappingEstablishedOrChanged =
+          mapping !== previousMapping &&
+          (summary.courses.length > 0 || previousMapping !== null);
+        if (
+          summary.timeSource === "ps-follow-slots" &&
+          mappingEstablishedOrChanged
+        ) {
+          // Publishing this summary may establish or change the course
+          // mapping Personal System uses to scope follow slots. Re-read its
+          // follow input once now that the summary is visible, then publish
+          // the corrected result before this refresh settles (including cold
+          // start, which awaits this before reporting ready).
+          const recheckAt = explicit ? startedAt : nowProvider();
+          let rechecked = await computeLearningSummary(recheckAt);
+          if (!explicit && summaryDate(nowProvider()) !== rechecked.date)
+            rechecked = await computeLearningSummary(nowProvider());
+          writeSummary(rechecked);
+        }
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err);
         console.error(

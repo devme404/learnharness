@@ -12,6 +12,7 @@
  *
  *   dtudy://today
  *   dtudy://today?budgetMinutes=180
+ *   dtudy://continue
  *   dtudy://course/MATH1207
  *   dtudy://course/MATH1207/resume
  *   dtudy://course/MATH1207/chapter/CH_ID
@@ -19,7 +20,7 @@
  */
 
 const SCHEME = "dtudy:";
-const HOSTS = new Set(["today", "course", "activity"]);
+const HOSTS = new Set(["today", "continue", "course", "activity"]);
 const ACTIVITY_REF = /^[A-Za-z0-9_-]{4,512}$/;
 const MAX_BUDGET_MINUTES = 1440;
 
@@ -100,6 +101,12 @@ function parseDeepLink(raw) {
 					: {}),
 			},
 		};
+	}
+
+	if (host === "continue") {
+		if (rawSegments.length > 0) return { ok: false, reason: "continue takes no path" };
+		if (query) return { ok: false, reason: "continue takes no parameters" };
+		return { ok: true, link: { kind: "continue" } };
 	}
 
 	if (host === "activity") {

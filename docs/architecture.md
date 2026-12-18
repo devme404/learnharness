@@ -360,7 +360,7 @@ and the course page is the place to sort it out.
 The packaged shell owns the `dtudy:` scheme. A development build never
 registers it, so it cannot steal the owner's handler. `electron/deep-link.cjs`
 is the whole security boundary: it accepts only `dtudy://today`,
-`dtudy://today?budgetMinutes=<0–1440>`, `dtudy://course/<id>`,
+`dtudy://today?budgetMinutes=<0–1440>`, `dtudy://continue`, `dtudy://course/<id>`,
 `dtudy://course/<id>/resume`, `dtudy://course/<id>/chapter/<id>` and
 `dtudy://activity/<opaque-ref>`. Everything else — another scheme, credentials,
 a port, a fragment, unknown paths, extra or repeated parameters, a second decode
@@ -374,8 +374,13 @@ for the local day; `/courses?course=…` selects the course, including a warm
 link while the Courses workspace is already mounted; `…/resume` opens the
 newest unfinished teaching session for the current chapter when one exists and
 otherwise just opens the course; `…/chapter/…` opens and locates the chapter,
-and a chapter from another course says so. No top-level link starts a session,
-calls a model or writes progress by itself except an explicit activity link.
+and a chapter from another course says so. `continue` carries no id or content:
+the renderer reads the current chat summaries and applies the same
+`findTodayContinueSession` pending-question/problem rule Today uses, opens the
+valid candidate through the existing `/chat/<id>` resume flow, or returns to
+Today when the candidate has disappeared. It never creates a session. No
+top-level link starts a session, calls a model or writes progress by itself
+except an explicit activity link.
 
 ### Exact activity starts (A2)
 
@@ -462,13 +467,28 @@ graph state or model settings.
 
 `src/server/learning-summary.ts` writes it from the same curriculum and queue
 the app shows, without the inbox hook (an export is a read, never a second
-consumer of inbox work) and without overwriting the explicit budget. Refreshes
-coalesce per event batch (curriculum, queue, epistemic, conversation record and
-chat-list changes, so lesson and practice Finish/reopen both republish results)
-and never emit queue events, so the export cannot loop. `POST
-/api/chats/:id/complete` flushes and awaits the summary before responding, so a
-completed activity is already published when the learner sees Finish succeed
-and switches back to Personal System for the first time.
+consumer of inbox work) and without overwriting the explicit budget. New
+exports separate the raw resolved budget (`budgetMinutes`) from the budget
+actually available after confirmed-slot and authorization clipping
+(`availableMinutes`) and retain the source in `budgetAssumption`; readers still
+accept older summaries that omit the two new fields as unknown availability.
+The optional `nextAction` uses the same `findTodayContinueSession` rule and real
+pending-question/problem flags as Today for `{kind:"continue",title,courseId?}`
+(no session id or chat content), otherwise `{kind:"activity",title,courseId?,activityRef}`
+for the first current queue item with a valid opaque activity reference;
+validation binds an activity action to a matching current `today` item, date
+and course. Refreshes coalesce per event batch (curriculum, queue, epistemic,
+conversation record and chat-list changes, so lesson and practice Finish/reopen
+both republish results) and never emit queue events, so the export cannot loop.
+When a refresh establishes or changes the course mapping Personal System uses to
+scope follow slots (or the previous summary was not current/fresh) and the
+queue used follow slots, it publishes the summary, re-reads Personal System
+follow input once with the new mapping visible, and publishes the corrected
+result before the refresh and cold-start readiness settle; an unchanged mapping
+does not re-read. `POST /api/chats/:id/complete` flushes and awaits the summary
+before responding, so a completed activity is already published when the
+learner sees Finish succeed and switches back to Personal System for the first
+time.
 Writes are atomic in the same directory; a failure keeps the last complete file
 and is surfaced by both routes. Readers classify the file as current, stale (an
 earlier day), missing or invalid. Any date mismatch (including a future date
@@ -477,9 +497,10 @@ other day's plan and budget; unknown versions and duplicate identities are
 invalid rather than empty. The contract is version 1 with required zone-aware
 `generatedAt`, Shanghai `date`, integer `budgetMinutes` (0 is a real value),
 `courses[]` and `today[]`; optional compatible extensions such as a single-
-segment `activityRef` do not bump the version and older readers ignore unknown
-fields. Breaking changes require a new reader, joint verification and a
-coordinated writer switch before removing the transition. Export generation time
+segment `activityRef`, `availableMinutes`, `budgetAssumption` and `nextAction`
+do not bump the version and older readers ignore unknown fields. Breaking
+changes require a new reader, joint verification and a coordinated writer switch
+before removing the transition. Export generation time
 is distinct from the source observation time, and a same-day summary older than
 30 minutes is only historical, never a basis for automatic writes.
 
@@ -523,21 +544,36 @@ today's explicit budget. `compare` requires matching digests and the
 Asia/Shanghai timezone, simulates baseline versus candidate added slots over the
 same pure M1 math (bounded to 128 candidates) and writes nothing.
 
-Segmented scheduling accepts per-day confirmed slots: overlapping/adjacent
-windows are unioned for capacity, the effective budget is capped by slot
-minutes, and each continuous activity must fit whole inside one slot (warmups
-stay contiguous before encoding, short slots favor review, unplaced items keep
-their reason). The same slot input feeds today's queue, the horizon simulation
-and preview. When Personal System exposes an effective `followConfirmed`
-authorization, Dtudy reads its read-only `/api/learning/planner-input` endpoint
-and uses those clipped confirmed slots and daily cap; a same-day manual budget
-(including zero) still wins and an unavailable PS service falls back to
-autonomous Dtudy scheduling without caching old permission. In the day input
-contract an omitted `slots` key means no confirmed-slot override (normal budget
-resolution applies); an explicit `slots: []` means confirmed zero slots for
-that day and caps capacity to zero. Personal System's planner baseline omits the
-property on days without study intervals, while follow input keeps explicit
-per-day confirmed slots.
+Segmented scheduling accepts per-day confirmed slots, each optionally carrying
+a Dtudy `courseId`: omitted means a general slot, same-course windows merge by
+union, a course-specific window overrides a general window in their overlap,
+and overlaps between different course-specific windows are excluded from every
+course. An invalid or unknown course designation is never downgraded to a
+general slot; its interval is reserved as a conflict, so overlapping general
+and other-course windows lose that overlap instead of opening it to another
+course. The effective available budget is the raw resolved daily budget capped
+by effective slot minutes and hard ceilings, while the raw budget is retained
+separately (`rawBudgetMinutes` in queue/day plans, summary `budgetMinutes`, and
+clipped `availableMinutes`); each continuous activity must fit whole inside one
+matching-course or general slot (warmups stay contiguous before encoding, short
+slots favor review, unplaced items keep their reason). The same slot input
+feeds today's queue, the horizon simulation and preview. When Personal System
+exposes an effective `followConfirmed` authorization, Dtudy reads its read-only
+`/api/learning/planner-input` endpoint and uses those clipped confirmed slots
+and daily cap; a same-day manual budget (including zero) still wins, an
+unavailable PS service or disabled follow falls back to autonomous Dtudy
+scheduling without caching old permission, and an enabled follow containing an
+invalid or unknown course designation stays in follow mode with that interval
+reserved as a conflict rather than disabling follow into unlimited autonomous
+scheduling. In the day input contract an omitted `slots` key means no
+confirmed-slot override (normal budget resolution applies); an explicit
+`slots: []` means confirmed zero slots for that day and caps capacity to zero.
+Personal System's planner baseline omits the property on days without study
+intervals, while follow input keeps explicit per-day confirmed slots; when
+following has a confirmed calendar projection, baseline days sent to `compare`
+and `scenarios` also keep explicit slots (including `slots: []` for
+zero-capacity days), while non-follow snapshots send explicit empty slots only
+when scheduled study existed but was clipped away.
 
 The explicit daily budget lives in `data/learning-budget.json` and applies to
 every queue read for that local day — `0` is a real budget. Reads never write
@@ -591,8 +627,11 @@ date's adopted override, active constraints, or the term default; today's
 explicit budget (including `0`) never copies into future days. Blackout dates,
 an explicit zero and hard availability-window ceilings are applied after minimum
 floors in an order-independent way, so a minimum constraint can never re-open a
-blocked day. Queue responses expose both the day plan and the assumption used
-(`manual_today`, `adopted`, `term_default`, `fallback_default`); the channel
+blocked day. Each day plan keeps the raw resolved budget separate from the
+effective available budget after slot/hard-ceiling clipping (and scenario budget
+adjustments use the raw amount, never the slot-clipped remainder). Queue
+responses expose both the day plan and the assumption used (`manual_today`,
+`adopted`, `term_default`, `fallback_default`); the channel
 accepts the caller's per-day `budgetAssumption` provenance alongside
 `budgetMinutes`, and scenario simulations keep every unadjusted day's source
 while explicitly marking only adjusted dates `scenario_override` instead of
@@ -712,14 +751,18 @@ period invalidates the suggestion query on both ends.
 The real `Home` owns the queue and mounts one `useLearningRollover` hook (the
 uncontrolled standalone `TodayQueueHome` reuses the same hook, never both on one
 page). It watches the visible midnight boundary and visibility/focus/desktop
-wake through one coalesced path: read `/api/learning/summary`; if the summary is
-already today fetch the queue, otherwise request one coalesced export and then
-fetch the queue. Concurrent events share the in-flight run; a late response for
-an older day is discarded and triggers one fresh run for the new day. While a
-crossed day is recomputing, or after failure, the old queue is hidden and the
-page shows refreshing/error with a manual Retry instead of yesterday's
-suggestions. Unmount clears timers/listeners and aborts in-flight requests; no
-teaching messages are resent or pending questions dropped.
+wake through one coalesced path: request one coalesced export with `POST
+/api/learning/summary` (even for a same-day return, so Personal System picks up
+same-day confirmed-slot changes, with no prior GET probe) and then fetch the
+queue. Summary failure does not block independently fetching today's queue.
+Concurrent events and repeated focus/visibility in one batch share the single
+in-flight run; a late response for an older day is neither committed nor
+reported as loaded and triggers one fresh run for the new day. While a crossed
+day is recomputing, or when today's queue read fails, the old queue is hidden
+and the page shows refreshing/error with a manual Retry instead of yesterday's
+suggestions; a failed same-day refresh keeps the already-valid queue. No
+polling is added. Unmount clears timers/listeners and aborts in-flight requests;
+no teaching messages are resent or pending questions dropped.
 
 ### Courses layout and window floor (F2)
 

@@ -249,6 +249,9 @@ describe("learning summary", () => {
     assert.match(raw.generatedAt, /^2030-03-05T18:00:00\+08:00$/);
     assert.equal(raw.date, summaryDate(nowMs));
     assert.equal(raw.budgetMinutes, 60);
+    assert.equal(raw.availableMinutes, 60);
+    assert.equal(raw.budgetAssumption, "fallback_default");
+    assert.equal(raw.nextAction, undefined);
     assert.deepEqual(
       raw.courses.map((course: { id: string }) => course.id),
       ["MATH1207", "EE2303"],
@@ -281,6 +284,8 @@ describe("learning summary", () => {
       generatedAt: summaryTimestamp(nowMs),
       date: "2030-03-04",
       budgetMinutes: 60,
+      availableMinutes: 60,
+      budgetAssumption: "term_default",
       courses: [],
       today: [],
     };
@@ -302,6 +307,102 @@ describe("learning summary", () => {
 
     write({ ...base, version: 2, date: "2030-03-05" });
     assert.equal(readLearningSummary(nowMs).status, "invalid");
+
+    write({ ...base, date: "2030-03-05", availableMinutes: 61 });
+    assert.equal(readLearningSummary(nowMs).status, "invalid");
+    write({ ...base, date: "2030-03-05", budgetAssumption: "scenario_override" });
+    assert.equal(readLearningSummary(nowMs).status, "invalid");
+    write({ ...base, date: "2030-03-05", availableMinutes: 30 });
+    assert.equal(readLearningSummary(nowMs).status, "current");
+
+    write({
+      ...base,
+      date: "2030-03-05",
+      nextAction: { kind: "continue", title: "Waiting", courseId: "C" },
+    });
+    assert.deepEqual(readLearningSummary(nowMs).summary?.nextAction, {
+      kind: "continue",
+      title: "Waiting",
+      courseId: "C",
+    });
+    write({
+      ...base,
+      date: "2030-03-05",
+      nextAction: { kind: "continue", title: "Waiting", activityRef: "a1_bad" },
+    });
+    assert.equal(readLearningSummary(nowMs).status, "invalid");
+
+    const actionRef = encodeActivityReference({
+      date: "2030-03-05",
+      courseId: "C",
+      itemId: "q:new_encode:n1",
+    });
+    write({
+      ...base,
+      date: "2030-03-05",
+      today: [
+        {
+          courseId: "C",
+          title: "Next",
+          action: "new_encode",
+          minutes: 20,
+          activityRef: actionRef,
+        },
+      ],
+      nextAction: {
+        kind: "activity",
+        title: "Next",
+        courseId: "C",
+        activityRef: actionRef,
+      },
+    });
+    assert.deepEqual(readLearningSummary(nowMs).summary?.nextAction, {
+      kind: "activity",
+      title: "Next",
+      courseId: "C",
+      activityRef: actionRef,
+    });
+    write({
+      ...base,
+      date: "2030-03-05",
+      today: [
+        {
+          courseId: "C",
+          title: "Next",
+          action: "new_encode",
+          minutes: 20,
+          activityRef: actionRef,
+        },
+      ],
+      nextAction: {
+        kind: "activity",
+        title: "Next",
+        courseId: "D",
+        activityRef: actionRef,
+      },
+    });
+    assert.equal(readLearningSummary(nowMs).status, "invalid");
+    write({
+      ...base,
+      date: "2030-03-05",
+      nextAction: {
+        kind: "activity",
+        title: "Next",
+        courseId: "C",
+        activityRef: actionRef,
+      },
+    });
+    assert.equal(
+      readLearningSummary(nowMs).status,
+      "invalid",
+      "an activity action must match a current today item",
+    );
+
+    const legacy = { ...base, date: "2030-03-05" } as Record<string, unknown>;
+    delete legacy.availableMinutes;
+    delete legacy.budgetAssumption;
+    write(legacy);
+    assert.equal(readLearningSummary(nowMs).status, "current");
 
     write({
       ...base,
@@ -386,6 +487,8 @@ describe("learning summary", () => {
     let stored = JSON.parse(fs.readFileSync(learningSummaryPath(), "utf-8"));
     assert.equal(stored.date, "2030-03-05");
     assert.equal(stored.budgetMinutes, 0, "0 is a real rest-day budget");
+    assert.equal(stored.availableMinutes, 0);
+    assert.equal(stored.budgetAssumption, "manual_today");
     setLearningSummaryClock(() => after);
     await refreshLearningSummary();
     stored = JSON.parse(fs.readFileSync(learningSummaryPath(), "utf-8"));
@@ -395,6 +498,8 @@ describe("learning summary", () => {
       60,
       "the active term default applies on the new day",
     );
+    assert.equal(stored.availableMinutes, 60);
+    assert.equal(stored.budgetAssumption, "fallback_default");
     setLearningSummaryClock(null);
     stopLearningSummaryExport();
   });

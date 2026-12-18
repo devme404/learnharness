@@ -186,12 +186,11 @@ function visibleText() {
 }
 
 describe("S3 Home rollover", () => {
-  it("visible midnight refreshes summary once then queue; hidden 3 days restores; focus+visibility coalesce", async (t) => {
+  it("visible midnight republishes summary once then queue; hidden 3 days restores; focus+visibility coalesce same-day", async (t) => {
     // 2026-03-05 23:59:59 Asia/Shanghai
     t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-03-05T15:59:59Z") });
     (globalThis as unknown as { __tick: (ms: number) => void }).__tick = (ms) => t.mock.timers.tick(ms);
     (globalThis as unknown as { __mockTimers: { reset(): void } }).__mockTimers = t.mock.timers;
-    let summaryCurrent = false;
     let queueDay = learningDateIso();
     let itemLabel = "DAY_ONE_ITEM";
     const counts = { summaryGet: 0, summaryPost: 0, queue: 0 };
@@ -204,16 +203,11 @@ describe("S3 Home rollover", () => {
       if (url.includes("/api/learning/summary")) {
         if (init?.method === "POST") {
           counts.summaryPost++;
-          summaryCurrent = true;
           const day = learningDateIso();
           return Response.json({ status: "current", summary: { version: 1, generatedAt: new Date().toISOString(), date: day, budgetMinutes: 60, courses: [], today: [] } });
         }
         counts.summaryGet++;
-        return Response.json(
-          summaryCurrent
-            ? { status: "current", summary: { version: 1, generatedAt: new Date().toISOString(), date: learningDateIso(), budgetMinutes: 60, courses: [], today: [] } }
-            : { status: "stale", summary: { version: 1, generatedAt: new Date().toISOString(), date: "2026-03-05", budgetMinutes: 0, courses: [], today: [] } },
-        );
+        return Response.json({ status: "stale", summary: { version: 1, generatedAt: new Date().toISOString(), date: "2026-03-05", budgetMinutes: 0, courses: [], today: [] } });
       }
       if (url.includes("/api/queue")) {
         counts.queue++;
@@ -235,13 +229,12 @@ describe("S3 Home rollover", () => {
     await flush(10);
     assert.match(visibleText(), /DAY_TWO_ITEM/);
     assert.doesNotMatch(visibleText(), /DAY_ONE_ITEM/);
-    assert.ok(counts.summaryGet >= 1);
+    assert.equal(counts.summaryGet, 0, "resume never probes with GET before POST");
     assert.equal(counts.summaryPost, 1);
     assert.equal(counts.queue, 2);
     const afterMidnight = { ...counts };
 
-    // Focus + visibility together coalesce into one check.
-    summaryCurrent = true;
+    // Focus + visibility together coalesce into one same-day republish + queue read.
     await act(async () => {
       document.dispatchEvent(new dom.window.Event("visibilitychange"));
       window.dispatchEvent(new dom.window.Event("focus"));
@@ -249,15 +242,17 @@ describe("S3 Home rollover", () => {
       await Promise.resolve();
     });
     await flush(10);
-    assert.equal(counts.summaryPost, afterMidnight.summaryPost);
+    assert.equal(counts.summaryGet, 0);
+    assert.equal(counts.summaryPost, afterMidnight.summaryPost + 1);
     assert.equal(counts.queue, afterMidnight.queue + 1);
+    const afterSameDay = { ...counts };
 
     // Hidden across three days: no fetch while hidden; restoring refreshes.
     visibility = "hidden";
     await flush(3 * 86_400_000);
+    assert.deepEqual(counts, afterSameDay, "no fetch while hidden");
     const beforeHiddenRestore = { ...counts };
     visibility = "visible";
-    summaryCurrent = false;
     await act(async () => {
       document.dispatchEvent(new dom.window.Event("visibilitychange"));
       await Promise.resolve();
@@ -265,40 +260,58 @@ describe("S3 Home rollover", () => {
       await Promise.resolve();
     });
     await flush(10);
+    assert.equal(counts.summaryGet, 0);
     assert.equal(counts.summaryPost, beforeHiddenRestore.summaryPost + 1);
     assert.equal(counts.queue, beforeHiddenRestore.queue + 1);
     assert.match(visibleText(), /DAY_TWO_ITEM/);
   });
 
-  it("shows refresh failure instead of yesterday, retries manually, and cleans up on unmount", async (t) => {
+  it("keeps reading today's queue when summary republish fails, reports queue failure instead of yesterday, retries manually, and cleans up on unmount", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-03-05T15:59:59Z") });
     (globalThis as unknown as { __tick: (ms: number) => void }).__tick = (ms) => t.mock.timers.tick(ms);
     (globalThis as unknown as { __mockTimers: { reset(): void } }).__mockTimers = t.mock.timers;
     let failSummary = false;
     let failQueue = false;
-    globalThis.fetch = (async (input) => {
+    let summaryPosts = 0;
+    let queueCalls = 0;
+    globalThis.fetch = (async (input, init) => {
       const url = String(input);
       if (url.includes("/api/models")) return Response.json({ providers: [], models: [], slots: { strong: null, cheap: null, vision: null } });
       if (url.includes("/api/plugins")) return Response.json({ plugins: [] });
       if (url.includes("/api/learning/summary")) {
+        if (init?.method === "POST") summaryPosts++;
         if (failSummary) return new Response("down", { status: 503 });
         return Response.json({ status: "current", summary: { version: 1, generatedAt: new Date().toISOString(), date: learningDateIso(), budgetMinutes: 60, courses: [], today: [] } });
       }
       if (url.includes("/api/queue")) {
+        queueCalls++;
         if (failQueue) return new Response("down", { status: 503 });
-        return Response.json(queue("OLD_QUEUE_ITEM"));
+        return Response.json(queue(`QUEUE_${queueCalls}`));
       }
       return Response.json({});
     }) as typeof fetch;
     await mountHome();
     await flush();
-    assert.match(visibleText(), /OLD_QUEUE_ITEM/);
+    assert.match(visibleText(), /QUEUE_1/);
+    // Summary republish fails across midnight, but today's queue is still fetched.
     failSummary = true;
     await flush(1000);
     await flush(20);
-    assert.ok(document.querySelector('[data-testid="today-queue-rollover"][data-state="error"]'));
-    assert.doesNotMatch(visibleText(), /OLD_QUEUE_ITEM/);
+    assert.equal(summaryPosts, 1);
+    assert.equal(queueCalls, 2);
+    assert.match(visibleText(), /QUEUE_2/);
+    assert.doesNotMatch(visibleText(), /QUEUE_1/);
+    assert.equal(document.querySelector('[data-testid="today-queue-rollover"]'), null);
+    // A queue failure hides yesterday's queue, shows the error and retries manually.
     failSummary = false;
+    failQueue = true;
+    await flush(86_400_000);
+    await flush(20);
+    assert.equal(summaryPosts, 2);
+    assert.equal(queueCalls, 3);
+    assert.ok(document.querySelector('[data-testid="today-queue-rollover"][data-state="error"]'));
+    assert.doesNotMatch(visibleText(), /QUEUE_2/);
+    failQueue = false;
     const retry = document.querySelector<HTMLElement>('[data-testid="today-queue-rollover-retry"]');
     assert.ok(retry);
     await act(async () => {
@@ -307,7 +320,7 @@ describe("S3 Home rollover", () => {
       await Promise.resolve();
     });
     await flush(10);
-    assert.match(visibleText(), /OLD_QUEUE_ITEM/);
+    assert.match(visibleText(), /QUEUE_4/);
     // Unmount removes listeners/timers.
     await act(async () => root?.unmount());
     root = null;
@@ -320,6 +333,82 @@ describe("S3 Home rollover", () => {
     window.dispatchEvent(new dom.window.Event("focus"));
     await flush(2 * 86_400_000);
     assert.equal(callsAfterUnmount, 0);
+  });
+
+  it("republishes before fetching a same-day queue on one focus batch, survives summary failure and does not loop", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-03-05T02:00:00Z") });
+    (globalThis as unknown as { __tick: (ms: number) => void }).__tick = (ms) => t.mock.timers.tick(ms);
+    (globalThis as unknown as { __mockTimers: { reset(): void } }).__mockTimers = t.mock.timers;
+    let queueCalls = 0;
+    let summaryPosts = 0;
+    let summaryGets = 0;
+    let failSummary = false;
+    let revision = 0;
+    const order: string[] = [];
+    globalThis.fetch = (async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/models")) return Response.json({ providers: [], models: [], slots: { strong: null, cheap: null, vision: null } });
+      if (url.includes("/api/plugins")) return Response.json({ plugins: [] });
+      if (url.includes("/api/learning/summary")) {
+        if (init?.method === "POST") {
+          order.push("summary");
+          summaryPosts++;
+          if (failSummary) return new Response("down", { status: 503 });
+          revision++;
+          return Response.json({ status: "current", summary: { version: 1, generatedAt: new Date().toISOString(), date: learningDateIso(), budgetMinutes: 60, courses: [], today: [] } });
+        }
+        order.push("summary-get");
+        summaryGets++;
+        return Response.json({ status: "current", summary: { version: 1, generatedAt: new Date().toISOString(), date: learningDateIso(), budgetMinutes: 60, courses: [], today: [] } });
+      }
+      if (url.includes("/api/queue")) {
+        order.push("queue");
+        queueCalls++;
+        return Response.json(queue(revision === 0 ? "BEFORE_SLOT_CHANGE" : `AFTER_SLOT_CHANGE_${queueCalls - 1}`));
+      }
+      return Response.json({});
+    }) as typeof fetch;
+    await mountHome();
+    await flush();
+    assert.match(visibleText(), /BEFORE_SLOT_CHANGE/);
+    assert.equal(queueCalls, 1);
+    assert.equal(summaryPosts, 0);
+    // Personal System changes confirmed study slots on the same day.
+    await act(async () => {
+      document.dispatchEvent(new dom.window.Event("visibilitychange"));
+      window.dispatchEvent(new dom.window.Event("focus"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await flush(10);
+    assert.equal(summaryGets, 0, "resume posts instead of GET probing");
+    assert.equal(summaryPosts, 1, "one focus batch triggers at most one recompute");
+    assert.equal(queueCalls, 2);
+    assert.deepEqual(order, ["queue", "summary", "queue"]);
+    assert.match(visibleText(), /AFTER_SLOT_CHANGE_1/);
+    assert.doesNotMatch(visibleText(), /BEFORE_SLOT_CHANGE/);
+    assert.equal(document.querySelector('[data-testid="today-queue-rollover"]'), null);
+    // Time passing without a new event does not trigger polling or a loop.
+    await flush(60_000);
+    await flush(10);
+    assert.equal(summaryPosts, 1);
+    assert.equal(queueCalls, 2);
+    // A same-day republish failure still fetches today's independent queue.
+    failSummary = true;
+    await act(async () => {
+      window.dispatchEvent(new dom.window.Event("focus"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await flush(10);
+    assert.equal(summaryPosts, 2);
+    assert.equal(queueCalls, 3);
+    assert.match(visibleText(), /AFTER_SLOT_CHANGE_2/);
+    assert.equal(document.querySelector('[data-testid="today-queue-rollover"]'), null);
+    await flush(60_000);
+    await flush(10);
+    assert.equal(summaryPosts, 2);
+    assert.equal(queueCalls, 3);
   });
 
   it("discards a late queue response from an older day and applies only the newer day", async (t) => {

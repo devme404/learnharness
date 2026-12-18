@@ -15,6 +15,7 @@ process.env.XDG_DATA_HOME = path.join(TMP_ROOT, "xdg");
 
 const { stores } = await import("../src/server/stores.ts");
 const {
+  compareTimeCandidates,
   simulateLearningScenarios,
   LearningChannelError,
 } = await import("../src/server/learning-channel-service.ts");
@@ -205,8 +206,8 @@ describe("C7.1 pure learning scenarios", () => {
     }
     assert.deepEqual(first.baseline, second.baseline);
 
-    const baselineBudget = first.baseline.dayBudgets[0]!.budgetMinutes;
-    const reduced = firstById["reduce"]!.summary.dayBudgets[0]!.budgetMinutes;
+    const baselineBudget = first.baseline.dayBudgets[0]!.rawBudgetMinutes;
+    const reduced = firstById["reduce"]!.summary.dayBudgets[0]!.rawBudgetMinutes;
     assert.equal(reduced, Math.max(0, baselineBudget - 30));
     const blackout = firstById["blackout"]!.summary.dayBudgets[0]!;
     assert.equal(blackout.budgetMinutes, 0);
@@ -344,6 +345,207 @@ describe("C7.1 pure learning scenarios", () => {
       const state = stores.curriculumStore.readState();
       stores.curriculumStore.writeState({ ...state, constraints: [] });
     }
+  });
+
+  it("uses raw budgets for slot recovery and protects blackout and manual zero days", () => {
+    const date = "2030-03-05";
+    const result = simulateLearningScenarios(
+      {
+        nowMs: NOW_MS,
+        timezone: "Asia/Shanghai",
+        horizonDays: 14,
+        days: [
+          {
+            date,
+            budgetMinutes: 60,
+            slots: [{ start: "09:00", end: "09:30" }],
+          },
+        ],
+        scenarios: [
+          {
+            id: "add-general",
+            changes: { addSlots: [{ date, start: "10:00", end: "10:30" }] },
+          },
+          {
+            id: "raise-budget",
+            changes: { budgetAdjustments: [{ date, deltaMinutes: 30 }] },
+          },
+          {
+            id: "blackout-and-raise",
+            changes: {
+              blackoutDates: [date],
+              budgetAdjustments: [{ date, deltaMinutes: 60 }],
+              addSlots: [{ date, start: "10:00", end: "10:30" }],
+            },
+          },
+        ],
+      },
+      { now: () => NOW_MS },
+    );
+    const dayOf = (summary: { dayBudgets: Array<{ date: string }> }) =>
+      summary.dayBudgets.find((day) => day.date === date) as unknown as Record<string, unknown>;
+    const baselineDay = dayOf(result.baseline);
+    assert.equal(baselineDay.rawBudgetMinutes, 60);
+    assert.equal(baselineDay.budgetMinutes, 30);
+    const byId = Object.fromEntries(
+      result.scenarios.map((scenario) => [scenario.id, scenario]),
+    );
+    const recoveredDay = dayOf(byId["add-general"]!.summary);
+    assert.equal(recoveredDay.rawBudgetMinutes, 60);
+    assert.equal(recoveredDay.budgetMinutes, 60);
+    const raisedDay = dayOf(byId["raise-budget"]!.summary);
+    assert.equal(raisedDay.rawBudgetMinutes, 90);
+    assert.equal(raisedDay.budgetMinutes, 30);
+    assert.equal(raisedDay.assumption, "scenario_override");
+    const protectedDay = dayOf(byId["blackout-and-raise"]!.summary);
+    assert.equal(protectedDay.rawBudgetMinutes, 0);
+    assert.equal(protectedDay.budgetMinutes, 0);
+    assert.equal(protectedDay.hardBlocked, true);
+    assert.equal(protectedDay.assumption, baselineDay.assumption);
+
+    writeExplicitBudget(0, NOW_MS);
+    try {
+      const manual = simulateLearningScenarios(
+        {
+          nowMs: NOW_MS,
+          timezone: "Asia/Shanghai",
+          horizonDays: 14,
+          days: [
+            {
+              date,
+              budgetMinutes: 60,
+              slots: [{ start: "09:00", end: "09:30" }],
+            },
+          ],
+          scenarios: [
+            {
+              id: "manual-raise",
+              changes: {
+                budgetAdjustments: [{ date, deltaMinutes: 60 }],
+                addSlots: [{ date, start: "10:00", end: "10:30" }],
+              },
+            },
+          ],
+        },
+        { now: () => NOW_MS },
+      );
+      const manualBaseline = dayOf(manual.baseline);
+      assert.equal(manualBaseline.assumption, "manual_today");
+      assert.equal(manualBaseline.rawBudgetMinutes, 0);
+      assert.equal(manualBaseline.budgetMinutes, 0);
+      const manualScenario = dayOf(manual.scenarios[0]!.summary);
+      assert.equal(manualScenario.assumption, "manual_today");
+      assert.equal(manualScenario.rawBudgetMinutes, 0);
+      assert.equal(manualScenario.budgetMinutes, 0);
+    } finally {
+      clearExplicitBudget();
+    }
+  });
+
+  it("keeps course-specific slots strict across compare and scenarios", () => {
+    const dates = Array.from({ length: 14 }, (_, index) =>
+      new Date(Date.UTC(2030, 2, 5) + index * 86_400_000).toISOString().slice(0, 10),
+    );
+    const extraDate = "2030-03-06";
+    const days = dates.map((date) => ({
+      date,
+      budgetMinutes: date === extraDate ? 60 : 0,
+      slots: [] as Array<{ start: string; end: string; courseId?: string }>,
+    }));
+    const candidateParams = {
+      nowMs: NOW_MS,
+      timezone: "Asia/Shanghai",
+      horizonDays: 14,
+      days,
+      candidates: [
+        {
+          id: "c1-slot",
+          addedSlots: [
+            { date: extraDate, start: "09:00", end: "09:40", courseId: "c1" },
+          ],
+        },
+        {
+          id: "c2-slot",
+          addedSlots: [
+            { date: extraDate, start: "09:00", end: "09:40", courseId: "c2" },
+          ],
+        },
+        {
+          id: "unknown-slot",
+          addedSlots: [
+            { date: extraDate, start: "09:00", end: "09:40", courseId: "ghost" },
+          ],
+        },
+      ],
+    };
+    const compared = compareTimeCandidates(candidateParams, { now: () => NOW_MS });
+    const dayOfCandidate = (id: string) =>
+      compared.candidates
+        .find((candidate) => candidate.id === id)!
+        .summary.dayBudgets.find((day) => day.date === extraDate)!;
+    assert.equal(dayOfCandidate("c1-slot").rawBudgetMinutes, 60);
+    assert.equal(dayOfCandidate("c1-slot").budgetMinutes, 40);
+    assert.equal(dayOfCandidate("c2-slot").budgetMinutes, 40);
+    assert.equal(dayOfCandidate("unknown-slot").budgetMinutes, 0);
+    const changedMilestones = (id: string) =>
+      compared.candidates
+        .find((candidate) => candidate.id === id)!
+        .milestoneChanges.map((change) => String(change.milestoneId))
+        .sort();
+    assert.deepEqual(changedMilestones("c1-slot"), ["m1"]);
+    assert.deepEqual(changedMilestones("c2-slot"), ["m2"]);
+    assert.deepEqual(changedMilestones("unknown-slot"), []);
+
+    const scenarioResult = simulateLearningScenarios(
+      {
+        nowMs: NOW_MS,
+        timezone: "Asia/Shanghai",
+        horizonDays: 14,
+        days,
+        scenarios: [
+          {
+            id: "c1-add",
+            changes: {
+              addSlots: [
+                { date: extraDate, start: "09:00", end: "09:40", courseId: "c1" },
+              ],
+            },
+          },
+          {
+            id: "c2-add",
+            changes: {
+              addSlots: [
+                { date: extraDate, start: "09:00", end: "09:40", courseId: "c2" },
+              ],
+            },
+          },
+          {
+            id: "unknown-add",
+            changes: {
+              addSlots: [
+                { date: extraDate, start: "09:00", end: "09:40", courseId: "ghost" },
+              ],
+            },
+          },
+        ],
+      },
+      { now: () => NOW_MS },
+    );
+    const scenarioById = Object.fromEntries(
+      scenarioResult.scenarios.map((scenario) => [scenario.id, scenario]),
+    );
+    const scenarioDay = (id: string) =>
+      scenarioById[id]!.summary.dayBudgets.find((day) => day.date === extraDate)!;
+    assert.equal(scenarioDay("c1-add").rawBudgetMinutes, 60);
+    assert.equal(scenarioDay("c1-add").budgetMinutes, 40);
+    assert.equal(scenarioDay("c2-add").budgetMinutes, 40);
+    assert.equal(scenarioDay("unknown-add").budgetMinutes, 0);
+    assert.equal(scenarioById["c1-add"]!.changes.addSlots![0]!.courseId, "c1");
+    const impacted = (id: string) =>
+      scenarioById[id]!.milestoneImpacts.map((impact) => String(impact.milestoneId)).sort();
+    assert.deepEqual(impacted("c1-add"), ["m1"]);
+    assert.deepEqual(impacted("c2-add"), ["m2"]);
+    assert.deepEqual(impacted("unknown-add"), []);
   });
 
   it("rejects version changes, unknown changes and malformed slots without side effects", () => {

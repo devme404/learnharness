@@ -179,6 +179,9 @@ function sampleQueue(): TodayQueueData {
 		],
 		totalMinutes: 30,
 		budgetMinutes: 60,
+		rawBudgetMinutes: 60,
+		budgetAssumption: "term_default",
+		timeSource: "dtudy-autonomous",
 		remainingMinutes: 30,
 		energyLevel: 0.7,
 		blockedByConstraints: [],
@@ -986,10 +989,18 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 
 		const rail = document.querySelector('[data-testid="today-rail-budget"]');
 		assert.ok(rail?.textContent?.includes("30 / 60 min"));
+		assert.ok(rail?.textContent?.includes("Budget 60 min · Available 60 min"));
 		assert.ok(rail?.textContent?.includes("30 min left in plan"));
 		assert.ok(rail?.textContent?.includes("Planned estimate — not measured."));
+		assert.equal(rail?.getAttribute("data-budget-raw"), "60");
+		assert.equal(rail?.getAttribute("data-budget-available"), "60");
+		assert.equal(rail?.getAttribute("data-budget-planned"), "30");
 		const chart = document.querySelector('[data-testid="today-time-allocation"]');
 		assert.ok(chart);
+		assert.equal(
+			chart.querySelector('[data-testid="today-budget-track"]')?.getAttribute("data-available-minutes"),
+			"60",
+		);
 		const segments = chart.querySelectorAll('[data-testid^="today-budget-segment-"]');
 		assert.equal(segments.length, 2);
 		assert.equal(segments[0]?.getAttribute("data-minutes"), "20");
@@ -1019,7 +1030,7 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		}));
 		const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
 		assert.ok(html.includes('data-testid="today-budget-threshold"'));
-		assert.ok(html.includes("Over budget by 30 min"));
+		assert.ok(html.includes("Over available time by 30 min"));
 		assert.ok(html.includes("90 / 60 min"));
 		assert.equal(html.split('data-testid="today-budget-segment-').length - 1, 3);
 		const active = html.match(/data-testid="today-budget-active"[^>]*style="([^"]*)"/);
@@ -1050,7 +1061,7 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 
 	it("handles zero-budget and empty allocations without fake duration or NaN", () => {
 		const zeroBudget = renderToStaticMarkup(
-			<TimeAllocation items={sampleQueue().items} totalMinutes={30} budgetMinutes={0} />,
+			<TimeAllocation items={sampleQueue().items} totalMinutes={30} availableMinutes={0} />,
 		);
 		assert.equal(zeroBudget.split('data-testid="today-budget-segment-').length - 1, 2);
 		const active = zeroBudget.match(/data-testid="today-budget-active"[^>]*style="([^"]*)"/);
@@ -1059,7 +1070,7 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		assert.match(threshold?.[1] ?? "", /left:\s*0(?:\.0+)?%/);
 
 		const empty = renderToStaticMarkup(
-			<TimeAllocation items={[]} totalMinutes={0} budgetMinutes={60} />,
+			<TimeAllocation items={[]} totalMinutes={0} availableMinutes={60} />,
 		);
 		assert.ok(empty.includes('data-testid="today-budget-track"'));
 		assert.ok(!empty.includes('data-testid="today-budget-active"'));
@@ -1069,7 +1080,7 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		assert.ok(!empty.includes("NaN"));
 
 		const emptyZero = renderToStaticMarkup(
-			<TimeAllocation items={[]} totalMinutes={0} budgetMinutes={0} />,
+			<TimeAllocation items={[]} totalMinutes={0} availableMinutes={0} />,
 		);
 		assert.ok(!emptyZero.includes('data-testid="today-budget-threshold"'));
 		assert.ok(!emptyZero.includes('data-testid="today-budget-active"'));
@@ -1104,6 +1115,81 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		assert.ok(!mainLegend.includes("truncate"));
 		assert.equal(mainLegend.split('data-testid="today-budget-legend-').length - 1, 5);
 		assert.equal(html.split('data-testid="today-budget-legend-').length - 1, 8);
+	});
+
+	it("shows raw budget, clipped available minutes and plan status separately", () => {
+		const queue = sampleQueue();
+		queue.budgetMinutes = 40;
+		queue.rawBudgetMinutes = 60;
+		queue.budgetAssumption = "term_default";
+		queue.timeSource = "ps-follow-slots";
+		queue.dayBudgets = [
+			{
+				date: learningDateIso(),
+				budgetMinutes: 40,
+				rawBudgetMinutes: 60,
+				plannedMinutes: 30,
+				assumption: "term_default",
+				blockedByConstraints: [],
+				hardBlocked: false,
+				slotMinutes: 40,
+				slotsConfirmed: true,
+			},
+		];
+		const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+		assert.ok(html.includes('data-testid="today-rail-budget"'));
+		assert.ok(html.includes("30 / 40 min"));
+		assert.ok(html.includes("Budget 60 min · Available 40 min"));
+		assert.ok(html.includes("10 min left in plan"));
+		assert.ok(html.includes("Limited to 40 min of confirmed study time"));
+		assert.ok(!html.includes("Budget fully planned"));
+		const track = html.match(/data-testid="today-budget-track"[^>]*data-available-minutes="(\d+)"/);
+		assert.equal(track?.[1], "40");
+	});
+
+	it("explains a zero-gap day from confirmed slots instead of claiming the budget is fully planned", () => {
+		const queue = sampleQueue();
+		queue.items = [];
+		queue.totalMinutes = 0;
+		queue.budgetMinutes = 0;
+		queue.rawBudgetMinutes = 60;
+		queue.budgetAssumption = "term_default";
+		queue.timeSource = "ps-follow-slots";
+		queue.dayBudgets = [
+			{
+				date: learningDateIso(),
+				budgetMinutes: 0,
+				rawBudgetMinutes: 60,
+				plannedMinutes: 0,
+				assumption: "term_default",
+				blockedByConstraints: [],
+				hardBlocked: false,
+				slotMinutes: 0,
+				slotsConfirmed: true,
+			},
+		];
+		const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+		assert.ok(html.includes('data-testid="today-rail-budget"'));
+		assert.ok(html.includes("Budget 60 min · Available 0 min"));
+		assert.ok(html.includes("No confirmed study gap today"));
+		assert.ok(!html.includes("Budget fully planned"));
+		assert.ok(!html.includes("All available time is planned"));
+	});
+
+	it("labels an explicit manual zero budget without inventing availability", () => {
+		const queue = sampleQueue();
+		queue.items = [];
+		queue.totalMinutes = 0;
+		queue.budgetMinutes = 0;
+		queue.rawBudgetMinutes = 0;
+		queue.budgetAssumption = "manual_today";
+		queue.timeSource = "dtudy-autonomous";
+		const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+		assert.ok(html.includes('data-testid="today-rail-budget"'));
+		assert.ok(html.includes("Budget 0 min · Available 0 min"));
+		assert.ok(html.includes("Manual budget is 0 min today"));
+		assert.ok(!html.includes("Budget fully planned"));
+		assert.ok(!html.includes("No confirmed study gap today"));
 	});
 });
 

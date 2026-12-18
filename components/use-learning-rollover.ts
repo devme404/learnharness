@@ -6,10 +6,11 @@
  * Owned by the real Home (the component that owns queue state). TodayQueueHome
  * reuses the same hook ONLY when it is rendered uncontrolled on its own. A
  * single midnight timer plus visibility/focus listeners call the same
- * idempotent path: read the summary; if it is already today fetch the queue,
- * otherwise recompute the summary once, then fetch the queue. Concurrent
- * events coalesce; old responses cannot overwrite a newer day; cleanup removes
- * timers/listeners and aborts in-flight requests on unmount.
+ * idempotent path: republish the summary (even on a same-day return, so
+ * Personal System sees slot changes) and fetch the queue. Concurrent events
+ * coalesce; old responses cannot overwrite a newer day; a summary failure
+ * does not block reading today's queue; cleanup removes timers/listeners and
+ * aborts in-flight requests on unmount.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -27,20 +28,10 @@ export interface LearningRolloverState {
   error?: string;
 }
 
-/** Minimal response shape of GET/POST /api/learning/summary. */
+/** Minimal response shape of POST /api/learning/summary. */
 interface SummaryProbe {
   status?: string;
   error?: string;
-}
-
-async function probeSummary(signal: AbortSignal): Promise<string> {
-  const res = await fetch("/api/learning/summary", {
-    cache: "no-store",
-    signal,
-  });
-  if (!res.ok) throw new Error(`Learning summary answered ${res.status}`);
-  const payload = (await res.json().catch(() => null)) as SummaryProbe | null;
-  return typeof payload?.status === "string" ? payload.status : "invalid";
 }
 
 async function refreshSummary(signal: AbortSignal): Promise<string> {
@@ -99,21 +90,23 @@ export function useLearningRollover(options: {
     let run!: Promise<void>;
     run = (async () => {
       try {
-        // A fresh page/resume reads the summary first: already today means one
-        // queue read; otherwise recompute once before reading the queue.
-        const status = await probeSummary(controller.signal);
-        if (controller.signal.aborted) return;
-        if (status !== "current") {
+        // Always republish before reading the queue. Personal System may have
+        // changed confirmed slots on the same day, so a GET-only probe would
+        // keep an outdated summary while Today fetches an updated queue.
+        try {
           await refreshSummary(controller.signal);
+        } catch {
           if (controller.signal.aborted) return;
         }
+        if (controller.signal.aborted) return;
         // A slow response from an earlier day must never become the visible
         // queue for a newer day.
         if (learningDateIso() !== startedDay) {
           rerunRef.current = true;
           return;
         }
-        if (stale) setState({ status: "refreshing", stale: true });
+        // Reading today's queue is independent of republishing the summary:
+        // a summary failure still lets Today show a current queue.
         await fetchQueueRef.current(startedDay);
         if (controller.signal.aborted) return;
         if (learningDateIso() !== startedDay) {
@@ -157,10 +150,14 @@ export function useLearningRollover(options: {
 
   useEffect(() => {
     mountedRef.current = true;
-    if (!enabled) return () => {
-      mountedRef.current = false;
-      controllerRef.current?.abort();
-    };
+    if (!enabled)
+      return () => {
+        mountedRef.current = false;
+        rerunRef.current = false;
+        controllerRef.current?.abort();
+        controllerRef.current = null;
+        inFlightRef.current = null;
+      };
     const onVisibility = () => {
       if (document.visibilityState === "visible") void runResume();
     };
@@ -183,6 +180,7 @@ export function useLearningRollover(options: {
     scheduleMidnight();
     return () => {
       mountedRef.current = false;
+      rerunRef.current = false;
       if (timer !== undefined) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onFocus);

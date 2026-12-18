@@ -8,7 +8,13 @@ import { Kbd } from "@/components/ui/primitives";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useNotifyHub } from "@/components/server-events";
 import { useAppearance } from "@/components/settings/appearance";
-import type { EnergyLevel, QueueItem, TriageProposal } from "@/src/core";
+import type {
+  BudgetAssumption,
+  DayBudgetPlan,
+  EnergyLevel,
+  QueueItem,
+  TriageProposal,
+} from "@/src/core";
 import { findTodayContinueSession, learningDateIso } from "@/src/core";
 import { useLearningRollover } from "@/components/use-learning-rollover";
 import { ContinueCard } from "@/components/harness/today/ContinueCard";
@@ -57,6 +63,58 @@ const ENERGY_OPTIONS: ReadonlyArray<{
     title: "Full load and deep drills",
   },
 ];
+
+function displayMinutes(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.round(value))
+    : 0;
+}
+
+function zeroBudgetReason(
+  assumption: BudgetAssumption | undefined,
+  blockedByConstraints: readonly string[],
+): string {
+  if (blockedByConstraints.length > 0) return "Blackout is active today";
+  switch (assumption) {
+    case "manual_today":
+      return "Manual budget is 0 min today";
+    case "adopted":
+      return "Adopted budget is 0 min today";
+    case "term_default":
+      return "Term default budget is 0 min today";
+    case "fallback_default":
+      return "Default budget is 0 min today";
+    case "scenario_override":
+      return "Scenario budget is 0 min today";
+    default:
+      return "Budget is 0 min today";
+  }
+}
+
+function clippedAvailabilityReason(
+  rawBudget: number,
+  availableBudget: number,
+  todayPlan: DayBudgetPlan | null,
+): string | null {
+  if (availableBudget >= rawBudget) return null;
+  const slotMinutes =
+    todayPlan?.slotsConfirmed && typeof todayPlan.slotMinutes === "number"
+      ? displayMinutes(todayPlan.slotMinutes)
+      : null;
+  if (availableBudget <= 0) {
+    if (slotMinutes === 0) return "No confirmed study gap today";
+    if (todayPlan?.hardBlocked) return "Time limits allow 0 min today";
+    return "No available study time today";
+  }
+  if (
+    slotMinutes !== null &&
+    slotMinutes < rawBudget &&
+    slotMinutes <= availableBudget
+  ) {
+    return `Limited to ${slotMinutes} min of confirmed study time`;
+  }
+  return `Availability capped at ${availableBudget} min`;
+}
 
 export interface TodayQueueHomeProps {
   /** Optional controlled/SSR queue seed; when omitted, fetches `/api/queue`. */
@@ -383,15 +441,47 @@ export function TodayQueueHome({
     : null;
 
   const totalMinutes = activeQueue?.totalMinutes ?? 0;
-  const budgetTight = activeQueue
-    ? totalMinutes > activeQueue.budgetMinutes
-    : false;
-  const budgetOverBy = activeQueue
-    ? Math.max(0, totalMinutes - activeQueue.budgetMinutes)
-    : 0;
-  const budgetSlack = activeQueue
-    ? Math.max(0, activeQueue.budgetMinutes - totalMinutes)
-    : 0;
+  const plannedMinutes = displayMinutes(totalMinutes);
+  const availableBudget = displayMinutes(activeQueue?.budgetMinutes);
+  const rawBudget = displayMinutes(
+    activeQueue?.rawBudgetMinutes ?? activeQueue?.budgetMinutes,
+  );
+  const todayBudgetPlan =
+    activeQueue?.dayBudgets?.find(
+      (day) => day.date === learningDateIso(),
+    ) ?? null;
+  const budgetNeedsAttention =
+    rawBudget <= 0 || availableBudget <= 0 || rawBudget !== availableBudget;
+  let budgetStatus: string;
+  let budgetLimitNote: string | null = null;
+  if (rawBudget <= 0) {
+    budgetStatus = zeroBudgetReason(
+      activeQueue?.budgetAssumption,
+      todayBudgetPlan?.blockedByConstraints ?? [],
+    );
+    if (plannedMinutes > availableBudget) {
+      budgetLimitNote = `Over available time by ${plannedMinutes - availableBudget} min`;
+    }
+  } else if (availableBudget <= 0) {
+    budgetStatus =
+      clippedAvailabilityReason(rawBudget, availableBudget, todayBudgetPlan) ??
+      "No available study time today";
+    if (plannedMinutes > 0) {
+      budgetLimitNote = `Over available time by ${plannedMinutes} min`;
+    }
+  } else {
+    budgetStatus =
+      plannedMinutes > availableBudget
+        ? `Over available time by ${plannedMinutes - availableBudget} min`
+        : plannedMinutes === availableBudget
+          ? "All available time is planned"
+          : `${availableBudget - plannedMinutes} min left in plan`;
+    budgetLimitNote = clippedAvailabilityReason(
+      rawBudget,
+      availableBudget,
+      todayBudgetPlan,
+    );
+  }
   const hasOverdueMilestone = milestones.some((m) => dueState(m.dueDate).overdue);
   const hasAtRiskMilestone = milestones.some((m) => m.status === "at_risk");
   const forecastIncomplete = Boolean(
@@ -475,7 +565,9 @@ export function TodayQueueHome({
   const hasWeek =
     curriculumStatus === "error" ||
     (curriculum ? weekHasItems(curriculum) : hasItems);
-  const showBudget = Boolean(activeQueue && hasItems);
+  const showBudget = Boolean(
+    activeQueue && (hasItems || budgetNeedsAttention),
+  );
   const showEnergy = Boolean(activeQueue && hasItems);
   const showMilestones = milestones.length > 0 || forecastIncomplete;
   const showReviews = hasItems;
@@ -620,30 +712,56 @@ export function TodayQueueHome({
             {showBudget && activeQueue && (
               <section
                 data-testid="today-rail-budget"
+                data-budget-raw={rawBudget}
+                data-budget-available={availableBudget}
+                data-budget-planned={plannedMinutes}
+                data-budget-assumption={activeQueue.budgetAssumption}
+                data-time-source={activeQueue.timeSource}
+                aria-labelledby="today-budget-heading"
                 className="py-4 first:pt-0 last:pb-0"
               >
                 <div className="mb-1.5 flex items-baseline justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-ink-primary">
+                  <h2
+                    id="today-budget-heading"
+                    className="text-sm font-semibold text-ink-primary"
+                  >
                     Daily budget
                   </h2>
-                  <span className="text-sm tabular-nums text-ink-secondary">
-                    {activeQueue.totalMinutes} / {activeQueue.budgetMinutes} min
+                  <span
+                    data-testid="today-budget-ratio"
+                    aria-label={`${plannedMinutes} minutes planned of ${availableBudget} minutes available`}
+                    className="text-sm tabular-nums text-ink-secondary"
+                  >
+                    {plannedMinutes} / {availableBudget} min
                   </span>
                 </div>
+                <p
+                  data-testid="today-budget-values"
+                  className="mb-1.5 text-xs tabular-nums text-ink-tertiary"
+                >
+                  Budget {rawBudget} min · Available {availableBudget} min
+                </p>
                 <div data-testid="today-queue-budget">
                   <TimeAllocation
                     items={activeQueue.items}
-                    totalMinutes={activeQueue.totalMinutes}
-                    budgetMinutes={activeQueue.budgetMinutes}
+                    totalMinutes={totalMinutes}
+                    availableMinutes={availableBudget}
                   />
                 </div>
-                <p className="mt-2 text-sm text-ink-secondary">
-                  {budgetTight
-                    ? `Over budget by ${budgetOverBy} min`
-                    : budgetSlack === 0
-                      ? "Budget fully planned"
-                      : `${budgetSlack} min left in plan`}
+                <p
+                  data-testid="today-budget-status"
+                  className="mt-2 text-sm text-ink-secondary"
+                >
+                  {budgetStatus}
                 </p>
+                {budgetLimitNote && (
+                  <p
+                    data-testid="today-budget-limit"
+                    className="mt-1 text-xs text-ink-tertiary"
+                  >
+                    {budgetLimitNote}
+                  </p>
+                )}
                 <p className="mt-1 text-xs text-ink-tertiary">
                   Planned estimate — not measured.
                 </p>

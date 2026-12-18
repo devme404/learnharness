@@ -156,6 +156,20 @@ function clockMinutes(value: unknown): number | null {
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+function parseSlotCourseId(
+  raw: Record<string, unknown>,
+  label: string,
+): string | undefined {
+  if (raw.courseId === undefined) return undefined;
+  if (typeof raw.courseId !== "string" || !raw.courseId.trim()) {
+    throw new LearningChannelError(
+      "invalid_params",
+      `${label} courseId must be a non-empty Dtudy course id`,
+    );
+  }
+  return raw.courseId.trim();
+}
+
 function validateSlots(value: unknown, label: string): TimeSlot[] {
   if (!Array.isArray(value) || value.length > 16) {
     throw new LearningChannelError(
@@ -173,7 +187,12 @@ function validateSlots(value: unknown, label: string): TimeSlot[] {
     if (start === null || end === null || start >= end) {
       throw new LearningChannelError("invalid_params", `${label} slot times are invalid`);
     }
-    slots.push({ start: raw.start as string, end: raw.end as string });
+    const courseId = parseSlotCourseId(raw, label);
+    slots.push({
+      start: raw.start as string,
+      end: raw.end as string,
+      ...(courseId !== undefined ? { courseId } : {}),
+    });
   }
   return slots;
 }
@@ -186,10 +205,17 @@ interface CompareDay {
   slots?: TimeSlot[];
 }
 
+interface DatedSlot {
+  date: string;
+  start: string;
+  end: string;
+  courseId?: string;
+}
+
 interface CompareCandidate {
   id: string;
-  addedSlots: Array<{ date: string; start: string; end: string }>;
-  removedSlots: Array<{ date: string; start: string; end: string }>;
+  addedSlots: DatedSlot[];
+  removedSlots: DatedSlot[];
 }
 
 interface ParsedCompareParams {
@@ -335,10 +361,12 @@ function parseCompareParams(params: unknown): ParsedCompareParams {
         if (start === null || end === null || start >= end) {
           throw new LearningChannelError("invalid_params", "candidate slot time is invalid");
         }
+        const courseId = parseSlotCourseId(slot, label);
         parsedSlots.push({
           date: slot.date,
           start: slot.start as string,
           end: slot.end as string,
+          ...(courseId !== undefined ? { courseId } : {}),
         });
       }
       return parsedSlots;
@@ -423,21 +451,32 @@ function summarizeSimulation(nowMs: number, simulation: ReturnType<typeof simula
 
 function mergeCandidateSlots(
   baseSlots: Readonly<Record<string, ReadonlyArray<TimeSlot>>>,
-  added: ReadonlyArray<{ date: string; start: string; end: string }>,
-  removed: ReadonlyArray<{ date: string; start: string; end: string }> = [],
+  added: ReadonlyArray<DatedSlot>,
+  removed: ReadonlyArray<DatedSlot> = [],
 ): Record<string, TimeSlot[]> {
   const merged: Record<string, TimeSlot[]> = {};
   for (const [date, slots] of Object.entries(baseSlots)) {
     merged[date] = slots.map((slot) => ({ ...slot }));
   }
   for (const slot of removed) {
+    // Deletion matches the exact time range and course label (general vs
+    // course-specific) so one label can never remove another label's slot.
     merged[slot.date] = (merged[slot.date] ?? []).filter(
-      (existing) => !(existing.start === slot.start && existing.end === slot.end),
+      (existing) =>
+        !(
+          existing.start === slot.start &&
+          existing.end === slot.end &&
+          (existing.courseId ?? undefined) === (slot.courseId ?? undefined)
+        ),
     );
   }
   for (const slot of added) {
     const list = merged[slot.date] ?? [];
-    list.push({ start: slot.start, end: slot.end });
+    list.push({
+      start: slot.start,
+      end: slot.end,
+      ...(slot.courseId !== undefined ? { courseId: slot.courseId } : {}),
+    });
     merged[slot.date] = list;
   }
   return merged;
@@ -638,8 +677,8 @@ interface ScenarioDayAdjustment {
 
 interface ScenarioChange {
   budgetAdjustments?: ScenarioDayAdjustment[];
-  addSlots?: Array<{ date: string; start: string; end: string }>;
-  removeSlots?: Array<{ date: string; start: string; end: string }>;
+  addSlots?: DatedSlot[];
+  removeSlots?: DatedSlot[];
   blackoutDates?: string[];
   coursePriority?: Array<{ courseId: string; dailyWeight: number }>;
   reduceScope?: { excludeMilestoneIds?: string[]; excludeChapterIds?: string[] };
@@ -657,11 +696,11 @@ interface ParsedScenarioParams {
   scenarios: ParsedScenario[];
 }
 
-function parseScenarioSlots(value: unknown, label: string): Array<{ date: string; start: string; end: string }> {
+function parseScenarioSlots(value: unknown, label: string): DatedSlot[] {
   if (!Array.isArray(value) || value.length > 8) {
     throw new LearningChannelError("invalid_params", `${label} must be an array of at most 8 slots`);
   }
-  const out: Array<{ date: string; start: string; end: string }> = [];
+  const out: DatedSlot[] = [];
   for (const raw of value) {
     if (!isRecord(raw) || typeof raw.date !== "string" || !DATE_RE.test(raw.date)) {
       throw new LearningChannelError("invalid_params", `${label} slot date is invalid`);
@@ -671,7 +710,13 @@ function parseScenarioSlots(value: unknown, label: string): Array<{ date: string
     if (start === null || end === null || start >= end) {
       throw new LearningChannelError("invalid_params", `${label} slot time is invalid`);
     }
-    out.push({ date: raw.date, start: raw.start as string, end: raw.end as string });
+    const courseId = parseSlotCourseId(raw, label);
+    out.push({
+      date: raw.date,
+      start: raw.start as string,
+      end: raw.end as string,
+      ...(courseId !== undefined ? { courseId } : {}),
+    });
   }
   return out;
 }
@@ -921,8 +966,8 @@ export function simulateLearningScenarios(
   const baselineByMilestone = new Map(
     baselineSim.milestoneForecasts.map((forecast) => [forecast.milestoneId, forecast]),
   );
-  const budgetMap = new Map(
-    baselineSim.dayBudgets.map((day) => [day.date, day.budgetMinutes]),
+  const baselineDayByDate = new Map(
+    baselineSim.dayBudgets.map((day) => [day.date, day]),
   );
   const scenarios = parsed.scenarios.map((scenario) => {
     const changes = scenario.changes;
@@ -930,9 +975,17 @@ export function simulateLearningScenarios(
     const budgetAssumptions: Record<string, BudgetAssumption> = {
       ...baseBudgetAssumptions,
     };
+    const blackoutSet = new Set(changes.blackoutDates ?? []);
     for (const adjustment of changes.budgetAdjustments ?? []) {
       if (adjustment.deltaMinutes === 0) continue;
-      const current = budgetMap.get(adjustment.date) ?? budget[adjustment.date] ?? 0;
+      if (blackoutSet.has(adjustment.date)) continue;
+      const baselineDay = baselineDayByDate.get(adjustment.date);
+      const baselineRaw =
+        baselineDay?.rawBudgetMinutes ?? baselineDay?.budgetMinutes;
+      // Blackout days and protected zero budgets (including manual today 0)
+      // cannot be raised by a scenario budget override.
+      if (baselineDay && baselineRaw === 0) continue;
+      const current = baselineRaw ?? budget[adjustment.date] ?? 0;
       budget[adjustment.date] = Math.max(
         0,
         Math.min(1440, Math.round(current + adjustment.deltaMinutes)),
@@ -946,13 +999,22 @@ export function simulateLearningScenarios(
     const hasSlots = new Set(baseHasSlots);
     for (const remove of changes.removeSlots ?? []) {
       slots[remove.date] = (slots[remove.date] ?? []).filter(
-        (slot) => !(slot.start === remove.start && slot.end === remove.end),
+        (slot) =>
+          !(
+            slot.start === remove.start &&
+            slot.end === remove.end &&
+            (slot.courseId ?? undefined) === (remove.courseId ?? undefined)
+          ),
       );
       hasSlots.add(remove.date);
     }
     for (const add of changes.addSlots ?? []) {
       const list = slots[add.date] ?? [];
-      list.push({ start: add.start, end: add.end });
+      list.push({
+        start: add.start,
+        end: add.end,
+        ...(add.courseId !== undefined ? { courseId: add.courseId } : {}),
+      });
       slots[add.date] = list;
       hasSlots.add(add.date);
     }

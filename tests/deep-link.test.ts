@@ -37,6 +37,7 @@ describe("parseDeepLink", () => {
 			kind: "today",
 			budgetMinutes: 180,
 		});
+		assert.deepEqual(accepted("dtudy://continue"), { kind: "continue" });
 		assert.deepEqual(accepted("dtudy://course/MATH1207"), {
 			kind: "course",
 			courseId: "MATH1207",
@@ -91,6 +92,9 @@ describe("parseDeepLink", () => {
 		assert.match(rejected("dtudy://settings"), /Unknown target/);
 		assert.match(rejected("dtudy://today/extra"), /today takes no path/);
 		assert.match(rejected("dtudy://today?budget=60"), /Unknown parameter/);
+		assert.match(rejected("dtudy://continue/extra"), /continue takes no path/);
+		assert.match(rejected("dtudy://continue/"), /continue takes no path/);
+		assert.match(rejected("dtudy://continue?x=1"), /continue takes no parameters/);
 		assert.match(rejected("dtudy://course"), /course id/);
 		assert.match(rejected("dtudy://course/MATH1207/extra"), /Unknown course action/);
 		assert.match(rejected("dtudy://course/MATH1207/resume/extra"), /resume takes no path/);
