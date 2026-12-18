@@ -64,6 +64,12 @@ Chapter state comes from separate stored facts. Sessions do not set it.
   records nothing and leaves the prompt pending.
 - **Concepts ready**, **Outline**, and **Skipped** reflect concept materialization
   and outline state. Course filters use these states without changing completion.
+- Each materialized chapter row also shows derived evidence progress
+  (`demonstrated/total`, lecture-only nodes, active misconceptions) from the
+  same course-scoped replay as Today. **Ready to mark done** appears only when
+  every chapter node is personally demonstrated and no misconception is active;
+  it is advisory and never writes completion. Lecture-only coverage is tracked
+  separately and does not count as personal demonstration.
 - The Courses outline supports selecting a contiguous chapter range
   (checkbox plus Shift-click) and running LLM chapter materialization serially
   in `order`. Each chapter uses its own key points as source text; batch mode

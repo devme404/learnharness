@@ -51,10 +51,6 @@ import type {
 	SettingsStore,
 } from "../core/ports.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
-import {
-	courseNodeIdSet,
-	courseScopedCrossEdges,
-} from "../core/epistemic/course-scope.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import {
 	evaluateSectionReadingSummary,
@@ -75,6 +71,10 @@ import { readExplicitBudget } from "./daily-budget.ts";
 import { readPsPlannerInput } from "./personal-system.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
 import { resolveChatScope } from "./session-scope.ts";
+import {
+	buildCourseScopedStates,
+	readHypergraphData,
+} from "./course-scoped-state.ts";
 
 export interface CodeDefenseSummary {
 	pendingHotspots: number;
@@ -263,41 +263,6 @@ function resolveDeps(deps: QueueServiceDeps = {}) {
 	};
 }
 
-function readHypergraphData(graphStore: HypergraphStore | GraphStore): {
-	nodes: ScopedGraphNode[];
-	chains: ReturnType<GraphStore["readChains"]>;
-	crossEdges: CrossScopeEdge[];
-	tombstones: TombstoneEntry[];
-} {
-	const nodes: ScopedGraphNode[] =
-		"readScopedNodes" in graphStore && typeof graphStore.readScopedNodes === "function"
-			? graphStore.readScopedNodes()
-			: graphStore.readNodes().map((n) => ({
-					...n,
-					canonicalKey: n.id,
-					courseIds: [],
-					nodeRole: "concept" as const,
-					bearer: { kind: "other" as const, entity: "general" },
-					regime: [],
-					corePolarity: "neutral",
-					kliType: "principle" as const,
-					repTags: [],
-					surfaceTerms: [],
-				}));
-
-	const chains = graphStore.readChains();
-	const crossEdges =
-		"readCrossEdges" in graphStore && typeof graphStore.readCrossEdges === "function"
-			? graphStore.readCrossEdges()
-			: [];
-	const tombstones =
-		"readTombstones" in graphStore && typeof graphStore.readTombstones === "function"
-			? graphStore.readTombstones()
-			: [];
-
-	return { nodes, chains, crossEdges, tombstones };
-}
-
 function resolveTodayBudget(
 	requested: number | undefined,
 	terms: ReadonlyArray<Term>,
@@ -418,34 +383,6 @@ function resolveStrongEngine(settingsStore: SettingsStore): PiEngine {
 		);
 	}
 	return piEngineForSpec(strong, true);
-}
-
-function buildCourseScopedStates(
-	nodes: ReadonlyArray<ScopedGraphNode>,
-	chapters: ReadonlyArray<NaturalChapter>,
-	courses: ReadonlyArray<{ courseId: string }>,
-	events: ReadonlyArray<EpistemicEvent>,
-	tombstones: ReadonlyArray<TombstoneEntry>,
-	crossEdges: ReadonlyArray<CrossScopeEdge>,
-	nowMs: number,
-): Record<string, Map<string, DerivedNodeState>> {
-	const out: Record<string, Map<string, DerivedNodeState>> = {};
-	for (const course of courses) {
-		const allowedNodeIds = courseNodeIdSet(
-			course.courseId,
-			{ nodes, chapters },
-			tombstones,
-		);
-		const edges = courseScopedCrossEdges(crossEdges, allowedNodeIds, tombstones);
-		out[course.courseId] = replayEpistemicState(
-			events,
-			tombstones,
-			edges,
-			nowMs,
-			{ courseId: course.courseId, allowedNodeIds },
-		);
-	}
-	return out;
 }
 
 /**

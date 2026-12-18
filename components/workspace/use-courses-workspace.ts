@@ -22,6 +22,7 @@ import {
   parseSyllabusOutline,
 } from "@/src/core";
 import type {
+  ChapterProgress,
   ChatListItem,
   CourseScope,
   MaterializationStatus,
@@ -502,6 +503,9 @@ export function useCoursesWorkspace({
     initialCurriculum,
   );
   const [forecasts, setForecasts] = useState<MilestoneForecast[]>([]);
+  const [chapterProgress, setChapterProgress] = useState<
+    Record<string, ChapterProgress>
+  >({});
   const [chats, setChats] = useState<ChatListItem[]>([]);
   const [activeTab, setActiveTabState] = useState<"courses" | "new">(
     initialTab,
@@ -994,12 +998,15 @@ export function useCoursesWorkspace({
     setLoading(true);
     if (!preserveError) setError(null);
     try {
-      const [currRes, queueRes, chatsRes] = await Promise.all([
+      const [currRes, queueRes, chatsRes, progressRes] = await Promise.all([
         fetch("/api/curriculum", { cache: "no-store" }),
         fetch("/api/queue", { cache: "no-store" }).catch(() => null),
         fetch("/api/chats", { cache: "no-store" }).catch(() => null),
+        fetch("/api/curriculum/progress", { cache: "no-store" }).catch(
+          () => null,
+        ),
       ]);
-      const [currData, chatsData, queueData] = await Promise.all([
+      const [currData, chatsData, queueData, progressData] = await Promise.all([
         currRes.json().catch(() => ({})) as Promise<
           CurriculumOverviewData & { error?: string }
         >,
@@ -1011,6 +1018,11 @@ export function useCoursesWorkspace({
         queueRes?.ok
           ? (queueRes.json().catch(() => null) as Promise<{
               milestoneForecasts?: MilestoneForecast[];
+            } | null>)
+          : Promise.resolve(null),
+        progressRes?.ok
+          ? (progressRes.json().catch(() => null) as Promise<{
+              chapters?: Record<string, ChapterProgress>;
             } | null>)
           : Promise.resolve(null),
       ]);
@@ -1027,6 +1039,7 @@ export function useCoursesWorkspace({
       if (Array.isArray(queueData?.milestoneForecasts)) {
         setForecasts(queueData.milestoneForecasts);
       }
+      if (progressData?.chapters) setChapterProgress(progressData.chapters);
     } catch (err) {
       if (seq !== refreshSeqRef.current) return;
       setError(
@@ -1074,6 +1087,14 @@ export function useCoursesWorkspace({
           if (Array.isArray(data?.chats)) setChats(data.chats);
         })
         .catch(() => {});
+      void fetch("/api/curriculum/progress", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then(
+          (data: { chapters?: Record<string, ChapterProgress> } | null) => {
+            if (data?.chapters) setChapterProgress(data.chapters);
+          },
+        )
+        .catch(() => {});
     }
   }, [initialCurriculum, refreshWorkspace]);
 
@@ -1088,6 +1109,9 @@ export function useCoursesWorkspace({
       ),
       notifyHub.subscribe("chats-changed", () =>
         scheduleWorkspaceRefresh(true),
+      ),
+      notifyHub.subscribe("epistemic-changed", () =>
+        scheduleWorkspaceRefresh(false),
       ),
     ];
     return () => {
@@ -2249,6 +2273,7 @@ export function useCoursesWorkspace({
     termsById,
     coursesById,
     forecastsByMilestoneId,
+    chapterProgress,
     sortedMilestones,
     railItems,
     railGroups,

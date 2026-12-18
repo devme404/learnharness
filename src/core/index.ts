@@ -183,6 +183,7 @@ export {
 	type PrerequisiteProbeTarget,
 } from "./curriculum/index.ts";
 export * from "./curriculum/chapter-state.ts";
+export * from "./curriculum/chapter-progress.ts";
 export {
 	parseCurriculumAction,
 	applyCurriculumAction,

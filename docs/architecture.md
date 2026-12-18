@@ -263,6 +263,13 @@ whether concepts were extracted. A course keeps one `currentChapterId` pointer,
 which must name an uncompleted chapter of that same course. Chapters may carry
 no `targetDate` at all; undated chapters are never overdue, never enter the lazy
 materialization window on their own and never prompt for external confirmation.
+`deriveChapterProgress` (pure core) and the read-only
+`GET /api/curriculum/progress` project the same course-scoped replay as Today
+into per-chapter evidence counts. `readyToMarkDone` requires every chapter node
+to be personally demonstrated (`derived_once`/`multiply_grounded`) with no
+active misconception; `externally_covered` is counted separately and never
+counts as personal demonstration. The projection never writes completion,
+`currentChapterId`, graph ledgers, or events.
 
 Every browser mutation is one named action (`createTerm`, `createCourse`,
 `updateCourse`, `addChapter`, `editChapter`, `reorderChapters`,

@@ -940,12 +940,23 @@ describe("Editorial Overhaul — CoursesWorkspace batch materialization", () => 
 
 	function installBatchFetch(
 		curriculum: CurriculumOverviewData,
-		options: { singleResult?: unknown } = {},
+		options: {
+			singleResult?: unknown;
+			progressChapters?: Record<string, unknown>;
+		} = {},
 	) {
 		const maintenanceRequests: Array<Record<string, unknown>> = [];
 		const maintenanceResolvers: Array<(response: Response) => void> = [];
+		const nonReadRequests: Array<{ url: string; method: string }> = [];
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 			const url = String(input);
+			const method = (init?.method ?? "GET").toUpperCase();
+			if (method !== "GET") nonReadRequests.push({ url, method });
+			if (url.includes("/api/curriculum/progress")) {
+				return Response.json({
+					chapters: options.progressChapters ?? {},
+				});
+			}
 			if (url.includes("/api/maintenance")) {
 				const body = JSON.parse(String(init?.body ?? "{}")) as Record<
 					string,
@@ -1006,7 +1017,7 @@ describe("Editorial Overhaul — CoursesWorkspace batch materialization", () => 
 			if (url.includes("/api/plugins")) return Response.json({ plugins: [] });
 			return Response.json({});
 		}) as typeof fetch;
-		return { maintenanceRequests, maintenanceResolvers };
+		return { maintenanceRequests, maintenanceResolvers, nonReadRequests };
 	}
 
 	async function flushAsync(rounds = 6) {
@@ -1218,5 +1229,46 @@ describe("Editorial Overhaul — CoursesWorkspace batch materialization", () => 
 			'[data-testid="ws-materialize-feedback-ch_batch_1"]',
 		);
 		assert.match(feedback?.textContent ?? "", /2 created, 1 linked/);
+	});
+
+	it("shows derived chapter progress and a ready badge without writing completion", async () => {
+		const curriculum = batchCurriculum(cliChapters());
+		const { nonReadRequests } = installBatchFetch(curriculum, {
+			progressChapters: {
+				ch_batch_ready: {
+					chapterId: "ch_batch_ready",
+					totalNodes: 2,
+					demonstratedNodes: 2,
+					externallyCoveredOnlyNodes: 0,
+					groundedNodes: 2,
+					unseenNodes: 0,
+					misconceptionNodes: 0,
+					percentDemonstrated: 100,
+					readyToMarkDone: true,
+					reasons: [],
+				},
+			},
+		});
+		await mountNode(
+			wrapApp(<CoursesWorkspace initialCurriculum={curriculum} />, {
+				telemetryMode: false,
+			}),
+		);
+		await flushAsync(4);
+		const progress = document.querySelector(
+			'[data-testid="chapter-progress-ch_batch_ready"]',
+		);
+		assert.match(progress?.textContent ?? "", /2\/2 demonstrated/);
+		assert.ok(document.querySelector('[data-testid="chapter-ready-ch_batch_ready"]'));
+		assert.ok(
+			document.body.textContent?.includes("Ready to mark done"),
+			"ready badge is advisory only",
+		);
+		assert.equal(
+			document.querySelector('[data-testid="chapter-progress-ch_batch_1"]'),
+			null,
+			"skeleton chapters without progress are not given a fake badge",
+		);
+		assert.deepEqual(nonReadRequests, [], "progress read writes nothing");
 	});
 });

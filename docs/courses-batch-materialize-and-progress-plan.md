@@ -26,7 +26,7 @@ Status: in progress (owner-approved plan, 2026-12-18)
 
 - [x] Phase 0 — decisions recorded (above).
 - [x] Phase 1 — range selection + serial LLM materialization UI; fix `addedNodeIds` feedback count (tests: render-editorial-overhaul batch suite).
-- [ ] Phase 2 — pure `deriveChapterProgress`, read-only `/api/curriculum/progress`, Courses progress UI.
+- [x] Phase 2 — pure `deriveChapterProgress`, read-only `/api/curriculum/progress`, Courses progress UI (tests: chapter-progress + chapter-progress-api + Courses workspace progress row).
 - [ ] Phase 3 — verification, docs update, commit.
 
 ## Verification

@@ -131,6 +131,7 @@ const { SettingsDialogProvider } =
 const { DEFAULT_THEME } = await import("../src/core/themes.ts");
 const { stores } = await import("../src/server/stores.ts");
 const curriculumRoute = await import("../app/api/curriculum/route.ts");
+const progressRoute = await import("../app/api/curriculum/progress/route.ts");
 const chatsRoute = await import("../app/api/chats/route.ts");
 const baselineRoute = await import("../app/api/curriculum/baseline/route.ts");
 const importSyllabusRoute =
@@ -214,6 +215,8 @@ function installRouteFetch() {
     const method = (init?.method ?? "GET").toUpperCase();
     if (url.startsWith("/api/curriculum/baseline"))
       return baselineRoute.GET(toRequest(url));
+    if (url.startsWith("/api/curriculum/progress"))
+      return progressRoute.GET(toRequest(url));
     if (
       url.startsWith("/api/curriculum/import-syllabus") &&
       method === "POST"
@@ -2095,7 +2098,7 @@ describe("Courses workspace — refresh coalescing and races", () => {
       init?: RequestInit,
     ) => {
       if (
-        String(input).startsWith("/api/curriculum") &&
+        String(input).split("?")[0] === "/api/curriculum" &&
         (init?.method ?? "GET").toUpperCase() === "GET"
       ) {
         curriculumCalls += 1;
@@ -2152,7 +2155,7 @@ describe("Courses workspace — refresh coalescing and races", () => {
       init?: RequestInit,
     ) => {
       if (
-        String(input).startsWith("/api/curriculum") &&
+        String(input).split("?")[0] === "/api/curriculum" &&
         (init?.method ?? "GET").toUpperCase() === "GET"
       ) {
         calls += 1;

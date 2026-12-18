@@ -75,6 +75,7 @@ export function CoursesChapterList({
     selectedCourseMilestones,
     selectedCourseNextMilestone,
     selectedCourseProgress,
+    chapterProgress,
     selectedCurrentChapter,
     selectedFirstIncomplete,
     locatedChapterId,
@@ -348,6 +349,11 @@ export function CoursesChapterList({
     const isLocated = locatedChapterId === chapter.chapterId;
     const resumable = resumableSession(chapter.chapterId);
     const hasConcepts = chapter.nodeIds.length > 0;
+    const progress = chapterProgress[chapter.chapterId];
+    const showProgress =
+      Boolean(progress) &&
+      progress!.totalNodes > 0 &&
+      (chapter.materializationStatus === "materialized" || hasConcepts);
     const actionsOpen = rowActionsId === chapter.chapterId;
     const canExpand =
       chapter.materializationStatus !== "materialized" || !hasConcepts;
@@ -489,6 +495,30 @@ export function CoursesChapterList({
                 {chapter.nodeIds.length} concept
                 {chapter.nodeIds.length === 1 ? "" : "s"}
               </span>
+              {showProgress && progress ? (
+                <>
+                  <span
+                    data-testid={`chapter-progress-${chapter.chapterId}`}
+                    className="text-xs tabular-nums text-ink-secondary"
+                  >
+                    {progress.demonstratedNodes}/{progress.totalNodes}{" "}
+                    demonstrated
+                    {progress.externallyCoveredOnlyNodes > 0
+                      ? ` · ${progress.externallyCoveredOnlyNodes} lecture-only`
+                      : ""}
+                    {progress.misconceptionNodes > 0
+                      ? ` · ${progress.misconceptionNodes} misconception${
+                          progress.misconceptionNodes === 1 ? "" : "s"
+                        }`
+                      : ""}
+                  </span>
+                  {progress.readyToMarkDone ? (
+                    <span data-testid={`chapter-ready-${chapter.chapterId}`}>
+                      <StatusDot tone="success" label="Ready to mark done" />
+                    </span>
+                  ) : null}
+                </>
+              ) : null}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
