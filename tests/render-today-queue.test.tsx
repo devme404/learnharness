@@ -1021,6 +1021,37 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		assert.equal(chart.querySelector('[aria-label="Planned daily budget"]'), null, "plain budget bar is replaced");
 	});
 
+	it("explains spare plan time and grouped chapter probes without adding chrome", () => {
+		const spare = renderToStaticMarkup(<TodayQueueHome queue={sampleQueue()} />);
+		assert.ok(spare.includes('data-testid="today-budget-explanation"'));
+		assert.ok(spare.includes("Next topics unlock as you demonstrate prerequisites. Return to Today after each session."));
+		assert.ok(!spare.includes("Grouped chapter probes are single problems"));
+
+		const queued = sampleQueue();
+		queued.items.push({
+			...queued.items[0]!,
+			itemId: "q:l2_probe:chapter:ee201:ch_probe",
+			nodeId: "n_probe",
+			title: "Fourier Probe",
+			chapterId: "ch_fourier",
+			actionKind: "l2_probe",
+			phase: "interleave_practice",
+			estimatedMinutes: 6,
+			probeTargets: [
+				{ id: "n_probe_1", name: "Probe 1", statement: "Probe 1" },
+				{ id: "n_probe_2", name: "Probe 2", statement: "Probe 2" },
+			],
+		});
+		queued.totalMinutes = 36;
+		const withProbe = renderToStaticMarkup(<TodayQueueHome queue={queued} />);
+		assert.ok(withProbe.includes("Grouped chapter probes are single problems and are capped at 20% of available time."));
+
+		const full = sampleQueue();
+		full.totalMinutes = full.budgetMinutes;
+		const fullHtml = renderToStaticMarkup(<TodayQueueHome queue={full} />);
+		assert.ok(!fullHtml.includes("Next topics unlock as you demonstrate prerequisites"));
+	});
+
 	it("marks an over-budget allocation against the real planned total", () => {
 		const queue = sampleQueue();
 		queue.budgetMinutes = 60;

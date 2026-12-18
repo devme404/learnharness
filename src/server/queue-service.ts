@@ -11,6 +11,8 @@ import {
 	buildExternalCoverageEvents,
 	applySchedulePatch,
 	DEFAULT_DAILY_BUDGET_MINUTES,
+	decodeActivityReference,
+	isAutoProbeActivityItemId,
 	learningDateIso,
 	previewSchedulePatch,
 	queueItemActivityRef,
@@ -45,6 +47,7 @@ import {
 } from "../core/index.ts";
 import { emit } from "../core/events.ts";
 import type {
+	ChatStore,
 	CurriculumStore,
 	EpistemicStore,
 	GraphStore,
@@ -99,6 +102,7 @@ export interface QueueServiceDeps {
 	epistemicStore?: EpistemicStore;
 	curriculumStore?: CurriculumStore;
 	settingsStore?: SettingsStore;
+	chatStore?: ChatStore;
 	writeLock?: <T>(fn: () => Promise<T> | T) => Promise<T>;
 	onBeforeQueueRead?: OnBeforeQueueReadHook;
 	engine?: PiEngine;
@@ -266,6 +270,7 @@ function resolveDeps(deps: QueueServiceDeps = {}) {
 		epistemicStore: deps.epistemicStore ?? stores.epistemicStore,
 		curriculumStore: deps.curriculumStore ?? stores.curriculumStore,
 		settingsStore: deps.settingsStore ?? stores.settingsStore,
+		chatStore: deps.chatStore ?? stores.chatStore,
 		writeLock: deps.writeLock ?? withLedgerWriteLock,
 		onBeforeQueueRead: deps.onBeforeQueueRead,
 		engine: deps.engine,
@@ -397,6 +402,41 @@ function resolveStrongEngine(settingsStore: SettingsStore): PiEngine {
 	return piEngineForSpec(strong, true);
 }
 
+interface TodayAutoProbeUsage {
+	completedItemIds: string[];
+	activeItemIds: string[];
+}
+
+/** Reads only chat summaries: never opens raw transcripts. */
+function collectTodayAutoProbeUsage(
+	chatStore: ChatStore | undefined,
+	dateIso: string,
+): TodayAutoProbeUsage {
+	const completed = new Set<string>();
+	const active = new Set<string>();
+	try {
+		const chats =
+			chatStore && typeof chatStore.listChats === "function"
+				? chatStore.listChats()
+				: [];
+		for (const chat of chats) {
+			if (typeof chat.activityRef !== "string") continue;
+			const decoded = decodeActivityReference(chat.activityRef);
+			if (!decoded || decoded.date !== dateIso) continue;
+			if (!isAutoProbeActivityItemId(decoded.itemId)) continue;
+			if (chat.completedAt) completed.add(decoded.itemId);
+			else active.add(decoded.itemId);
+		}
+	} catch {
+		// A broken chat listing must not break queue reads; no usage inferred.
+	}
+	for (const itemId of completed) active.delete(itemId);
+	return {
+		completedItemIds: [...completed].sort(),
+		activeItemIds: [...active].sort(),
+	};
+}
+
 /**
  * Computes Today Queue, MPC feasibility & Triage proposal, external-chapter sync
  * prompt, and Code Defense summary after invoking any pre-read `inbox/` hook.
@@ -429,6 +469,10 @@ export async function getTodayQueue(
 	);
 
 	const todayDateIso = learningDateIso(nowMs);
+	const autoProbeUsage = collectTodayAutoProbeUsage(
+		resolved.chatStore,
+		todayDateIso,
+	);
 	const selectedTerm = resolveBudgetTerm(state.terms, todayDateIso);
 	const termBudget = resolveTermBudget(state.terms, todayDateIso);
 	const storedTodayOverride = readExplicitBudget(nowMs);
@@ -454,6 +498,12 @@ export async function getTodayQueue(
 		constraints: state.constraints,
 		tombstones,
 		deferredNodeIdsByCourse: state.deferredNodeIdsByCourse,
+		...(autoProbeUsage.completedItemIds.length > 0
+			? { completedProbeItemIds: autoProbeUsage.completedItemIds }
+			: {}),
+		...(autoProbeUsage.activeItemIds.length > 0
+			? { activeProbeItemIds: autoProbeUsage.activeItemIds }
+			: {}),
 		todayBudget,
 		...(followInput.active
 			? {
@@ -478,6 +528,12 @@ export async function getTodayQueue(
 		constraints: state.constraints,
 		tombstones,
 		deferredNodeIdsByCourse: state.deferredNodeIdsByCourse,
+		...(autoProbeUsage.completedItemIds.length > 0
+			? { completedProbeItemIds: autoProbeUsage.completedItemIds }
+			: {}),
+		...(autoProbeUsage.activeItemIds.length > 0
+			? { activeProbeItemIds: autoProbeUsage.activeItemIds }
+			: {}),
 		dayBudget: todayBudget,
 		budgetMinutes,
 		...(followInput.active ? { slots: followInput.todaySlots ?? [] } : {}),

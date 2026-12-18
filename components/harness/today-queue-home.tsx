@@ -558,6 +558,21 @@ export function TodayQueueHome({
       todayBudgetPlan,
     );
   }
+  const hasReadyNewEncode = items.some((item) => item.actionKind === "new_encode");
+  const hasGroupedChapterProbes = items.some((item) => item.actionKind === "l2_probe");
+  const sparePlanMinutes = Math.max(0, availableBudget - plannedMinutes);
+  const budgetExplanationParts: string[] = [];
+  if (sparePlanMinutes > 0 && hasReadyNewEncode) {
+    budgetExplanationParts.push(
+      "Next topics unlock as you demonstrate prerequisites. Return to Today after each session.",
+    );
+  }
+  if (hasGroupedChapterProbes) {
+    budgetExplanationParts.push(
+      "Grouped chapter probes are single problems and are capped at 20% of available time.",
+    );
+  }
+  const budgetExplanation = budgetExplanationParts.join(" ");
   const hasOverdueMilestone = milestones.some((m) => dueState(m.dueDate).overdue);
   const hasAtRiskMilestone = milestones.some((m) => m.status === "at_risk");
   const forecastIncomplete = Boolean(
@@ -834,6 +849,14 @@ export function TodayQueueHome({
                     className="mt-1 text-xs text-ink-tertiary"
                   >
                     {budgetLimitNote}
+                  </p>
+                )}
+                {budgetExplanation && (
+                  <p
+                    data-testid="today-budget-explanation"
+                    className="mt-1 text-xs text-ink-tertiary"
+                  >
+                    {budgetExplanation}
                   </p>
                 )}
                 <BudgetEditor

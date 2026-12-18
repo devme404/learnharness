@@ -448,6 +448,73 @@ describe("continuous course blocks and grouped chapter probes", () => {
 			assert.ok(block.some((item) => item.actionKind === "practice_interleave"));
 		}
 	});
+
+	it("puts blocks with ready new teaching before probe-only blocks at normal/high energy, preserving warmups", () => {
+		const nodes = [
+			makeNode("phy_new", ["phy"]),
+			makeNode("phy_weak", ["phy"]),
+			makeNode("ee_probe_a", ["ee"]),
+			makeNode("ee_probe_b", ["ee"]),
+			makeNode("ee_probe_c", ["ee"]),
+		];
+		const chains: GraphChain[] = [
+			{ id: "chain_phy", premises: ["phy_weak"], conclusion: "phy_new", provenance: [], createdAt: "" },
+		];
+		const chapters = [
+			chapter("phy", "ch_phy", 1, "Physics", ["phy_weak", "phy_new"]),
+			chapter("ee", "ch_ee", 1, "EE Probe", ["ee_probe_a", "ee_probe_b", "ee_probe_c"]),
+		];
+		const weak: DerivedNodeState = {
+			...createInitialDerivedNodeState("phy_weak"),
+			grounding: "derived_once",
+			tier: 1,
+			regimeVerified: true,
+			schedulingPolicy: "active",
+			fsrs: {
+				due: NOW_MS + 5 * MS_PER_DAY,
+				stability: 1,
+				difficulty: 5,
+				lastAnchorMs: NOW_MS - 10 * MS_PER_DAY,
+				implicitStreak: 0,
+				reps: 1,
+				lapses: 0,
+				state: 2,
+			},
+			fluencyEma: 0.85,
+		};
+		const states = new Map<string, DerivedNodeState>([
+			["phy_weak", weak],
+			["ee_probe_a", external("ee_probe_a")],
+			["ee_probe_b", external("ee_probe_b")],
+			["ee_probe_c", external("ee_probe_c")],
+		]);
+		const input = {
+			nodes,
+			chains,
+			states,
+			courses: [makeCourse("phy"), makeCourse("ee")],
+			chapters,
+			budgetMinutes: 120,
+			nowMs: NOW_MS,
+		};
+		for (const energyLevel of ["normal", "high"] as const) {
+			const result = solveDailyQueue({ ...input, energyLevel });
+			assert.deepEqual(
+				result.items.map((item) => item.actionKind),
+				["warmup_review", "new_encode", "l2_probe"],
+				`${energyLevel}: ready teaching block leads and warmup stays adjacent`,
+			);
+			assert.equal(result.items[0]!.isWarmupForNodeId, "phy_new");
+			assert.equal(result.items[2]!.courseId, "ee");
+		}
+
+		const lowEnergy = solveDailyQueue({ ...input, energyLevel: "low" });
+		assert.equal(
+			lowEnergy.items[0]!.actionKind,
+			"l2_probe",
+			"low-energy block order is unchanged",
+		);
+	});
 });
 
 describe("forecast and triage grouped probe targets", () => {

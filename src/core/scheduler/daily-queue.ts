@@ -56,6 +56,11 @@ const MS_PER_DAY = 86_400_000;
 export const WARMUP_REVIEW_MINUTES = 5;
 export const L2_PROBE_MINUTES = 6;
 export const L2_PROBE_CAP_RATIO = 0.2;
+export const L2_PROBE_ITEM_PREFIX = "q:l2_probe:";
+
+export function isAutoProbeActivityItemId(itemId: string): boolean {
+	return itemId.startsWith(L2_PROBE_ITEM_PREFIX);
+}
 
 export function l2ProbeCapMinutes(availableMinutes: number): number {
 	if (!Number.isFinite(availableMinutes) || availableMinutes <= 0) return 0;
@@ -138,6 +143,10 @@ export interface DailyQueueInput {
 	constraints?: ReadonlyArray<ScheduleConstraint>;
 	tombstones?: ReadonlyArray<TombstoneEntry>;
 	deferredNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
+	/** Today's distinct completed automatic probe item ids (already tested). */
+	completedProbeItemIds?: ReadonlyArray<string>;
+	/** Today's distinct in-progress automatic probe item ids (resumable). */
+	activeProbeItemIds?: ReadonlyArray<string>;
 	budgetMinutes?: number;
 	/** Pre-resolved budget for this business date (avoids reapplying constraints). */
 	dayBudget?: DayBudgetResolution;
@@ -187,8 +196,8 @@ interface CandidateBundle {
 	/** Due/relearning obligation protected from optional probes/new work. */
 	obligation: boolean;
 	highConfidenceRepair?: boolean;
-	probeChapterOrder?: number;
-	probeChapterId?: string;
+	chapterOrder?: number;
+	chapterId?: string;
 }
 
 export function normalizeEnergyLevel(energy: EnergyLevel | undefined): number {
@@ -576,15 +585,22 @@ function orderQueueItemsIntoCourseBlocks(params: {
 		block.practice.push(item);
 	}
 
-	const orderedBlocks = [...blocks.values()].sort((a, b) =>
-		b.maxPriority !== a.maxPriority
-			? b.maxPriority - a.maxPriority
-			: a.courseKey < b.courseKey
-				? -1
-				: a.courseKey > b.courseKey
-					? 1
-					: 0,
-	);
+	const orderedBlocks = [...blocks.values()].sort((a, b) => {
+		// For normal/high energy, ready teaching blocks lead regardless of
+		// optional probe gains inflating block.maxPriority. Low-energy order stays
+		// unchanged.
+		if (!params.isLowEnergy) {
+			const aHasTeaching = a.encode.length > 0;
+			const bHasTeaching = b.encode.length > 0;
+			if (aHasTeaching !== bHasTeaching) return aHasTeaching ? -1 : 1;
+		}
+		if (b.maxPriority !== a.maxPriority) return b.maxPriority - a.maxPriority;
+		return a.courseKey < b.courseKey
+			? -1
+			: a.courseKey > b.courseKey
+				? 1
+				: 0;
+	});
 
 	return orderedBlocks.flatMap((block) => {
 		const probes = block.practice
@@ -613,6 +629,91 @@ function orderQueueItemsIntoCourseBlocks(params: {
 	});
 }
 
+function compareBundleTieBreak(a: CandidateBundle, b: CandidateBundle): number {
+	const aItem = a.primary.itemId;
+	const bItem = b.primary.itemId;
+	if (aItem !== bItem) return aItem < bItem ? -1 : 1;
+	const aNode = a.primary.nodeId;
+	const bNode = b.primary.nodeId;
+	return aNode < bNode ? -1 : aNode > bNode ? 1 : 0;
+}
+
+function compareWithinCourseByChapter(a: CandidateBundle, b: CandidateBundle): number {
+	const aOrder = a.chapterOrder ?? Number.POSITIVE_INFINITY;
+	const bOrder = b.chapterOrder ?? Number.POSITIVE_INFINITY;
+	if (aOrder !== bOrder) return aOrder - bOrder;
+	const aChapter = a.chapterId ?? "";
+	const bChapter = b.chapterId ?? "";
+	if (aChapter !== bChapter) return aChapter < bChapter ? -1 : 1;
+	if (a.bundleScore !== b.bundleScore) return b.bundleScore - a.bundleScore;
+	return compareBundleTieBreak(a, b);
+}
+
+function interleaveByCourse(items: CandidateBundle[]): CandidateBundle[] {
+	if (items.length <= 1) return [...items];
+	const byCourse = new Map<string, CandidateBundle[]>();
+	for (const item of items) {
+		const list = byCourse.get(item.courseKey);
+		if (list) list.push(item);
+		else byCourse.set(item.courseKey, [item]);
+	}
+	for (const list of byCourse.values()) list.sort(compareWithinCourseByChapter);
+	const courseKeys = [...byCourse.keys()].sort((a, b) => {
+		const aFirst = byCourse.get(a)![0]!;
+		const bFirst = byCourse.get(b)![0]!;
+		const aOrder = aFirst.chapterOrder ?? Number.POSITIVE_INFINITY;
+		const bOrder = bFirst.chapterOrder ?? Number.POSITIVE_INFINITY;
+		if (aOrder !== bOrder) return aOrder - bOrder;
+		return a < b ? -1 : a > b ? 1 : 0;
+	});
+	const ordered: CandidateBundle[] = [];
+	let offset = 0;
+	let added = true;
+	while (added) {
+		added = false;
+		for (const courseKey of courseKeys) {
+			const list = byCourse.get(courseKey)!;
+			if (offset < list.length) {
+				ordered.push(list[offset]!);
+				added = true;
+			}
+		}
+		offset += 1;
+	}
+	return ordered;
+}
+
+/**
+ * Deterministic total ordering for bundle selection: obligations first, then
+ * ready new teaching before optional probes, with each course's early chapter
+ * prefix preserved and courses interleaved fairly.
+ */
+function orderBundlesForSelection(bundles: CandidateBundle[]): CandidateBundle[] {
+	const obligations: CandidateBundle[] = [];
+	const newTeaching: CandidateBundle[] = [];
+	const practice: CandidateBundle[] = [];
+	const probes: CandidateBundle[] = [];
+	for (const bundle of bundles) {
+		if (bundle.obligation) obligations.push(bundle);
+		else if (bundle.primary.actionKind === "new_encode") newTeaching.push(bundle);
+		else if (bundle.primary.actionKind === "l2_probe") probes.push(bundle);
+		else practice.push(bundle);
+	}
+	obligations.sort((a, b) => {
+		if (!!a.highConfidenceRepair !== !!b.highConfidenceRepair) {
+			return a.highConfidenceRepair ? -1 : 1;
+		}
+		if (a.bundleScore !== b.bundleScore) return b.bundleScore - a.bundleScore;
+		return compareBundleTieBreak(a, b);
+	});
+	return [
+		...obligations,
+		...interleaveByCourse(newTeaching),
+		...interleaveByCourse(practice),
+		...interleaveByCourse(probes),
+	];
+}
+
 /**
  * Solves today's budgeted learning queue using the unified MPC objective
  * E[ΔMilestoneReadiness(a)] / E[Minutes(a)].
@@ -625,6 +726,9 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	const tombstones = input.tombstones ?? [];
 	const constraints = input.constraints ?? [];
 	const activeConstraints = constraints.filter((c) => isConstraintActiveOnDate(c, dateIso));
+	const completedProbeItemIds = new Set(input.completedProbeItemIds ?? []);
+	const activeProbeItemIds = new Set(input.activeProbeItemIds ?? []);
+	for (const itemId of completedProbeItemIds) activeProbeItemIds.delete(itemId);
 
 	const courses = input.courses ?? [];
 	const chapters = input.chapters ?? [];
@@ -872,7 +976,13 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	for (const node of nodeById.values()) {
 		const primary = pickPrimaryCourseForNode(node.id, node.courseIds ?? []);
 		if (primary) primaryCourseByNode.set(node.id, primary);
-		if (hasCourseCatalog && !primary) continue;
+		if (hasCourseCatalog && !primary) {
+			// Keep supporting-role metadata available to the fringe so it can
+			// strip supporting premises from chains even when every course
+			// defers the supporting node. Supporting rows are never scheduled.
+			if (node.nodeRole === "supporting") nodeForFringe.push(node);
+			continue;
+		}
 		nodeForFringe.push(node);
 	}
 
@@ -1075,6 +1185,9 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			bundleScore,
 			courseKey: primaryCourseId ?? "__general__",
 			obligation: false,
+			...(chapter
+				? { chapterOrder: chapter.order, chapterId: chapter.chapterId }
+				: {}),
 		});
 	}
 
@@ -1242,12 +1355,13 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		);
 		if (deferredByEnergy) reasons.push("low_energy_suppressed");
 
+		const primaryChapter = chapterForNode(node.id, primaryCourseId);
 		const primary: QueueItem = {
 			itemId: `q:${actionKind}:${node.id}`,
 			nodeId: node.id,
 			title: node.name,
 			courseId: primaryCourseId,
-			chapterId: chapterForNode(node.id, primaryCourseId)?.chapterId,
+			chapterId: primaryChapter?.chapterId,
 			actionKind,
 			phase: "interleave_practice",
 			estimatedMinutes: estMinutes,
@@ -1270,6 +1384,9 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			...(actionKind === "micro_repair"
 				? { highConfidenceRepair: repairState?.highConfidence === true }
 				: {}),
+			...(primaryChapter
+				? { chapterOrder: primaryChapter.order, chapterId: primaryChapter.chapterId }
+				: {}),
 		});
 	}
 
@@ -1289,6 +1406,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		const itemId = group.chapterId
 			? `q:l2_probe:chapter:${courseKey}:${group.chapterId}`
 			: `q:l2_probe:node:${courseKey}:${representative.id}`;
+		if (completedProbeItemIds.has(itemId)) continue;
 		const title =
 			typeof group.chapterTitle === "string" && group.chapterTitle.trim().length > 0
 				? group.chapterTitle
@@ -1321,82 +1439,29 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			bundleScore: priorityScore,
 			courseKey,
 			obligation: false,
-			probeChapterOrder: group.chapterOrder,
-			...(group.chapterId ? { probeChapterId: group.chapterId } : {}),
+			chapterOrder: group.chapterOrder,
+			...(group.chapterId ? { chapterId: group.chapterId } : {}),
 		});
 	}
 
-	// 3. Budgeted knapsack selection: due/relearning obligations are selected
-	//    before optional probes/new work within the same budget, slot and course
-	//    constraints, then each group keeps unified Priority(a) ordering.
-	bundles.sort((a, b) => {
-		if (a.obligation !== b.obligation) return a.obligation ? -1 : 1;
-		if (!!a.highConfidenceRepair !== !!b.highConfidenceRepair) {
-			return a.highConfidenceRepair ? -1 : 1;
-		}
-		if (
-			a.primary.actionKind === "l2_probe" &&
-			b.primary.actionKind === "l2_probe" &&
-			(a.primary.courseId ?? "") === (b.primary.courseId ?? "")
-		) {
-			const aOrder = a.probeChapterOrder ?? Number.POSITIVE_INFINITY;
-			const bOrder = b.probeChapterOrder ?? Number.POSITIVE_INFINITY;
-			if (aOrder !== bOrder) return aOrder - bOrder;
-			const aChapter = a.probeChapterId ?? "";
-			const bChapter = b.probeChapterId ?? "";
-			if (aChapter !== bChapter) return aChapter < bChapter ? -1 : 1;
-		}
-		return b.bundleScore !== a.bundleScore
-			? b.bundleScore - a.bundleScore
-			: a.primary.nodeId < b.primary.nodeId
-				? -1
-				: a.primary.nodeId > b.primary.nodeId
-					? 1
-					: 0;
-	});
-	// Keep each course's probe groups in chapter order while preserving their
-	// selection slots relative to other activities (transitive, deterministic).
-	const probeSlotsByCourse = new Map<string, number[]>();
-	for (let i = 0; i < bundles.length; i += 1) {
-		const bundle = bundles[i]!;
-		if (bundle.primary.actionKind !== "l2_probe") continue;
-		const key = bundle.primary.courseId ?? "__general__";
-		const slots = probeSlotsByCourse.get(key);
-		if (slots) slots.push(i);
-		else probeSlotsByCourse.set(key, [i]);
-	}
-	for (const slots of probeSlotsByCourse.values()) {
-		if (slots.length <= 1) continue;
-		const orderedProbes = slots
-			.map((index) => bundles[index]!)
-			.sort((a, b) => {
-				const aOrder = a.probeChapterOrder ?? Number.POSITIVE_INFINITY;
-				const bOrder = b.probeChapterOrder ?? Number.POSITIVE_INFINITY;
-				if (aOrder !== bOrder) return aOrder - bOrder;
-				const aChapter = a.probeChapterId ?? "";
-				const bChapter = b.probeChapterId ?? "";
-				if (aChapter !== bChapter) return aChapter < bChapter ? -1 : 1;
-				return a.primary.nodeId < b.primary.nodeId
-					? -1
-					: a.primary.nodeId > b.primary.nodeId
-						? 1
-						: 0;
-			});
-		slots.forEach((slotIndex, orderIndex) => {
-			bundles[slotIndex] = orderedProbes[orderIndex]!;
-		});
-	}
+	// 3. Budgeted knapsack selection: obligations first, then ready new
+	//    teaching before optional probes, with deterministic early chapter
+	//    prefixes and fair course interleaving within each tier.
+	const orderedBundles = orderBundlesForSelection(bundles);
 
 	let remainingMinutes = budgetMinutes;
 	let repairUsedMinutes = 0;
 	let probeUsedMinutes = 0;
 	const probeCapMinutes = l2ProbeCapMinutes(budgetMinutes);
+	const priorProbeMinutes =
+		new Set([...completedProbeItemIds, ...activeProbeItemIds]).size *
+		L2_PROBE_MINUTES;
 	const probeOrderByItemId = new Map<string, ProbeOrder>();
-	for (const bundle of bundles) {
+	for (const bundle of orderedBundles) {
 		if (bundle.primary.actionKind !== "l2_probe") continue;
 		probeOrderByItemId.set(bundle.primary.itemId, {
-			chapterOrder: bundle.probeChapterOrder ?? Number.POSITIVE_INFINITY,
-			chapterId: bundle.probeChapterId ?? "",
+			chapterOrder: bundle.chapterOrder ?? Number.POSITIVE_INFINITY,
+			chapterId: bundle.chapterId ?? "",
 			nodeId: bundle.primary.nodeId,
 		});
 	}
@@ -1446,7 +1511,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		return { place: false, reason: "no_slot_fits_activity" };
 	};
 
-	for (const bundle of bundles) {
+	for (const bundle of orderedBundles) {
 		if (remainingMinutes <= 0 && practiceItems.length === 0) break;
 		const candidateNodeIds =
 			bundle.primary.actionKind === "l2_probe" && bundle.primary.probeTargets?.length
@@ -1471,7 +1536,14 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			continue;
 		}
 		const isExternalProbe = bundle.primary.actionKind === "l2_probe";
-		if (isExternalProbe && probeUsedMinutes + bundle.primary.estimatedMinutes > probeCapMinutes) {
+		const isReservedActiveProbe =
+			isExternalProbe && activeProbeItemIds.has(bundle.primary.itemId);
+		if (
+			isExternalProbe &&
+			!isReservedActiveProbe &&
+			priorProbeMinutes + probeUsedMinutes + bundle.primary.estimatedMinutes >
+				probeCapMinutes
+		) {
 			unplacedItems.push({
 				itemId: bundle.primary.itemId,
 				title: bundle.primary.title,
@@ -1598,7 +1670,9 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 
 		remainingMinutes -= netCost;
 		if (isAutoRepair) repairUsedMinutes += bundle.primary.estimatedMinutes;
-		if (isExternalProbe) probeUsedMinutes += bundle.primary.estimatedMinutes;
+		if (isExternalProbe && !isReservedActiveProbe) {
+			probeUsedMinutes += bundle.primary.estimatedMinutes;
+		}
 		if (cid) {
 			courseUsedMinutes.set(
 				cid,

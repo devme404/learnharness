@@ -72,6 +72,10 @@ export interface MpcSimulationInput {
 	constraints?: ReadonlyArray<ScheduleConstraint>;
 	tombstones?: ReadonlyArray<TombstoneEntry>;
 	deferredNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
+	/** Today's already-completed auto probe item ids, aligned on day 0 only. */
+	completedProbeItemIds?: ReadonlyArray<string>;
+	/** Today's already-active auto probe item ids, aligned on day 0 only. */
+	activeProbeItemIds?: ReadonlyArray<string>;
 	/** Adopted/caller budget applied to future days when no per-day override exists. */
 	dailyBudgetMinutes?: number;
 	/** The already-resolved budget for today (explicit/caller/term assumption). */
@@ -793,6 +797,12 @@ function runSimulationCore(
 			constraints,
 			tombstones,
 			deferredNodeIdsByCourse: input.deferredNodeIdsByCourse,
+			...(d === 0 && input.completedProbeItemIds
+				? { completedProbeItemIds: input.completedProbeItemIds }
+				: {}),
+			...(d === 0 && input.activeProbeItemIds
+				? { activeProbeItemIds: input.activeProbeItemIds }
+				: {}),
 			dayBudget,
 			budgetMinutes: dayBudget.minutes,
 			slots: input.slotsByDate?.[dateIso],
