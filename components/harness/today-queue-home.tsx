@@ -24,10 +24,15 @@ import { AgendaList } from "@/components/harness/today/AgendaList";
 import { ExternalCheckIn } from "@/components/harness/today/ExternalCheckIn";
 import { TriageBanner } from "@/components/harness/today/TriageBanner";
 import { ReviewRail } from "@/components/harness/today/ReviewRail";
+import { TodayFlashcards } from "@/components/flashcards/today-flashcards";
 import { MilestoneRail } from "@/components/harness/today/MilestoneRail";
 import { WeekRail, weekHasItems } from "@/components/harness/today/WeekRail";
 import { CodeDefenseRail } from "@/components/harness/today/CodeDefenseRail";
 import { TimeAllocation } from "@/components/harness/today/TimeAllocation";
+import {
+  BudgetEditor,
+  type BudgetEditorSaveResult,
+} from "@/components/harness/today/BudgetEditor";
 import { useTodayContext } from "@/components/harness/today/use-today-context";
 import {
   chapterHref,
@@ -446,12 +451,83 @@ export function TodayQueueHome({
   const rawBudget = displayMinutes(
     activeQueue?.rawBudgetMinutes ?? activeQueue?.budgetMinutes,
   );
+  const fallbackBudgetMinutes =
+    typeof activeQueue?.fallbackBudgetMinutes === "number"
+      ? displayMinutes(activeQueue.fallbackBudgetMinutes)
+      : 180;
+  const termDefaultMinutes =
+    activeQueue?.termDefaultMinutes !== undefined
+      ? activeQueue.termDefaultMinutes === null
+        ? null
+        : displayMinutes(activeQueue.termDefaultMinutes)
+      : activeQueue?.budgetAssumption === "term_default"
+        ? rawBudget
+        : null;
+  const todayOverrideMinutes =
+    activeQueue?.todayOverrideMinutes !== undefined
+      ? activeQueue.todayOverrideMinutes === null
+        ? null
+        : displayMinutes(activeQueue.todayOverrideMinutes)
+      : activeQueue?.budgetAssumption === "manual_today"
+        ? rawBudget
+        : null;
+  const budgetTermId = activeQueue?.termId ?? null;
+  const budgetTermName = activeQueue?.termName ?? null;
+  const handleBudgetSave = useCallback(
+    async (changes: {
+      todayBudgetMinutes?: number | null;
+      termDefaultMinutes?: number | null;
+    }): Promise<BudgetEditorSaveResult> => {
+      const res = await fetch("/api/learning/budget", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(changes),
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        todayBudgetMinutes?: number | null;
+        budgetMinutes?: number | null;
+        termDefaultMinutes?: number | null;
+        termId?: string | null;
+        termName?: string | null;
+      };
+      if (!res.ok) {
+        throw new Error(payload.error || `Budget save failed (${res.status})`);
+      }
+      const nextToday =
+        payload.todayBudgetMinutes !== undefined
+          ? payload.todayBudgetMinutes
+          : payload.budgetMinutes !== undefined
+            ? payload.budgetMinutes
+            : changes.todayBudgetMinutes !== undefined
+              ? changes.todayBudgetMinutes
+              : todayOverrideMinutes;
+      const nextTerm =
+        payload.termDefaultMinutes !== undefined
+          ? payload.termDefaultMinutes
+          : changes.termDefaultMinutes !== undefined
+            ? changes.termDefaultMinutes
+            : termDefaultMinutes;
+      await refreshAfterAction();
+      return {
+        termDefaultMinutes: nextTerm ?? null,
+        todayBudgetMinutes: nextToday ?? null,
+        termId: payload.termId ?? budgetTermId,
+        termName: payload.termName ?? budgetTermName,
+      };
+    },
+    [
+      refreshAfterAction,
+      todayOverrideMinutes,
+      termDefaultMinutes,
+      budgetTermId,
+      budgetTermName,
+    ],
+  );
   const todayBudgetPlan =
     activeQueue?.dayBudgets?.find(
       (day) => day.date === learningDateIso(),
     ) ?? null;
-  const budgetNeedsAttention =
-    rawBudget <= 0 || availableBudget <= 0 || rawBudget !== availableBudget;
   let budgetStatus: string;
   let budgetLimitNote: string | null = null;
   if (rawBudget <= 0) {
@@ -565,9 +641,7 @@ export function TodayQueueHome({
   const hasWeek =
     curriculumStatus === "error" ||
     (curriculum ? weekHasItems(curriculum) : hasItems);
-  const showBudget = Boolean(
-    activeQueue && (hasItems || budgetNeedsAttention),
-  );
+  const showBudget = Boolean(activeQueue);
   const showEnergy = Boolean(activeQueue && hasItems);
   const showMilestones = milestones.length > 0 || forecastIncomplete;
   const showReviews = hasItems;
@@ -762,7 +836,15 @@ export function TodayQueueHome({
                     {budgetLimitNote}
                   </p>
                 )}
-                <p className="mt-1 text-xs text-ink-tertiary">
+                <BudgetEditor
+                  termDefaultMinutes={termDefaultMinutes}
+                  termId={budgetTermId}
+                  termName={budgetTermName}
+                  todayOverrideMinutes={todayOverrideMinutes}
+                  fallbackBudgetMinutes={fallbackBudgetMinutes}
+                  onSave={handleBudgetSave}
+                />
+                <p className="mt-2 text-xs text-ink-tertiary">
                   Planned estimate — not measured.
                 </p>
               </section>
@@ -821,6 +903,8 @@ export function TodayQueueHome({
                 onStartItem={onStartItem}
               />
             )}
+
+            <TodayFlashcards queue={activeQueue} />
 
             {hasWeek && (
               <WeekRail

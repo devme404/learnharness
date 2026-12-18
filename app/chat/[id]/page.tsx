@@ -31,6 +31,17 @@ export default async function ChatPage({
 	const record = readSettingsRecord();
 	const scope = await resolveActiveChatScope(chat);
 
+	// Only explicitly bound targets may suggest conditions. Do not expose the
+	// entire graph in a course-level, restricted or material-only session.
+	const targets = new Set(scope.status === "active" ? scope.targetNodes.map(node => node.id) : []);
+	const keyConditions = targets.size ? stores.graphStore.readScopedNodes()
+		.filter(node => targets.has(node.id))
+		.flatMap(node => {
+			const conditions = node.regime.filter(term => term.trim() && !/^(standard|general|unknown|default)$/i.test(term));
+			if (!conditions.length) return [];
+			return [{ nodeId: node.id, label: node.name, condition: conditions.map(term => term.replaceAll("_", " ")).join(", ") }];
+		}) : [];
+
 	let codeDefenseContext: CodeDefenseContext | undefined;
 	if (chat.kind === "code_defense") {
 		try {
@@ -89,6 +100,7 @@ export default async function ChatPage({
 			initiallyCompacting={compactionInFlight(chat.id)}
 			codeDefenseContext={codeDefenseContext}
 			learningContext={chat.learningContext}
+			keyConditions={keyConditions}
 			scopeLabel={scope.label}
 			scopeRestricted={scope.status === "restricted"}
 			scopeRestrictedReason={scope.restrictedReason}

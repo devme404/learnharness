@@ -933,6 +933,11 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		assert.equal(queueFetches, 0);
 	});
 
+	it("keeps budget editing available after the queue empties", () => {
+		const html = renderToStaticMarkup(<TodayQueueHome queue={{ ...sampleQueue(), items: [] }} />);
+		assert.ok(html.includes('data-testid="today-rail-budget"'));
+	});
+
 	it("renders a restrained first-run checklist with one primary setup CTA and no empty status or rail", () => {
 		const html = renderToStaticMarkup(<TodayQueueHome queue={null} onOpenSetup={() => {}} />);
 		assert.ok(html.includes('data-testid="today-queue-empty"'));
@@ -1190,6 +1195,165 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		assert.ok(html.includes("Manual budget is 0 min today"));
 		assert.ok(!html.includes("Budget fully planned"));
 		assert.ok(!html.includes("No confirmed study gap today"));
+	});
+});
+
+describe("Today budget editor — term default and today override", () => {
+	it("renders independent term and today controls with values or fallback", () => {
+		const queue = sampleQueue();
+		queue.termDefaultMinutes = 180;
+		queue.termId = "term_fall";
+		queue.termName = "Fall 2026";
+		queue.todayOverrideMinutes = 45;
+		queue.fallbackBudgetMinutes = 180;
+		const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+		assert.ok(html.includes('data-testid="today-budget-editor"'));
+		assert.ok(html.includes('data-testid="today-budget-term-input"'));
+		assert.ok(html.includes('data-testid="today-budget-today-input"'));
+		assert.ok(html.includes('data-testid="today-budget-term-save"'));
+		assert.ok(html.includes('data-testid="today-budget-term-clear"'));
+		assert.ok(html.includes('data-testid="today-budget-today-save"'));
+		assert.ok(html.includes('data-testid="today-budget-today-clear"'));
+		assert.ok(html.includes("Term default"));
+		assert.ok(html.includes("Fall 2026"));
+		assert.ok(html.includes("Today only"));
+		assert.match(html, /data-testid="today-budget-term-input"[^>]*value="180"/);
+		assert.match(html, /data-testid="today-budget-today-input"[^>]*value="45"/);
+	});
+
+	it("saves and clears each scope independently, validates local input, and refreshes the queue", async () => {
+		const posts: Array<Record<string, unknown>> = [];
+		let state = { term: 120 as number | null, today: null as number | null };
+		let refreshes = 0;
+		installTodayFetch((url, init) => {
+			if (url === "/api/learning/budget" && init?.method === "POST") {
+				const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+				posts.push(body);
+				if ("termDefaultMinutes" in body) {
+					state = {
+						...state,
+						term: body.termDefaultMinutes as number | null,
+					};
+				}
+				if ("todayBudgetMinutes" in body) {
+					state = {
+						...state,
+						today: body.todayBudgetMinutes as number | null,
+					};
+				}
+				return Response.json({
+					ok: true,
+					termDefaultMinutes: state.term,
+					todayBudgetMinutes: state.today,
+					termId: "term_fall",
+					termName: "Fall 2026",
+					fallbackBudgetMinutes: 180,
+				});
+			}
+			return null;
+		});
+		const queue = sampleQueue();
+		queue.termDefaultMinutes = 120;
+		queue.termId = "term_fall";
+		queue.termName = "Fall 2026";
+		queue.todayOverrideMinutes = null;
+		queue.fallbackBudgetMinutes = 180;
+		queue.budgetAssumption = "term_default";
+		await mountNode(
+			<TodayQueueHome
+				queue={queue}
+				onRefreshQueue={() => {
+					refreshes += 1;
+				}}
+			/>,
+		);
+
+		const termInput = document.querySelector<HTMLInputElement>(
+			'[data-testid="today-budget-term-input"]',
+		);
+		const todayInput = document.querySelector<HTMLInputElement>(
+			'[data-testid="today-budget-today-input"]',
+		);
+		assert.ok(termInput);
+		assert.ok(todayInput);
+		assert.equal(termInput.value, "120");
+		assert.equal(todayInput.value, "");
+
+		// Client validation rejects non-integer input without calling the API.
+		await act(async () => {
+			setTextareaValue(todayInput, "1.5");
+		});
+		await clickEl('[data-testid="today-budget-today-save"]');
+		await flush();
+		assert.equal(posts.length, 0);
+		assert.ok(
+			document.querySelector('[data-testid="today-budget-error"]')?.textContent?.includes(
+				"whole number from 0 to 1440",
+			),
+		);
+
+		// 0 is a real term default and clears only that scope when cleared.
+		await act(async () => {
+			setTextareaValue(termInput, "0");
+		});
+		await clickEl('[data-testid="today-budget-term-save"]');
+		await flush();
+		assert.deepEqual(posts.at(-1), { termDefaultMinutes: 0 });
+		assert.equal(termInput.value, "0");
+		assert.equal(refreshes, 1);
+
+		// Today-only override is saved and cleared independently.
+		await act(async () => {
+			setTextareaValue(todayInput, "45");
+		});
+		await clickEl('[data-testid="today-budget-today-save"]');
+		await flush();
+		assert.deepEqual(posts.at(-1), { todayBudgetMinutes: 45 });
+		assert.equal(todayInput.value, "45");
+		assert.equal(termInput.value, "0");
+		assert.equal(refreshes, 2);
+
+		await clickEl('[data-testid="today-budget-today-clear"]');
+		await flush();
+		assert.deepEqual(posts.at(-1), { todayBudgetMinutes: null });
+		assert.equal(todayInput.value, "");
+		assert.equal(termInput.value, "0");
+		assert.equal(refreshes, 3);
+
+		await clickEl('[data-testid="today-budget-term-clear"]');
+		await flush();
+		assert.deepEqual(posts.at(-1), { termDefaultMinutes: null });
+		assert.equal(termInput.value, "");
+		assert.equal(refreshes, 4);
+	});
+
+	it("shows a server validation error without pretending the budget was saved", async () => {
+		installTodayFetch((url, init) => {
+			if (url === "/api/learning/budget" && init?.method === "POST") {
+				return Response.json(
+					{ error: "termDefaultMinutes must be an integer between 0 and 1440" },
+					{ status: 400 },
+				);
+			}
+			return null;
+		});
+		const queue = sampleQueue();
+		queue.termDefaultMinutes = null;
+		queue.todayOverrideMinutes = null;
+		queue.fallbackBudgetMinutes = 180;
+		await mountNode(<TodayQueueHome queue={queue} />);
+		const termInput = document.querySelector<HTMLInputElement>(
+			'[data-testid="today-budget-term-input"]',
+		);
+		assert.ok(termInput);
+		await act(async () => {
+			setTextareaValue(termInput, "90");
+		});
+		await clickEl('[data-testid="today-budget-term-save"]');
+		await flush();
+		const alert = document.querySelector('[data-testid="today-budget-error"]');
+		assert.ok(alert);
+		assert.match(alert.textContent ?? "", /between 0 and 1440/);
 	});
 });
 

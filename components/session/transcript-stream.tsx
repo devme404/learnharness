@@ -14,7 +14,11 @@ import { SessionEvidenceLedger, SessionEvidenceProvider } from "@/components/ses
  *  and arrives as children. */
 export function TranscriptStream({
 	className,
+	sessionId,
+	singleTargetId,
+	keyConditions,
 	examShieldActive = false,
+	completed = false,
 	empty = false,
 	exitFloor = 0,
 	columnRef,
@@ -22,7 +26,11 @@ export function TranscriptStream({
 	children,
 }: {
 	className: string;
+	sessionId?: string;
+	singleTargetId?: string;
+	keyConditions?: readonly import("../flashcards/types").FlashcardKeyConditionInput[];
 	examShieldActive?: boolean;
+	completed?: boolean;
 	empty?: boolean;
 	/** Pending dock-exit floor (px) keeps the viewport from jumping on shrink. */
 	exitFloor?: number;
@@ -31,7 +39,7 @@ export function TranscriptStream({
 	children: ReactNode;
 }) {
 	return (
-		<SessionEvidenceProvider>
+		<SessionEvidenceProvider sessionId={sessionId} singleTargetId={singleTargetId} keyConditions={keyConditions}>
 			<ConversationContent className="min-h-full gap-0 p-0" style={exitFloor ? { minHeight: `max(100%, ${exitFloor}px)` } : undefined}>
 				<div
 					ref={columnRef}
@@ -49,7 +57,7 @@ export function TranscriptStream({
 						/>
 					)}
 					{children}
-					<SessionEvidenceLedger />
+					{!examShieldActive && <SessionEvidenceLedger completed={completed} />}
 				</div>
 				{tail}
 			</ConversationContent>

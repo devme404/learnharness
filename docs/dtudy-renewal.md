@@ -25,10 +25,33 @@ and version policy.
   time-allocation bar scales against available time. When confirmed slots or
   time limits clip availability, it explains the cap or zero-gap day instead of
   calling a zero plan fully planned, labels an explicit zero budget by its
-  source or blackout, and stays visible when budget attention is needed even
+  source or blackout, and stays visible once the queue loads even
   with no agenda items. The published summary keeps the raw daily budget in
   `budgetMinutes`, the clipped available amount in `availableMinutes`, and the
-  budget source in `budgetAssumption`.
+  budget source in `budgetAssumption`. The rail's budget editor edits the
+  persistent term default and today-only override independently, each
+  clearable (0 is a real value); clearing returns to the term default or the
+  180-minute fallback, and saving refreshes the queue, forecasts and published
+  summary.
+- **Whole-course diagnostic** works in batches. Return to Today to advance
+  through the course. Outline-only chapters can be probed before their graph
+  exists. Advancing alone earns no assessment credit. Use **Mixed cross-chapter
+  practice** to choose a method without a hint, or **Retest delayed errors**
+  for high-confidence misses after at least 24 hours. The method-choice
+  statistic uses identifiable practice outcomes as a proxy.
+- Recent independent solutions let the teacher skip repeated explanations.
+  Reading summaries provide clues for follow-up. Replaying mastery ignores
+  those summaries and old mechanical drill scores while keeping the original
+  records. Quick drill checks fixed choices by ID. Free answers need the
+  configured model. Retry an uncertain or unavailable grade without a penalty.
+- Automatic micro repairs start no earlier than the next learning day and
+  use 1, 3 and 7 day intervals until an independent pass. Repairs and Today
+  cards share up to 20% of available minutes. The cap drops to 10% for a
+  forecast at risk or an overdue or upcoming milestone within seven days.
+- Enable **Flashcards** in core plugin settings. In session evidence, edit
+  and confirm a missed check or key condition to save it. Today offers due
+  cards within the remaining time and excludes targets already in repair.
+  Open the plugin library for additional voluntary review.
 - Confirmed slots keep course ownership on Today: a course-specific slot admits
   only that course, general slots are free for any course, and conflicting or
   invalid/unknown course designations are never opened to another course. When

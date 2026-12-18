@@ -21,18 +21,34 @@ import {
 	type GradedQuizOutcome,
 	type QuestionAnswerData,
 } from "@/src/core";
+import {
+	buildKeyConditionCandidate,
+	buildMissedQuestionCandidate,
+} from "@/components/flashcards/candidate-source";
+import { FlashcardCandidateList } from "@/components/flashcards/flashcard-candidate-action";
+import type { FlashcardKeyConditionInput } from "@/components/flashcards/types";
+import { useFlashcardPlugin } from "@/components/flashcards/use-flashcard-plugin";
 
 interface RegisteredOutcome {
 	outcome: GradedQuizOutcome;
 	element: HTMLElement | null;
+	answer?: QuestionAnswerData;
 }
 
 interface SessionEvidenceContextValue {
 	entries: ReadonlyMap<string, RegisteredOutcome>;
 	activeKey: string | null;
-	report: (key: string, outcome: GradedQuizOutcome, element: HTMLElement | null) => void;
+	report: (
+		key: string,
+		outcome: GradedQuizOutcome,
+		element: HTMLElement | null,
+		answer?: QuestionAnswerData,
+	) => void;
 	remove: (key: string) => void;
 	jumpTo: (key: string) => void;
+	keyConditions?: ReadonlyArray<FlashcardKeyConditionInput>;
+	sessionId?: string;
+	singleTargetId?: string;
 }
 
 const SessionEvidenceContext = createContext<SessionEvidenceContextValue | null>(null);
@@ -53,18 +69,28 @@ function sameOutcome(a: GradedQuizOutcome, b: GradedQuizOutcome): boolean {
  * only for the mounted page: no storage, network, model, or persistence.
  * Unmounted/malformed/ungraded answers never enter it.
  */
-export function SessionEvidenceProvider({ children }: { children: ReactNode }) {
+export function SessionEvidenceProvider({
+	children,
+	keyConditions,
+	sessionId,
+	singleTargetId,
+}: {
+	children: ReactNode;
+	keyConditions?: ReadonlyArray<FlashcardKeyConditionInput>;
+	sessionId?: string;
+	singleTargetId?: string;
+}) {
 	const [entries, setEntries] = useState<ReadonlyMap<string, RegisteredOutcome>>(() => new Map());
 	const [activeKey, setActiveKey] = useState<string | null>(null);
 	const entriesRef = useRef(entries);
 	entriesRef.current = entries;
 
-	const report = useCallback((key: string, outcome: GradedQuizOutcome, element: HTMLElement | null) => {
+	const report = useCallback((key: string, outcome: GradedQuizOutcome, element: HTMLElement | null, answer?: QuestionAnswerData) => {
 		setEntries((previous) => {
 			const existing = previous.get(key);
-			if (existing && existing.element === element && sameOutcome(existing.outcome, outcome)) return previous;
+			if (existing && existing.element === element && sameOutcome(existing.outcome, outcome) && existing.answer === answer) return previous;
 			const next = new Map(previous);
-			next.set(key, { outcome: { ...outcome, key }, element });
+			next.set(key, { outcome: { ...outcome, key }, element, answer });
 			return next;
 		});
 	}, []);
@@ -165,8 +191,17 @@ export function SessionEvidenceProvider({ children }: { children: ReactNode }) {
 	}, []);
 
 	const value = useMemo<SessionEvidenceContextValue>(
-		() => ({ entries, activeKey, report, remove, jumpTo }),
-		[entries, activeKey, report, remove, jumpTo],
+		() => ({
+			entries,
+			activeKey,
+			report,
+			remove,
+			jumpTo,
+			...(keyConditions ? { keyConditions } : {}),
+			...(sessionId ? { sessionId } : {}),
+			singleTargetId,
+		}),
+		[entries, activeKey, report, remove, jumpTo, keyConditions, sessionId, singleTargetId],
 	);
 
 	return <SessionEvidenceContext.Provider value={value}>{children}</SessionEvidenceContext.Provider>;
@@ -176,16 +211,92 @@ function excerpt(text: string): string {
 	return text.replace(/\s+/g, " ").trim();
 }
 
+function SessionEvidenceCandidates({
+	entries,
+	keyConditions,
+	sessionId,
+	singleTargetId,
+}: {
+	entries: ReadonlyArray<RegisteredOutcome>;
+	keyConditions?: ReadonlyArray<FlashcardKeyConditionInput>;
+	sessionId?: string;
+	singleTargetId?: string;
+}) {
+	const client = useFlashcardPlugin();
+	const missed = useMemo(
+		() =>
+			entries
+				.filter((entry) => !entry.outcome.correct)
+				.map((entry) =>
+					buildMissedQuestionCandidate(entry.outcome, entry.answer, {
+						sessionId,
+						nodeId: singleTargetId,
+					}),
+				),
+		[entries, sessionId, singleTargetId],
+	);
+	const conditions = useMemo(
+		() =>
+			(keyConditions ?? [])
+				.map(buildKeyConditionCandidate)
+				.filter((source) => source.question.trim() && source.answer.trim()),
+		[keyConditions],
+	);
+	if (!client.enabled || (missed.length === 0 && conditions.length === 0)) return null;
+	return (
+		<div
+			data-testid="session-evidence-flashcard-candidates"
+			className="mt-2 flex flex-col gap-2.5 border-t border-border-subtle pt-2.5"
+		>
+			{missed.length > 0 && (
+				<div className="flex flex-col gap-2">
+					<span className="text-xs font-medium text-ink-secondary">
+						Missed checks
+					</span>
+					<FlashcardCandidateList
+						sources={missed}
+						client={client}
+						testId="session-evidence-missed-candidates"
+					/>
+				</div>
+			)}
+			{conditions.length > 0 && (
+				<div className="flex flex-col gap-2">
+					<span className="text-xs font-medium text-ink-secondary">
+						Key conditions
+					</span>
+					<FlashcardCandidateList
+						sources={conditions}
+						client={client}
+						testId="session-evidence-key-conditions"
+					/>
+				</div>
+			)}
+		</div>
+	);
+}
+
+export interface SessionEvidenceLedgerProps {
+	completed?: boolean;
+	keyConditions?: ReadonlyArray<FlashcardKeyConditionInput>;
+}
+
 /** Compact in-session retrospective. Hidden until at least one graded check
  *  has been answered; gives one-click navigation back to confident misses. */
-export function SessionEvidenceLedger() {
+export function SessionEvidenceLedger({ keyConditions, completed }: SessionEvidenceLedgerProps = {}) {
 	const evidence = useSessionEvidence();
 	const outcomes = useMemo(
 		() => (evidence ? [...evidence.entries.values()].map((entry) => entry.outcome) : []),
 		[evidence],
 	);
 	const summary = useMemo(() => summarizeConfidenceCalibration(outcomes), [outcomes]);
-	if (!evidence || summary.checks === 0) return null;
+	if (!evidence) return null;
+	if (summary.checks === 0) {
+		const conditions = keyConditions ?? evidence.keyConditions;
+		return completed && conditions?.length
+			? <SessionEvidenceCandidates entries={[]} keyConditions={conditions} sessionId={evidence.sessionId} />
+			: null;
+	}
 	const line = formatSessionEvidenceSummary(summary);
 	if (!line) return null;
 	return (
@@ -243,6 +354,12 @@ export function SessionEvidenceLedger() {
 					})}
 				</div>
 			)}
+			<SessionEvidenceCandidates
+				entries={[...evidence.entries.values()]}
+				keyConditions={keyConditions ?? evidence.keyConditions}
+				sessionId={evidence.sessionId}
+				singleTargetId={evidence.singleTargetId}
+			/>
 		</section>
 	);
 }
@@ -288,7 +405,7 @@ export function useReportSessionEvidence(
 	const answeredAt = outcome?.answeredAt;
 	useEffect(() => {
 		if (!report || !remove || !outcome) return;
-		report(key, outcome, elementRef.current);
+		report(key, outcome, elementRef.current, answer);
 		return () => remove(key);
 		// The primitives identify the record; report/remove are stable callbacks.
 	}, [report, remove, key, correct, dontKnow, confidence, questionText, answeredAt]);

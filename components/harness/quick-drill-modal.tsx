@@ -654,25 +654,25 @@ export function QuickDrillModal({
 										</p>
 									)}
 									{feedback.rationale && (
-										<div data-testid="quick-drill-rationale" className="flex flex-col gap-1 rounded-control bg-background/50 p-2.5">
+										<div data-testid="quick-drill-rationale" className="flex flex-col gap-1 rounded-control bg-background p-2.5">
 											<p className="text-xs text-foreground">{feedback.rationale}</p>
 											{feedback.matchedConcepts && feedback.matchedConcepts.length > 0 && (
-												<p className="text-[11px] text-muted-foreground">
+												<p className="text-xs text-muted-foreground">
 													Matched concepts: {feedback.matchedConcepts.join(", ")}
 												</p>
 											)}
 											{feedback.missedConcepts && feedback.missedConcepts.length > 0 && (
-												<p className="text-[11px] text-muted-foreground">
+												<p className="text-xs text-muted-foreground">
 													Missed concepts: {feedback.missedConcepts.join(", ")}
 												</p>
 											)}
 											{feedback.conditionsSatisfied && feedback.conditionsSatisfied.length > 0 && (
-												<p className="text-[11px] text-muted-foreground">
+												<p className="text-xs text-muted-foreground">
 													Conditions satisfied: {feedback.conditionsSatisfied.join(", ")}
 												</p>
 											)}
 											{feedback.conditionsMissed && feedback.conditionsMissed.length > 0 && (
-												<p className="text-[11px] text-muted-foreground">
+												<p className="text-xs text-muted-foreground">
 													Conditions missed: {feedback.conditionsMissed.join(", ")}
 												</p>
 											)}

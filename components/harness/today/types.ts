@@ -35,9 +35,18 @@ export interface TodayQueueData {
   /** Raw budget before slot/availability clipping; legacy seeds fall back to budgetMinutes. */
   rawBudgetMinutes?: number;
   budgetAssumption?: BudgetAssumption;
+  /** Persisted default on the selected term (null when unset). */
+  termDefaultMinutes?: number | null;
+  termId?: string | null;
+  termName?: string | null;
+  /** Today's explicit override (null when none; 0 is real). */
+  todayOverrideMinutes?: number | null;
+  fallbackBudgetMinutes?: number;
   timeSource?: TodayTimeSource;
   dayBudgets?: DayBudgetPlan[];
   remainingMinutes: number;
+  generalMinutesLeft?: number;
+  deadlineRisk?: boolean;
   energyLevel: number;
   blockedByConstraints: string[];
   outerFringeCount: number;

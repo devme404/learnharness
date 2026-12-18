@@ -118,7 +118,9 @@ export {
 } from "./custom-provider-http.ts";
 export * from "./curriculum-service.ts";
 export * from "./daily-budget.ts";
+export * from "./learning-budget.ts";
 export * from "./chapter-progress.ts";
+export * from "./diagnostic.ts";
 export * from "./learning-summary.ts";
 export * from "./learning-date.ts";
 export * from "./personal-system.ts";

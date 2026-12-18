@@ -293,6 +293,7 @@ export function Chat({
 	initialCompletedAt = null,
 	initialSettings,
 	learningContext,
+	keyConditions,
 	scopeLabel,
 	scopeRestricted = false,
 	scopeRestrictedReason,
@@ -309,6 +310,7 @@ export function Chat({
 	kind?: "teach" | "practice" | "free_explore" | "code_defense";
 	/** The course/chapter saved on this session at creation, if any. */
 	learningContext?: LearningContext;
+	keyConditions?: readonly import("./flashcards/types").FlashcardKeyConditionInput[];
 	/** Server-derived scope label (course/chapter, material page or single target). */
 	scopeLabel?: string;
 	scopeRestricted?: boolean;
@@ -2418,7 +2420,11 @@ export function Chat({
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
-								<TranscriptStream
+					<TranscriptStream
+						completed={Boolean(completedAt)}
+						sessionId={chatId}
+						singleTargetId={!scopeRestricted && learningContext?.targetNodeIds?.length === 1 ? learningContext.targetNodeIds[0] : undefined}
+						keyConditions={examShieldActive || scopeRestricted ? undefined : keyConditions}
 						exitFloor={dockExitFloor}
 						columnRef={transcriptColumnRef}
 						className={COLUMN}
