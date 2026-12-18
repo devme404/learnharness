@@ -235,7 +235,7 @@ describe("MPC Scheduler — Daily Queue", () => {
 		assert.equal(res.items[1]!.nodeId, "target");
 	});
 
-	it("isolates encoding per course while interleaving practice across courses", () => {
+	it("keeps continuous course blocks including grouped practice/reviews", () => {
 		const nodes = [
 			makeNode("e_a1", "Encode A1", ["cA"]),
 			makeNode("e_a2", "Encode A2", ["cA"]),
@@ -266,19 +266,37 @@ describe("MPC Scheduler — Daily Queue", () => {
 		assert.equal(encodeItems.length, 3);
 		// Same-course encoding items must be contiguous (no cA -> cB -> cA split).
 		const encodeCourses = encodeItems.map((i) => i.courseId);
-		const transitions = encodeCourses.filter((c, idx) => idx > 0 && c !== encodeCourses[idx - 1]).length;
-		assert.equal(transitions, 1, `Expected contiguous encoding blocks, got ${encodeCourses.join(",")}`);
+		const encodeTransitions = encodeCourses.filter(
+			(c, idx) => idx > 0 && c !== encodeCourses[idx - 1],
+		).length;
+		assert.equal(
+			encodeTransitions,
+			1,
+			`Expected contiguous encoding blocks, got ${encodeCourses.join(",")}`,
+		);
 
 		const practiceItems = res.items.filter((i) => i.actionKind === "practice_interleave");
 		assert.equal(practiceItems.length, 4);
-		// Practice items should interleave cA and cB (every consecutive pair differs).
-		for (let i = 1; i < practiceItems.length; i++) {
-			assert.notEqual(
-				practiceItems[i]!.courseId,
-				practiceItems[i - 1]!.courseId,
-				"Practice items should interleave across courses",
-			);
-		}
+		// Every item belongs to one continuous course block, including practice/reviews.
+		const allCourses = res.items.map((i) => i.courseId);
+		const blockTransitions = allCourses.filter(
+			(c, idx) => idx > 0 && c !== allCourses[idx - 1],
+		).length;
+		assert.equal(
+			blockTransitions,
+			1,
+			`Expected continuous course blocks, got ${allCourses.join(",")}`,
+		);
+		// Practice/reviews are grouped by course instead of cross-course interleaving.
+		const practiceCourses = practiceItems.map((i) => i.courseId);
+		const practiceTransitions = practiceCourses.filter(
+			(c, idx) => idx > 0 && c !== practiceCourses[idx - 1],
+		).length;
+		assert.equal(
+			practiceTransitions,
+			1,
+			`Expected grouped practice/reviews, got ${practiceCourses.join(",")}`,
+		);
 	});
 
 	it("filters archived courses and shadow_retired nodes, and down-ranks heavy tasks at low energy", () => {

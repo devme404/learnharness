@@ -7,8 +7,13 @@
  * Enforces:
  *  - Prerequisite decay warmup: inserts a 5-minute `warmup_review` immediately
  *    before a `new_encode` item when any prerequisite has R < 0.75.
- *  - Encoding interference isolation: groups `new_encode` items contiguously by course.
- *  - Practice cross-course interleaving: alternates practice/review items across courses.
+ *  - Chapter progression: gates new teaching to the earliest uncovered chapter
+ *    by order per course, with grounded external coverage counting as covered.
+ *  - Continuous course blocks: keeps warmups, encoding, probes, practice and
+ *    reviews for one course together (manual mixed practice is separate).
+ *  - Chapter-level external probes: groups eligible l2_probe nodes per
+ *    course/chapter into one integrated diagnostic, ordered by chapter and
+ *    capped at 20% of available minutes in aggregate.
  *  - Lifecycle & policy filtering: excludes `archived`/`paused`/`planned` courses,
  *    `shadow_retired`/`dormant` nodes, and triage-deferred nodes.
  *  - Energy-level modulation: suppresses high-cost encoding/synthesis when energy is low.
@@ -49,6 +54,13 @@ import { isDeadlineRisk, microRepairCapMinutes } from "./micro-repair.ts";
 
 const MS_PER_DAY = 86_400_000;
 export const WARMUP_REVIEW_MINUTES = 5;
+export const L2_PROBE_MINUTES = 6;
+export const L2_PROBE_CAP_RATIO = 0.2;
+
+export function l2ProbeCapMinutes(availableMinutes: number): number {
+	if (!Number.isFinite(availableMinutes) || availableMinutes <= 0) return 0;
+	return Math.max(0, Math.floor(availableMinutes * L2_PROBE_CAP_RATIO + 1e-9));
+}
 export { DEFAULT_DAILY_BUDGET_MINUTES } from "./budget.ts";
 
 export type EnergyLevel = "low" | "normal" | "high" | number;
@@ -102,6 +114,8 @@ export interface QueueItem {
 	milestoneIds: string[];
 	reasons: string[];
 	deferredByEnergy?: boolean;
+	/** All concepts in a grouped chapter external probe (includes single-node groups). */
+	probeTargets?: Array<{ id: string; name: string; statement: string }>;
 	/** Confirmed slot placement when segmented scheduling is active. */
 	slot?: { start: string; end: string };
 	/** Opaque ref attached by the server queue response for exact starts. */
@@ -173,6 +187,8 @@ interface CandidateBundle {
 	/** Due/relearning obligation protected from optional probes/new work. */
 	obligation: boolean;
 	highConfidenceRepair?: boolean;
+	probeChapterOrder?: number;
+	probeChapterId?: string;
 }
 
 export function normalizeEnergyLevel(energy: EnergyLevel | undefined): number {
@@ -517,61 +533,84 @@ function isHighLoadTask(node: SchedulableNode, actionKind: QueueActionKind, stat
 	return false;
 }
 
-function interleavePracticeItems(items: QueueItem[]): QueueItem[] {
-	if (items.length <= 2) return [...items];
-	const remaining = [...items].sort((a, b) =>
-		b.priorityScore !== a.priorityScore
-			? b.priorityScore - a.priorityScore
-			: a.nodeId < b.nodeId
-				? -1
-				: a.nodeId > b.nodeId
-					? 1
-					: 0,
-	);
-	const ordered: QueueItem[] = [];
-	let lastCourse: string | undefined;
-
-	while (remaining.length > 0) {
-		// Pick the highest-priority item whose course differs from `lastCourse` when possible.
-		let pickIdx = remaining.findIndex((item) => (item.courseId ?? "__none__") !== lastCourse);
-		if (pickIdx === -1) pickIdx = 0;
-		const [picked] = remaining.splice(pickIdx, 1);
-		ordered.push(picked!);
-		lastCourse = picked!.courseId ?? "__none__";
-	}
-
-	return ordered;
+interface ProbeOrder {
+	chapterOrder: number;
+	chapterId: string;
+	nodeId: string;
 }
 
-function groupEncodingBundles(
-	encodeUnits: Array<{ courseKey: string; priority: number; items: QueueItem[] }>,
-): QueueItem[] {
-	if (encodeUnits.length === 0) return [];
-	const byCourse = new Map<string, { maxPriority: number; items: QueueItem[] }>();
-	for (const unit of encodeUnits) {
-		const existing = byCourse.get(unit.courseKey);
-		if (existing) {
-			existing.maxPriority = Math.max(existing.maxPriority, unit.priority);
-			existing.items.push(...unit.items);
-		} else {
-			byCourse.set(unit.courseKey, {
-				maxPriority: unit.priority,
-				items: [...unit.items],
-			});
-		}
+function orderQueueItemsIntoCourseBlocks(params: {
+	encodeUnits: Array<{ courseKey: string; priority: number; items: QueueItem[] }>;
+	practiceItems: QueueItem[];
+	probeOrderByItemId: ReadonlyMap<string, ProbeOrder>;
+	isLowEnergy: boolean;
+}): QueueItem[] {
+	interface CourseBlock {
+		courseKey: string;
+		maxPriority: number;
+		encode: Array<{ priority: number; items: QueueItem[] }>;
+		practice: QueueItem[];
+	}
+	const blocks = new Map<string, CourseBlock>();
+	const getBlock = (courseKey: string): CourseBlock => {
+		const existing = blocks.get(courseKey);
+		if (existing) return existing;
+		const created: CourseBlock = {
+			courseKey,
+			maxPriority: Number.NEGATIVE_INFINITY,
+			encode: [],
+			practice: [],
+		};
+		blocks.set(courseKey, created);
+		return created;
+	};
+
+	for (const unit of params.encodeUnits) {
+		const block = getBlock(unit.courseKey);
+		block.maxPriority = Math.max(block.maxPriority, unit.priority);
+		block.encode.push({ priority: unit.priority, items: [...unit.items] });
+	}
+	for (const item of params.practiceItems) {
+		const block = getBlock(item.courseId ?? "__general__");
+		block.maxPriority = Math.max(block.maxPriority, item.priorityScore);
+		block.practice.push(item);
 	}
 
-	// Keep each course's encoding block contiguous to avoid cross-course encoding interference.
-	const blocks = [...byCourse.entries()].sort((a, b) =>
-		b[1].maxPriority !== a[1].maxPriority
-			? b[1].maxPriority - a[1].maxPriority
-			: a[0] < b[0]
+	const orderedBlocks = [...blocks.values()].sort((a, b) =>
+		b.maxPriority !== a.maxPriority
+			? b.maxPriority - a.maxPriority
+			: a.courseKey < b.courseKey
 				? -1
-				: a[0] > b[0]
+				: a.courseKey > b.courseKey
 					? 1
 					: 0,
 	);
-	return blocks.flatMap(([, block]) => block.items);
+
+	return orderedBlocks.flatMap((block) => {
+		const probes = block.practice
+			.filter((item) => item.actionKind === "l2_probe")
+			.sort((a, b) => {
+				const ao = params.probeOrderByItemId.get(a.itemId);
+				const bo = params.probeOrderByItemId.get(b.itemId);
+				const aOrder = ao?.chapterOrder ?? Number.POSITIVE_INFINITY;
+				const bOrder = bo?.chapterOrder ?? Number.POSITIVE_INFINITY;
+				if (aOrder !== bOrder) return aOrder - bOrder;
+				const aChapter = ao?.chapterId ?? "";
+				const bChapter = bo?.chapterId ?? "";
+				if (aChapter !== bChapter) return aChapter < bChapter ? -1 : 1;
+				const aNode = ao?.nodeId ?? a.nodeId;
+				const bNode = bo?.nodeId ?? b.nodeId;
+				return aNode < bNode ? -1 : aNode > bNode ? 1 : 0;
+			});
+		const otherPractice = block.practice.filter(
+			(item) => item.actionKind !== "l2_probe",
+		);
+		const practiceSegment = [...probes, ...otherPractice];
+		const encodeSegment = block.encode.flatMap((unit) => unit.items);
+		return params.isLowEnergy
+			? [...practiceSegment, ...encodeSegment]
+			: [...encodeSegment, ...practiceSegment];
+	});
 }
 
 /**
@@ -622,8 +661,14 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		});
 	const repairCapMinutes = microRepairCapMinutes(budgetMinutes, { deadlineRisk });
 
+	const sortChapters = (a: NaturalChapter, b: NaturalChapter) =>
+		a.order - b.order || a.chapterId.localeCompare(b.chapterId);
 	const chaptersByNodeId = new Map<string, NaturalChapter[]>();
+	const chaptersByCourseId = new Map<string, NaturalChapter[]>();
 	for (const ch of chapters) {
+		const ownCourse = chaptersByCourseId.get(ch.courseId);
+		if (ownCourse) ownCourse.push(ch);
+		else chaptersByCourseId.set(ch.courseId, [ch]);
 		for (const rawId of ch.nodeIds) {
 			const id = resolveTombstoneChain(rawId, tombstones);
 			const list = chaptersByNodeId.get(id);
@@ -634,6 +679,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			}
 		}
 	}
+	for (const list of chaptersByCourseId.values()) list.sort(sortChapters);
 
 	const blockedCourseIds = new Set<string>();
 	const frozenNewCourseIds = new Set<string>();
@@ -694,17 +740,18 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		return schedulable.length > 0;
 	};
 
-	const chapterForNode = (nodeId: string, courseId: string | undefined): NaturalChapter | undefined => {
-		if (!courseId) return undefined;
-		const own = (chaptersByNodeId.get(nodeId) ?? [])
+	const chaptersForNodeInCourse = (
+		nodeId: string,
+		courseId: string | undefined,
+	): NaturalChapter[] => {
+		if (!courseId) return [];
+		return (chaptersByNodeId.get(nodeId) ?? [])
 			.filter((ch) => ch.courseId === courseId)
-			.sort((a, b) => a.order - b.order || a.chapterId.localeCompare(b.chapterId));
-		if (own.length === 0) return undefined;
-		const currentId = courseById.get(courseId)?.currentChapterId;
-		const current = currentId ? own.find((ch) => ch.chapterId === currentId) : undefined;
-		if (current) return current;
-		return own.length === 1 ? own[0] : undefined;
+			.sort(sortChapters);
 	};
+
+	const chapterForNode = (nodeId: string, courseId: string | undefined): NaturalChapter | undefined =>
+		chaptersForNodeInCourse(nodeId, courseId)[0];
 
 	const deferredIndex = buildDeferredNodeIndex(
 		input.deferredNodeIdsByCourse,
@@ -726,6 +773,68 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	};
 	const lookupState = (nodeId: string, courseId?: string) =>
 		stateLookup.getNodeState(nodeId, courseId ?? primaryCourseByNode.get(nodeId));
+
+	const isChapterExplicitlyCovered = (chapter: NaturalChapter): boolean =>
+		(typeof chapter.completedAt === "string" && chapter.completedAt.trim().length > 0) ||
+		(typeof chapter.externallyCoveredAt === "string" &&
+			chapter.externallyCoveredAt.trim().length > 0);
+
+	const isChapterCoveredForProgression = (
+		chapter: NaturalChapter,
+		courseId: string,
+	): boolean => {
+		if (isChapterExplicitlyCovered(chapter)) return true;
+		const rawNodeIds = [
+			...new Set(chapter.nodeIds.map((rawId) => resolveTombstoneChain(rawId, tombstones))),
+		];
+		// An empty non-skipped chapter is a real skeleton gap, never vacuously covered.
+		if (rawNodeIds.length === 0) return false;
+		const blockingNodeIds: string[] = [];
+		for (const nodeId of rawNodeIds) {
+			const node = nodeById.get(nodeId);
+			if (!node) continue;
+			if (node.nodeRole === "supporting") continue;
+			const state = stateLookup.getNodeState(nodeId, courseId);
+			if (
+				state?.schedulingPolicy === "shadow_retired" ||
+				state?.schedulingPolicy === "dormant"
+			) {
+				continue;
+			}
+			if (isNodeDeferredInCourse(deferredIndex, nodeId, courseId)) continue;
+			blockingNodeIds.push(nodeId);
+		}
+		// Missing/untouchable/deferred nodes never starve later chapters forever.
+		return blockingNodeIds.every((nodeId) =>
+			isStateGrounded(stateLookup.getNodeState(nodeId, courseId)),
+		);
+	};
+
+	const earliestUncoveredChapterByCourse = new Map<string, NaturalChapter>();
+	for (const [courseId, ownChapters] of chaptersByCourseId) {
+		for (const chapter of ownChapters) {
+			if (chapter.materializationStatus === "skipped") continue;
+			if (isChapterCoveredForProgression(chapter, courseId)) continue;
+			earliestUncoveredChapterByCourse.set(courseId, chapter);
+			break;
+		}
+	}
+
+	const isNewEncodeAllowedByChapterGate = (
+		nodeId: string,
+		courseId: string | undefined,
+	): boolean => {
+		if (!courseId) return true;
+		const ownChapters = chaptersForNodeInCourse(nodeId, courseId);
+		if (ownChapters.length === 0) return true;
+		const nonSkipped = ownChapters.filter(
+			(chapter) => chapter.materializationStatus !== "skipped",
+		);
+		if (nonSkipped.length === 0) return false;
+		const earliest = earliestUncoveredChapterByCourse.get(courseId);
+		if (!earliest) return false;
+		return nonSkipped.some((chapter) => chapter.chapterId === earliest.chapterId);
+	};
 
 	const pickPrimaryCourseForNode = (
 		nodeId: string,
@@ -830,10 +939,34 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			skippedNodeIds.push(node.id);
 			continue;
 		}
-		const primaryCourseId = pickPrimaryCourseForNode(node.id, courseIds);
+		let primaryCourseId = pickPrimaryCourseForNode(node.id, courseIds);
 		if (hasCourseCatalog && !primaryCourseId) {
 			skippedNodeIds.push(node.id);
 			continue;
+		}
+		if (
+			primaryCourseId &&
+			!isNewEncodeAllowedByChapterGate(node.id, primaryCourseId)
+		) {
+			const fallbackCourseId = [...new Set(courseIds)]
+				.filter((cid) => cid !== primaryCourseId)
+				.filter(
+					(cid) =>
+						!blockedCourseIds.has(cid) &&
+						!isNodeDeferredInCourse(deferredIndex, node.id, cid),
+				)
+				.filter((cid) => {
+					if (!hasCourseCatalog) return true;
+					const course = courseById.get(cid);
+					return course ? isCourseSchedulable(course) : false;
+				})
+				.filter((cid) => isNewEncodeAllowedByChapterGate(node.id, cid))
+				.filter(
+					(cid) => !globalFreezeNew && !frozenNewCourseIds.has(cid),
+				)
+				.sort()[0];
+			if (fallbackCourseId) primaryCourseId = fallbackCourseId;
+			else continue;
 		}
 		if (globalFreezeNew || (primaryCourseId && frozenNewCourseIds.has(primaryCourseId))) {
 			continue;
@@ -946,6 +1079,22 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	}
 
 	// 2. Candidate bundles for already-grounded due / at-risk / misconception nodes.
+	interface PendingProbeTarget {
+		id: string;
+		name: string;
+		statement: string;
+		gain: number;
+		milestoneIds: string[];
+		retrievability: number;
+	}
+	interface PendingProbeGroup {
+		courseId?: string;
+		chapterId?: string;
+		chapterTitle?: string;
+		chapterOrder: number;
+		targets: PendingProbeTarget[];
+	}
+	const pendingProbeGroups = new Map<string, PendingProbeGroup>();
 	for (const node of [...nodeById.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
 		if (fringeNodeIds.has(node.id)) continue;
 		// Supporting nodes assist a concept's derivation; they never own a queue slot.
@@ -1004,7 +1153,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 
 		if (needsExternalProbe) {
 			actionKind = "l2_probe";
-			estMinutes = 6;
+			estMinutes = L2_PROBE_MINUTES;
 			reasons.push("external_coverage_probe");
 		} else if (repairDue) {
 			actionKind = "micro_repair";
@@ -1039,8 +1188,45 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			nowMs,
 		});
 
-		const isReviewObligation =
-			actionKind !== "l2_probe" && (isDue || state.fsrs.state === 3);
+		if (actionKind === "l2_probe") {
+			const ownChapters = chaptersForNodeInCourse(node.id, primaryCourseId);
+			const nonSkippedChapters = ownChapters.filter(
+				(ch) => ch.materializationStatus !== "skipped",
+			);
+			if (ownChapters.length > 0 && nonSkippedChapters.length === 0) {
+				continue;
+			}
+			const probeChapter = nonSkippedChapters[0] ?? chapter;
+			const courseKey = primaryCourseId ?? "__general__";
+			const chapterId = probeChapter?.chapterId;
+			const groupKey = chapterId
+				? `${courseKey}::chapter::${chapterId}`
+				: `${courseKey}::node::${node.id}`;
+			const existing = pendingProbeGroups.get(groupKey);
+			const group: PendingProbeGroup =
+				existing ?? {
+					...(primaryCourseId ? { courseId: primaryCourseId } : {}),
+					...(chapterId ? { chapterId } : {}),
+					...(probeChapter?.title ? { chapterTitle: probeChapter.title } : {}),
+					chapterOrder: probeChapter ? probeChapter.order : Number.POSITIVE_INFINITY,
+					targets: [],
+				};
+			group.targets.push({
+				id: node.id,
+				name: node.name,
+				statement:
+					typeof node.statement === "string" && node.statement.trim()
+						? node.statement
+						: node.name,
+				gain,
+				milestoneIds,
+				retrievability: r,
+			});
+			if (!existing) pendingProbeGroups.set(groupKey, group);
+			continue;
+		}
+
+		const isReviewObligation = isDue || state.fsrs.state === 3;
 		const repairBoost =
 			actionKind === "micro_repair"
 				? repairState?.highConfidence === true
@@ -1087,6 +1273,59 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		});
 	}
 
+	// Build one integrated diagnostic per course/chapter (single-node chapters included).
+	for (const group of pendingProbeGroups.values()) {
+		const targets = [...group.targets].sort((a, b) =>
+			a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+		);
+		const representative = targets[0]!;
+		const totalGain = +targets
+			.reduce((sum, target) => sum + target.gain, 0)
+			.toFixed(6);
+		const milestoneIds = [...new Set(targets.flatMap((target) => target.milestoneIds))];
+		const baseScore = totalGain / Math.max(1, L2_PROBE_MINUTES);
+		const priorityScore = +((isLowEnergy ? baseScore * 1.3 : baseScore)).toFixed(6);
+		const courseKey = group.courseId ?? "__general__";
+		const itemId = group.chapterId
+			? `q:l2_probe:chapter:${courseKey}:${group.chapterId}`
+			: `q:l2_probe:node:${courseKey}:${representative.id}`;
+		const title =
+			typeof group.chapterTitle === "string" && group.chapterTitle.trim().length > 0
+				? group.chapterTitle
+				: representative.name;
+		const primary: QueueItem = {
+			itemId,
+			nodeId: representative.id,
+			title,
+			...(group.courseId ? { courseId: group.courseId } : {}),
+			...(group.chapterId ? { chapterId: group.chapterId } : {}),
+			actionKind: "l2_probe",
+			phase: "interleave_practice",
+			estimatedMinutes: L2_PROBE_MINUTES,
+			expectedReadinessGain: totalGain,
+			priorityScore,
+			retrievability: +representative.retrievability.toFixed(4),
+			milestoneIds,
+			reasons: ["external_coverage_probe"],
+			probeTargets: targets.map((target) => ({
+				id: target.id,
+				name: target.name,
+				statement: target.statement,
+			})),
+		};
+		bundles.push({
+			primary,
+			warmups: [],
+			totalMinutes: L2_PROBE_MINUTES,
+			totalGain,
+			bundleScore: priorityScore,
+			courseKey,
+			obligation: false,
+			probeChapterOrder: group.chapterOrder,
+			...(group.chapterId ? { probeChapterId: group.chapterId } : {}),
+		});
+	}
+
 	// 3. Budgeted knapsack selection: due/relearning obligations are selected
 	//    before optional probes/new work within the same budget, slot and course
 	//    constraints, then each group keeps unified Priority(a) ordering.
@@ -1094,6 +1333,18 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		if (a.obligation !== b.obligation) return a.obligation ? -1 : 1;
 		if (!!a.highConfidenceRepair !== !!b.highConfidenceRepair) {
 			return a.highConfidenceRepair ? -1 : 1;
+		}
+		if (
+			a.primary.actionKind === "l2_probe" &&
+			b.primary.actionKind === "l2_probe" &&
+			(a.primary.courseId ?? "") === (b.primary.courseId ?? "")
+		) {
+			const aOrder = a.probeChapterOrder ?? Number.POSITIVE_INFINITY;
+			const bOrder = b.probeChapterOrder ?? Number.POSITIVE_INFINITY;
+			if (aOrder !== bOrder) return aOrder - bOrder;
+			const aChapter = a.probeChapterId ?? "";
+			const bChapter = b.probeChapterId ?? "";
+			if (aChapter !== bChapter) return aChapter < bChapter ? -1 : 1;
 		}
 		return b.bundleScore !== a.bundleScore
 			? b.bundleScore - a.bundleScore
@@ -1103,9 +1354,52 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 					? 1
 					: 0;
 	});
+	// Keep each course's probe groups in chapter order while preserving their
+	// selection slots relative to other activities (transitive, deterministic).
+	const probeSlotsByCourse = new Map<string, number[]>();
+	for (let i = 0; i < bundles.length; i += 1) {
+		const bundle = bundles[i]!;
+		if (bundle.primary.actionKind !== "l2_probe") continue;
+		const key = bundle.primary.courseId ?? "__general__";
+		const slots = probeSlotsByCourse.get(key);
+		if (slots) slots.push(i);
+		else probeSlotsByCourse.set(key, [i]);
+	}
+	for (const slots of probeSlotsByCourse.values()) {
+		if (slots.length <= 1) continue;
+		const orderedProbes = slots
+			.map((index) => bundles[index]!)
+			.sort((a, b) => {
+				const aOrder = a.probeChapterOrder ?? Number.POSITIVE_INFINITY;
+				const bOrder = b.probeChapterOrder ?? Number.POSITIVE_INFINITY;
+				if (aOrder !== bOrder) return aOrder - bOrder;
+				const aChapter = a.probeChapterId ?? "";
+				const bChapter = b.probeChapterId ?? "";
+				if (aChapter !== bChapter) return aChapter < bChapter ? -1 : 1;
+				return a.primary.nodeId < b.primary.nodeId
+					? -1
+					: a.primary.nodeId > b.primary.nodeId
+						? 1
+						: 0;
+			});
+		slots.forEach((slotIndex, orderIndex) => {
+			bundles[slotIndex] = orderedProbes[orderIndex]!;
+		});
+	}
 
 	let remainingMinutes = budgetMinutes;
 	let repairUsedMinutes = 0;
+	let probeUsedMinutes = 0;
+	const probeCapMinutes = l2ProbeCapMinutes(budgetMinutes);
+	const probeOrderByItemId = new Map<string, ProbeOrder>();
+	for (const bundle of bundles) {
+		if (bundle.primary.actionKind !== "l2_probe") continue;
+		probeOrderByItemId.set(bundle.primary.itemId, {
+			chapterOrder: bundle.probeChapterOrder ?? Number.POSITIVE_INFINITY,
+			chapterId: bundle.probeChapterId ?? "",
+			nodeId: bundle.primary.nodeId,
+		});
+	}
 	const courseUsedMinutes = new Map<string, number>();
 	const scheduledWarmupNodeIds = new Set<string>();
 	const encodeUnits: Array<{ courseKey: string; priority: number; items: QueueItem[] }> = [];
@@ -1154,9 +1448,13 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 
 	for (const bundle of bundles) {
 		if (remainingMinutes <= 0 && practiceItems.length === 0) break;
+		const candidateNodeIds =
+			bundle.primary.actionKind === "l2_probe" && bundle.primary.probeTargets?.length
+				? bundle.primary.probeTargets.map((target) => target.id)
+				: [bundle.primary.nodeId];
 		if (
 			bundle.primary.actionKind !== "new_encode" &&
-			scheduledWarmupNodeIds.has(bundle.primary.nodeId)
+			candidateNodeIds.every((nodeId) => scheduledWarmupNodeIds.has(nodeId))
 		) {
 			continue;
 		}
@@ -1172,6 +1470,17 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			});
 			continue;
 		}
+		const isExternalProbe = bundle.primary.actionKind === "l2_probe";
+		if (isExternalProbe && probeUsedMinutes + bundle.primary.estimatedMinutes > probeCapMinutes) {
+			unplacedItems.push({
+				itemId: bundle.primary.itemId,
+				title: bundle.primary.title,
+				actionKind: bundle.primary.actionKind,
+				estimatedMinutes: bundle.primary.estimatedMinutes,
+				reason: "l2_probe_cap",
+			});
+			continue;
+		}
 
 		// Warmups for `new_encode` must precede the encoding item; if a weak premise
 		// was already tentatively placed in `practiceItems`, promote it to a 5-min warmup.
@@ -1180,7 +1489,11 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		let refundedMinutes = 0;
 		if (bundle.primary.actionKind === "new_encode") {
 			for (const w of bundle.warmups) {
-				const pIdx = practiceItems.findIndex((p) => p.nodeId === w.nodeId);
+				const pIdx = practiceItems.findIndex(
+					(p) =>
+						p.nodeId === w.nodeId &&
+						!(p.actionKind === "l2_probe" && (p.probeTargets?.length ?? 0) > 1),
+				);
 				if (pIdx !== -1) {
 					const removed = practiceItems[pIdx]!;
 					promotedFromPractice.push(removed);
@@ -1285,6 +1598,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 
 		remainingMinutes -= netCost;
 		if (isAutoRepair) repairUsedMinutes += bundle.primary.estimatedMinutes;
+		if (isExternalProbe) probeUsedMinutes += bundle.primary.estimatedMinutes;
 		if (cid) {
 			courseUsedMinutes.set(
 				cid,
@@ -1293,14 +1607,14 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		}
 	}
 
-	// 4. Sequence: encoding blocks grouped per course (interference isolation)
-	//    vs practice/review items interleaved across courses.
-	const orderedEncode = groupEncodingBundles(encodeUnits);
-	const orderedPractice = interleavePracticeItems(practiceItems);
-
-	const items = isLowEnergy
-		? [...orderedPractice, ...orderedEncode]
-		: [...orderedEncode, ...orderedPractice];
+	// 4. Sequence: keep each course's warmups, encoding, probes and practice/reviews
+	//    in one continuous block. Manual mixed practice is a separate surface.
+	const items = orderQueueItemsIntoCourseBlocks({
+		encodeUnits,
+		practiceItems,
+		probeOrderByItemId,
+		isLowEnergy,
+	});
 
 	const totalMinutes = items.reduce((sum, item) => sum + item.estimatedMinutes, 0);
 

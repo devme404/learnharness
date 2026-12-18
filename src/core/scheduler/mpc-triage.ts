@@ -226,48 +226,54 @@ function advanceSimulatedState(
 	item: QueueItem,
 	dayMs: number,
 ): void {
-	const prev = simStates.get(item.nodeId) ?? createInitialDerivedNodeState(item.nodeId);
-	if (item.actionKind === "new_encode") {
-		simStates.set(item.nodeId, {
+	const targetNodeIds =
+		item.actionKind === "l2_probe" && item.probeTargets && item.probeTargets.length > 0
+			? [...new Set(item.probeTargets.map((target) => target.id))]
+			: [item.nodeId];
+	for (const nodeId of targetNodeIds) {
+		const prev = simStates.get(nodeId) ?? createInitialDerivedNodeState(nodeId);
+		if (item.actionKind === "new_encode") {
+			simStates.set(nodeId, {
+				...prev,
+				grounding: "derived_once",
+				tier: Math.max(prev.tier, 1) as 0 | 1 | 2 | 3,
+				regimeVerified: true,
+				fsrs: {
+					...prev.fsrs,
+					due: dayMs + 3 * MS_PER_DAY,
+					stability: 3.0,
+					difficulty: prev.fsrs.difficulty > 0 ? prev.fsrs.difficulty : 5.0,
+					lastAnchorMs: dayMs,
+					reps: prev.fsrs.reps + 1,
+					state: 2,
+				},
+				fluencyEma: Math.max(prev.fluencyEma, 0.75),
+				microRepair: createInitialMicroRepairState(),
+			});
+			continue;
+		}
+
+		const nextStability =
+			prev.fsrs.stability > 0 ? Math.max(3.5, prev.fsrs.stability * 2.1) : 4.0;
+		simStates.set(nodeId, {
 			...prev,
-			grounding: "derived_once",
+			grounding: prev.grounding === "externally_covered" ? "derived_once" : "multiply_grounded",
 			tier: Math.max(prev.tier, 1) as 0 | 1 | 2 | 3,
 			regimeVerified: true,
 			fsrs: {
 				...prev.fsrs,
-				due: dayMs + 3 * MS_PER_DAY,
-				stability: 3.0,
+				due: dayMs + nextStability * MS_PER_DAY,
+				stability: nextStability,
 				difficulty: prev.fsrs.difficulty > 0 ? prev.fsrs.difficulty : 5.0,
 				lastAnchorMs: dayMs,
 				reps: prev.fsrs.reps + 1,
 				state: 2,
 			},
-			fluencyEma: Math.max(prev.fluencyEma, 0.75),
+			fluencyEma: Math.max(prev.fluencyEma, 0.85),
+			activeMisconceptions: [],
 			microRepair: createInitialMicroRepairState(),
 		});
-		return;
 	}
-
-	const nextStability =
-		prev.fsrs.stability > 0 ? Math.max(3.5, prev.fsrs.stability * 2.1) : 4.0;
-	simStates.set(item.nodeId, {
-		...prev,
-		grounding: prev.grounding === "externally_covered" ? "derived_once" : "multiply_grounded",
-		tier: Math.max(prev.tier, 1) as 0 | 1 | 2 | 3,
-		regimeVerified: true,
-		fsrs: {
-			...prev.fsrs,
-			due: dayMs + nextStability * MS_PER_DAY,
-			stability: nextStability,
-			difficulty: prev.fsrs.difficulty > 0 ? prev.fsrs.difficulty : 5.0,
-			lastAnchorMs: dayMs,
-			reps: prev.fsrs.reps + 1,
-			state: 2,
-		},
-		fluencyEma: Math.max(prev.fluencyEma, 0.85),
-		activeMisconceptions: [],
-		microRepair: createInitialMicroRepairState(),
-	});
 }
 
 
@@ -399,11 +405,7 @@ function runSimulationCore(
 		const own = (chaptersByNodeId.get(nodeId) ?? [])
 			.filter((ch) => ch.courseId === courseId)
 			.sort((a, b) => a.order - b.order || a.chapterId.localeCompare(b.chapterId));
-		if (own.length === 0) return undefined;
-		const currentId = courseById.get(courseId)?.currentChapterId;
-		const current = currentId ? own.find((ch) => ch.chapterId === currentId) : undefined;
-		if (current) return current;
-		return own.length === 1 ? own[0] : undefined;
+		return own[0];
 	};
 	const deferredIndex = buildDeferredNodeIndex(
 		input.deferredNodeIdsByCourse,
