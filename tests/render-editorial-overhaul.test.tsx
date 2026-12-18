@@ -881,3 +881,342 @@ describe("Editorial Overhaul — TodayQueueHome telemetryMode", () => {
 		assert.ok(telemetryHtml.includes("priority=0.042"));
 	});
 });
+
+describe("Editorial Overhaul — CoursesWorkspace batch materialization", () => {
+	function batchCurriculum(
+		chapters: CurriculumOverviewData["chapters"],
+	): CurriculumOverviewData {
+		const base = sampleCurriculum();
+		return {
+			...base,
+			chapters,
+		};
+	}
+
+	function cliChapters(): CurriculumOverviewData["chapters"] {
+		return [
+			{
+				chapterId: "ch_batch_1",
+				courseId: "ee201",
+				order: 1,
+				title: "01 · Sampling",
+				targetDate: "2026-12-10",
+				materializationStatus: "skeleton",
+				nodeIds: [],
+				keyPoints: ["Sampling theorem", "Aliasing"],
+			},
+			{
+				chapterId: "ch_batch_2",
+				courseId: "ee201",
+				order: 2,
+				title: "02 · Reconstruction",
+				targetDate: "2026-12-12",
+				materializationStatus: "skeleton",
+				nodeIds: [],
+				keyPoints: ["Reconstruction"],
+			},
+			{
+				chapterId: "ch_batch_3",
+				courseId: "ee201",
+				order: 3,
+				title: "03 · Filters",
+				targetDate: "2026-12-14",
+				materializationStatus: "skeleton",
+				nodeIds: [],
+				keyPoints: ["Filters"],
+			},
+			{
+				chapterId: "ch_batch_ready",
+				courseId: "ee201",
+				order: 4,
+				title: "04 · Ready",
+				targetDate: "2026-12-16",
+				materializationStatus: "materialized",
+				nodeIds: ["n_ready"],
+				keyPoints: ["Already materialized"],
+			},
+		];
+	}
+
+	function installBatchFetch(
+		curriculum: CurriculumOverviewData,
+		options: { singleResult?: unknown } = {},
+	) {
+		const maintenanceRequests: Array<Record<string, unknown>> = [];
+		const maintenanceResolvers: Array<(response: Response) => void> = [];
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url.includes("/api/maintenance")) {
+				const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+					string,
+					unknown
+				>;
+				maintenanceRequests.push(body);
+				if (options.singleResult) {
+					return Response.json({
+						ok: true,
+						kind: "chapter_materialize",
+						result: options.singleResult,
+					});
+				}
+				return await new Promise<Response>((resolve) => {
+					maintenanceResolvers.push(resolve);
+				});
+			}
+			if (url.includes("/api/curriculum")) {
+				return Response.json(curriculum);
+			}
+			if (url.includes("/api/chats")) return Response.json({ chats: [] });
+			if (url.includes("/api/queue")) {
+				return Response.json({ milestoneForecasts: [] });
+			}
+			if (url.includes("/api/models")) {
+				return Response.json({
+					providers: [
+						{ id: "fixture", envVar: "FIXTURE_KEY", keyPresent: true },
+					],
+					models: [
+						{
+							id: "fixture-model",
+							name: "Fixture",
+							provider: "fixture",
+							input: ["text"],
+							contextWindow: 8192,
+							maxTokens: 1024,
+							reasoning: false,
+							supportedLevels: ["off"],
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+						},
+					],
+					slots: {
+						strong: {
+							model: { provider: "fixture", id: "fixture-model" },
+						},
+						cheap: {
+							model: { provider: "fixture", id: "fixture-model" },
+						},
+						vision: {
+							model: { provider: "fixture", id: "fixture-model" },
+						},
+					},
+					defaults: {},
+					rolePins: {},
+				});
+			}
+			if (url.includes("/api/plugins")) return Response.json({ plugins: [] });
+			return Response.json({});
+		}) as typeof fetch;
+		return { maintenanceRequests, maintenanceResolvers };
+	}
+
+	async function flushAsync(rounds = 6) {
+		for (let i = 0; i < rounds; i += 1) {
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			});
+		}
+	}
+
+	async function shiftClickEl(selector: string) {
+		const el = document.querySelector<HTMLElement>(selector);
+		assert.ok(el, `expected ${selector}`);
+		await act(async () => {
+			const event = new dom.window.Event("click", {
+				bubbles: true,
+				cancelable: true,
+			});
+			Object.defineProperty(event, "shiftKey", { value: true });
+			el.dispatchEvent(event);
+		});
+	}
+
+	it("selects a range and runs LLM extraction strictly serially in order", async () => {
+		const curriculum = batchCurriculum(cliChapters());
+		const { maintenanceRequests, maintenanceResolvers } =
+			installBatchFetch(curriculum);
+		await mountNode(
+			wrapApp(<CoursesWorkspace initialCurriculum={curriculum} />, {
+				telemetryMode: false,
+			}),
+		);
+
+		await clickEl('[data-testid="ws-materialize-select-ch_batch_1"]');
+		await shiftClickEl('[data-testid="ws-materialize-select-ch_batch_3"]');
+		assert.equal(
+			document.querySelector('[data-testid="batch-materialize-selected-count"]')
+				?.textContent,
+			"3 selected",
+		);
+		assert.equal(
+			document.querySelector('[data-testid="ws-materialize-select-ch_batch_ready"]'),
+			null,
+			"already materialized chapter is not selectable",
+		);
+
+		await clickEl('[data-testid="batch-materialize-submit"]');
+		await flushAsync(2);
+		assert.equal(maintenanceRequests.length, 1, "one request in flight");
+		const first = maintenanceRequests[0]!;
+		assert.equal(first.chapterId, "ch_batch_1");
+		assert.equal(first.kind, "chapter_materialize");
+		assert.equal(first.sourceText, "- Sampling theorem\n- Aliasing");
+		assert.equal(
+			Object.hasOwn(first, "deterministic"),
+			false,
+			"batch must use the LLM extractor",
+		);
+
+		await act(async () => {
+			maintenanceResolvers.shift()!(
+				Response.json({
+					ok: true,
+					kind: "chapter_materialize",
+					result: { addedNodeIds: ["n_new"], linkedNodeIds: [] },
+				}),
+			);
+		});
+		await flushAsync(4);
+		assert.equal(maintenanceRequests.length, 2, "next request starts after first");
+		assert.equal(maintenanceRequests[1]!.chapterId, "ch_batch_2");
+		assert.equal(maintenanceRequests[1]!.sourceText, "- Reconstruction");
+		const firstStatus = document.querySelector(
+			'[data-testid="ws-materialize-batch-status-ch_batch_1"]',
+		);
+		assert.equal(firstStatus?.getAttribute("data-status"), "succeeded");
+		assert.match(firstStatus?.textContent ?? "", /1 created, 0 linked/);
+
+		await act(async () => {
+			maintenanceResolvers.shift()!(
+				Response.json({
+					ok: true,
+					kind: "chapter_materialize",
+					result: { addedNodeIds: ["n_new2"], linkedNodeIds: ["n_link"] },
+				}),
+			);
+		});
+		await flushAsync(4);
+		assert.equal(maintenanceRequests.length, 3);
+		assert.equal(maintenanceRequests[2]!.chapterId, "ch_batch_3");
+		assert.equal(maintenanceRequests[2]!.sourceText, "- Filters");
+
+		await act(async () => {
+			maintenanceResolvers.shift()!(
+				Response.json({
+					ok: true,
+					kind: "chapter_materialize",
+					result: { addedNodeIds: [], linkedNodeIds: [] },
+				}),
+			);
+		});
+		await flushAsync(4);
+		assert.deepEqual(
+			maintenanceRequests.map((request) => request.chapterId),
+			["ch_batch_1", "ch_batch_2", "ch_batch_3"],
+		);
+		assert.match(
+			document.querySelector('[data-testid="batch-materialize-progress"]')
+				?.textContent ?? "",
+			/Finished 3\/3/,
+		);
+	});
+
+	it("stops the batch immediately on any failure and keeps remaining chapters pending", async () => {
+		const curriculum = batchCurriculum(cliChapters());
+		const { maintenanceRequests, maintenanceResolvers } =
+			installBatchFetch(curriculum);
+		await mountNode(
+			wrapApp(<CoursesWorkspace initialCurriculum={curriculum} />, {
+				telemetryMode: false,
+			}),
+		);
+
+		await clickEl('[data-testid="ws-materialize-select-ch_batch_1"]');
+		await clickEl('[data-testid="ws-materialize-select-ch_batch_2"]');
+		await clickEl('[data-testid="batch-materialize-submit"]');
+		await flushAsync(2);
+		assert.equal(maintenanceRequests.length, 1);
+
+		await act(async () => {
+			maintenanceResolvers.shift()!(
+				Response.json({ error: "extractor offline" }, { status: 502 }),
+			);
+		});
+		await flushAsync(5);
+		assert.equal(
+			maintenanceRequests.length,
+			1,
+			"the next chapter must not run after a failure",
+		);
+		assert.match(
+			document.querySelector('[data-testid="batch-materialize-error"]')
+				?.textContent ?? "",
+			/Stopped at "01 · Sampling".*extractor offline/,
+		);
+		assert.equal(
+			document
+				.querySelector('[data-testid="ws-materialize-batch-status-ch_batch_1"]')
+				?.getAttribute("data-status"),
+			"failed",
+		);
+		assert.equal(
+			document
+				.querySelector('[data-testid="ws-materialize-batch-status-ch_batch_2"]')
+				?.getAttribute("data-status"),
+			"queued",
+		);
+		assert.equal(
+			document.querySelector('[data-testid="batch-materialize-selected-count"]')
+				?.textContent,
+			"2 selected",
+			"failed batch keeps the selection for retry",
+		);
+	});
+
+	it("fails before any model call when a selected chapter has no source", async () => {
+		const chapters = cliChapters();
+		chapters[1] = { ...chapters[1]!, keyPoints: [] };
+		const curriculum = batchCurriculum(chapters);
+		const { maintenanceRequests } = installBatchFetch(curriculum);
+		await mountNode(
+			wrapApp(<CoursesWorkspace initialCurriculum={curriculum} />, {
+				telemetryMode: false,
+			}),
+		);
+
+		await clickEl('[data-testid="ws-materialize-select-ch_batch_1"]');
+		await clickEl('[data-testid="ws-materialize-select-ch_batch_2"]');
+		await clickEl('[data-testid="batch-materialize-submit"]');
+		await flushAsync(4);
+		assert.equal(maintenanceRequests.length, 0);
+		assert.match(
+			document.querySelector('[data-testid="batch-materialize-error"]')
+				?.textContent ?? "",
+			/Stopped before extraction: "02 · Reconstruction" has no key points/,
+		);
+		assert.equal(
+			document
+				.querySelector('[data-testid="ws-materialize-batch-status-ch_batch_2"]')
+				?.getAttribute("data-status"),
+			"failed",
+		);
+	});
+
+	it("reports the server's addedNodeIds count for single-chapter extraction", async () => {
+		const curriculum = batchCurriculum(cliChapters());
+		installBatchFetch(curriculum, {
+			singleResult: { addedNodeIds: ["n1", "n2"], linkedNodeIds: ["n3"] },
+		});
+		await mountNode(
+			wrapApp(<CoursesWorkspace initialCurriculum={curriculum} />, {
+				telemetryMode: false,
+			}),
+		);
+		await clickEl('[data-testid="ws-materialize-toggle-ch_batch_1"]');
+		await clickEl('[data-testid="ws-materialize-submit-ch_batch_1"]');
+		await flushAsync(4);
+		const feedback = document.querySelector(
+			'[data-testid="ws-materialize-feedback-ch_batch_1"]',
+		);
+		assert.match(feedback?.textContent ?? "", /2 created, 1 linked/);
+	});
+});

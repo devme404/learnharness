@@ -30,6 +30,7 @@ import { cn } from "@/lib/utils";
 import { courseDisplayTitle, deriveChapterState } from "@/src/core";
 import type { CourseScope, NaturalChapter } from "@/src/core";
 import {
+  canMaterializeChapter,
   chapterStatusBadge,
   chapterTone,
   formatCountdown,
@@ -128,12 +129,30 @@ export function CoursesChapterList({
     materializing,
     materializeFeedback,
     handleMaterialize,
+    selectedMaterializeIds,
+    toggleMaterializeSelection,
+    clearMaterializeSelection,
+    batchMaterialize,
+    handleMaterializeSelected,
     openReviseOutline,
     updateCourseFields,
   } = model;
 
   const [deleteArmed, setDeleteArmed] = useState(false);
   const [rowActionsId, setRowActionsId] = useState<string | null>(null);
+
+  const selectableChapters = selectedCourseChapters.filter(canMaterializeChapter);
+  const selectedMaterializeCount = selectableChapters.filter((chapter) =>
+    selectedMaterializeIds.has(chapter.chapterId),
+  ).length;
+  const currentBatchChapter = batchMaterialize.currentChapterId
+    ? selectedCourseChapters.find(
+        (chapter) => chapter.chapterId === batchMaterialize.currentChapterId,
+      ) ?? null
+    : null;
+  const hasBatchActivity =
+    batchMaterialize.total > 0 ||
+    Object.keys(batchMaterialize.outcomes).length > 0;
 
   if (notFoundCourseId) {
     return (
@@ -376,6 +395,23 @@ export function CoursesChapterList({
               {chapter.order}
             </span>
           </span>
+          {canExpand ? (
+            <input
+              type="checkbox"
+              readOnly
+              checked={selectedMaterializeIds.has(chapter.chapterId)}
+              aria-label={`Select ${chapter.title} for materialization`}
+              data-testid={`ws-materialize-select-${chapter.chapterId}`}
+              disabled={materializing || batchMaterialize.running}
+              onClick={(event) => {
+                event.stopPropagation();
+                toggleMaterializeSelection(chapter, {
+                  shiftKey: event.shiftKey,
+                });
+              }}
+              className="mt-1 size-3.5 shrink-0 accent-primary"
+            />
+          ) : null}
           {canExpand ? (
             <button
               type="button"
@@ -774,6 +810,28 @@ export function CoursesChapterList({
             {materializeFeedback.text}
           </p>
         )}
+        {batchMaterialize.outcomes[chapter.chapterId] ? (
+          <p
+            role={
+              batchMaterialize.outcomes[chapter.chapterId]!.status === "failed"
+                ? "alert"
+                : "status"
+            }
+            data-testid={`ws-materialize-batch-status-${chapter.chapterId}`}
+            data-status={batchMaterialize.outcomes[chapter.chapterId]!.status}
+            className={cn(
+              "mt-2 rounded-card border px-3 py-1.5 text-xs",
+              batchMaterialize.outcomes[chapter.chapterId]!.status === "failed"
+                ? "border-danger-border bg-danger-subtle text-danger-fg"
+                : batchMaterialize.outcomes[chapter.chapterId]!.status ===
+                    "succeeded"
+                  ? "border-success-border bg-success-subtle text-foreground"
+                  : "border-border-subtle bg-surface-subtle text-ink-secondary",
+            )}
+          >
+            {batchMaterialize.outcomes[chapter.chapterId]!.text}
+          </p>
+        ) : null}
       </li>
     );
   };
@@ -1149,6 +1207,89 @@ export function CoursesChapterList({
                 )}
               </div>
             </div>
+
+            {selectableChapters.length > 0 || hasBatchActivity ? (
+              <div
+                data-testid="batch-materialize-toolbar"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-border-subtle bg-surface-subtle px-3 py-2"
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-secondary">
+                  <span className="font-medium text-ink-primary">
+                    Batch materialize
+                  </span>
+                  {batchMaterialize.total > 0 ? (
+                    <span
+                      data-testid="batch-materialize-progress"
+                      role="status"
+                      className="tabular-nums"
+                    >
+                      {batchMaterialize.running
+                        ? `Extracting ${Math.min(
+                            batchMaterialize.completed + 1,
+                            batchMaterialize.total,
+                          )}/${batchMaterialize.total}${
+                            currentBatchChapter
+                              ? `: ${currentBatchChapter.title}`
+                              : ""
+                          }`
+                        : batchMaterialize.failureMessage
+                          ? `Stopped after ${batchMaterialize.completed}/${batchMaterialize.total}`
+                          : `Finished ${batchMaterialize.completed}/${batchMaterialize.total}`}
+                    </span>
+                  ) : (
+                    <span className="text-ink-tertiary">
+                      Select chapter checkboxes; Shift-click selects a range.
+                      Each chapter uses its key points with the LLM parser, in
+                      order.
+                    </span>
+                  )}
+                  {batchMaterialize.failureMessage ? (
+                    <span
+                      role="alert"
+                      data-testid="batch-materialize-error"
+                      className="break-words text-danger-fg"
+                    >
+                      {batchMaterialize.failureMessage}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    data-testid="batch-materialize-selected-count"
+                    className="text-xs tabular-nums text-ink-tertiary"
+                  >
+                    {selectedMaterializeCount} selected
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    data-testid="batch-materialize-clear"
+                    disabled={
+                      selectedMaterializeCount === 0 ||
+                      materializing ||
+                      batchMaterialize.running
+                    }
+                    onClick={clearMaterializeSelection}
+                  >
+                    Clear
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    data-testid="batch-materialize-submit"
+                    disabled={
+                      selectedMaterializeCount === 0 ||
+                      materializing ||
+                      batchMaterialize.running
+                    }
+                    onClick={() => void handleMaterializeSelected()}
+                  >
+                    Materialize selected ({selectedMaterializeCount})
+                  </Button>
+                </div>
+              </div>
+            ) : null}
 
             {addingChapter && (
               <form

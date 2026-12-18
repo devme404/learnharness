@@ -97,6 +97,52 @@ export interface RevisionPreview {
   removed: NaturalChapter[];
 }
 
+export type BatchMaterializeStatus =
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed";
+
+export interface BatchMaterializeOutcome {
+  status: BatchMaterializeStatus;
+  text: string;
+}
+
+export interface BatchMaterializeState {
+  running: boolean;
+  currentChapterId: string | null;
+  total: number;
+  completed: number;
+  failureMessage: string | null;
+  outcomes: Record<string, BatchMaterializeOutcome>;
+}
+
+/** A chapter can open the materialize editor when it has no concepts yet or
+ * still carries the legacy "materialized but empty" state. */
+export function canMaterializeChapter(
+  chapter: Pick<NaturalChapter, "materializationStatus" | "nodeIds">,
+): boolean {
+  return (
+    chapter.materializationStatus !== "materialized" ||
+    chapter.nodeIds.length === 0
+  );
+}
+
+function emptyBatchMaterializeState(): BatchMaterializeState {
+  return {
+    running: false,
+    currentChapterId: null,
+    total: 0,
+    completed: 0,
+    failureMessage: null,
+    outcomes: {},
+  };
+}
+
+function chapterMaterializeSource(chapter: NaturalChapter): string {
+  return (chapter.keyPoints ?? []).map((point) => `- ${point}`).join("\n").trim();
+}
+
 export class CurriculumActionFailure extends Error {
   readonly status: number;
   readonly code: string;
@@ -526,6 +572,14 @@ export function useCoursesWorkspace({
     kind: "ok" | "error";
     text: string;
   } | null>(null);
+  const [selectedMaterializeIds, setSelectedMaterializeIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const [materializeAnchorId, setMaterializeAnchorId] = useState<string | null>(
+    null,
+  );
+  const [batchMaterialize, setBatchMaterialize] =
+    useState<BatchMaterializeState>(emptyBatchMaterializeState);
 
   // Outline editing
   const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
@@ -629,6 +683,29 @@ export function useCoursesWorkspace({
     () => (selectedCourse ? chaptersOf(chapters, selectedCourse.courseId) : []),
     [chapters, selectedCourse],
   );
+
+  useEffect(() => {
+    setSelectedMaterializeIds((prev) => {
+      const next = new Set(
+        [...prev].filter((chapterId) => {
+          const chapter = selectedCourseChapters.find(
+            (candidate) => candidate.chapterId === chapterId,
+          );
+          return chapter ? canMaterializeChapter(chapter) : false;
+        }),
+      );
+      return next.size === prev.size ? prev : next;
+    });
+    setMaterializeAnchorId((prev) =>
+      prev &&
+      selectedCourseChapters.some(
+        (candidate) =>
+          candidate.chapterId === prev && canMaterializeChapter(candidate),
+      )
+        ? prev
+        : null,
+    );
+  }, [selectedCourseChapters]);
   const selectedCourseGroups = useMemo(() => {
     let titled = 0;
     return groupChapters(selectedCourseChapters).map((group) => ({
@@ -869,6 +946,9 @@ export function useCoursesWorkspace({
     (courseId: string) => {
       setExplicitCourseId(courseId);
       setMaterializeFeedback(null);
+      setSelectedMaterializeIds(new Set());
+      setMaterializeAnchorId(null);
+      setBatchMaterialize(emptyBatchMaterializeState());
       setEditingChapterId(null);
       setPendingDelete(null);
       setExplicitChapterId(null);
@@ -1442,6 +1522,130 @@ export function useCoursesWorkspace({
     [expandedChapterId],
   );
 
+  const toggleMaterializeSelection = useCallback(
+    (
+      chapter: NaturalChapter,
+      options: { shiftKey?: boolean } = {},
+    ) => {
+      if (materializing || batchMaterialize.running) return;
+      if (!canMaterializeChapter(chapter)) return;
+      const anchorIndex = materializeAnchorId
+        ? selectedCourseChapters.findIndex(
+            (candidate) => candidate.chapterId === materializeAnchorId,
+          )
+        : -1;
+      const chapterIndex = selectedCourseChapters.findIndex(
+        (candidate) => candidate.chapterId === chapter.chapterId,
+      );
+      if (
+        options.shiftKey &&
+        anchorIndex >= 0 &&
+        chapterIndex >= 0
+      ) {
+        const [start, end] =
+          anchorIndex < chapterIndex
+            ? [anchorIndex, chapterIndex]
+            : [chapterIndex, anchorIndex];
+        setSelectedMaterializeIds((prev) => {
+          const next = new Set(prev);
+          for (const candidate of selectedCourseChapters.slice(
+            start,
+            end + 1,
+          )) {
+            if (canMaterializeChapter(candidate)) {
+              next.add(candidate.chapterId);
+            }
+          }
+          return next;
+        });
+        return;
+      }
+      setSelectedMaterializeIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(chapter.chapterId)) next.delete(chapter.chapterId);
+        else next.add(chapter.chapterId);
+        return next;
+      });
+      setMaterializeAnchorId(chapter.chapterId);
+    },
+    [
+      batchMaterialize.running,
+      materializeAnchorId,
+      materializing,
+      selectedCourseChapters,
+    ],
+  );
+
+  const clearMaterializeSelection = useCallback(() => {
+    if (materializing || batchMaterialize.running) return;
+    setSelectedMaterializeIds(new Set());
+    setMaterializeAnchorId(null);
+    setBatchMaterialize(emptyBatchMaterializeState());
+  }, [batchMaterialize.running, materializing]);
+
+  const requestChapterMaterialize = useCallback(
+    async (
+      chapter: NaturalChapter,
+      sourceTextInput: string,
+      useDeterministic: boolean,
+    ): Promise<
+      | {
+          stale: true;
+          staleReason?: string;
+          createdCount: 0;
+          linkedCount: 0;
+        }
+      | {
+          stale: false;
+          createdCount: number;
+          linkedCount: number;
+        }
+    > => {
+      const trimmed = sourceTextInput.trim();
+      const res = await fetch("/api/maintenance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "run",
+          kind: "chapter_materialize",
+          chapterId: chapter.chapterId,
+          sourceText: trimmed,
+          ...(useDeterministic ? { deterministic: true } : {}),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        result?: {
+          addedNodeIds?: string[];
+          linkedNodeIds?: string[];
+          stale?: boolean;
+          staleReason?: string;
+        };
+      };
+      if (!res.ok) {
+        throw new Error(
+          data.error || `Materialization failed (${res.status})`,
+        );
+      }
+      if (data.result?.stale) {
+        return {
+          stale: true,
+          ...(data.result.staleReason
+            ? { staleReason: data.result.staleReason }
+            : {}),
+          createdCount: 0,
+          linkedCount: 0,
+        };
+      }
+      return {
+        stale: false,
+        createdCount: data.result?.addedNodeIds?.length ?? 0,
+        linkedCount: data.result?.linkedNodeIds?.length ?? 0,
+      };
+    },
+    [],
+  );
+
   const handleMaterialize = useCallback(
     async (chapter: NaturalChapter) => {
       const trimmed = sourceText.trim();
@@ -1456,48 +1660,26 @@ export function useCoursesWorkspace({
       setError(null);
       setMaterializeFeedback(null);
       try {
-        const res = await fetch("/api/maintenance", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "run",
-            kind: "chapter_materialize",
-            chapterId: chapter.chapterId,
-            sourceText: trimmed,
-            ...(deterministic ? { deterministic: true } : {}),
-          }),
-        });
-        const data = (await res.json().catch(() => ({}))) as {
-          error?: string;
-          result?: {
-            createdNodeIds?: string[];
-            linkedNodeIds?: string[];
-            stale?: boolean;
-            staleReason?: string;
-          };
-        };
-        if (!res.ok) {
-          throw new Error(
-            data.error || `Materialization failed (${res.status})`,
-          );
-        }
-        if (data.result?.stale) {
+        const result = await requestChapterMaterialize(
+          chapter,
+          trimmed,
+          deterministic,
+        );
+        if (result.stale) {
           setMaterializeFeedback({
             chapterId: chapter.chapterId,
             kind: "error",
             text:
-              data.result.staleReason ??
+              result.staleReason ??
               "The chapter changed while concepts were extracted. Review the outline and run it again.",
           });
           await refreshWorkspace();
           return;
         }
-        const createdCount = data.result?.createdNodeIds?.length ?? 0;
-        const linkedCount = data.result?.linkedNodeIds?.length ?? 0;
         setMaterializeFeedback({
           chapterId: chapter.chapterId,
           kind: "ok",
-          text: `Extracted concepts for "${chapter.title}" (${createdCount} created, ${linkedCount} linked).`,
+          text: `Extracted concepts for "${chapter.title}" (${result.createdCount} created, ${result.linkedCount} linked).`,
         });
         setExpandedChapterId(null);
         setSourceText("");
@@ -1521,10 +1703,142 @@ export function useCoursesWorkspace({
       deterministic,
       materializing,
       refreshWorkspace,
+      requestChapterMaterialize,
       sourceText,
       zeroKeys,
     ],
   );
+
+  const handleMaterializeSelected = useCallback(async () => {
+    if (materializing || batchMaterialize.running) return;
+    const selected = selectedCourseChapters.filter(
+      (chapter) =>
+        selectedMaterializeIds.has(chapter.chapterId) &&
+        canMaterializeChapter(chapter),
+    );
+    if (selected.length === 0) return;
+    if (catalog && (!configured || zeroKeys)) {
+      setSetupOpen(true);
+      return;
+    }
+
+    const initialOutcomes: Record<string, BatchMaterializeOutcome> = {};
+    for (const chapter of selected) {
+      initialOutcomes[chapter.chapterId] = {
+        status: "queued",
+        text: "Waiting for serial extraction.",
+      };
+    }
+    const missingSource = selected.find(
+      (chapter) => chapterMaterializeSource(chapter).length === 0,
+    );
+    if (missingSource) {
+      setBatchMaterialize({
+        running: false,
+        currentChapterId: null,
+        total: selected.length,
+        completed: 0,
+        failureMessage: `Stopped before extraction: "${missingSource.title}" has no key points to parse.`,
+        outcomes: {
+          ...initialOutcomes,
+          [missingSource.chapterId]: {
+            status: "failed",
+            text: "No learning source: add key points to this chapter before running the batch.",
+          },
+        },
+      });
+      return;
+    }
+
+    setMaterializing(true);
+    setError(null);
+    setMaterializeFeedback(null);
+    setBatchMaterialize({
+      running: true,
+      currentChapterId: null,
+      total: selected.length,
+      completed: 0,
+      failureMessage: null,
+      outcomes: initialOutcomes,
+    });
+
+    let completed = 0;
+    try {
+      for (const chapter of selected) {
+        setBatchMaterialize((prev) => ({
+          ...prev,
+          currentChapterId: chapter.chapterId,
+          outcomes: {
+            ...prev.outcomes,
+            [chapter.chapterId]: {
+              status: "running",
+              text: `Extracting "${chapter.title}"…`,
+            },
+          },
+        }));
+        try {
+          const result = await requestChapterMaterialize(
+            chapter,
+            chapterMaterializeSource(chapter),
+            false,
+          );
+          if (result.stale) {
+            throw new Error(
+              result.staleReason ??
+                "The chapter changed while concepts were extracted. Review the outline and run it again.",
+            );
+          }
+          completed += 1;
+          setBatchMaterialize((prev) => ({
+            ...prev,
+            completed,
+            currentChapterId: null,
+            outcomes: {
+              ...prev.outcomes,
+              [chapter.chapterId]: {
+                status: "succeeded",
+                text: `Extracted "${chapter.title}" (${result.createdCount} created, ${result.linkedCount} linked).`,
+              },
+            },
+          }));
+          await refreshWorkspace(true);
+        } catch (err) {
+          const message =
+            err instanceof Error
+              ? err.message
+              : "Failed to materialize chapter";
+          setBatchMaterialize((prev) => ({
+            ...prev,
+            running: false,
+            currentChapterId: null,
+            failureMessage: `Stopped at "${chapter.title}": ${message}`,
+            outcomes: {
+              ...prev.outcomes,
+              [chapter.chapterId]: { status: "failed", text: message },
+            },
+          }));
+          return;
+        }
+      }
+      setBatchMaterialize((prev) => ({
+        ...prev,
+        running: false,
+        currentChapterId: null,
+      }));
+    } finally {
+      setMaterializing(false);
+    }
+  }, [
+    batchMaterialize.running,
+    catalog,
+    configured,
+    materializing,
+    refreshWorkspace,
+    requestChapterMaterialize,
+    selectedCourseChapters,
+    selectedMaterializeIds,
+    zeroKeys,
+  ]);
 
   // ─── Create form ──────────────────────────────────────────────────────────
 
@@ -2012,6 +2326,11 @@ export function useCoursesWorkspace({
     materializeFeedback,
     setMaterializeFeedback,
     handleMaterialize,
+    selectedMaterializeIds,
+    toggleMaterializeSelection,
+    clearMaterializeSelection,
+    batchMaterialize,
+    handleMaterializeSelected,
     // create
     createSource,
     setCreateSource,

@@ -297,6 +297,12 @@ text). A chapter edited or deleted during extraction discards the whole result
 and reports `stale` instead of writing nodes or resurrecting the chapter. When a
 chapter was already confirmed as lectured, those extracted nodes receive the
 missing `external_sync` events at the chapter's original coverage timestamp.
+The Courses outline can select a contiguous range (checkbox plus Shift-click)
+and materialize chapters strictly serially in `order` through the existing
+`POST /api/maintenance` route. Each selected chapter uses its own key points as
+source text and the LLM extractor; any failure stops the batch immediately and
+leaves later chapters pending for retry. Already materialized chapters with
+concepts are not selectable.
 
 ### The Courses surface
 

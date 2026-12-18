@@ -64,6 +64,12 @@ Chapter state comes from separate stored facts. Sessions do not set it.
   records nothing and leaves the prompt pending.
 - **Concepts ready**, **Outline**, and **Skipped** reflect concept materialization
   and outline state. Course filters use these states without changing completion.
+- The Courses outline supports selecting a contiguous chapter range
+  (checkbox plus Shift-click) and running LLM chapter materialization serially
+  in `order`. Each chapter uses its own key points as source text; batch mode
+  never uses the deterministic parser, and any failure stops the batch
+  immediately so later chapters wait for a retry. Already materialized chapters
+  with concepts are not selected.
 - The current chapter pointer is explicit. Advances and pointer writes guard
   against a stale page overwriting a moved pointer. The finish handoff re-reads
   the outline.
