@@ -147,6 +147,18 @@ export {
 	replayEpistemicState,
 	applyIncrementalEvent,
 	computeCalibrationStats,
+	isMasteryEvidenceEvent,
+	MASTERY_EVIDENCE_VERSION,
+	LEGACY_DRILL_EVENT_ID_PREFIX,
+	VERIFIED_DRILL_EVENT_ID_PREFIX,
+	createInitialMicroRepairState,
+	isIndependentPassEvent,
+	isMicroRepairErrorEvent,
+	advanceMicroRepairState,
+	mergeMicroRepairStates,
+	nextBusinessDateStartMs,
+	HIGH_CONFIDENCE_ERROR_THRESHOLD,
+	MICRO_REPAIR_INTERVALS_DAYS,
 	type IncrementalApplyOptions,
 	type FireAncestorTarget,
 	type CalibrationBucket,
@@ -184,6 +196,7 @@ export {
 } from "./curriculum/index.ts";
 export * from "./curriculum/chapter-state.ts";
 export * from "./curriculum/chapter-progress.ts";
+export * from "./diagnostic.ts";
 export {
 	parseCurriculumAction,
 	applyCurriculumAction,

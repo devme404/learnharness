@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import type { EnergyLevel, QueueItem } from "@/src/core";
 import { learningDateIso, queueItemLaunchPayload } from "@/src/core";
 import { useLearningRollover } from "./use-learning-rollover";
+import { WholeCourseDiagnostic } from "./whole-course-diagnostic";
 
 /**
  * Home (`/`) — strictly the Today Focus Brief: renders the editorial TopBar,
@@ -274,6 +275,19 @@ export function Home({
 		);
 	};
 
+	const openDiagnosticSession = useCallback(
+		(session: { chatId: string; title?: string; openingPrompt?: string }) => {
+			if (session.openingPrompt) {
+				if (!stashOpeningPrompt(session.chatId, session.openingPrompt, false)) {
+					setActivityNotice(OPENING_PROMPT_FAILURE);
+					return;
+				}
+			}
+			router.push(`/chat/${session.chatId}`);
+		},
+		[router],
+	);
+
 	return (
 		<div ref={frameRef} data-page-frame="" className="flex h-dvh min-w-0">
 			<div className="relative flex min-w-0 flex-1 flex-col">
@@ -347,6 +361,12 @@ export function Home({
 							)}
 						</div>
 					)}
+
+					<WholeCourseDiagnostic
+						configured={configured && !zeroKeys}
+						onOpenSetup={() => setSetupOpen(true)}
+						onOpenSession={openDiagnosticSession}
+					/>
 
 					<TodayQueueHome
 						queue={queueSnapshot}
