@@ -364,14 +364,20 @@ interface KnownGraph {
 }
 
 /**
- * Resolve a teaching question's `nodeId` to a REAL graph node.
+ * Resolve a teaching question's explicit `graphNodeId` or legacy `nodeId` to
+ * a REAL graph node.
  *
- * plan_init invents session-local slugs; those must never leak into the
- * global ledger (a fake node id would poison Today Queue and the FSRS fold).
- * With `knownGraph` supplied (the live sync path — including an EMPTY graph),
- * a node id that is not in the graph is mapped onto the session's
- * graph-context target(s) and skipped entirely when no honest mapping
- * exists. Without it (the pure extraction unit tests that pass no third
+ * `nodeId` remains the local plan-tree identifier; future multi-target
+ * teaching carries `graphNodeId` as the single exact assessed graph target.
+ * An explicit graphNodeId is authoritative: if it is unknown/out-of-scope we
+ * skip rather than falling back to a title guess or the legacy sole target.
+ *
+ * Legacy records (no graphNodeId) keep their honest mappings: a raw id that
+ * is already a graph node wins; a single bound target absorbs a local plan
+ * slug; multiple targets allow only an unambiguous title/id match. Ambiguous
+ * title matches are never guessed. With `knownGraph` supplied (the live sync
+ * path — including an EMPTY graph), plan-local slugs that map to no real node
+ * are skipped. Without it (pure extraction unit tests that pass no third
  * argument), the id is returned as before.
  *
  * The empty graph is a REAL sync state (fresh profile, prompt-started
@@ -380,15 +386,22 @@ interface KnownGraph {
  */
 function resolveTeachNodeId(
 	rawNodeId: string,
+	explicitGraphNodeId: string | undefined,
 	tree: Pick<ChatRecord, "tree">["tree"],
 	resolveId: (id: string) => string,
 	contextTargets: ReadonlyArray<{ id: string; name: string }>,
 	knownGraph: KnownGraph | undefined,
 	scopeAllowed?: ReadonlySet<string> | null,
 ): string | null {
+	const inScope = (id: string) => scopeAllowed === null || scopeAllowed === undefined || scopeAllowed.has(id);
+	if (explicitGraphNodeId !== undefined) {
+		const resolved = resolveId(explicitGraphNodeId);
+		if (!knownGraph) return resolved;
+		if (!knownGraph.ids.has(resolved)) return null;
+		return inScope(resolved) ? resolved : null;
+	}
 	const resolved = resolveId(rawNodeId);
 	if (!knownGraph) return resolved;
-	const inScope = (id: string) => scopeAllowed === null || scopeAllowed === undefined || scopeAllowed.has(id);
 	if (knownGraph.ids.has(resolved)) return inScope(resolved) ? resolved : null;
 
 	// Local plan slug: align it only to THIS session's bound target(s),
@@ -418,6 +431,16 @@ function resolveTeachNodeId(
 	// No honest mapping — skip the write; the extraction pipeline owns the
 	// real node (this is exactly the session it folds into the graph).
 	return null;
+}
+
+/** A teach_check event credits one call to one primary graph target. Used to
+ *  avoid double credit even when a legacy/backfilled row used a different
+ *  node id in the eventId tail for the same chat + tool call. */
+function teachCallKey(eventId: string, nodeId: string): string | undefined {
+	const suffix = `:${nodeId}`;
+	if (!eventId.endsWith(suffix)) return undefined;
+	const key = eventId.slice(0, -suffix.length);
+	return key.length > 0 ? key : undefined;
 }
 
 /**
@@ -719,6 +742,12 @@ export function extractEffectiveChatEpistemicRecords(
 				if (typeof rawNodeId !== "string" || rawNodeId.trim().length === 0) continue;
 				if (!details) continue;
 
+				let explicitGraphNodeId: string | undefined;
+				if (args.graphNodeId !== undefined) {
+					if (typeof args.graphNodeId !== "string" || args.graphNodeId.trim().length === 0) continue;
+					explicitGraphNodeId = args.graphNodeId.trim();
+				}
+
 				const dontKnow = details.dontKnow === true;
 				const correct = details.correct;
 				if (!dontKnow && typeof correct !== "boolean") continue;
@@ -726,6 +755,7 @@ export function extractEffectiveChatEpistemicRecords(
 				const status: AttributionStatus = dontKnow || !correct ? "failed" : "demonstrated";
 				const resolvedNodeId = resolveTeachNodeId(
 					rawNodeId.trim(),
+					explicitGraphNodeId,
 					record.tree,
 					resolveId,
 					contextTargets,
@@ -890,7 +920,22 @@ export async function syncChatEpistemicEvents(
 	const epistemicStore = deps.epistemicStore;
 	const { newlyAppendedEvents, appendedErrors } = await withLedgerWriteLock(() => {
 		const freshEvents: EpistemicEvent[] = [];
+		const existingTeachCallKeys = new Set<string>();
+		if (extracted.events.some((ev) => ev.sourceKind === "teach_check")) {
+			for (const existing of epistemicStore.readEvents()) {
+				if (existing.sourceKind !== "teach_check") continue;
+				const key = teachCallKey(existing.eventId, existing.nodeId);
+				if (key) existingTeachCallKeys.add(key);
+			}
+		}
 		for (const ev of extracted.events) {
+			if (ev.sourceKind === "teach_check") {
+				const key = teachCallKey(ev.eventId, ev.nodeId);
+				if (key) {
+					if (existingTeachCallKeys.has(key)) continue;
+					existingTeachCallKeys.add(key);
+				}
+			}
 			if (epistemicStore.appendEvents([ev]) === 1) {
 				freshEvents.push(ev);
 			}

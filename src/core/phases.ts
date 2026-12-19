@@ -39,6 +39,9 @@ function taggedNodeId(input: unknown): boolean {
 }
 
 function isTeachQuestionPart(part: PhaseMessage["parts"][number]): boolean {
+	// A rejected authoring call (e.g. invalid nodeId/graphNodeId) never
+	// became a taught question; the clean retry is the seam.
+	if (part.state === "output-error") return false;
 	if (part.pluginQuestion !== undefined) {
 		const snapshot = posedPluginQuestionOfPart(part);
 		return snapshot?.variant === "teach" && taggedNodeId(snapshot.input);
@@ -148,16 +151,23 @@ import { probeDoneResultIds, type LhMessage } from "./native-messages.ts";
 export function phaseAt3Lh(messages: readonly LhMessage[], upToIndex?: number): Phase3 {
 	let phase: Phase3 = "probe";
 	const last = Math.min(upToIndex ?? messages.length - 1, messages.length - 1);
-	const concluded = probeDoneResultIds(messages.slice(0, last + 1));
+	const slice = messages.slice(0, last + 1);
+	const concluded = probeDoneResultIds(slice);
+	const failedCallIds = new Set<string>();
+	for (const m of slice) {
+		const result = m as { role?: string; toolCallId?: unknown; isError?: unknown };
+		if (result.role === "toolResult" && result.isError === true && typeof result.toolCallId === "string") failedCallIds.add(result.toolCallId);
+	}
 	for (let i = 0; i <= last; i++) {
 		const m = messages[i]!;
 		const role = (m as { role?: string }).role;
 		if (role === "toolResult") {
 			if (phase === "probe" && concluded.has(m.id)) phase = "plan";
 		} else if (role === "assistant") {
-			const content = (m as { content?: ReadonlyArray<{ type?: string; name?: string; arguments?: unknown }> }).content ?? [];
+			const content = (m as { content?: ReadonlyArray<{ type?: string; id?: string; name?: string; arguments?: unknown }> }).content ?? [];
 			if (phase === "plan") {
 				for (const [contentIndex, block] of content.entries()) {
+					if (block.type === "toolCall" && typeof block.id === "string" && failedCallIds.has(block.id)) continue;
 					const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
 					if (annotation.status !== "absent") {
 						if (annotation.status === "posed" && annotation.snapshot.variant === "teach" && taggedNodeId(annotation.snapshot.input)) { phase = "teach"; break; }

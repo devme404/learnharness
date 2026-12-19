@@ -6,10 +6,12 @@ import {
 	askOptionProblems,
 	explainInputBase,
 	explainInputObject,
+	explainInputObjectFor,
 	explainInputProblems,
 	parseOptionsIfString,
 	probeQuizInputSchema,
 	quizInputObject,
+	quizInputObjectFor,
 	quizInputProblems,
 } from "../core/question-core.ts";
 import { filterEnabledTools, type EnabledTools } from "../core/pending.ts";
@@ -165,7 +167,10 @@ function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types
 			? "Every call declares `type` — the question's role in the teaching cycle; the field's own description says when each kind fires. "
 			: "") +
 		(delta.nodeId
-			? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. For off-map checks use ask_user_question. "
+			? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. " +
+				"When this session is scoped to multiple allowed graph targets, also set `graphNodeId` (required there) to the single exact " +
+				"allowed graph target id this question assesses — validated at call time; missing, invalid or out-of-scope ids are rejected for retry. " +
+				"For off-map checks use ask_user_question. "
 			: "");
 	// Phase-correct shape: the teach example LEADS with the required pair
 	// (type, nodeId — the 2026-10-09 drop-order ruling); the probe example
@@ -195,7 +200,10 @@ function explainDescription(name: "explain" | "recall", nodeId: boolean): string
 		"sees the question. When his answer returns, grade it strictly against the commitment — never revise it " +
 		"after seeing his words. He sees the committed answer on submit. " +
 		(nodeId
-			? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. "
+			? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. " +
+				"When this session is scoped to multiple allowed graph targets, also set `graphNodeId` (required there) to the single " +
+				"exact allowed graph target id this question assesses — validated at call time; missing, invalid or out-of-scope ids " +
+				"are rejected for retry. "
 			: "")
 	);
 }
@@ -222,22 +230,90 @@ export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
 	},
 };
 
+/** The teacher's question tools close over the live plan record AND the
+ *  fixed session scope, so a multi-target scoped session can force one exact
+ *  assessed graph target at the same call boundary as the plan nodeId. */
+export type TeachQuestionContext = Pick<PlanToolContext, "chatId" | "chatStore"> & {
+	toolScope?: ToolScope;
+};
+
+function requiresExplicitGraphNodeId(ctx: TeachQuestionContext): boolean {
+	const allowed = ctx.toolScope?.allowedNodeIds;
+	return Boolean(allowed && allowed.size > 1);
+}
+
+function allowedGraphList(ids: readonly string[]): string {
+	const shown = ids.slice(0, 12).join(", ");
+	return `${shown}${ids.length > 12 ? ", …" : ""}`;
+}
+
+/** Validate the single assessed primary graph target. In a multi-target
+ *  scoped session it is mandatory; in a single-target session omitting it is
+ *  the preserved legacy behavior, while an explicit id must still match that
+ *  sole allowed target. Free conversations (allowedNodeIds === null) keep
+ *  their unrestricted legacy behavior; the extraction layer validates any
+ *  explicit id against the live graph there. */
+function graphNodeIdProblem(ctx: TeachQuestionContext, graphNodeId: string | undefined): string | null {
+	const scope = ctx.toolScope;
+	if (!scope) return null;
+	if (scope.status === "restricted" || !scope.graphReadable || !scope.graphWritable) {
+		return graphNodeId === undefined
+			? null
+			: `graphNodeId "${graphNodeId}" cannot be bound: this session's graph scope is read-only or unavailable.`;
+	}
+	const allowed = scope.allowedNodeIds;
+	if (allowed === null) return null;
+	const ids = [...allowed].sort();
+	const list = allowedGraphList(ids);
+	if (ids.length > 1) {
+		if (graphNodeId === undefined) {
+			return (
+				"graphNodeId is required when this session is scoped to multiple allowed graph targets. " +
+				`Set it to the single exact graph node id this question assesses (allowed: ${list}). ` +
+				"nodeId remains the local plan-tree node id."
+			);
+		}
+		if (!allowed.has(graphNodeId)) {
+			return (
+				`graphNodeId "${graphNodeId}" is not an allowed graph target for this session. ` +
+				`Copy one exact id from the Session Scope allowed target nodes (${list}) — never a title or plan nodeId.`
+			);
+		}
+		return null;
+	}
+	if (ids.length === 1) {
+		if (graphNodeId !== undefined && !allowed.has(graphNodeId)) {
+			return (
+				`graphNodeId "${graphNodeId}" is not an allowed graph target for this session. ` +
+				`The only allowed target is "${ids[0]}" — omit graphNodeId or copy that exact id.`
+			);
+		}
+		return null;
+	}
+	if (graphNodeId !== undefined) {
+		return `graphNodeId "${graphNodeId}" cannot be bound: this session has no allowed graph target for evidence.`;
+	}
+	return null;
+}
+
 /** The teacher's free-recall variant (nodeId-validated, same seam as the
  *  teach quiz — phases/plan recognize BOTH tool names). */
 export function teachExplainToolFor(
-	ctx: Pick<PlanToolContext, "chatId" | "chatStore">,
+	ctx: TeachQuestionContext,
 ): AgentTool<typeof explainInputObject> {
 	return {
 		name: "explain",
 		label: "explain",
 		description: explainDescription("explain", true),
-		parameters: explainInputObject,
+		parameters: explainInputObjectFor(requiresExplicitGraphNodeId(ctx)),
 		prepareArguments: prepareQuestionArguments,
 		executionMode: "sequential",
 		execute: async (_toolCallId, input) => {
 			const problems = [...explainInputProblems(input)];
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
+			const graphProblem = graphNodeIdProblem(ctx, input.graphNodeId);
+			if (graphProblem) problems.push(graphProblem);
 			if (problems.length > 0) return invalidInputResult("explain", problems);
 			return questionResult();
 		},
@@ -388,18 +464,20 @@ function nodeIdProblem(ctx: Pick<PlanToolContext, "chatId" | "chatStore">, nodeI
  *  nodeId is REQUIRED (owner ruling 2026-09-26): the untagged ad-hoc quiz is
  *  gone — off-map checks route through ask_user_question, and the teach
  *  seam (first tagged quiz) is structurally guaranteed. */
-export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStore">): AgentTool<typeof quizInputObject> {
+export function teachQuizToolFor(ctx: TeachQuestionContext): AgentTool<typeof quizInputObject> {
 	return {
 		name: "quiz",
 		label: "quiz",
 		description: quizDescription({ name: "quiz", nodeId: true, types: true }),
-		parameters: quizInputObject,
+		parameters: quizInputObjectFor(requiresExplicitGraphNodeId(ctx)),
 		prepareArguments: prepareQuestionArguments,
 		executionMode: "sequential",
 		execute: async (_toolCallId, input) => {
 			const problems = [...quizInputProblems(input)];
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
+			const graphProblem = graphNodeIdProblem(ctx, input.graphNodeId);
+			if (graphProblem) problems.push(graphProblem);
 			if (problems.length > 0) return invalidInputResult("quiz", problems);
 			return questionResult();
 		},

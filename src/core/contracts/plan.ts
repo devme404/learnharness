@@ -89,6 +89,9 @@ export function derivePlanStatuses(
 	// duplicates collapsed (several checks on one node = one stay on it)
 	for (const m of messages) {
 		for (const part of m.parts) {
+			// A rejected call (e.g. an invalid nodeId/graphNodeId) is retryable
+			// authoring noise: it must not move the map before the clean retry.
+			if (part.state === "output-error") continue;
 			// Either quizzing tool (quiz/explain) tags position — the mechanic
 			// is a settings switch; the fold recognizes both (owner 2026-09-27).
 			const snapshot = posedPluginQuestionOfPart(part);
@@ -148,14 +151,23 @@ export function derivePlanStatusesLh(
 	options?: { completed?: boolean },
 ): DerivedPlanStatuses {
 	const ids = new Set(tree.nodes.map((n) => n.id));
+	const failedCallIds = new Set<string>();
+	for (const m of messages) {
+		if ((m as { role?: string }).role !== "toolResult") continue;
+		const result = m as { toolCallId?: unknown; isError?: unknown };
+		if (result.isError === true && typeof result.toolCallId === "string") failedCallIds.add(result.toolCallId);
+	}
 	const runs: string[] = [];
 	for (const m of messages) {
 		if ((m as { role?: string }).role !== "assistant") continue;
 		const content = (m as { content?: unknown }).content;
 		if (!Array.isArray(content)) continue;
-		for (const [contentIndex, block] of (content as Array<{ type?: string; name?: string; arguments?: unknown }>).entries()) {
+		for (const [contentIndex, block] of (content as Array<{ type?: string; id?: string; name?: string; arguments?: unknown }>).entries()) {
 			const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
 			if (block.type !== "toolCall") continue;
+			// Rejected/retried authoring calls write no evidence and must not
+			// corrupt plan progress; dangling/streaming calls still position.
+			if (typeof block.id === "string" && failedCallIds.has(block.id)) continue;
 			if (annotation.status !== "absent" ? annotation.status !== "posed" || annotation.snapshot.variant !== "teach" : block.name !== "quiz" && block.name !== "explain") continue;
 			const input = annotation.status === "posed" ? annotation.snapshot.input : block.arguments;
 			const nodeId = (input as { nodeId?: unknown } | undefined)?.nodeId;

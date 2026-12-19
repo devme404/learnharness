@@ -253,19 +253,46 @@ const predictCheckType = Type.Union([Type.Literal("predict"), Type.Literal("chec
  *  calls BECAUSE they trailed every content field — fields generated
  *  first get dropped least. The order is also the authoring order:
  *  commit to the node and the question's role, then write the question. */
+const planNodeIdField = Type.String({
+	description:
+		"REQUIRED plan-tree node id this question is about — must EXACTLY match one of this session's " +
+		"plan_init node slugs (validated at call time; a mismatched id is rejected back to you). " +
+		"The lesson's position on the map derives from these tags (the node the latest tagged question is about is " +
+		"where the map stands; earlier ones count as visited). A node takes as many questions as it deserves: stay on " +
+		"one node for as many turns as the understanding needs — one reasoning step at a time, never rush forward. " +
+		"For off-map checks use ask_user_question.",
+});
+
+const GRAPH_NODE_ID_DESCRIPTION =
+	"Exact graph node id this question's verdict is credited to — the single primary graph target assessed. " +
+	"REQUIRED when this session is scoped to more than one allowed graph target: copy one exact id from the Session " +
+	"Scope allowed target nodes (never a title and never the local plan nodeId). In a single-target session omit it " +
+	"(or repeat that sole target id). Invalid or out-of-scope ids are rejected for retry, and a rejected call moves " +
+	"nothing. `nodeId` remains the local plan-tree node id.";
+
+const graphNodeIdField = Type.String({ pattern: "\\S", description: GRAPH_NODE_ID_DESCRIPTION });
+
 export const quizInputObject = Type.Object({
 	type: predictCheckType,
-	nodeId: Type.String({
-		description:
-			"REQUIRED plan-tree node id this question is about — must EXACTLY match one of this session's " +
-			"plan_init node slugs (validated at call time; a mismatched id is rejected back to you). " +
-			"The lesson's position on the map derives from these tags (the node the latest tagged question is about is " +
-			"where the map stands; earlier ones count as visited). A node takes as many questions as it deserves: stay on " +
-			"one node for as many turns as the understanding needs — one reasoning step at a time, never rush forward. " +
-			"For off-map checks use ask_user_question.",
-	}),
+	nodeId: planNodeIdField,
+	graphNodeId: Type.Optional(graphNodeIdField),
 	...quizInputBase.properties,
 });
+
+const requiredGraphNodeIdQuizInputObject = Type.Object({
+	type: predictCheckType,
+	nodeId: planNodeIdField,
+	graphNodeId: graphNodeIdField,
+	...quizInputBase.properties,
+});
+
+/** Runtime-selected teach schema: a multi-target scoped session makes the
+ *  single explicit graph target mandatory at the schema boundary too. */
+export function quizInputObjectFor(requireGraphNodeId: boolean): typeof quizInputObject {
+	return requireGraphNodeId
+		? (requiredGraphNodeIdQuizInputObject as unknown as typeof quizInputObject)
+		: quizInputObject;
+}
 
 /** The PROBE-side quiz declaration: the shared authoring contract, no
  *  nodeId and no `type` field at all — the session's map doesn't exist
@@ -324,17 +351,23 @@ export const explainInputBase = Type.Object({
  *  exactly as the teach quiz's (owner, 2026-10-09). */
 export const explainInputObject = Type.Object({
 	type: predictCheckType,
-	nodeId: Type.String({
-		description:
-			"REQUIRED plan-tree node id this question is about — must EXACTLY match one of this session's " +
-			"plan_init node slugs (validated at call time; a mismatched id is rejected back to you). " +
-			"The lesson's position on the map derives from these tags (the node the latest tagged question is about is " +
-			"where the map stands; earlier ones count as visited). A node takes as many questions as it deserves: stay on " +
-			"one node for as many turns as the understanding needs — one reasoning step at a time, never rush forward. " +
-			"For off-map checks use ask_user_question.",
-	}),
+	nodeId: planNodeIdField,
+	graphNodeId: Type.Optional(graphNodeIdField),
 	...explainInputBase.properties,
 });
+
+const requiredGraphNodeIdExplainInputObject = Type.Object({
+	type: predictCheckType,
+	nodeId: planNodeIdField,
+	graphNodeId: graphNodeIdField,
+	...explainInputBase.properties,
+});
+
+export function explainInputObjectFor(requireGraphNodeId: boolean): typeof explainInputObject {
+	return requireGraphNodeId
+		? (requiredGraphNodeIdExplainInputObject as unknown as typeof explainInputObject)
+		: explainInputObject;
+}
 
 /** The DISPLAY parse for persisted explain calls (tool-parts.ts): the
  *  base + `type` as an OPTIONAL plain string — exactly the quiz display
