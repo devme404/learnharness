@@ -6,7 +6,7 @@ import { KnowledgeTableContent } from "@/components/chain-table";
 import { GraphView, type GraphColorLens } from "@/components/graph-view";
 import { SurfaceRegion, usePageSurfaceBoundary } from "@/components/plugin-surfaces";
 import { useServerEvent, useServerResync } from "@/components/server-events";
-import { selectedModelUnavailable, useModelSetup } from "@/components/setup-cta";
+import { creationModelIdentity, creationModelUnavailable, useModelSetup } from "@/components/setup-cta";
 import { SidebarToggle } from "@/components/sidebar-context";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
@@ -164,13 +164,7 @@ export function GraphWorkspace({
 				router.push(fallbackHref);
 				return;
 			}
-			const strong = catalog?.slots.strong?.model;
-			if (
-				selectedModelUnavailable(
-					catalog,
-					strong ? `${strong.provider}:${strong.id}` : undefined,
-				)
-			) {
+			if (creationModelUnavailable(catalog, mode)) {
 				router.push(fallbackHref);
 				return;
 			}
@@ -196,7 +190,7 @@ export function GraphWorkspace({
 						graphContext: { propositions },
 					},
 					fetch,
-					JSON.stringify(catalog?.slots.strong),
+					creationModelIdentity(catalog, mode),
 				);
 				router.push(target);
 			} catch {

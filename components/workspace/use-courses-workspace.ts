@@ -7,8 +7,9 @@ import { ScheduleNegotiateDrawer } from "@/components/harness/schedule-negotiate
 import { useNotifyHub } from "@/components/server-events";
 import { useAppearance } from "@/components/settings/appearance";
 import {
+  creationModelIdentity,
+  creationModelUnavailable,
   openModelPicker,
-  selectedModelUnavailable,
   useModelSetup,
 } from "@/components/setup-cta";
 import { SessionStarter } from "@/components/start-session";
@@ -1438,13 +1439,7 @@ export function useCoursesWorkspace({
         setSetupOpen(true);
         return;
       }
-      const strong = catalog?.slots.strong?.model;
-      if (
-        selectedModelUnavailable(
-          catalog,
-          strong ? `${strong.provider}:${strong.id}` : undefined,
-        )
-      ) {
+      if (creationModelUnavailable(catalog, "teach")) {
         openModelPicker();
         return;
       }
@@ -1463,7 +1458,7 @@ export function useCoursesWorkspace({
             },
           },
           fetch,
-          JSON.stringify(catalog?.slots.strong),
+          creationModelIdentity(catalog, "teach"),
         );
         router.push(target);
       } catch (err) {
@@ -1491,13 +1486,7 @@ export function useCoursesWorkspace({
         setSetupOpen(true);
         return;
       }
-      const strong = catalog?.slots.strong?.model;
-      if (
-        selectedModelUnavailable(
-          catalog,
-          strong ? `${strong.provider}:${strong.id}` : undefined,
-        )
-      ) {
+      if (creationModelUnavailable(catalog, "practice")) {
         openModelPicker();
         return;
       }
@@ -1515,7 +1504,7 @@ export function useCoursesWorkspace({
             },
           },
           fetch,
-          JSON.stringify(catalog?.slots.strong),
+          creationModelIdentity(catalog, "practice"),
         );
         router.push(target);
       } catch (err) {

@@ -17,7 +17,20 @@
 
 import { useEffect, useState } from "react";
 import { KeyRoundIcon } from "lucide-react";
-import { ANTIGRAVITY_PROVIDER, CUSTOM_PROVIDER, MODEL_SLOTS, type AuthKeyStatus, type ModelCatalogHttpResponse, type ModelCatalogResponse } from "@/src/core";
+import {
+	ANTIGRAVITY_PROVIDER,
+	CUSTOM_PROVIDER,
+	MODEL_SLOTS,
+	conversationModelRoleForKind,
+	resolveConversationRoleSpecFromModels,
+	resolveSlot,
+	type AuthKeyStatus,
+	type ChatKind,
+	type EffectiveModelSpec,
+	type ModelCatalogHttpResponse,
+	type ModelCatalogResponse,
+	type ModelsSettings,
+} from "@/src/core";
 import { classifyKeys, type ProviderKeyInfo } from "@/components/settings/keys-section";
 import { useModelCatalog } from "@/components/model-catalog";
 
@@ -60,6 +73,67 @@ export function useModelSetup(initialConfigured: boolean) {
 export function selectedModelUnavailable(catalog: ModelCatalogHttpResponse | undefined, selected: string | undefined): boolean {
 	if (catalog?.antigravityDiscoveryNeeded && selected?.startsWith(`${ANTIGRAVITY_PROVIDER}:`)) return false;
 	return !!catalog && !!selected && !catalog.models.some((m) => `${m.provider}:${m.id}` === selected);
+}
+
+/** Build the models-section view the shared resolution expects from the
+ * catalog payload. Supports both the explicit conversationSlots field and
+ * older/mock payloads that place teacher/examiner inside slots. */
+function catalogModelsForResolution(catalog: ModelCatalogHttpResponse | undefined): ModelsSettings | undefined {
+	if (!catalog) return undefined;
+	const legacy = catalog.slots as unknown as Record<string, ModelsSettings[keyof ModelsSettings]>;
+	const teacher = catalog.conversationSlots?.teacher ?? legacy?.teacher;
+	const examiner = catalog.conversationSlots?.examiner ?? legacy?.examiner;
+	return {
+		...(catalog.slots?.strong ? { strong: catalog.slots.strong } : {}),
+		...(catalog.slots?.cheap ? { cheap: catalog.slots.cheap } : {}),
+		...(catalog.slots?.vision ? { vision: catalog.slots.vision } : {}),
+		...(teacher ? { teacher } : {}),
+		...(examiner ? { examiner } : {}),
+	};
+}
+
+/** The effective model a NEW chat of this kind will run: teacher/examiner
+ *  optional pin over Strong. Pure and shared with the server resolution so
+ *  the pre-send guard never substitutes Strong for a configured role (and
+ *  never requires Strong when the role itself is configured). */
+export function creationModelSpec(
+	catalog: ModelCatalogHttpResponse | undefined,
+	kind: ChatKind | undefined,
+): EffectiveModelSpec | null {
+	const models = catalogModelsForResolution(catalog);
+	if (!models) return null;
+	const role = conversationModelRoleForKind(kind);
+	if (role === "strong") {
+		const slot = resolveSlot(models.strong);
+		return slot ? { provider: slot.provider, id: slot.id, ...(slot.thinkingLevel !== undefined ? { thinkingLevel: slot.thinkingLevel } : {}) } : null;
+	}
+	return resolveConversationRoleSpecFromModels(role, models);
+}
+
+/** The provider:model key for the new-chat guard. */
+export function creationModelKey(
+	catalog: ModelCatalogHttpResponse | undefined,
+	kind: ChatKind | undefined,
+): string | undefined {
+	const spec = creationModelSpec(catalog, kind);
+	return spec ? `${spec.provider}:${spec.id}` : undefined;
+}
+
+/** Pre-send guard: only a known-unavailable effective creation model blocks;
+ *  missing metadata defers to the server's admission gate (existing rule). */
+export function creationModelUnavailable(
+	catalog: ModelCatalogHttpResponse | undefined,
+	kind: ChatKind | undefined,
+): boolean {
+	return selectedModelUnavailable(catalog, creationModelKey(catalog, kind));
+}
+
+/** Retry identity for SessionStarter: the effective role/Strong resolution. */
+export function creationModelIdentity(
+	catalog: ModelCatalogHttpResponse | undefined,
+	kind: ChatKind | undefined,
+): string {
+	return JSON.stringify(creationModelSpec(catalog, kind) ?? null);
 }
 
 /** Reuse the ordinary control (also opened by the existing keyboard action). */

@@ -3,6 +3,7 @@ import {
   formatChainLine,
   newGraphContextMessage,
   prepareSessionCreation,
+  resolveChatCreationSettings,
   resolveTombstoneChain,
 } from "../core/index.ts";
 import type { ChatKind, MaterialSelectionRef } from "../core/index.ts";
@@ -208,19 +209,21 @@ export async function createChatFromBody(
     prepared.learningContext,
     options.activityRef,
   );
-  // PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
-  // thinking level from birth — stamped verbatim from the STRONG slot,
-  // the new-session default. From here the strong slot never reaches
-  // this session again: in-session picks write the session's own record
-  // (PUT /api/chats/:id/settings). No strong slot configured (fresh BYOK
-  // boot) → no stamp; the turn gate's 503 models_not_configured envelope
-  // refuses honestly until the setup flow fills the slot.
-  const strong = readSettingsRecord()?.models?.strong;
-  if (strong?.model) {
-    stores.chatStore.saveSettings(chat.id, {
-      model: { provider: strong.model.provider, id: strong.model.id },
-      thinkingLevel: strong.thinkingLevel,
-    });
+  // PER-SESSION MODELS (owner, 2026-09-28; teacher/examiner split):
+  // a session owns its model + thinking level from birth — teaching
+  // chats stamp the optional teacher pin (fallback Strong) and native
+  // practice stamps examiner (fallback Strong); sidecar kinds keep Strong.
+  // From here the settings record never reaches this session again:
+  // in-session picks write the session's own record (PUT
+  // /api/chats/:id/settings). Nothing configured (fresh BYOK boot) → no
+  // stamp; the turn gate's 503 models_not_configured envelope refuses
+  // honestly until setup fills a model.
+  const birthSettings = resolveChatCreationSettings(
+    kind,
+    readSettingsRecord(),
+  );
+  if (birthSettings) {
+    stores.chatStore.saveSettings(chat.id, birthSettings);
   }
   // The session's map context: canonical nodes only (client names and
   // statements are never trusted), chains derived server-side among the

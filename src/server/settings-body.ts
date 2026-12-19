@@ -20,6 +20,7 @@ import type {
 	AppearanceSettings,
 	BackgroundModelRole,
 	CompactionSettings,
+	ConversationModelRole,
 	CustomModelOverride,
 	DisclosureKind,
 	GeneralSettings,
@@ -27,9 +28,10 @@ import type {
 	GraphSettings,
 	ModelsSettings,
 	ModelSlot,
+	ModelSlotName,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTeachingPace, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CONVERSATION_MODEL_ROLES, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTeachingPace, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
@@ -438,38 +440,60 @@ export function parseGraphSettingsBody(body: unknown): SettingsBodyResult<GraphS
 	return { ok: true, settings };
 }
 
-/** models: { strong?, cheap?, vision? } — the slot tiers (model slots
- *  wave, 2026-09-20). Each slot is the same shape as a role override; a
- *  present-but-empty slot object is rejected (absent slot = unset; say
- *  what you mean). Catalog validity is checked by the route
- *  (validateChatSettings discipline). */
+/** models: { strong?, cheap?, vision?, teacher?, examiner? } — the slot tiers
+ *  plus the optional conversation-role pins (model slots wave, 2026-09-20;
+ *  teacher/examiner additions). Each slot is the same shape as a role
+ *  override; a present-but-empty slot object is rejected (absent slot =
+ *  unset; say what you mean). Required tiers need a model (no factory floor);
+ *  teacher/examiner may carry thinkingLevel alone only when this write also
+ *  sets the Strong model they inherit. Catalog validity is checked by the
+ *  route (validateChatSettings discipline). */
 export function parseModelsSettingsBody(body: unknown): SettingsBodyResult<ModelsSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	const settings: ModelsSettings = {};
+	const tierSlots = MODEL_SLOTS as readonly string[];
+	const conversationRoles = CONVERSATION_MODEL_ROLES as readonly string[];
+	const known = [...tierSlots, ...conversationRoles];
 	for (const key of Object.keys(raw)) {
-		const known = MODEL_SLOTS as readonly string[];
 		if (!known.includes(key)) {
 			return { ok: false, error: `unknown slot "${key}" (supported: ${known.join(", ")})` };
 		}
 		const parsed = parseRoleOverride(raw[key], key);
 		if (!parsed.ok) return { ok: false, error: parsed.error };
-		// BYOK (owner, 2026-09-22): a slot IS a model choice — no factory
-		// floor exists, so a thinkingLevel alone can never run; every slot
+		const isTierSlot = tierSlots.includes(key);
+		// BYOK (owner, 2026-09-22): a tier slot IS a model choice — no factory
+		// floor exists, so a thinkingLevel alone can never run; every tier slot
 		// write must carry the model (the level is an optional rider). An
 		// absent slot key clears the tier (replace-whole section).
-		if (!parsed.override.model) {
+		if (!parsed.override.model && !parsed.override.thinkingLevel) {
+			return { ok: false, error: `slot "${key}" must set a model${isTierSlot ? " (thinkingLevel alone cannot run — absent slot = unset)" : " or thinkingLevel (empty slot = unset)"}` };
+		}
+		if (isTierSlot && !parsed.override.model) {
 			return { ok: false, error: `slot "${key}" must set a model (thinkingLevel alone cannot run — absent slot = unset)` };
 		}
 		const slot: ModelSlot = parsed.override;
-		const retention = (raw[key] as Record<string, unknown>).cacheRetention;
-		if (retention !== undefined) {
-			if (!CACHE_RETENTIONS.some((value) => value === retention)) {
-				return { ok: false, error: `${key}.cacheRetention must be none, short, or long` };
+		if (isTierSlot) {
+			const retention = (raw[key] as Record<string, unknown>).cacheRetention;
+			if (retention !== undefined) {
+				if (!CACHE_RETENTIONS.some((value) => value === retention)) {
+					return { ok: false, error: `${key}.cacheRetention must be none, short, or long` };
+				}
+				slot.cacheRetention = retention as ModelSlot["cacheRetention"];
 			}
-			slot.cacheRetention = retention as ModelSlot["cacheRetention"];
+			settings[key as ModelSlotName] = slot;
+		} else {
+			settings[key as ConversationModelRole] = slot;
 		}
-		settings[key as (typeof MODEL_SLOTS)[number]] = slot;
+	}
+	// A conversation role's thinking-only override has no model of its own;
+	// it may inherit only the Strong model explicitly present in this same
+	// whole-section write. Never invent a Strong default.
+	for (const role of CONVERSATION_MODEL_ROLES) {
+		const pin = settings[role];
+		if (pin && !pin.model && !settings.strong?.model) {
+			return { ok: false, error: `slot "${role}" must set a model when no Strong model is set (thinkingLevel alone cannot run)` };
+		}
 	}
 	return { ok: true, settings };
 }

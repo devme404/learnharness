@@ -23,6 +23,7 @@
 import type { AssistantMessage, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ChatRecord, LearningContext } from "../core/contracts.ts";
 import { inputAppends } from "../core/input-events.ts";
+import { resolveChatCreationSettings } from "../core/settings-resolution.ts";
 import { newGraphContextMessage, newMessageId, PRACTICE_PROBLEM_TOOL, type LhMessage } from "../core/native-messages.ts";
 import { createTombstoneChainResolver } from "../core/hypergraph/tombstones.ts";
 import { readSettings as readSettingsRecord } from "../store/settings.ts";
@@ -529,14 +530,16 @@ function createLinkedPracticeSession(
     recoveryLearningContext(original),
   );
   if (original.settings) {
+    // Preserve an explicit per-chat override when the source carries one;
+    // the historical source session itself is never modified.
     stores.chatStore.saveSettings(linked.id, structuredClone(original.settings));
   } else {
-    const strong = readSettingsRecord()?.models?.strong;
-    if (strong?.model) {
-      stores.chatStore.saveSettings(linked.id, {
-        model: { provider: strong.model.provider, id: strong.model.id },
-        thinkingLevel: strong.thinkingLevel,
-      });
+    const birthSettings = resolveChatCreationSettings(
+      "practice",
+      readSettingsRecord(),
+    );
+    if (birthSettings) {
+      stores.chatStore.saveSettings(linked.id, birthSettings);
     }
   }
   stores.chatStore.saveMessages(linked.id, [...baseMessages, ...answerAppends]);

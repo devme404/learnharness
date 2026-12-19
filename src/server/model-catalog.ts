@@ -64,9 +64,12 @@ import { antigravityModel, antigravityModels } from "../agent/antigravity/catalo
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
+	CONVERSATION_MODEL_ROLES,
 	MODEL_SLOTS,
 	customProviderUsable,
 	type BackgroundModelRole,
+	type ConversationModelRole,
+	type ModelSlot,
 	type ModelSlotName,
 	type ModelsSettings,
 } from "../core/settings.ts";
@@ -148,6 +151,20 @@ export function catalogSlots(): SlotPins {
 					...(slot.cacheRetention !== undefined ? { cacheRetention: slot.cacheRetention } : {}),
 				}
 			: null;
+	}
+	return pins;
+}
+
+/** Optional teacher/examiner pins exactly as stored (null = unset, falls
+ *  back to Strong at creation/guard resolution). Raw pins are preserved so
+ *  setup can echo them back without overwriting saved choices and guards
+ *  can detect unavailable distinct role models. */
+export function catalogConversationSlots(): Record<ConversationModelRole, ModelSlot | null> {
+	const stored = settingsStore.readSettings()?.models;
+	const pins = {} as Record<ConversationModelRole, ModelSlot | null>;
+	for (const role of CONVERSATION_MODEL_ROLES) {
+		const slot = stored?.[role];
+		pins[role] = slot ? structuredClone(slot) : null;
 	}
 	return pins;
 }
@@ -242,6 +259,7 @@ export function modelCatalog(): ModelCatalogResponse {
 		defaults: catalogDefaults(),
 		rolePins: catalogRolePins(),
 		slots: catalogSlots(),
+		conversationSlots: catalogConversationSlots(),
 		providers: catalogProviders(),
 	};
 }
@@ -297,9 +315,18 @@ export function validateChatSettings(settings: ChatSettings): SettingsValidation
  * Only the SAME slot's provider+id can pass through; runtime admission stays
  * separate. Callers without a stored section retain strict catalog checking. */
 export function validateModelsSettings(settings: ModelsSettings, stored?: ModelsSettings): SettingsValidation {
-	for (const name of MODEL_SLOTS) {
+	for (const name of [...MODEL_SLOTS, ...CONVERSATION_MODEL_ROLES]) {
 		const slot = settings[name];
 		if (!slot) continue;
+		const isConversationRole = (CONVERSATION_MODEL_ROLES as readonly string[]).includes(name);
+		if (isConversationRole && !slot.model) {
+			// Thinking-only role override must inherit an explicit Strong
+			// model from the same whole-section write; never a phantom default.
+			if (!settings.strong?.model) {
+				return { ok: false, error: `slot "${name}" must set a model when no Strong model is set (thinkingLevel alone cannot run)` };
+			}
+			continue;
+		}
 		const previous = stored?.[name]?.model;
 		if (slot.model && previous && slot.model.provider === previous.provider && slot.model.id === previous.id) continue;
 		const verdict = validateSlotSpec(name, slot);
@@ -308,7 +335,7 @@ export function validateModelsSettings(settings: ModelsSettings, stored?: Models
 	return { ok: true };
 }
 
-function validateSlotSpec(name: ModelSlotName, slot: { model?: { provider: string; id: string }; thinkingLevel?: ThinkingLevel }): SettingsValidation {
+function validateSlotSpec(name: ModelSlotName | ConversationModelRole, slot: { model?: { provider: string; id: string }; thinkingLevel?: ThinkingLevel }): SettingsValidation {
 	const providers = connectionProviderIds();
 	if (slot.model) {
 		const { provider, id } = slot.model;
@@ -346,14 +373,16 @@ function clampLevelFor(provider: string, id: string, level: ThinkingLevel): Thin
  *  clamped section out; the route applies it after validation. */
 export function clampModelsLevels(settings: ModelsSettings): ModelsSettings {
 	const out: ModelsSettings = {};
-	for (const name of MODEL_SLOTS) {
+	for (const name of [...MODEL_SLOTS, ...CONVERSATION_MODEL_ROLES]) {
 		const slot = settings[name];
-		if (!slot?.model) continue;
+		if (!slot) continue;
+		const owner = slot.model ?? ((CONVERSATION_MODEL_ROLES as readonly string[]).includes(name) ? settings.strong?.model : undefined);
+		if (!owner) continue;
 		out[name] =
 			slot.thinkingLevel !== undefined
 				? {
 						...slot,
-						thinkingLevel: clampLevelFor(slot.model.provider, slot.model.id, slot.thinkingLevel),
+						thinkingLevel: clampLevelFor(owner.provider, owner.id, slot.thinkingLevel),
 					}
 				: slot;
 	}

@@ -52,6 +52,7 @@ export function StatsBar({
 	leadingSlot,
 	onModelChange,
 	portalHostRef,
+	conversationRole,
 }: {
 	turns: TurnUsage[];
 	contextTokens?: number | null;
@@ -59,9 +60,12 @@ export function StatsBar({
 	pricing?: SessionPricing;
 	/** The bound session (per-session models, owner 2026-09-28): present
 	 *  on the in-session bar — the model control binds THE SESSION'S own
-	 *  record; absent on the draft surfaces, where it binds the strong
-	 *  slot (the new-session default). */
+	 *  record; absent on the draft surfaces, where it binds the draft's
+	 *  optional teacher/examiner role over Strong. */
 	chatId?: string;
+	/** Draft surfaces: which optional conversation role the control binds
+	 *  (teacher for teaching, examiner for native practice). */
+	conversationRole?: import("@/src/core").ConversationModelRole;
 	/** The same effective identity the visible model control owns. */
 	onModelChange?: (model: string | undefined) => void;
 	/** In a session, the unclipped page body keeps the panel in the same
@@ -209,7 +213,7 @@ export function StatsBar({
 					<div className="flex min-w-0 flex-1 items-center">{dictationSlot}</div>
 				)}
 			</div>
-			<ModelControl chatId={chatId} onModelChange={modelChanged} />
+			<ModelControl chatId={chatId} conversationRole={conversationRole} onModelChange={modelChanged} />
 		</div>
 	);
 }

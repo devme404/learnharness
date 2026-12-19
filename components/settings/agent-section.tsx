@@ -69,6 +69,7 @@ import {
 	isFileAccessFolder,
 	type AgentSettings,
 	type CompactionSettings,
+	type ConversationModelRole,
 	type GraphSettings,
 	type ModelSlotName,
 	type ModelsSettings,
@@ -83,10 +84,18 @@ import { ModelMenuList, ThinkingMenuList } from "./model-menu";
 import { ChatGPTBackgroundAccess } from "./chatgpt-connection";
 import { NativeSubscriptionBackgroundAccess } from "./subscription-connections";
 
-/** One slot's display identity — the tier's roster as the row hint rides
- *  with the resolved default (owner: the hint ALWAYS names the default). */
-const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
+type ModelSelectionKey = ModelSlotName | ConversationModelRole;
+
+/** Display order in the Models group: Strong + the two optional
+ *  conversation overrides, then the background tiers. */
+const MODEL_ROWS: readonly ModelSelectionKey[] = ["strong", "teacher", "examiner", "cheap", "vision"];
+
+/** One model row's display identity. Teacher/examiner are optional
+ *  independent conversation overrides over Strong (never required). */
+const SLOT_META: Record<ModelSelectionKey, { label: string; roster: string }> = {
 	strong: { label: "Strong", roster: "The main model for your sessions" },
+	teacher: { label: "Teacher", roster: "New teaching sessions — falls back to Strong when unset" },
+	examiner: { label: "Examiner", roster: "New practice sessions — falls back to Strong when unset" },
 	cheap: { label: "Cheap", roster: "The assistants that research, build demos, and grade your work" },
 	vision: { label: "Vision", roster: "The assistants that draw and read PDFs" },
 };
@@ -219,7 +228,7 @@ export function composeGraphTools(agent: AgentSettings | undefined, on: boolean)
  *  as the schema's ModelSlot. Pure — exported for tests. */
 export function composeSlotModel(
 	models: ModelsSettings | undefined,
-	slot: ModelSlotName,
+	slot: ModelSelectionKey,
 	provider: string,
 	id: string,
 	thinking: string,
@@ -411,7 +420,7 @@ export function AgentSection({
 	const [switchError, setSwitchError] = useState<string | null>(null);
 	/** One open dropdown for the whole section: which slot (or the search
 	 *  row), which kind. */
-	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
+	const [openMenu, setOpenMenu] = useState<{ target: ModelSelectionKey | "search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
 	const [advancedModels, setAdvancedModels] = useState(false);
 	const [workerConcurrencyError, setWorkerConcurrencyError] = useState<string | null>(null);
 	const menuAnchorRef = useRef<HTMLSpanElement>(null);
@@ -608,24 +617,26 @@ export function AgentSection({
 					className="mb-1 self-start text-xs text-muted-foreground hover:text-foreground"
 				>{advancedModels ? "Hide advanced settings" : "Show advanced settings"}</button>
 				{catalogFailed && <p role="alert" className="text-xs text-error">{MODEL_CATALOG_LOAD_ERROR} <button type="button" className="underline" onClick={refreshCatalog}>Retry</button></p>}
-				{MODEL_SLOTS.map((slot) => {
+				{MODEL_ROWS.map((slot) => {
 					const override = models?.[slot];
 					const modelId = override?.model?.id ?? "";
 					const provider = override?.model?.provider ?? "";
 					const thinking = override?.thinkingLevel ?? "";
+					const isTierSlot = (MODEL_SLOTS as readonly string[]).includes(slot);
 					// The tier's resolved pin is machinery only now (owner, fix
 					// wave): the UI never names the factory fallback — the hint
 					// carries the roster, the triggers read "—" when unpicked — but
 					// the pin still governs the thinking level LIST when no override
-					// names a model to read levels from.
-					const pin = slots?.[slot];
-					// The model whose levels govern the thinking list: the
-					// override, else the resolved pin (when it's in the federated
-					// catalog); the standard ladder as the last fallback.
-					const coord = override?.model ?? pin?.model;
+					// names a model to read levels from. Teacher/examiner inherit
+					// Strong's model for reasoning-only edits; with neither model
+					// set their thinking trigger is inert (no phantom Strong default).
+					const pin = isTierSlot ? slots?.[slot as ModelSlotName] : undefined;
+					const coord = override?.model ?? pin?.model ?? (isTierSlot ? undefined : models?.strong?.model);
 					const chosen = coord ? catalog?.find((m) => m.id === coord.id && m.provider === coord.provider) : undefined;
 					const levels = chosen ? chosen.supportedLevels : THINKING_LEVELS;
 					const thisMenuOpen = openMenu?.target === slot ? openMenu.kind : null;
+					const resolvedThinking = thinking || ((isTierSlot || override?.model) && chosen ? defaultOrderLevel(levels) : "");
+					const thinkingDisabled = !isTierSlot && !coord;
 					return (
 						<SettingsRow
 							key={slot}
@@ -639,7 +650,7 @@ export function AgentSection({
 								ref={thisMenuOpen ? menuAnchorRef : undefined}
 								className={`relative flex items-center gap-2 ${advancedModels ? "shrink-0" : ""}`}
 							>
-								{slot !== "strong" && <><ChatGPTBackgroundAccess provider={coord?.provider} /><NativeSubscriptionBackgroundAccess provider={coord?.provider} /></>}
+								{isTierSlot && slot !== "strong" && <><ChatGPTBackgroundAccess provider={coord?.provider} /><NativeSubscriptionBackgroundAccess provider={coord?.provider} /></>}
 								<MenuTrigger
 									value={modelId ? prettyModel(modelId) : ""}
 									hint={modelId ? `${provider}:${modelId}` : undefined}
@@ -654,15 +665,16 @@ export function AgentSection({
 									// Legacy display (chunk 2 item 4): no stored level + a known
 									// model → the RESOLVED level (the ordering's first supported —
 									// what the engine build runs). Display-only until a pick writes.
-									value={thinking || (chosen ? defaultOrderLevel(levels) : "")}
+									value={resolvedThinking}
 									emptyLabel="—"
 									ariaLabel={`${SLOT_META[slot].label} thinking`}
 									testid={`slot-thinking-${slot}`}
 									open={thisMenuOpen === "thinking"}
+									disabled={thinkingDisabled}
 									onClick={() => setOpenMenu(thisMenuOpen === "thinking" ? null : { target: slot, kind: "thinking" })}
 									widthClass="w-20"
 								/>
-								{advancedModels && <MenuTrigger
+								{advancedModels && isTierSlot && <MenuTrigger
 									value={cacheRetentionLabel(override?.cacheRetention)}
 									emptyLabel="Cache: default"
 									ariaLabel={`${SLOT_META[slot].label} cache retention`}
@@ -672,7 +684,7 @@ export function AgentSection({
 									onClick={() => setOpenMenu(thisMenuOpen === "cache" ? null : { target: slot, kind: "cache" })}
 									widthClass="w-40"
 								/>}
-								{advancedModels && thisMenuOpen === "cache" && <MenuShell
+								{advancedModels && isTierSlot && thisMenuOpen === "cache" && <MenuShell
 									preferredSide="down"
 									anchorTestid={`slot-cache-${slot}`}
 									testid={`slot-cache-menu-${slot}`}
@@ -680,7 +692,7 @@ export function AgentSection({
 									menuClass="flex w-80 flex-col gap-0.5 rounded-card border border-border bg-card p-2 text-xs shadow-[var(--shadow-popover)]"
 								>
 									<CacheRetentionMenu value={override?.cacheRetention} onPick={(value) => {
-										onModelsChange(composeSlotCacheRetention(models, slot, value));
+										onModelsChange(composeSlotCacheRetention(models, slot as ModelSlotName, value));
 										setOpenMenu(null);
 									}} />
 								</MenuShell>}
@@ -725,7 +737,7 @@ export function AgentSection({
 											levels={levels.map(String)}
 											// The ✓ sits on the RESOLVED level for legacy unset records —
 											// the same one the trigger shows.
-											effectiveLevel={thinking || (chosen ? defaultOrderLevel(levels) : undefined)}
+											effectiveLevel={thinking || ((isTierSlot || override?.model) && chosen ? defaultOrderLevel(levels) : undefined)}
 											onPick={(level) => {
 												onModelsChange(composeSlotModel(models, slot, provider, modelId, level));
 												setOpenMenu(null);

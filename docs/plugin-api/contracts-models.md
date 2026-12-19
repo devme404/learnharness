@@ -6,6 +6,7 @@
 
 - [CatalogDefaults](#catalogdefaults) — supporting declaration
 - [CatalogProvider](#catalogprovider) — supporting declaration
+- [ConversationSlotPins](#conversationslotpins) — supporting declaration
 - [ModelCatalogEntry](#modelcatalogentry) — supporting declaration
 - [ModelCatalogResponse](#modelcatalogresponse)
 - [RolePins](#rolepins) — supporting declaration
@@ -105,6 +106,20 @@ Custom keyless connections can be available without an API key.
 ```ts
 keyPresent: boolean;
 ```
+
+## ConversationSlotPins
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+Stored optional teacher/examiner conversation overrides; null when the
+role is unset and falls back to Strong. A thinking-only entry is retained
+for the Strong model it inherits.
+
+```ts
+export type ConversationSlotPins = Record<ConversationModelRole, ModelSlot | null>;
+```
+
+**Related types:** [ConversationModelRole](settings.md#conversationmodelrole), [ModelSlot](settings.md#modelslot).
 
 ## ModelCatalogEntry
 
@@ -250,11 +265,12 @@ export interface ModelCatalogResponse {
     defaults: CatalogDefaults | null;
     rolePins: RolePins;
     slots: SlotPins;
+    conversationSlots?: ConversationSlotPins;
     providers: CatalogProvider[];
 }
 ```
 
-**Related types:** [CatalogDefaults](contracts-models.md#catalogdefaults), [CatalogProvider](contracts-models.md#catalogprovider), [ModelCatalogEntry](contracts-models.md#modelcatalogentry), [RolePins](contracts-models.md#rolepins), [SlotPins](contracts-models.md#slotpins).
+**Related types:** [CatalogDefaults](contracts-models.md#catalogdefaults), [CatalogProvider](contracts-models.md#catalogprovider), [ConversationSlotPins](contracts-models.md#conversationslotpins), [ModelCatalogEntry](contracts-models.md#modelcatalogentry), [RolePins](contracts-models.md#rolepins), [SlotPins](contracts-models.md#slotpins).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -262,6 +278,7 @@ export interface ModelCatalogResponse {
 - [defaults](#modelcatalogresponse-defaults)
 - [rolePins](#modelcatalogresponse-rolepins)
 - [slots](#modelcatalogresponse-slots)
+- [conversationSlots](#modelcatalogresponse-conversationslots)
 - [providers](#modelcatalogresponse-providers)
 
 ### ModelCatalogResponse models
@@ -295,6 +312,15 @@ Per-role overrides are represented in rolePins, not in these slot values.
 
 ```ts
 slots: SlotPins;
+```
+
+### ModelCatalogResponse conversationSlots
+
+Stored optional teacher/examiner overrides (null when unset). Kept
+separate from slots so the three required tiers and setup stay intact.
+
+```ts
+conversationSlots?: ConversationSlotPins;
 ```
 
 ### ModelCatalogResponse providers

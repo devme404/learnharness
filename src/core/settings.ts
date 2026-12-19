@@ -81,6 +81,13 @@ export interface RoleModelOverride {
 export const MODEL_SLOTS = ["strong", "cheap", "vision"] as const;
 export type ModelSlotName = (typeof MODEL_SLOTS)[number];
 
+/** Optional per-conversation-agent pins layered over Strong when unset:
+ *  teacher = new teaching sessions, examiner = new native practice sessions
+ *  (including diagnostic, retest and recovered exercises). Each field is
+ *  independent and falls back to Strong (model and reasoning) when absent. */
+export const CONVERSATION_MODEL_ROLES = ["teacher", "examiner"] as const;
+export type ConversationModelRole = (typeof CONVERSATION_MODEL_ROLES)[number];
+
 /** The DEFAULT thinking level for UNSET levels only (owner, 2026-09-22):
  *  a slot/override/chat that names a model but no thinking level resolves
  *  to the FIRST entry in this order that the model supports
@@ -221,11 +228,15 @@ export interface ModelSlot {
 /** The `models` settings section (owner decision 2026-09-20: a dedicated
  *  section — slots are engine-level choices, not one session's). All slots
  *  optional: an absent slot means every role of its tier runs whatever the
- *  deeper tiers of the chain resolve to (per-role override → factory pin). */
+ *  deeper tiers of the chain resolve to (per-role override → factory pin).
+ *  `teacher` and `examiner` are optional conversation-agent overrides over
+ *  Strong; they are not background tiers and are never required by setup. */
 export interface ModelsSettings {
 	strong?: ModelSlot;
 	cheap?: ModelSlot;
 	vision?: ModelSlot;
+	teacher?: ModelSlot;
+	examiner?: ModelSlot;
 }
 
 // ─── Custom OpenAI-compatible endpoint ───────────────────────────────────────
@@ -729,12 +740,12 @@ function sanitizeRoleOverride(raw: unknown): RoleModelOverride | undefined {
  *  stale client can't park junk in a slot. */
 function sanitizeModels(raw: Record<string, unknown>): ModelsSettings {
 	const out: ModelsSettings = {};
-	for (const slot of MODEL_SLOTS) {
+	for (const slot of [...MODEL_SLOTS, ...CONVERSATION_MODEL_ROLES]) {
 		const cleaned: ModelSlot = sanitizeRoleOverride(raw[slot]) ?? {};
 		const value = raw[slot];
 		if (value && typeof value === "object" && !Array.isArray(value)) {
 			const retention = (value as Record<string, unknown>).cacheRetention;
-			if (CACHE_RETENTIONS.includes(retention as CacheRetention)) cleaned.cacheRetention = retention as CacheRetention;
+			if ((MODEL_SLOTS as readonly string[]).includes(slot) && CACHE_RETENTIONS.includes(retention as CacheRetention)) cleaned.cacheRetention = retention as CacheRetention;
 		}
 		if (Object.keys(cleaned).length) out[slot] = cleaned;
 	}

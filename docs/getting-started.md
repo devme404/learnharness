@@ -13,7 +13,7 @@ Open **Settings → Providers** and configure a connection:
 
 For ChatGPT in the desktop app, **Connect** can either open the system default browser or, with **Copy link instead**, copy the sign-in link so you can paste it into any browser or browser profile on the same machine. The link completes through a loopback address, so it only works where LearnHarness is running; the authorization URL stays in the desktop process and leaves it only through your explicit copy (or the browser handoff).
 
-Choose **Strong**, **Cheap**, and **Vision** models in Settings. There are no factory model selections. New sessions start with Strong; background roles use their assigned slots or role overrides. A model selected inside an existing session belongs to that session and does not change background-role choices.
+Choose **Strong**, **Cheap**, and **Vision** models in Settings. There are no factory model selections. **Teacher** and **Examiner** are optional independent model/reasoning selections for new teaching and native practice sessions; each falls back field-by-field to Strong when unset. New sessions own their model from birth, historical sessions are never rerouted, and a model selected inside an existing session belongs to that session. Background roles use their assigned slots or role overrides.
 
 If a model search has no matches, use **Refresh** under the no-match message to explicitly check Pi for new models from supported, configured API-key providers. The same refresh is available under **Settings → Agent → Model catalog**. It does not run automatically.
 

@@ -15,7 +15,8 @@ import { useNotifyHub } from "@/components/server-events";
 import { SetupDialog } from "@/components/setup-dialog";
 import {
 	useModelSetup,
-	selectedModelUnavailable,
+	creationModelIdentity,
+	creationModelUnavailable,
 	openModelPicker,
 	ZeroKeysPill,
 } from "@/components/setup-cta";
@@ -140,8 +141,8 @@ export function Home({
 			setSetupOpen(true);
 			return;
 		}
-		const strong = catalog?.slots.strong?.model;
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+		const kind = opts.kind ?? "teach";
+		if (creationModelUnavailable(catalog, kind)) {
 			openModelPicker();
 			return;
 		}
@@ -159,7 +160,7 @@ export function Home({
 			const target = await starterRef.current.start(
 				payload as Parameters<SessionStarter["start"]>[0],
 				fetch,
-				JSON.stringify(catalog?.slots.strong),
+				creationModelIdentity(catalog, kind),
 			);
 			router.push(target);
 		} catch {
@@ -184,8 +185,8 @@ export function Home({
 			setSetupOpen(true);
 			return;
 		}
-		const strong = catalog?.slots.strong?.model;
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+		const kind = payload.kind === "practice" ? "practice" : "teach";
+		if (creationModelUnavailable(catalog, kind)) {
 			openModelPicker();
 			return;
 		}

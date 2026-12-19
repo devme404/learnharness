@@ -14,8 +14,10 @@
  *
  * Deliberately NOT resolved here (see settings.ts module doc):
  * - per-chat overrides: the chat record's ChatSettings applies via the
- *   conversation chain in chat-handler (chat.model → strong slot) — prober
- *   and teacher stay chat-controlled, never settings-record-controlled;
+ *   conversation chain in chat-handler (chat.model → strong slot); the
+ *   optional teacher/examiner pins feed new-chat birth stamping through
+ *   resolveChatCreationSettings, while historical unstamped chats keep the
+ *   Strong fallback;
  * - tool toggles: passed through as the delta map; consumers look up by
  *   tool id with absent → enabled (the honoring lives in the agent band);
  * - prompt switches: passed through; effective composition lives in
@@ -24,7 +26,7 @@
 
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ModelRole } from "../../config.ts";
-import type { ChatSettings } from "./contracts/chat.ts";
+import type { ChatKind, ChatSettings } from "./contracts/chat.ts";
 import type { SearchEngineId } from "./search.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
@@ -35,6 +37,7 @@ import {
 	type AgentSettings,
 	type AppearanceSettings,
 	type BackgroundModelRole,
+	type ConversationModelRole,
 	type DisclosureKind,
 	type FactorySettings,
 	type GeneralSettings,
@@ -45,6 +48,7 @@ import {
 	type GraphSettings,
 	type ModelSlot,
 	type ModelSlotName,
+	type ModelsSettings,
 	type RoleModelOverride,
 	type TeachingPace,
 	type UserSettings,
@@ -130,6 +134,66 @@ export function resolveConversationSpec(
 		provider: model.provider,
 		id: model.id,
 		thinkingLevel: chat?.thinkingLevel ?? strong?.thinkingLevel,
+	};
+}
+
+/** Which optional conversation-agent pin a new chat of this kind uses.
+ *  Teaching (including absent kind) uses `teacher`, native practice uses
+ *  `examiner`, and existing sidecar kinds keep their pre-existing Strong
+ *  behavior. */
+export function conversationModelRoleForKind(kind: ChatKind | undefined): ConversationModelRole | "strong" {
+	if (kind === "practice") return "examiner";
+	if (kind === undefined || kind === "teach") return "teacher";
+	return "strong";
+}
+
+/** Resolve a conversation role's optional pin over Strong, field by field:
+ *  an explicit role model/reasoning wins; an absent field falls back to
+ *  Strong; no model anywhere resolves to null (honest refusal downstream).
+ *  Pure and browser-safe so creation and UI guards share one resolution. */
+export function resolveConversationRoleSpecFromModels(
+	role: ConversationModelRole,
+	models: ModelsSettings | undefined,
+): EffectiveModelSpec | null {
+	const rolePin = models?.[role];
+	const strong = models?.strong;
+	const model = rolePin?.model ?? strong?.model;
+	if (!model) return null;
+	return {
+		provider: model.provider,
+		id: model.id,
+		thinkingLevel: rolePin?.thinkingLevel ?? strong?.thinkingLevel,
+	};
+}
+
+/** Resolve one conversation role (teacher/examiner) from the stored record,
+ *  falling back to Strong when the role's own fields are unset. */
+export function resolveConversationRoleSpec(
+	role: ConversationModelRole,
+	record: UserSettings | null,
+): EffectiveModelSpec | null {
+	return resolveConversationRoleSpecFromModels(role, record?.models);
+}
+
+/** The single birth-resolution seam for new chats: teaching -> teacher,
+ *  native practice -> examiner, sidecar kinds -> Strong. Returns the exact
+ *  birth-stamp object or undefined when no model is configured anywhere. */
+export function resolveChatCreationSettings(
+	kind: ChatKind | undefined,
+	record: UserSettings | null,
+): ChatSettings | undefined {
+	const role = conversationModelRoleForKind(kind);
+	let spec: EffectiveModelSpec | null;
+	if (role === "strong") {
+		const slot = resolveSlot(record?.models?.strong);
+		spec = slot ? { provider: slot.provider, id: slot.id, thinkingLevel: slot.thinkingLevel } : null;
+	} else {
+		spec = resolveConversationRoleSpec(role, record);
+	}
+	if (!spec) return undefined;
+	return {
+		model: { provider: spec.provider, id: spec.id },
+		...(spec.thinkingLevel !== undefined ? { thinkingLevel: spec.thinkingLevel } : {}),
 	};
 }
 

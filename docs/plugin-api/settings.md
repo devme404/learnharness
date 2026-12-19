@@ -6,6 +6,8 @@
 
 - [BACKGROUND_MODEL_ROLES](#background_model_roles) — supporting declaration
 - [BackgroundModelRole](#backgroundmodelrole) — supporting declaration
+- [CONVERSATION_MODEL_ROLES](#conversation_model_roles) — supporting declaration
+- [ConversationModelRole](#conversationmodelrole) — supporting declaration
 - [MODEL_SLOTS](#model_slots) — supporting declaration
 - [ModelSlot](#modelslot) — supporting declaration
 - [ModelSlotName](#modelslotname) — supporting declaration
@@ -36,6 +38,27 @@ export type BackgroundModelRole = (typeof BACKGROUND_MODEL_ROLES)[number];
 ```
 
 **Related types:** [BACKGROUND_MODEL_ROLES](settings.md#background_model_roles).
+
+## CONVERSATION_MODEL_ROLES
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+declare const CONVERSATION_MODEL_ROLES: readonly [
+    "teacher",
+    "examiner"
+];
+```
+
+## ConversationModelRole
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+export type ConversationModelRole = (typeof CONVERSATION_MODEL_ROLES)[number];
+```
+
+**Related types:** [CONVERSATION_MODEL_ROLES](settings.md#conversation_model_roles).
 
 ## MODEL_SLOTS
 

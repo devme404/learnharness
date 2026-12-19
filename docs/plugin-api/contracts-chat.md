@@ -722,6 +722,7 @@ export interface LearningContext {
     source?: SessionCreationSource;
     targetNodeIds?: string[];
     goal?: string;
+    budgetMinutes?: number;
 }
 ```
 
@@ -735,6 +736,7 @@ export interface LearningContext {
 - [source](#learningcontext-source)
 - [targetNodeIds](#learningcontext-targetnodeids)
 - [goal](#learningcontext-goal)
+- [budgetMinutes](#learningcontext-budgetminutes)
 
 ### LearningContext courseId
 
@@ -784,6 +786,16 @@ Short initial learning goal carried through compaction.
 
 ```ts
 goal?: string;
+```
+
+### LearningContext budgetMinutes
+
+Optional per-problem time budget in minutes for timed practice. Set from
+a queue item's estimatedMinutes or an explicit timed diagnostic choice;
+absent means an untimed session. The timer executor reads this value.
+
+```ts
+budgetMinutes?: number;
 ```
 
 ## SessionCreationSource

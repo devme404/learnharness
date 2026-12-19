@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
+import { resolveConversationRoleSpecFromModels, type ChatSettings, type ConversationModelRole, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
@@ -34,13 +34,15 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  * thinking level from birth; the strong slot never reaches it again.
  *
  * WITHOUT a chatId (the draft surfaces — home + /chat/new): the pills
- * bind the STRONG SLOT (reads the raw models section, GET /api/settings;
- * writes PUT /api/settings/models via composeSlotModel — the same seam
- * the settings Agent section and the SetupDialog write): picking there IS
- * changing the new-session default. Unpicked reads "—" (the
+ * bind the draft's conversation role — teacher for teaching, examiner for
+ * native practice — layered over Strong (reads the raw models section,
+ * GET /api/settings; writes PUT /api/settings/models via composeSlotModel
+ * — the same seam the settings Agent section and the SetupDialog write):
+ * picking there IS changing that role's new-session default, without
+ * touching Strong or the other role. Unpicked reads "—" (the
  * no-factory-fallback language: the UI never presents a default model).
  */
-export function ModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
+export function ModelControl({ chatId, conversationRole = "teacher", onModelChange }: { chatId?: string; conversationRole?: ConversationModelRole; onModelChange?: (model: string | undefined) => void }) {
 	const { catalog, refresh } = useModelCatalog();
 	const [models, setModels] = useState<ModelsSettings | undefined>();
 	// A successful read with no settings is a legacy session; undefined
@@ -89,15 +91,20 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// falling back to Strong only for a successfully read legacy unstamped
 	// session — EXACTLY what resolveConversationSpec runs. An unresolved or
 	// failed record read must not report a provisional global preference as
-	// this session's identity (including to the Send guard). Draft mode is
-	// the strong slot itself.
+	// this session's identity (including to the Send guard). Draft mode
+	// resolves its conversation role over Strong (teacher/examiner optional
+	// pins, never a phantom default).
 	const strong = models?.strong;
+	const draftSpec = chatId ? null : resolveConversationRoleSpecFromModels(conversationRole, models);
 	const override: ChatSettings | undefined = chatId
 		? session ? {
 				model: session.settings?.model ?? strong?.model,
 				thinkingLevel: session.settings?.thinkingLevel ?? strong?.thinkingLevel,
 			} : undefined
-		: strong;
+		: draftSpec ? {
+				model: { provider: draftSpec.provider, id: draftSpec.id },
+				...(draftSpec.thinkingLevel !== undefined ? { thinkingLevel: draftSpec.thinkingLevel } : {}),
+			} : undefined;
 	const effectiveId = override?.model?.id;
 	const effectiveProvider = override?.model?.provider;
 	useEffect(() => {
@@ -139,9 +146,9 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		};
 	}, [open, interactions]);
 
-	// One write seam: composeSlotModel preserves the cheap/vision siblings
+	// One write seam: composeSlotModel preserves the sibling slots/roles
 	// (replace-whole-section discipline) and the per-field independence of
-	// model + thinkingLevel within the strong slot.
+	// model + thinkingLevel within the target selection.
 	const save = useCallback(
 		async (next: ModelsSettings) => {
 			setError(null);
@@ -203,8 +210,10 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 
 	// One apply seam over both write paths: a pick names provider + id +
 	// level; chat mode writes the session's own record (any pick pins it),
-	// draft mode composes the strong slot (siblings preserved,
-	// replace-whole-section discipline).
+	// draft mode composes the draft's conversation role (siblings preserved,
+	// replace-whole-section discipline). A thinking-only change on an unset
+	// optional role stays a reasoning override riding Strong, never a
+	// copied Strong model pin.
 	const apply = useCallback(
 		(provider: string, id: string, level: ThinkingLevel | undefined) => {
 			if (chatId) {
@@ -213,11 +222,20 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				// local pace snapshot can never overwrite a newer header choice.
 				void saveChat({ model: { provider, id }, thinkingLevel: level });
 			} else {
+				const roleModel = models?.[conversationRole]?.model;
 				// composeSlotModel's empty-string convention: no level = unset.
-				void save(composeSlotModel(models, "strong", provider, id, level ?? ""));
+				if (!roleModel && provider && id && strong && provider === strong.model?.provider && id === strong.model.id) {
+					// A thinking-level edit riding the Strong fallback: preserve
+					// inheritance instead of freezing Strong into the role pin.
+					void save(composeSlotModel(models, conversationRole, "", "", level ?? ""));
+				} else if (!roleModel && (!provider || !id)) {
+					void save(composeSlotModel(models, conversationRole, "", "", level ?? ""));
+				} else {
+					void save(composeSlotModel(models, conversationRole, provider, id, level ?? ""));
+				}
 			}
 		},
-		[chatId, models, save, saveChat],
+		[chatId, models, save, saveChat, conversationRole, strong],
 	);
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the

@@ -6,7 +6,7 @@
  * components never import from the server band).
  */
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { BackgroundModelRole, ModelSlotName, ModelSlot } from "../settings.ts";
+import type { BackgroundModelRole, ConversationModelRole, ModelSlotName, ModelSlot } from "../settings.ts";
 
 /** One picker row: everything the UI shows about a model, projected from
  *  pi-ai's catalog. Costs are USD per 1M tokens (the same catalog, the same
@@ -46,6 +46,11 @@ export type RolePins = Record<
  * configured entries include optional thinking and cache-retention preferences. */
 export type SlotPins = Record<ModelSlotName, (ModelSlot & { model: { provider: string; id: string } }) | null>;
 
+/** Stored optional teacher/examiner conversation overrides; null when the
+ * role is unset and falls back to Strong. A thinking-only entry is retained
+ * for the Strong model it inherits. */
+export type ConversationSlotPins = Record<ConversationModelRole, ModelSlot | null>;
+
 /** GET /api/models response. */
 export interface ModelCatalogResponse {
 	models: ModelCatalogEntry[];
@@ -58,6 +63,9 @@ export interface ModelCatalogResponse {
 	/** Resolved strong/cheap/vision slot choices, null for each unset tier.
 	 * Per-role overrides are represented in rolePins, not in these slot values. */
 	slots: SlotPins;
+	/** Stored optional teacher/examiner overrides (null when unset). Kept
+	 * separate from slots so the three required tiers and setup stay intact. */
+	conversationSlots?: ConversationSlotPins;
 	/** Provider/connection rows with availability flags, including disconnected
 	 * providers where exposed by the host. This is not a guarantee that each
 	 * provider has currently selectable models; inspect models and keyPresent. */

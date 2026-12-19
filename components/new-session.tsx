@@ -13,7 +13,7 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle } from "@/components/sidebar-context";
 import { SetupDialog } from "@/components/setup-dialog";
-import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
+import { useModelSetup, creationModelIdentity, creationModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
 import { StatsBar } from "@/components/stats-bar";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
@@ -33,9 +33,10 @@ export type DraftPick = { id: string; name: string; statement: string };
  * the session's title (the exact create-then-redirect contract the home
  * composer established). Visually identical to a fresh chat: same header
  * (title + probe chip), the same empty state, the same composer blob +
- * stats dock. The draft's model control binds the strong slot (the
- * new-session default); the created session is stamped from it
- * server-side (per-session models, owner 2026-09-28).
+ * stats dock. The draft's model control binds the draft's conversation
+ * role (teacher for teaching, examiner for practice) over Strong; the
+ * created session is stamped server-side (per-session models, owner
+ * 2026-09-28; teacher/examiner split).
  */
 
 /** Three quiet openers under the composer (polish P3): they FILL the input
@@ -237,6 +238,7 @@ export function DraftShell({
 								<StatsBar
 									dictationSlot={<DictationBar dictation={dictation} disabled={busy} />}
 									turns={[]}
+									conversationRole={mode === "practice" ? "examiner" : "teacher"}
 								/>
 							</div>
 						</div>
@@ -348,8 +350,8 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 			setSetupOpen(true);
 			return;
 		}
-		const strong = catalog?.slots.strong?.model;
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+		const kind = mode === "practice" ? "practice" as const : "teach" as const;
+		if (creationModelUnavailable(catalog, kind)) {
 			openModelPicker();
 			return; // The learner replaces it explicitly, then sends again.
 		}
@@ -358,7 +360,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 		setBusy(true);
 		setStartError(false);
 		void startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong), files, start.signal)
+			starterRef.current, creationModelIdentity(catalog, kind), files, start.signal)
 			.then((target) => {
 				start.signal.throwIfAborted();
 				if (target) router.push(target);

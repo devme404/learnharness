@@ -403,6 +403,12 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 				...(level ? { thinkingLevel: level } : {}),
 			};
 		}
+		// Optional teacher/examiner pins are outside setup; a replace-whole
+		// models write must carry them forward untouched (absent stays absent).
+		for (const role of ["teacher", "examiner"] as const) {
+			const saved = catalog?.conversationSlots?.[role];
+			if (saved) models[role] = saved;
+		}
 		const res = await fetch("/api/settings/models", {
 			method: "PUT",
 			headers: { "content-type": "application/json" },

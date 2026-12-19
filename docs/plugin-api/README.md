@@ -250,6 +250,7 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [MaterialSelectionSnapshot](contracts-materials.md#materialselectionsnapshot) — `contracts-materials`
 - [CatalogDefaults](contracts-models.md#catalogdefaults) — `contracts-models`
 - [CatalogProvider](contracts-models.md#catalogprovider) — `contracts-models`
+- [ConversationSlotPins](contracts-models.md#conversationslotpins) — `contracts-models`
 - [ModelCatalogEntry](contracts-models.md#modelcatalogentry) — `contracts-models`
 - [RolePins](contracts-models.md#rolepins) — `contracts-models`
 - [SlotPins](contracts-models.md#slotpins) — `contracts-models`
@@ -284,6 +285,8 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [SelectMode](question-core.md#selectmode) — `question-core`
 - [BACKGROUND_MODEL_ROLES](settings.md#background_model_roles) — `settings`
 - [BackgroundModelRole](settings.md#backgroundmodelrole) — `settings`
+- [CONVERSATION_MODEL_ROLES](settings.md#conversation_model_roles) — `settings`
+- [ConversationModelRole](settings.md#conversationmodelrole) — `settings`
 - [MODEL_SLOTS](settings.md#model_slots) — `settings`
 - [ModelSlot](settings.md#modelslot) — `settings`
 - [ModelSlotName](settings.md#modelslotname) — `settings`
@@ -296,4 +299,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **171 public types**, **65 supporting declarations**, **1087 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **171 public types**, **68 supporting declarations**, **1089 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

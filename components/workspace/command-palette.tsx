@@ -23,8 +23,9 @@ import {
 import { HostDialog } from "@/components/host-dialog";
 import { SetupDialog } from "@/components/setup-dialog";
 import {
+	creationModelIdentity,
+	creationModelUnavailable,
 	openModelPicker,
-	selectedModelUnavailable,
 	useModelSetup,
 } from "@/components/setup-cta";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
@@ -136,8 +137,8 @@ export function CommandPalette() {
 				return;
 			}
 
-			const strong = catalog?.slots.strong?.model;
-			if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+			const chatKind = kind ?? "teach";
+			if (creationModelUnavailable(catalog, chatKind)) {
 				setOpen(false);
 				openModelPicker();
 				return;
@@ -153,7 +154,7 @@ export function CommandPalette() {
 				const target = await starterRef.current.start(
 					payload,
 					fetch,
-					JSON.stringify(catalog?.slots.strong),
+					creationModelIdentity(catalog, chatKind),
 				);
 				setOpen(false);
 				router.push(target);
