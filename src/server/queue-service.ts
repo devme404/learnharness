@@ -13,6 +13,7 @@ import {
 	DEFAULT_DAILY_BUDGET_MINUTES,
 	decodeActivityReference,
 	isAutoProbeActivityItemId,
+	isMasteryEvidenceEvent,
 	learningDateIso,
 	previewSchedulePatch,
 	queueItemActivityRef,
@@ -24,6 +25,7 @@ import {
 	simulateHorizonFeasibility,
 	solveDailyQueue,
 	type BudgetAssumption,
+	type ChatSummary,
 	type CrossScopeEdge,
 	type CurriculumState,
 	type DailyQueueResult,
@@ -47,6 +49,10 @@ import {
 	type DerivedNodeState,
 } from "../core/index.ts";
 import { emit } from "../core/events.ts";
+import {
+	groupStudyBlocks,
+	studyBlockItemIds,
+} from "../core/study-blocks.ts";
 import type {
 	ChatStore,
 	CurriculumStore,
@@ -73,6 +79,19 @@ import {
 import { runSubagent } from "../agent/subagents/pi-run.ts";
 export { ScheduleNegotiationError };
 import { readExplicitBudget } from "./daily-budget.ts";
+import {
+	clearDailyExtension,
+	isQueueExtensionPreference,
+	readDailyExtension,
+	writeDailyExtension,
+	MAX_EXTENSION_MINUTES,
+	MIN_EXTENSION_MINUTES,
+	type DailyQueueExtension,
+	type QueueExtensionPreference,
+} from "./daily-extension.ts";
+export { readDailyExtension, clearDailyExtension, writeDailyExtension };
+export type { DailyQueueExtension, QueueExtensionPreference };
+import { readPracticeTiming } from "./practice-timing.ts";
 import { readPsPlannerInput } from "./personal-system.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
 import { resolveChatScope } from "./session-scope.ts";
@@ -109,6 +128,9 @@ export interface QueueServiceDeps {
 	engine?: PiEngine;
 	runSubagentFn?: RunSubagentFn;
 	evaluateReadingSummaryFn?: SectionSummaryEvaluateFn;
+	readPracticeTiming?: (
+		chatId: string,
+	) => ReadonlyArray<{ activeMs: number; submitted: boolean }>;
 	timeInputLoader?: (nowMs: number) => Promise<{
 		status: "ready" | "unavailable";
 		followConfirmed: boolean;
@@ -138,6 +160,33 @@ export interface ExternalSyncPrompt {
 		nodeCount: number;
 	}>;
 	message: string;
+}
+
+export interface TodayRow {
+	chatId: string;
+	title: string;
+	activityRef: string;
+	courseId?: string;
+	minutes: number;
+	measured: boolean;
+}
+
+export interface TodayProgress {
+	completed: TodayRow[];
+	active: TodayRow[];
+	measuredMinutes: number;
+	estimatedMinutes: number;
+	usedMinutes: number;
+	addedMinutes: number;
+	date: string;
+	preference?: string;
+	courseId?: string;
+}
+
+export interface ExtendTodayQueueInput {
+	minutes: number;
+	courseId?: string;
+	preference: QueueExtensionPreference;
 }
 
 export interface TodayQueueResponse {
@@ -175,6 +224,8 @@ export interface TodayQueueResponse {
 	nextChapters?: NextChapter[];
 	/** courseId → the user's course title, so surfaces never show a slug. */
 	courseTitles: Record<string, string>;
+	/** Today's activity progress and learner-authorized extension. */
+	progress?: TodayProgress;
 }
 
 export interface ConfirmExternalChapterInput {
@@ -279,6 +330,7 @@ function resolveDeps(deps: QueueServiceDeps = {}) {
 		engine: deps.engine,
 		runSubagentFn: deps.runSubagentFn,
 		evaluateReadingSummaryFn: deps.evaluateReadingSummaryFn,
+		readPracticeTiming: deps.readPracticeTiming ?? readPracticeTiming,
 		timeInputLoader: deps.timeInputLoader,
 	};
 }
@@ -289,8 +341,13 @@ function resolveTodayBudget(
 	constraints: ReadonlyArray<ScheduleConstraint>,
 	hardMaxMinutes: number | undefined,
 	nowMs: number = Date.now(),
+	addedMinutes: number = 0,
 ): DayBudgetResolution {
 	const dateIso = learningDateIso(nowMs);
+	const extra =
+		typeof addedMinutes === "number" && Number.isFinite(addedMinutes) && addedMinutes > 0
+			? Math.round(addedMinutes)
+			: 0;
 	let manual: number | undefined;
 	if (typeof requested === "number" && Number.isFinite(requested) && requested >= 0) {
 		manual = Math.round(requested);
@@ -300,24 +357,45 @@ function resolveTodayBudget(
 		// into future days.
 		manual = readExplicitBudget(nowMs);
 	}
+	let resolved: DayBudgetResolution;
 	if (manual !== undefined) {
-		return resolveDayBudget({
+		resolved = resolveDayBudget({
 			dateIso,
 			todayIso: dateIso,
 			manualTodayMinutes: manual,
 			hardMaxMinutes,
 			constraints,
 		});
+	} else {
+		const term = resolveTermBudget(terms, dateIso);
+		resolved = resolveDayBudget({
+			dateIso,
+			todayIso: dateIso,
+			termBudgetMinutes: term.minutes,
+			defaultBudgetMinutes: DEFAULT_DAILY_BUDGET_MINUTES,
+			hardMaxMinutes,
+			constraints,
+		});
 	}
-	const term = resolveTermBudget(terms, dateIso);
-	return resolveDayBudget({
-		dateIso,
-		todayIso: dateIso,
-		termBudgetMinutes: term.minutes,
-		defaultBudgetMinutes: DEFAULT_DAILY_BUDGET_MINUTES,
-		hardMaxMinutes,
-		constraints,
-	});
+	if (extra <= 0) return resolved;
+	// A blackout still forbids today's work; an explicit learner extension only
+	// relaxes the normal effective capped budget by its exact added minutes for
+	// this local date. Confirmed slots and authorization ceilings still apply.
+	if (resolved.blockedByConstraints.length > 0) return resolved;
+	const hardCeiling =
+		typeof hardMaxMinutes === "number" && Number.isFinite(hardMaxMinutes)
+			? Math.max(0, Math.min(1440, Math.round(hardMaxMinutes)))
+			: undefined;
+	const rawMinutes = Math.min(1440, resolved.rawMinutes + extra);
+	const minutes = Math.min(
+		rawMinutes,
+		hardCeiling ?? Number.POSITIVE_INFINITY,
+	);
+	return {
+		...resolved,
+		minutes,
+		rawMinutes,
+	};
 }
 
 interface FollowTimeInput {
@@ -410,13 +488,52 @@ interface TodayAutoProbeUsage {
 	activeItemIds: string[];
 }
 
-/** Reads only chat summaries: never opens raw transcripts. */
-function collectTodayAutoProbeUsage(
+interface TodayActivityChat {
+	chat: ChatSummary;
+	decoded: NonNullable<ReturnType<typeof decodeActivityReference>>;
+	members: string[];
+	allItemIds: string[];
+	courseId?: string;
+}
+
+const ACTIVITY_ESTIMATE_MINUTES: ReadonlyArray<readonly [string, number]> = [
+	["q:l2_probe:", 6],
+	["l2_probe:", 6],
+	["q:review_recall:", 6],
+	["review_recall:", 6],
+	["q:practice_interleave:", 8],
+	["practice_interleave:", 8],
+	["q:micro_repair:", 7],
+	["micro_repair:", 7],
+	["q:warmup:", 5],
+	["warmup:", 5],
+	["q:new_encode:", 15],
+	["new_encode:", 15],
+	["q:closed_book_drill:", 10],
+	["closed_book_drill:", 10],
+];
+
+function studyBlockMembers(itemId: string): string[] {
+	try {
+		const resolved = studyBlockItemIds(itemId);
+		const unique = [
+			...new Set(
+				resolved.filter(
+					(id): id is string => typeof id === "string" && id.length > 0,
+				),
+			),
+		];
+		return unique.length > 0 ? unique : [itemId];
+	} catch {
+		return [itemId];
+	}
+}
+
+function collectTodayActivityChats(
 	chatStore: ChatStore | undefined,
 	dateIso: string,
-): TodayAutoProbeUsage {
-	const completed = new Set<string>();
-	const active = new Set<string>();
+): TodayActivityChat[] {
+	const out: TodayActivityChat[] = [];
 	try {
 		const chats =
 			chatStore && typeof chatStore.listChats === "function"
@@ -426,18 +543,577 @@ function collectTodayAutoProbeUsage(
 			if (typeof chat.activityRef !== "string") continue;
 			const decoded = decodeActivityReference(chat.activityRef);
 			if (!decoded || decoded.date !== dateIso) continue;
-			if (!isAutoProbeActivityItemId(decoded.itemId)) continue;
-			if (chat.completedAt) completed.add(decoded.itemId);
-			else active.add(decoded.itemId);
+			const members = studyBlockMembers(decoded.itemId);
+			const allItemIds = [...new Set([decoded.itemId, ...members])];
+			const courseId =
+				chat.learningContext?.courseId?.trim() || decoded.courseId;
+			out.push({
+				chat,
+				decoded,
+				members,
+				allItemIds,
+				...(courseId ? { courseId } : {}),
+			});
 		}
 	} catch {
-		// A broken chat listing must not break queue reads; no usage inferred.
+		// A broken chat listing must not break queue reads; no progress inferred.
+	}
+	return out;
+}
+
+/** Reads only chat summaries: never opens raw transcripts. */
+function collectTodayAutoProbeUsage(
+	chatStore: ChatStore | undefined,
+	dateIso: string,
+	activityChats?: ReadonlyArray<TodayActivityChat>,
+): TodayAutoProbeUsage {
+	const completed = new Set<string>();
+	const active = new Set<string>();
+	const rows = activityChats ?? collectTodayActivityChats(chatStore, dateIso);
+	for (const row of rows) {
+		const probeIds = row.members.filter((itemId) =>
+			isAutoProbeActivityItemId(itemId),
+		);
+		if (probeIds.length === 0) continue;
+		for (const itemId of probeIds) {
+			if (row.chat.completedAt) completed.add(itemId);
+			else active.add(itemId);
+		}
 	}
 	for (const itemId of completed) active.delete(itemId);
 	return {
 		completedItemIds: [...completed].sort(),
 		activeItemIds: [...active].sort(),
 	};
+}
+
+function parseActivityEstimateMinutes(itemId: string): number {
+	const lower = itemId.toLowerCase();
+	for (const [prefix, minutes] of ACTIVITY_ESTIMATE_MINUTES) {
+		if (lower.startsWith(prefix)) return minutes;
+	}
+	return 0;
+}
+
+function estimateActivityMinutes(
+	members: ReadonlyArray<string>,
+	chat: ChatSummary,
+): number {
+	const uniqueMembers = [...new Set(members)];
+	let parsedTotal = 0;
+	for (const itemId of uniqueMembers) {
+		parsedTotal += parseActivityEstimateMinutes(itemId);
+	}
+	if (uniqueMembers.length > 1) {
+		// Grouped study blocks launch with a per-problem budget, so the members'
+		// own per-item estimates sum to the honest session estimate.
+		return parsedTotal > 0 ? parsedTotal : 10;
+	}
+	const budget = chat.learningContext?.budgetMinutes;
+	if (
+		typeof budget === "number" &&
+		Number.isInteger(budget) &&
+		budget > 0 &&
+		budget <= 1440
+	) {
+		return budget;
+	}
+	return parsedTotal > 0 ? parsedTotal : 10;
+}
+
+function readSubmittedActivityTimings(
+	reader: (chatId: string) => ReadonlyArray<{ activeMs: number; submitted: boolean }>,
+	chatId: string,
+): { submittedCount: number; activeMs: number } | null {
+	try {
+		const timings = reader(chatId);
+		let totalMs = 0;
+		let submittedCount = 0;
+		for (const timing of timings) {
+			if (timing?.submitted !== true) continue;
+			if (
+				typeof timing.activeMs !== "number" ||
+				!Number.isFinite(timing.activeMs) ||
+				timing.activeMs < 0
+			) {
+				continue;
+			}
+			submittedCount += 1;
+			totalMs += timing.activeMs;
+		}
+		if (submittedCount === 0) return null;
+		return { submittedCount, activeMs: totalMs };
+	} catch {
+		return null;
+	}
+}
+
+function estimateUnmeasuredMemberMinutes(
+	members: ReadonlyArray<string>,
+	remainingCount: number,
+	chat: ChatSummary,
+): number {
+	if (remainingCount <= 0) return 0;
+	const uniqueMembers = [...new Set(members)];
+	if (uniqueMembers.length === 0) return 0;
+	if (uniqueMembers.length === 1) {
+		return estimateActivityMinutes(uniqueMembers, chat) * remainingCount;
+	}
+	const parsedMinutes = uniqueMembers.map(parseActivityEstimateMinutes);
+	if (parsedMinutes.every((minutes) => minutes > 0)) {
+		const distinct = new Set(parsedMinutes);
+		if (distinct.size === 1) {
+			return parsedMinutes[0]! * remainingCount;
+		}
+		const average =
+			parsedMinutes.reduce((sum, minutes) => sum + minutes, 0) /
+			parsedMinutes.length;
+		return Math.max(1, Math.round(average * remainingCount));
+	}
+	const fallbackTotal = estimateActivityMinutes(uniqueMembers, chat);
+	return Math.max(
+		0,
+		Math.round((fallbackTotal / uniqueMembers.length) * remainingCount),
+	);
+}
+
+function buildTodayProgress(
+	activityChats: ReadonlyArray<TodayActivityChat>,
+	dateIso: string,
+	extension: DailyQueueExtension | undefined,
+	readingTiming: (
+		chatId: string,
+	) => ReadonlyArray<{ activeMs: number; submitted: boolean }>,
+): TodayProgress {
+	const completedRows: Array<{ row: TodayRow; completedAt: string }> = [];
+	const activeRows: TodayRow[] = [];
+	let measuredMinutes = 0;
+	let estimatedMinutes = 0;
+	for (const source of activityChats) {
+		const submitted = readSubmittedActivityTimings(
+			readingTiming,
+			source.chat.id,
+		);
+		const memberCount = new Set(source.members).size;
+		let rowMinutes: number;
+		let rowMeasuredMinutes = 0;
+		let rowEstimatedMinutes = 0;
+		if (submitted === null) {
+			rowMinutes = estimateActivityMinutes(source.members, source.chat);
+			rowEstimatedMinutes = rowMinutes;
+		} else {
+			rowMeasuredMinutes =
+				submitted.activeMs > 0
+					? Math.max(1, Math.round(submitted.activeMs / 60_000))
+					: 0;
+			const remainingCount = Math.max(
+				0,
+				memberCount - submitted.submittedCount,
+			);
+			rowEstimatedMinutes = estimateUnmeasuredMemberMinutes(
+				source.members,
+				remainingCount,
+				source.chat,
+			);
+			rowMinutes = rowMeasuredMinutes + rowEstimatedMinutes;
+		}
+		const row: TodayRow = {
+			chatId: source.chat.id,
+			title: source.chat.title,
+			activityRef: source.chat.activityRef!,
+			...(source.courseId ? { courseId: source.courseId } : {}),
+			minutes: rowMinutes,
+			measured:
+				submitted !== null && rowEstimatedMinutes === 0,
+		};
+		measuredMinutes += rowMeasuredMinutes;
+		estimatedMinutes += rowEstimatedMinutes;
+		if (source.chat.completedAt) {
+			completedRows.push({ row, completedAt: source.chat.completedAt });
+		} else {
+			activeRows.push(row);
+		}
+	}
+	completedRows.sort(
+		(a, b) =>
+			b.completedAt.localeCompare(a.completedAt) ||
+			a.row.chatId.localeCompare(b.row.chatId),
+	);
+	activeRows.sort((a, b) => a.chatId.localeCompare(b.chatId));
+	return {
+		completed: completedRows.map((entry) => entry.row),
+		active: activeRows,
+		measuredMinutes,
+		estimatedMinutes,
+		usedMinutes: measuredMinutes + estimatedMinutes,
+		addedMinutes: extension?.addedMinutes ?? 0,
+		date: dateIso,
+		...(extension?.preference ? { preference: extension.preference } : {}),
+		...(extension?.courseId ? { courseId: extension.courseId } : {}),
+	};
+}
+
+function resolvedNodeIds(
+	ids: ReadonlyArray<string>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+): string[] {
+	return [...new Set(ids.map((id) => resolveTombstoneChain(id, tombstones)))].filter(
+		(id) => id.length > 0,
+	);
+}
+
+function resolveItemExclusionTargets(
+	itemId: string,
+	fallbackCourseId: string | undefined,
+	chapters: ReadonlyArray<NaturalChapter>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+): Array<{ courseId: string; nodeIds: string[] }> {
+	const course = fallbackCourseId?.trim() || undefined;
+	if (itemId.startsWith("q:l2_probe:chapter:")) {
+		const rest = itemId.slice("q:l2_probe:chapter:".length);
+		let chapter: NaturalChapter | undefined;
+		if (course && rest.startsWith(`${course}:`)) {
+			const chapterId = rest.slice(course.length + 1);
+			chapter = chapters.find(
+				(candidate) =>
+					candidate.courseId === course && candidate.chapterId === chapterId,
+			);
+		}
+		if (!chapter) {
+			chapter = chapters.find(
+				(candidate) =>
+					itemId ===
+					`q:l2_probe:chapter:${candidate.courseId}:${candidate.chapterId}`,
+			);
+		}
+		if (!chapter) {
+			chapter = chapters.find((candidate) =>
+				rest.endsWith(`:${candidate.chapterId}`),
+			);
+		}
+		if (!chapter) return [];
+		const chapterCourse =
+			course ??
+			(chapter.courseId !== "__general__" ? chapter.courseId : undefined);
+		return [
+			{
+				courseId: chapterCourse ?? "__general__",
+				nodeIds: resolvedNodeIds(chapter.nodeIds, tombstones),
+			},
+		];
+	}
+	if (itemId.startsWith("q:l2_probe:node:")) {
+		const rest = itemId.slice("q:l2_probe:node:".length);
+		const split = rest.lastIndexOf(":");
+		const courseKey = split >= 0 ? rest.slice(0, split) : undefined;
+		const nodeId = split >= 0 ? rest.slice(split + 1) : rest;
+		if (!nodeId) return [];
+		const targetCourse =
+			course ??
+			(courseKey && courseKey !== "__general__" ? courseKey : undefined);
+		return [
+			{
+				courseId: targetCourse ?? "__general__",
+				nodeIds: resolvedNodeIds([nodeId], tombstones),
+			},
+		];
+	}
+	if (itemId.startsWith("q:warmup:")) {
+		const rest = itemId.slice("q:warmup:".length);
+		const marker = ":for:";
+		const markerIndex = rest.indexOf(marker);
+		const nodeId = markerIndex >= 0 ? rest.slice(0, markerIndex) : rest;
+		if (!nodeId) return [];
+		return [
+			{
+				courseId: course ?? "__general__",
+				nodeIds: resolvedNodeIds([nodeId], tombstones),
+			},
+		];
+	}
+	if (itemId.startsWith("q:l2_probe:")) {
+		const rest = itemId.slice("q:l2_probe:".length);
+		const split = rest.lastIndexOf(":");
+		const nodeId = split >= 0 ? rest.slice(split + 1) : rest;
+		if (!nodeId) return [];
+		return [
+			{
+				courseId: course ?? "__general__",
+				nodeIds: resolvedNodeIds([nodeId], tombstones),
+			},
+		];
+	}
+	const match = /^q:[a-z_]+:(.+)$/.exec(itemId);
+	if (!match) return [];
+	const nodeId = match[1]!;
+	return [
+		{
+			courseId: course ?? "__general__",
+			nodeIds: resolvedNodeIds([nodeId], tombstones),
+		},
+	];
+}
+
+function buildTodayExclusions(
+	activityChats: ReadonlyArray<TodayActivityChat>,
+	chapters: ReadonlyArray<NaturalChapter>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+	nodes: ReadonlyArray<ScopedGraphNode>,
+): {
+	excludedItemIds: string[];
+	excludedNodeIdsByCourse: Record<string, string[]>;
+} {
+	const coursesByNode = new Map<string, string[]>();
+	for (const node of nodes) {
+		const id = resolveTombstoneChain(node.id, tombstones);
+		const list = coursesByNode.get(id) ?? [];
+		for (const courseId of node.courseIds ?? []) {
+			if (!list.includes(courseId)) list.push(courseId);
+		}
+		coursesByNode.set(id, list);
+	}
+	const itemIds = new Set<string>();
+	const nodesByCourse = new Map<string, Set<string>>();
+	const addNodes = (target: { courseId: string; nodeIds: string[] }) => {
+		if (target.nodeIds.length === 0) return;
+		const targetCourses =
+			target.courseId === "__general__"
+				? [...new Set(target.nodeIds.flatMap((nodeId) => coursesByNode.get(nodeId) ?? []))]
+				: [target.courseId];
+		if (targetCourses.length === 0) targetCourses.push("__general__");
+		for (const courseId of targetCourses) {
+			const list = nodesByCourse.get(courseId) ?? new Set<string>();
+			for (const nodeId of target.nodeIds) list.add(nodeId);
+			nodesByCourse.set(courseId, list);
+		}
+	};
+	for (const source of activityChats) {
+		for (const itemId of source.allItemIds) itemIds.add(itemId);
+		const explicitTargets = source.chat.learningContext?.targetNodeIds;
+		if (
+			Array.isArray(explicitTargets) &&
+			explicitTargets.some((id) => typeof id === "string" && id.length > 0)
+		) {
+			addNodes({
+				courseId: source.courseId ?? "__general__",
+				nodeIds: resolvedNodeIds(
+					explicitTargets.filter(
+						(id): id is string => typeof id === "string" && id.length > 0,
+					),
+					tombstones,
+				),
+			});
+			continue;
+		}
+		for (const itemId of source.allItemIds) {
+			for (const target of resolveItemExclusionTargets(
+				itemId,
+				source.courseId,
+				chapters,
+				tombstones,
+			)) {
+				addNodes(target);
+			}
+		}
+	}
+	const excludedNodeIdsByCourse: Record<string, string[]> = {};
+	for (const [courseId, set] of [...nodesByCourse.entries()].sort(
+		(a, b) => a[0].localeCompare(b[0]),
+	)) {
+		if (set.size > 0) excludedNodeIdsByCourse[courseId] = [...set].sort();
+	}
+	return {
+		excludedItemIds: [...itemIds].sort(),
+		excludedNodeIdsByCourse,
+	};
+}
+
+function buildTeachingGapNodeIdsByCourse(
+	events: ReadonlyArray<EpistemicEvent>,
+	nodes: ReadonlyArray<ScopedGraphNode>,
+	courseStatesByCourse: Readonly<Record<string, Map<string, DerivedNodeState>>>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+): Record<string, string[]> {
+	interface OrderedEvent {
+		event: EpistemicEvent;
+		index: number;
+		tsMs: number;
+		nodeId: string;
+		courseId: string;
+	}
+	const coursesByNode = new Map<string, string[]>();
+	for (const node of nodes) {
+		const resolved = resolveTombstoneChain(node.id, tombstones);
+		const list = coursesByNode.get(resolved) ?? [];
+		for (const courseId of node.courseIds ?? []) {
+			if (!list.includes(courseId)) list.push(courseId);
+		}
+		coursesByNode.set(resolved, list);
+	}
+	const ordered: OrderedEvent[] = [];
+	for (const [index, event] of events.entries()) {
+		if (typeof event.nodeId !== "string" || event.nodeId.length === 0) continue;
+		const nodeId = resolveTombstoneChain(event.nodeId, tombstones);
+		let courseId = event.courseId;
+		if (!courseId) {
+			const candidates = (coursesByNode.get(nodeId) ?? []).filter(
+				(id) => Object.prototype.hasOwnProperty.call(courseStatesByCourse, id),
+			);
+			if (candidates.length === 1) courseId = candidates[0];
+		}
+		if (!courseId) continue;
+		const parsed = Date.parse(event.timestamp);
+		ordered.push({
+			event,
+			index,
+			tsMs: Number.isFinite(parsed) ? parsed : 0,
+			nodeId,
+			courseId,
+		});
+	}
+	ordered.sort((a, b) => a.tsMs - b.tsMs || a.index - b.index);
+	const externalFirstMs = new Map<string, Map<string, number>>();
+	for (const entry of ordered) {
+		if (entry.event.sourceKind !== "external_sync") continue;
+		const byNode =
+			externalFirstMs.get(entry.courseId) ?? new Map<string, number>();
+		const existing = byNode.get(entry.nodeId);
+		if (existing === undefined || entry.tsMs < existing) {
+			byNode.set(entry.nodeId, entry.tsMs);
+		}
+		externalFirstMs.set(entry.courseId, byNode);
+	}
+	const outcomeByCourse = new Map<string, Map<string, "success" | "fail">>();
+	for (const entry of ordered) {
+		const { event, nodeId, courseId } = entry;
+		if (event.sourceKind === "external_sync") continue;
+		if (!isMasteryEvidenceEvent(event)) continue;
+		if (event.sourceKind === "section_summary") continue;
+		const status = event.status as string;
+		if (status === "skipped") continue;
+		const errorKind = event.errorKind as string | undefined;
+		if (errorKind === "skipped") continue;
+		const map = outcomeByCourse.get(courseId) ?? new Map();
+		if (status === "demonstrated") {
+			if (
+				event.directAttempt === true &&
+				event.hintRung === 0 &&
+				errorKind !== "regime_bypassed"
+			) {
+				map.set(nodeId, "success");
+				outcomeByCourse.set(courseId, map);
+			}
+			continue;
+		}
+		if (status !== "failed") continue;
+		if (errorKind === "careless" || errorKind === "execution_slip") continue;
+		const firstExternal = externalFirstMs.get(courseId)?.get(nodeId);
+		if (firstExternal === undefined || firstExternal > entry.tsMs) continue;
+		map.set(nodeId, "fail");
+		outcomeByCourse.set(courseId, map);
+	}
+	const gapByCourse: Record<string, string[]> = {};
+	for (const [courseId, outcomes] of outcomeByCourse) {
+		const courseStates = courseStatesByCourse[courseId];
+		const external = externalFirstMs.get(courseId);
+		const ids: string[] = [];
+		for (const [nodeId, outcome] of outcomes) {
+			if (outcome !== "fail") continue;
+			const state = courseStates?.get(nodeId);
+			const isExternal =
+				external?.has(nodeId) === true ||
+				state?.grounding === "externally_covered";
+			if (!isExternal) continue;
+			ids.push(nodeId);
+		}
+		if (ids.length > 0) gapByCourse[courseId] = ids.sort();
+	}
+	return gapByCourse;
+}
+
+function resolveProbeChatTargets(
+	source: TodayActivityChat,
+	chapters: ReadonlyArray<NaturalChapter>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+): Array<{ courseId: string; nodeIds: string[] }> {
+	const explicit = source.chat.learningContext?.targetNodeIds;
+	if (Array.isArray(explicit)) {
+		const valid = explicit.filter(
+			(id): id is string => typeof id === "string" && id.length > 0,
+		);
+		if (valid.length > 0) {
+			return [
+				{
+					courseId: source.courseId ?? source.decoded.courseId ?? "__general__",
+					nodeIds: resolvedNodeIds(valid, tombstones),
+				},
+			];
+		}
+	}
+	const targets: Array<{ courseId: string; nodeIds: string[] }> = [];
+	for (const itemId of source.allItemIds) {
+		if (!isAutoProbeActivityItemId(itemId)) continue;
+		targets.push(
+			...resolveItemExclusionTargets(
+				itemId,
+				source.courseId,
+				chapters,
+				tombstones,
+			),
+		);
+	}
+	return targets;
+}
+
+function buildCompletedProbeGapNodeIdsByCourse(
+	activityChats: ReadonlyArray<TodayActivityChat>,
+	teachingGapNodeIdsByCourse: Readonly<Record<string, ReadonlyArray<string>>>,
+	chapters: ReadonlyArray<NaturalChapter>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+	excludedItemIds: ReadonlyArray<string>,
+): Record<string, string[]> {
+	const activeProbeNodesByCourse = new Map<string, Set<string>>();
+	const completedProbeNodesByCourse = new Map<string, Set<string>>();
+	for (const source of activityChats) {
+		if (
+			!source.members.some((itemId) => isAutoProbeActivityItemId(itemId))
+		) {
+			continue;
+		}
+		const targetMap = source.chat.completedAt
+			? completedProbeNodesByCourse
+			: activeProbeNodesByCourse;
+		for (const target of resolveProbeChatTargets(
+			source,
+			chapters,
+			tombstones,
+		)) {
+			if (target.nodeIds.length === 0) continue;
+			const set = targetMap.get(target.courseId) ?? new Set<string>();
+			for (const nodeId of target.nodeIds) set.add(nodeId);
+			targetMap.set(target.courseId, set);
+		}
+	}
+	const excludedItems = new Set(excludedItemIds);
+	const result: Record<string, string[]> = {};
+	for (const [courseId, gapNodeIds] of Object.entries(
+		teachingGapNodeIdsByCourse,
+	).sort(([a], [b]) => a.localeCompare(b))) {
+		const completed = completedProbeNodesByCourse.get(courseId);
+		if (!completed || completed.size === 0) continue;
+		const active = activeProbeNodesByCourse.get(courseId);
+		const gapSet = new Set(gapNodeIds);
+		const eligible = [...completed]
+			.filter(
+				(nodeId) =>
+					gapSet.has(nodeId) &&
+					!active?.has(nodeId) &&
+					!excludedItems.has(`q:new_encode:${nodeId}`),
+			)
+			.sort();
+		if (eligible.length > 0) result[courseId] = eligible;
+	}
+	return result;
 }
 
 /**
@@ -472,10 +1148,50 @@ export async function getTodayQueue(
 	);
 
 	const todayDateIso = learningDateIso(nowMs);
-	const autoProbeUsage = collectTodayAutoProbeUsage(
+	const todayActivityChats = collectTodayActivityChats(
 		resolved.chatStore,
 		todayDateIso,
 	);
+	const autoProbeUsage = collectTodayAutoProbeUsage(
+		resolved.chatStore,
+		todayDateIso,
+		todayActivityChats,
+	);
+	const extension = readDailyExtension(nowMs);
+	const progress = buildTodayProgress(
+		todayActivityChats,
+		todayDateIso,
+		extension,
+		resolved.readPracticeTiming,
+	);
+	const { excludedItemIds, excludedNodeIdsByCourse } = buildTodayExclusions(
+		todayActivityChats,
+		state.chapters,
+		tombstones,
+		nodes,
+	);
+	const teachingGapNodeIdsByCourse = buildTeachingGapNodeIdsByCourse(
+		events,
+		nodes,
+		courseStatesByCourse,
+		tombstones,
+	);
+	const completedProbeGapNodeIdsByCourse =
+		buildCompletedProbeGapNodeIdsByCourse(
+			todayActivityChats,
+			teachingGapNodeIdsByCourse,
+			state.chapters,
+			tombstones,
+			excludedItemIds,
+		);
+	const extraPlan =
+		extension && extension.addedMinutes > 0
+			? {
+					minutes: extension.addedMinutes,
+					preference: extension.preference,
+					...(extension.courseId ? { courseId: extension.courseId } : {}),
+			  }
+			: undefined;
 	const selectedTerm = resolveBudgetTerm(state.terms, todayDateIso);
 	const termBudget = resolveTermBudget(state.terms, todayDateIso);
 	const storedTodayOverride = readExplicitBudget(nowMs);
@@ -486,6 +1202,7 @@ export async function getTodayQueue(
 		state.constraints,
 		followInput.active ? followInput.todayHardMax : undefined,
 		nowMs,
+		extension?.addedMinutes ?? 0,
 	);
 	const budgetMinutes = todayBudget.minutes;
 
@@ -537,6 +1254,18 @@ export async function getTodayQueue(
 		...(autoProbeUsage.activeItemIds.length > 0
 			? { activeProbeItemIds: autoProbeUsage.activeItemIds }
 			: {}),
+		...(excludedItemIds.length > 0 ? { excludedItemIds } : {}),
+		...(Object.keys(excludedNodeIdsByCourse).length > 0
+			? { excludedNodeIdsByCourse }
+			: {}),
+		...(Object.keys(teachingGapNodeIdsByCourse).length > 0
+			? { teachingGapNodeIdsByCourse }
+			: {}),
+		...(Object.keys(completedProbeGapNodeIdsByCourse).length > 0
+			? { completedProbeGapNodeIdsByCourse }
+			: {}),
+		usedMinutes: progress.usedMinutes,
+		...(extraPlan ? { extraPlan } : {}),
 		dayBudget: todayBudget,
 		budgetMinutes,
 		...(followInput.active ? { slots: followInput.todaySlots ?? [] } : {}),
@@ -594,15 +1323,25 @@ export async function getTodayQueue(
 	};
 
 	const dateIso = learningDateIso(nowMs);
+	const groupedItems = groupStudyBlocks(queueResult.items);
+	const items = groupedItems.map((item) => ({
+		...item,
+		activityRef: queueItemActivityRef(dateIso, item),
+	}));
+	const totalMinutes = items.reduce(
+		(sum, item) => sum + Math.max(0, Math.round(item.estimatedMinutes)),
+		0,
+	);
+	const remainingMinutes = Math.max(
+		0,
+		queueResult.budgetMinutes - progress.usedMinutes - totalMinutes,
+	);
 	return {
-		items: queueResult.items.map((item) => ({
-			...item,
-			activityRef: queueItemActivityRef(dateIso, item),
-		})),
-		totalMinutes: queueResult.totalMinutes,
+		items,
+		totalMinutes,
 		budgetMinutes: queueResult.budgetMinutes,
 		rawBudgetMinutes: queueResult.rawBudgetMinutes,
-		remainingMinutes: queueResult.remainingMinutes,
+		remainingMinutes,
 		deadlineRisk: queueResult.deadlineRisk,
 		generalMinutesLeft: queueResult.generalMinutesLeft,
 		energyLevel: queueResult.energyLevel,
@@ -623,6 +1362,7 @@ export async function getTodayQueue(
 		dayBudgets: simulation.dayBudgets,
 		milestoneForecasts: simulation.milestoneForecasts,
 		nextChapters: queueResult.nextChapters ?? [],
+		progress,
 		courseTitles: Object.fromEntries(
 			state.courses.flatMap((course) =>
 				typeof course.title === "string" && course.title.trim()
@@ -631,6 +1371,87 @@ export async function getTodayQueue(
 			),
 		),
 	};
+}
+
+/**
+ * Explicit learner request to extend today's queue by `minutes` and optionally
+ * steer the extra plan. Only today's date-scoped added minutes change; all
+ * existing constraints, freezes, slots and time-authorization ceilings remain.
+ */
+export async function extendTodayQueue(
+	input: ExtendTodayQueueInput,
+	nowMs: number = Date.now(),
+	deps: QueueServiceDeps = {},
+): Promise<{ ok: true }> {
+	const raw = input as unknown;
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		throw new QueueServiceError(
+			"Body must be a JSON object",
+			400,
+			"invalid_extension",
+		);
+	}
+	const record = raw as Record<string, unknown>;
+	const minutes = record.minutes;
+	if (
+		typeof minutes !== "number" ||
+		!Number.isInteger(minutes) ||
+		minutes < MIN_EXTENSION_MINUTES ||
+		minutes > MAX_EXTENSION_MINUTES
+	) {
+		throw new QueueServiceError(
+			`minutes must be an integer between ${MIN_EXTENSION_MINUTES} and ${MAX_EXTENSION_MINUTES}`,
+			400,
+			"invalid_minutes",
+		);
+	}
+	if (!isQueueExtensionPreference(record.preference)) {
+		throw new QueueServiceError(
+			"preference must be one of auto, new, repair, exam, mixed",
+			400,
+			"invalid_preference",
+		);
+	}
+	let courseId: string | undefined;
+	if (record.courseId !== undefined) {
+		if (
+			typeof record.courseId !== "string" ||
+			!record.courseId.trim()
+		) {
+			throw new QueueServiceError(
+				"courseId must be a non-empty string when provided",
+				400,
+				"invalid_course_id",
+			);
+		}
+		courseId = record.courseId.trim();
+	}
+	const resolved = resolveDeps(deps);
+	const preference = record.preference;
+	await resolved.writeLock(() => {
+		const existing = readDailyExtension(nowMs);
+		const addedMinutes = Math.min(
+			MAX_EXTENSION_MINUTES,
+			(existing?.addedMinutes ?? 0) + minutes,
+		);
+		writeDailyExtension(
+			{
+				date: learningDateIso(nowMs),
+				addedMinutes,
+				preference,
+				...(courseId ? { courseId } : {}),
+			},
+			nowMs,
+		);
+	});
+	emit("queue-changed", {});
+	try {
+		const { flushLearningSummary } = await import("./learning-summary.ts");
+		await flushLearningSummary();
+	} catch {
+		// Publishing the summary must never fail the explicit learner save.
+	}
+	return { ok: true };
 }
 
 /**

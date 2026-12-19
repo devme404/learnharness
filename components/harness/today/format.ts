@@ -135,6 +135,36 @@ export function isReviewItem(item: Pick<QueueItem, "actionKind">): boolean {
   return REVIEW_ACTION_KINDS.has(item.actionKind);
 }
 
+/** Targeted reteaching is labelled as its own lesson, never as generic New. */
+export function formatActionLabel(item: {
+  actionKind: QueueActionKind;
+  reasons?: readonly string[];
+}): string {
+  if (
+    item.actionKind === "new_encode" &&
+    Array.isArray(item.reasons) &&
+    item.reasons.includes("targeted_teaching")
+  ) {
+    return "Targeted lesson";
+  }
+  return ACTION_LABEL[item.actionKind];
+}
+
+/** Count of atomic items inside a grouped study block; null for single rows. */
+export function formatStudyBlockCount(item: QueueItem): string | null {
+  const block = (
+    item as QueueItem & {
+      studyBlock?: { members?: ReadonlyArray<unknown>; itemIds?: ReadonlyArray<unknown> };
+    }
+  ).studyBlock;
+  const count = Array.isArray(block?.members) && block.members.length >= 2
+    ? block.members.length
+    : Array.isArray(block?.itemIds) && block.itemIds.length >= 2
+      ? block.itemIds.length
+      : null;
+  return count === null ? null : `${count} items`;
+}
+
 export const REASON_LABELS: Record<string, string> = {
   outer_fringe_ready: "Prerequisites satisfied — ready to learn",
   prerequisite_decay_warmup: "Quick prerequisite refresh before continuing",
@@ -144,6 +174,19 @@ export const REASON_LABELS: Record<string, string> = {
   fsrs_due: "Ideal review window",
   retention_below_band: "Memory strength dipping below target",
   low_energy_suppressed: "Adjusted for Recovery pacing",
+  targeted_teaching: "Targeted lesson for a diagnosed gap",
+  verified_external_gap: "Verified gap in covered material",
+  extra_plan: "Extra study time",
+  extra_new_teaching: "Extra new lesson",
+  extra_repair_teaching: "Extra targeted lesson",
+  extra_auto_teaching: "Extra lesson",
+  extra_exam_teaching: "Extra exam lesson",
+  extra_mixed_teaching: "Extra lesson",
+  extra_new_practice: "Extra new practice",
+  extra_repair_practice: "Extra repair practice",
+  extra_auto_practice: "Extra practice",
+  extra_exam_practice: "Extra exam practice",
+  extra_mixed_practice: "Extra mixed practice",
 };
 
 export function formatHumanReason(reason: string): string {

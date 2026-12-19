@@ -25,6 +25,7 @@ import {
   resolveCurrentChapter,
   type BudgetAssumption,
   type DurationCalibrationResult,
+  type DurationCalibrationSample,
   type CourseScope,
   type NaturalChapter,
   type QueueItem,
@@ -36,6 +37,8 @@ import { getCurriculumOverview } from "./curriculum-service.ts";
 import { stores } from "./stores.ts";
 import { getTodayQueue } from "./queue-service.ts";
 import { decodeActivityReference } from "../core/learning-activity.ts";
+import { studyBlockItemIds } from "../core/study-blocks.ts";
+import { readPracticeTiming } from "./practice-timing.ts";
 import { learningDateIso, nextLearningMidnightMs } from "./learning-date.ts";
 import {
   exportAssignmentAssociations,
@@ -261,8 +264,269 @@ export function nextAction<
   };
 }
 
+type LearningSummaryChat = ReturnType<typeof stores.chatStore.listChats>[number];
+
+const CALIBRATION_ACTION_KINDS = new Set([
+  "warmup_review",
+  "new_encode",
+  "review_recall",
+  "practice_interleave",
+  "l2_probe",
+  "micro_repair",
+  "closed_book_drill",
+]);
+
+const SYNTHETIC_MARKER = /synthetic/i;
+
+function calibrationActivityType(itemId: string | undefined): string | null {
+  if (!itemId) return null;
+  const parts = itemId.split(":");
+  if (parts[0] !== "q" || parts.length < 3) return null;
+  const kind = parts[1];
+  if (kind === "warmup") return parts.length >= 3 ? "warmup_review" : null;
+  return kind && CALIBRATION_ACTION_KINDS.has(kind) ? kind : null;
+}
+
+function isGroupedQueueItemId(itemId: string): boolean {
+  try {
+    if (studyBlockItemIds(itemId).length > 1) return true;
+  } catch {
+    // Treat a malformed block-looking id as grouped/unusable rather than a
+    // single-topic sample.
+  }
+  return itemId.startsWith("sb1_");
+}
+
+function isSyntheticQueueActivity(
+  chat: LearningSummaryChat,
+  decoded: ReturnType<typeof decodeActivityReference>,
+): boolean {
+  if (chat.kind === "code_defense" || chat.kind === "free_explore") return true;
+  const model = chat.settings?.model;
+  if (
+    model &&
+    (model.provider === "synthetic" || model.id.startsWith("synthetic"))
+  ) {
+    return true;
+  }
+  const fields: Array<string | undefined> = [
+    chat.id,
+    chat.title,
+    chat.activityRef,
+    chat.learningContext?.courseId,
+    chat.learningContext?.chapterId,
+    chat.learningContext?.goal,
+    typeof chat.learningContext?.source === "string"
+      ? chat.learningContext.source
+      : undefined,
+    decoded?.courseId,
+    decoded?.itemId,
+  ];
+  return fields.some(
+    (value) => typeof value === "string" && SYNTHETIC_MARKER.test(value),
+  );
+}
+
+interface CalibrationMeasurement {
+  actualMinutes: number | null;
+  synthetic: boolean;
+}
+
+/** Reads only the separate classroom-timer store (never chat transcripts).
+ *  Every measured question must be learner-submitted with a valid activeMs;
+ *  paused/unsubmitted or malformed rows leave the activity unmeasured. */
+function readCalibrationMeasurement(chatId: string): CalibrationMeasurement {
+  let timings: ReturnType<typeof readPracticeTiming>;
+  try {
+    timings = readPracticeTiming(chatId);
+  } catch {
+    return { actualMinutes: null, synthetic: false };
+  }
+  if (!Array.isArray(timings) || timings.length === 0) {
+    return { actualMinutes: null, synthetic: false };
+  }
+  let totalMs = 0;
+  let complete = true;
+  for (const timing of timings) {
+    if (!timing || typeof timing.problemCallId !== "string") {
+      complete = false;
+      continue;
+    }
+    if (
+      SYNTHETIC_MARKER.test(timing.problemCallId) ||
+      timing.problemCallId.startsWith("call_conc_")
+    ) {
+      return { actualMinutes: null, synthetic: true };
+    }
+    if (timing.submitted !== true) {
+      complete = false;
+      continue;
+    }
+    const activeMs = timing.activeMs;
+    if (
+      typeof activeMs !== "number" ||
+      !Number.isFinite(activeMs) ||
+      !Number.isSafeInteger(activeMs) ||
+      activeMs < 0
+    ) {
+      complete = false;
+      continue;
+    }
+    totalMs += activeMs;
+  }
+  if (!complete) return { actualMinutes: null, synthetic: false };
+  return { actualMinutes: totalMs / 60_000, synthetic: false };
+}
+
+function calibrationSamples(
+  chats: ReadonlyArray<LearningSummaryChat>,
+  courseLifecycleById: ReadonlyMap<string, CourseScope["lifecycle"]>,
+): DurationCalibrationSample[] {
+  const completed = chats
+    .filter(
+      (chat) =>
+        typeof chat.activityRef === "string" &&
+        chat.activityRef.trim().length > 0 &&
+        typeof chat.completedAt === "string" &&
+        chat.completedAt.length > 0,
+    )
+    .sort(
+      (a, b) =>
+        (b.completedAt ?? "").localeCompare(a.completedAt ?? "") ||
+        a.id.localeCompare(b.id),
+    );
+  const byTopic = new Map<
+    string,
+    { sample: DurationCalibrationSample; trusted: boolean }
+  >();
+  for (const chat of completed) {
+    const decoded = decodeActivityReference(chat.activityRef);
+    if (decoded && isGroupedQueueItemId(decoded.itemId)) {
+      // Grouped blocks carry per-question budget metadata and multiple
+      // questions; skip them until member-level timing is supported.
+      continue;
+    }
+    if (isSyntheticQueueActivity(chat, decoded)) continue;
+    const courseId =
+      chat.learningContext?.courseId?.trim() ||
+      decoded?.courseId?.trim() ||
+      "";
+    const lifecycle = courseId
+      ? courseLifecycleById.get(courseId)
+      : undefined;
+    if (lifecycle !== undefined && lifecycle !== "active") continue;
+    const measurement = readCalibrationMeasurement(chat.id);
+    if (measurement.synthetic) continue;
+    const budget = chat.learningContext?.budgetMinutes;
+    const estimatedMinutes =
+      typeof budget === "number" &&
+      Number.isInteger(budget) &&
+      budget > 0 &&
+      budget <= 1440
+        ? budget
+        : null;
+    const activityType = calibrationActivityType(decoded?.itemId);
+    const actualMinutes = measurement.actualMinutes;
+    const trusted =
+      activityType !== null &&
+      estimatedMinutes !== null &&
+      actualMinutes !== null;
+    const sample: DurationCalibrationSample = {
+      courseId: courseId || "unknown",
+      activityType: activityType ?? "unknown",
+      estimatedMinutes,
+      actualMinutes,
+      trusted,
+    };
+    const topicKey = decoded
+      ? `${courseId}\u0000${decoded.itemId}`
+      : `invalid\u0000${chat.id}`;
+    const existing = byTopic.get(topicKey);
+    if (!existing || (!existing.trusted && trusted)) {
+      byTopic.set(topicKey, { sample, trusted });
+    }
+  }
+  return [...byTopic.values()].map((entry) => entry.sample);
+}
+
+function expandedReferenceItemIds(rawRef: string): {
+  date: string;
+  courseId?: string;
+  itemIds: Set<string>;
+} | null {
+  const decoded = decodeActivityReference(rawRef);
+  if (!decoded) return null;
+  const itemIds = new Set<string>([decoded.itemId]);
+  try {
+    for (const id of studyBlockItemIds(decoded.itemId)) itemIds.add(id);
+  } catch {
+    // Keep the raw id only.
+  }
+  return {
+    date: decoded.date,
+    ...(decoded.courseId ? { courseId: decoded.courseId } : {}),
+    itemIds,
+  };
+}
+
+/** Compare opaque refs while expanding grouped block ids to their members. */
+function activityRefsMatch(leftRef: string, rightRef: string): boolean {
+  if (leftRef === rightRef) return true;
+  const left = expandedReferenceItemIds(leftRef);
+  const right = expandedReferenceItemIds(rightRef);
+  if (!left || !right) return false;
+  if (left.date !== right.date) return false;
+  if (
+    left.courseId &&
+    right.courseId &&
+    left.courseId !== right.courseId
+  ) {
+    return false;
+  }
+  for (const id of left.itemIds) {
+    if (right.itemIds.has(id)) return true;
+  }
+  return false;
+}
+
+function progressActivityRefs(progress: unknown): string[] {
+  if (!progress || typeof progress !== "object" || Array.isArray(progress)) {
+    return [];
+  }
+  const record = progress as Record<string, unknown>;
+  const refs = new Set<string>();
+  for (const key of ["completed", "active"] as const) {
+    const rows = record[key];
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+      const ref = (row as Record<string, unknown>).activityRef;
+      if (typeof ref === "string" && ref.trim().length > 0) refs.add(ref);
+    }
+  }
+  return [...refs];
+}
+
+function finishedActivityRefsForToday(
+  queue: { progress?: unknown },
+  chats: ReadonlyArray<LearningSummaryChat>,
+  dateIso: string,
+): string[] {
+  if (queue.progress !== undefined && queue.progress !== null) {
+    return progressActivityRefs(queue.progress);
+  }
+  const refs = new Set<string>();
+  for (const chat of chats) {
+    if (typeof chat.activityRef !== "string") continue;
+    const decoded = decodeActivityReference(chat.activityRef);
+    if (!decoded || decoded.date !== dateIso) continue;
+    refs.add(chat.activityRef);
+  }
+  return [...refs];
+}
+
 function summaryActivity(
-  chat: ReturnType<typeof stores.chatStore.listChats>[number],
+  chat: LearningSummaryChat,
 ): LearningSummaryActivity | null {
   const context = chat.learningContext;
   if (!chat.activityRef && !context?.courseId) return null;
@@ -316,7 +580,23 @@ export async function computeLearningSummary(
   const termsById = new Map(
     curriculum.terms.map((term) => [term.termId, term.name]),
   );
-  const today = queue.items.map(summaryItem);
+  const courseLifecycleById = new Map(
+    curriculum.courses.map((course) => [course.courseId, course.lifecycle]),
+  );
+  const finishedRefs = finishedActivityRefsForToday(
+    queue,
+    chats,
+    summaryDate(nowMs),
+  );
+  const todayItems =
+    finishedRefs.length === 0
+      ? queue.items
+      : queue.items.filter(
+          (item) =>
+            !item.activityRef ||
+            !finishedRefs.some((ref) => activityRefsMatch(item.activityRef!, ref)),
+        );
+  const today = todayItems.map(summaryItem);
   const action = nextAction(chats, today);
   return {
     version: SUMMARY_VERSION,
@@ -358,9 +638,9 @@ export async function computeLearningSummary(
     })),
     inProgressActivities,
     completedActivities,
-    durationCalibration: calibrateActivityDurations([], {
-      missingCount: completedActivities.length,
-    }),
+    durationCalibration: calibrateActivityDurations(
+      calibrationSamples(chats, courseLifecycleById),
+    ),
   };
 }
 

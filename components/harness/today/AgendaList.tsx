@@ -5,11 +5,12 @@ import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/badge";
 import { TodayLink } from "./BriefLink";
 import {
-  ACTION_LABEL,
   actionTone,
   chapterHref,
   courseHref,
+  formatActionLabel,
   formatHumanReason,
+  formatStudyBlockCount,
   isReviewItem,
 } from "./format";
 import { cn } from "@/lib/utils";
@@ -47,6 +48,8 @@ export function AgendaList({
       <ol className="divide-y divide-border-subtle border-b border-border-subtle">
         {items.map((item, index) => {
           const review = isReviewItem(item);
+          const actionLabel = formatActionLabel(item);
+          const studyBlockCount = formatStudyBlockCount(item);
           const course = item.courseId ? courseName(item.courseId) : "Core progression";
           const chapter = item.chapterId ? chapterName(item.chapterId) : null;
           const contextLine = [course, chapter].filter(Boolean).join(" · ");
@@ -91,7 +94,7 @@ export function AgendaList({
                     </span>
                     <StatusDot
                       tone={actionTone(item.actionKind)}
-                      label={ACTION_LABEL[item.actionKind]}
+                      label={actionLabel}
                       className="shrink-0"
                     />
                   </div>
@@ -106,6 +109,7 @@ export function AgendaList({
                 <div className="ml-auto flex shrink-0 items-center gap-1.5">
                   <span className="whitespace-nowrap text-xs tabular-nums text-ink-secondary">
                     ~{item.estimatedMinutes} min
+                    {studyBlockCount ? ` · ${studyBlockCount}` : ""}
                   </span>
                   <Button
                     type="button"

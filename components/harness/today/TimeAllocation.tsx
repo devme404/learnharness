@@ -1,7 +1,7 @@
 "use client";
 
 import type { QueueItem } from "@/src/core";
-import { ACTION_LABEL } from "./format";
+import { formatActionLabel } from "./format";
 
 /** Semantic segment inks: new work, review/practice, and repair/probe. */
 function segmentColor(actionKind: QueueItem["actionKind"]): string {
@@ -47,6 +47,7 @@ export function TimeAllocation({
         ? Math.max(0, item.estimatedMinutes)
         : 0,
       actionKind: item.actionKind,
+      actionLabel: formatActionLabel(item),
     }))
     .filter((segment) => segment.minutes > 0);
   const segmentTotal = segments.reduce((sum, segment) => sum + segment.minutes, 0);
@@ -69,7 +70,7 @@ export function TimeAllocation({
     <li
       key={segment.key}
       data-testid={`today-budget-legend-${segment.index}`}
-      title={`${segment.title} · ${ACTION_LABEL[segment.actionKind]} · ~${segment.minutes} min planned`}
+      title={`${segment.title} · ${segment.actionLabel} · ~${segment.minutes} min planned`}
       className="flex min-w-0 items-start gap-1.5 text-xs leading-4"
     >
       <span
@@ -106,7 +107,7 @@ export function TimeAllocation({
             >
               {segments.map((segment) => {
                 const color = segmentColor(segment.actionKind);
-                const label = `${segment.title}: ~${segment.minutes} planned minutes (${ACTION_LABEL[segment.actionKind]})`;
+                const label = `${segment.title}: ~${segment.minutes} planned minutes (${segment.actionLabel})`;
                 return (
                   <span
                     key={segment.key}

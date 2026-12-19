@@ -147,6 +147,24 @@ export interface DailyQueueInput {
 	completedProbeItemIds?: ReadonlyArray<string>;
 	/** Today's distinct in-progress automatic probe item ids (resumable). */
 	activeProbeItemIds?: ReadonlyArray<string>;
+	/** Already-completed queue item ids for today; never proposed again today. */
+	excludedItemIds?: ReadonlyArray<string>;
+	/** Same-day completed node ids, scoped per course. */
+	excludedNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
+	/** Minutes already completed today; consumes the total authorized budget. */
+	usedMinutes?: number;
+	/** Optional explicit extension request: extra independent work beyond normal candidates. */
+	extraPlan?: {
+		minutes: number;
+		courseId?: string;
+		preference: "auto" | "new" | "repair" | "exam" | "mixed";
+	};
+	/** Verified gaps in externally covered material, targeted for teaching rather than probes. */
+	teachingGapNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
+	/** Completed-probe gap nodes (course-scoped) allowed to bypass today's
+	 *  scoped node exclusion inside targeted teaching, but never an excluded item id. */
+	completedProbeGapNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
+	/** Total authorized minutes for the day, including any explicit extension. */
 	budgetMinutes?: number;
 	/** Pre-resolved budget for this business date (avoids reapplying constraints). */
 	dayBudget?: DayBudgetResolution;
@@ -207,6 +225,7 @@ interface CandidateBundle {
 	highConfidenceRepair?: boolean;
 	chapterOrder?: number;
 	chapterId?: string;
+	nodeOrderInChapter?: number;
 }
 
 export function normalizeEnergyLevel(energy: EnergyLevel | undefined): number {
@@ -639,6 +658,15 @@ function orderQueueItemsIntoCourseBlocks(params: {
 }
 
 function compareBundleTieBreak(a: CandidateBundle, b: CandidateBundle): number {
+	const aOrder = a.chapterOrder ?? Number.POSITIVE_INFINITY;
+	const bOrder = b.chapterOrder ?? Number.POSITIVE_INFINITY;
+	if (aOrder !== bOrder) return aOrder - bOrder;
+	const aChapter = a.chapterId ?? "";
+	const bChapter = b.chapterId ?? "";
+	if (aChapter !== bChapter) return aChapter < bChapter ? -1 : 1;
+	const aNodeOrder = a.nodeOrderInChapter ?? Number.POSITIVE_INFINITY;
+	const bNodeOrder = b.nodeOrderInChapter ?? Number.POSITIVE_INFINITY;
+	if (aNodeOrder !== bNodeOrder) return aNodeOrder - bNodeOrder;
 	const aItem = a.primary.itemId;
 	const bItem = b.primary.itemId;
 	if (aItem !== bItem) return aItem < bItem ? -1 : 1;
@@ -760,9 +788,28 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	const slotWindows = resolveEffectiveSlotWindows(input.slots ?? [], knownCourseIds);
 	const hasSlots = input.slots !== undefined;
 	const slotMinutes = slotWindows.reduce((sum, slot) => sum + slot.end - slot.start, 0);
+	const extraPlan = input.extraPlan;
+	const requestedExtraMinutes =
+		extraPlan && Number.isFinite(extraPlan.minutes)
+			? Math.max(0, Math.round(extraPlan.minutes))
+			: 0;
+	const normalResolutionMinutes = extraPlan
+		? Math.max(0, resolution.minutes - requestedExtraMinutes)
+		: resolution.minutes;
 	const budgetMinutes = hasSlots
 		? Math.min(resolution.minutes, slotMinutes)
 		: resolution.minutes;
+	const normalBudgetMinutes = hasSlots
+		? Math.min(normalResolutionMinutes, slotMinutes)
+		: normalResolutionMinutes;
+	// `budgetMinutes` is the total authorized/available amount for the day
+	// (including an explicit extension). Completed minutes consume that total,
+	// including confirmed slot capacity; automatic probe caps remain based on
+	// the normal day budget rather than the explicit extension.
+	const usedMinutesRaw = input.usedMinutes ?? 0;
+	const usedMinutes = Number.isFinite(usedMinutesRaw) ? Math.max(0, usedMinutesRaw) : 0;
+	const availableMinutes = Math.max(0, budgetMinutes - usedMinutes);
+	const normalAvailableMinutes = Math.max(0, normalBudgetMinutes - usedMinutes);
 	const rawBudgetMinutes = resolution.rawMinutes;
 	const blockedByConstraints = [...resolution.blockedByConstraints];
 	const deadlineRisk =
@@ -865,11 +912,69 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 
 	const chapterForNode = (nodeId: string, courseId: string | undefined): NaturalChapter | undefined =>
 		chaptersForNodeInCourse(nodeId, courseId)[0];
+	const chapterNodeIndex = (
+		chapter: NaturalChapter | undefined,
+		nodeId: string,
+	): number | undefined => {
+		if (!chapter) return undefined;
+		const index = chapter.nodeIds.findIndex(
+			(rawId) => resolveTombstoneChain(rawId, tombstones) === nodeId,
+		);
+		return index >= 0 ? index : undefined;
+	};
 
 	const deferredIndex = buildDeferredNodeIndex(
 		input.deferredNodeIdsByCourse,
 		tombstones,
 	);
+	const excludedItemIds = new Set(input.excludedItemIds ?? []);
+	const excludedNodeIndex = buildDeferredNodeIndex(
+		input.excludedNodeIdsByCourse,
+		tombstones,
+	);
+	const isNodeExcludedInCourse = (nodeId: string, courseId: string): boolean =>
+		excludedNodeIndex.get(courseId)?.has(nodeId) ?? false;
+	const isNodeExcludedAnywhere = (nodeId: string): boolean => {
+		for (const ids of excludedNodeIndex.values()) {
+			if (ids.has(nodeId)) return true;
+		}
+		return false;
+	};
+	const isNodeExcludedFor = (nodeId: string, courseId: string | undefined): boolean =>
+		courseId ? isNodeExcludedInCourse(nodeId, courseId) : isNodeExcludedAnywhere(nodeId);
+
+	const teachingGapNodeIdsByCourse = new Map<string, Set<string>>();
+	const targetedTeachingNodeIds = new Set<string>();
+	for (const [courseId, rawIds] of Object.entries(input.teachingGapNodeIdsByCourse ?? {})) {
+		const set = teachingGapNodeIdsByCourse.get(courseId) ?? new Set<string>();
+		for (const rawId of rawIds) {
+			const resolved = resolveTombstoneChain(rawId, tombstones);
+			set.add(resolved);
+			targetedTeachingNodeIds.add(resolved);
+		}
+		teachingGapNodeIdsByCourse.set(courseId, set);
+	}
+	const isTargetedTeachingNode = (nodeId: string, courseId: string | undefined): boolean =>
+		targetedTeachingNodeIds.has(nodeId) ||
+		(courseId ? teachingGapNodeIdsByCourse.get(courseId)?.has(nodeId) ?? false : false);
+
+	const completedProbeGapNodeIdsByCourse = new Map<string, Set<string>>();
+	for (const [courseId, rawIds] of Object.entries(
+		input.completedProbeGapNodeIdsByCourse ?? {},
+	)) {
+		const set = completedProbeGapNodeIdsByCourse.get(courseId) ?? new Set<string>();
+		for (const rawId of rawIds) {
+			set.add(resolveTombstoneChain(rawId, tombstones));
+		}
+		completedProbeGapNodeIdsByCourse.set(courseId, set);
+	}
+	const isCompletedProbeGapTarget = (
+		nodeId: string,
+		courseId: string | undefined,
+	): boolean =>
+		!!courseId &&
+		(teachingGapNodeIdsByCourse.get(courseId)?.has(nodeId) ?? false) &&
+		(completedProbeGapNodeIdsByCourse.get(courseId)?.has(nodeId) ?? false);
 
 	const primaryCourseByNode = new Map<string, string>();
 	const stateLookup = {
@@ -987,7 +1092,11 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		if (courseIds.length === 0) return undefined;
 		const eligible = [...new Set(courseIds)]
 			.filter((cid) => {
-				if (blockedCourseIds.has(cid) || isNodeDeferredInCourse(deferredIndex, nodeId, cid)) {
+				if (
+					blockedCourseIds.has(cid) ||
+					isNodeDeferredInCourse(deferredIndex, nodeId, cid) ||
+					isNodeExcludedInCourse(nodeId, cid)
+				) {
 					return false;
 				}
 				if (!hasCourseCatalog) return true;
@@ -1079,6 +1188,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	};
 
 	// 1. Candidate bundles from Outer Fringe (`new_encode` + optional 5-min `warmup_review`).
+	const bundledItemIds = new Set<string>();
 	const fringeNodeIds = new Set<string>();
 	for (const fNode of fringe.fringeNodes) {
 		fringeNodeIds.add(fNode.nodeId);
@@ -1090,12 +1200,18 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			continue;
 		}
 		let primaryCourseId = pickPrimaryCourseForNode(node.id, courseIds);
+		if (isNodeExcludedFor(node.id, primaryCourseId)) {
+			skippedNodeIds.push(node.id);
+			continue;
+		}
 		if (hasCourseCatalog && !primaryCourseId) {
 			skippedNodeIds.push(node.id);
 			continue;
 		}
+		const targetedForFringe = isTargetedTeachingNode(node.id, primaryCourseId);
 		if (
 			primaryCourseId &&
+			!targetedForFringe &&
 			!isNewEncodeAllowedByChapterGate(node.id, primaryCourseId)
 		) {
 			const fallbackCourseId = [...new Set(courseIds)]
@@ -1103,7 +1219,8 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 				.filter(
 					(cid) =>
 						!blockedCourseIds.has(cid) &&
-						!isNodeDeferredInCourse(deferredIndex, node.id, cid),
+						!isNodeDeferredInCourse(deferredIndex, node.id, cid) &&
+						!isNodeExcludedInCourse(node.id, cid),
 				)
 				.filter((cid) => {
 					if (!hasCourseCatalog) return true;
@@ -1118,11 +1235,20 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			if (fallbackCourseId) primaryCourseId = fallbackCourseId;
 			else continue;
 		}
+		if (isNodeExcludedFor(node.id, primaryCourseId)) {
+			skippedNodeIds.push(node.id);
+			continue;
+		}
+		const fringeItemId = `q:new_encode:${node.id}`;
+		if (excludedItemIds.has(fringeItemId) || bundledItemIds.has(fringeItemId)) {
+			continue;
+		}
 		if (globalFreezeNew || (primaryCourseId && frozenNewCourseIds.has(primaryCourseId))) {
 			continue;
 		}
 
 		const chapter = chapterForNode(node.id, primaryCourseId);
+		const nodeChapterIndex = chapterNodeIndex(chapter, node.id);
 		const estMinutes =
 			chapter?.estimatedMinutes && chapter.nodeIds.length > 0
 				? Math.min(25, Math.max(10, Math.round(chapter.estimatedMinutes / chapter.nodeIds.length)))
@@ -1149,7 +1275,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		);
 
 		const primary: QueueItem = {
-			itemId: `q:new_encode:${node.id}`,
+			itemId: fringeItemId,
 			nodeId: node.id,
 			title: node.name,
 			courseId: primaryCourseId,
@@ -1159,13 +1285,22 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			estimatedMinutes: estMinutes,
 			expectedReadinessGain: gain,
 			priorityScore,
-			retrievability: 0,
+			retrievability: targetedForFringe
+				? +estimateStateRetrievability(lookupState(node.id, primaryCourseId), nowMs).toFixed(4)
+				: 0,
 			milestoneIds,
-			reasons: ["outer_fringe_ready", ...(deferredByEnergy ? ["low_energy_suppressed"] : [])],
+			reasons: [
+				...(targetedForFringe
+					? ["targeted_teaching", "verified_external_gap"]
+					: ["outer_fringe_ready"]),
+				...(deferredByEnergy ? ["low_energy_suppressed"] : []),
+			],
 			...(deferredByEnergy ? { deferredByEnergy: true } : {}),
 		};
 
 		const warmups: QueueItem[] = [];
+		const warmupThreshold =
+			input.warmupRetentionThreshold ?? DEFAULT_WARMUP_RETENTION_THRESHOLD;
 		for (const weakId of fNode.weakPremiseIds) {
 			const weakNode = nodeById.get(weakId);
 			if (!weakNode) continue;
@@ -1175,9 +1310,19 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			if (weakCourseIds.length === 0 && isNodeDeferredAnywhere(deferredIndex, weakId)) {
 				continue;
 			}
+			if (isNodeExcludedFor(weakId, weakPrimary)) continue;
 			const weakState = lookupState(weakId, weakPrimary);
-			if (weakState?.schedulingPolicy === "shadow_retired" || weakState?.microRepair?.active) continue;
+			if (
+				weakState?.schedulingPolicy === "shadow_retired" ||
+				weakState?.schedulingPolicy === "dormant" ||
+				weakState?.microRepair?.active
+			) {
+				continue;
+			}
 			const weakR = estimateStateRetrievability(weakState, nowMs);
+			if (!(weakR < warmupThreshold)) continue;
+			const warmupItemId = `q:warmup:${weakId}:for:${node.id}`;
+			if (excludedItemIds.has(warmupItemId)) continue;
 			const weakGain = computeExpectedReadinessGain({
 				nodeId: weakId,
 				courseIds: weakPrimary ? [weakPrimary] : (weakNode.courseIds ?? courseIds),
@@ -1191,7 +1336,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 				nowMs,
 			});
 			warmups.push({
-				itemId: `q:warmup:${weakId}:for:${node.id}`,
+				itemId: warmupItemId,
 				nodeId: weakId,
 				title: weakNode.name,
 				courseId: weakPrimary,
@@ -1226,9 +1371,185 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			courseKey: primaryCourseId ?? "__general__",
 			obligation: false,
 			...(chapter
-				? { chapterOrder: chapter.order, chapterId: chapter.chapterId }
+				? {
+						chapterOrder: chapter.order,
+						chapterId: chapter.chapterId,
+						...(nodeChapterIndex !== undefined
+							? { nodeOrderInChapter: nodeChapterIndex }
+							: {}),
+				  }
 				: {}),
 		});
+		bundledItemIds.add(primary.itemId);
+	}
+
+	// 1b. Targeted teaching for verified gaps in externally covered material.
+	// These are new_encode sessions and are never charged against the probe cap.
+	for (const [courseId, gapNodeIds] of [...teachingGapNodeIdsByCourse.entries()].sort(
+		([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
+	)) {
+		const course = courseById.get(courseId);
+		if (hasCourseCatalog && (!course || !isCourseSchedulable(course))) continue;
+		if (blockedCourseIds.has(courseId)) continue;
+		if (globalFreezeNew || frozenNewCourseIds.has(courseId)) continue;
+		for (const nodeId of [...gapNodeIds].sort()) {
+			const node = nodeById.get(nodeId);
+			if (!node || node.nodeRole === "supporting") continue;
+			const completedProbeOverride = isCompletedProbeGapTarget(node.id, courseId);
+			if (isNodeExcludedInCourse(node.id, courseId) && !completedProbeOverride) continue;
+			if (isNodeDeferredInCourse(deferredIndex, node.id, courseId)) continue;
+			const itemId = `q:new_encode:${node.id}`;
+			if (excludedItemIds.has(itemId) || bundledItemIds.has(itemId)) continue;
+			const state = lookupState(node.id, courseId);
+			if (
+				state?.schedulingPolicy === "shadow_retired" ||
+				state?.schedulingPolicy === "dormant"
+			) {
+				continue;
+			}
+			const ownChapters = chaptersForNodeInCourse(node.id, courseId);
+			const nonSkippedChapters = ownChapters.filter(
+				(ch) => ch.materializationStatus !== "skipped",
+			);
+			if (ownChapters.length > 0 && nonSkippedChapters.length === 0) continue;
+			const chapter = nonSkippedChapters[0] ?? chapterForNode(node.id, courseId);
+			const nodeChapterIndex = chapterNodeIndex(chapter, node.id);
+			const estMinutes =
+				chapter?.estimatedMinutes && chapter.nodeIds.length > 0
+					? Math.min(25, Math.max(10, Math.round(chapter.estimatedMinutes / chapter.nodeIds.length)))
+					: 15;
+			const r = estimateStateRetrievability(state, nowMs);
+			const courseIdsForNode = [courseId];
+			const { gain, milestoneIds } = computeExpectedReadinessGain({
+				nodeId: node.id,
+				courseIds: courseIdsForNode,
+				currentR: r,
+				projectedR: 0.9,
+				outDegree: outDegreeByNode.get(node.id) ?? 0,
+				directMilestones: directMilestonesByNode.get(node.id) ?? [],
+				ancestorMilestones: ancestorMilestonesByNode.get(node.id) ?? [],
+				courseById,
+				activeConstraints,
+				nowMs,
+			});
+			const { priorityScore, deferredByEnergy } = applyEnergyAndPriority(
+				node,
+				"new_encode",
+				gain,
+				estMinutes,
+				state,
+			);
+			const primary: QueueItem = {
+				itemId,
+				nodeId: node.id,
+				title: node.name,
+				courseId,
+				chapterId: chapter?.chapterId,
+				actionKind: "new_encode",
+				phase: "encode",
+				estimatedMinutes: estMinutes,
+				expectedReadinessGain: gain,
+				priorityScore,
+				retrievability: +r.toFixed(4),
+				milestoneIds,
+				reasons: [
+					"targeted_teaching",
+					"verified_external_gap",
+					...(deferredByEnergy ? ["low_energy_suppressed"] : []),
+				],
+				...(deferredByEnergy ? { deferredByEnergy: true } : {}),
+			};
+			const warmups: QueueItem[] = [];
+			const warmupThreshold =
+				input.warmupRetentionThreshold ?? DEFAULT_WARMUP_RETENTION_THRESHOLD;
+			const weakPremiseCandidates = new Set<string>();
+			for (const chain of input.chains) {
+				if (resolveTombstoneChain(chain.conclusion, tombstones) !== node.id) continue;
+				for (const rawPremise of chain.premises) {
+					const prem = resolveTombstoneChain(rawPremise, tombstones);
+					if (prem !== node.id) weakPremiseCandidates.add(prem);
+				}
+			}
+			for (const weakId of [...weakPremiseCandidates].sort()) {
+				const weakNode = nodeById.get(weakId);
+				if (!weakNode || weakNode.nodeRole === "supporting") continue;
+				const weakCourseIds = weakNode.courseIds ?? [];
+				const weakPrimary = pickPrimaryCourseForNode(weakId, weakCourseIds);
+				if ((hasCourseCatalog || weakCourseIds.length > 0) && !weakPrimary) continue;
+				if (weakCourseIds.length === 0 && isNodeDeferredAnywhere(deferredIndex, weakId)) {
+					continue;
+				}
+				if (isNodeExcludedFor(weakId, weakPrimary)) continue;
+				const weakState = lookupState(weakId, weakPrimary ?? courseId);
+				if (!isStateGrounded(weakState)) continue;
+				if (
+					weakState?.schedulingPolicy === "shadow_retired" ||
+					weakState?.schedulingPolicy === "dormant" ||
+					weakState?.microRepair?.active
+				) {
+					continue;
+				}
+				const weakR = estimateStateRetrievability(weakState, nowMs);
+				if (!(weakR < warmupThreshold)) continue;
+				const warmupItemId = `q:warmup:${weakId}:for:${node.id}`;
+				if (excludedItemIds.has(warmupItemId)) continue;
+				const weakGain = computeExpectedReadinessGain({
+					nodeId: weakId,
+					courseIds: weakPrimary ? [weakPrimary] : courseIdsForNode,
+					currentR: weakR,
+					projectedR: 0.9,
+					outDegree: outDegreeByNode.get(weakId) ?? 1,
+					directMilestones: directMilestonesByNode.get(weakId) ?? [],
+					ancestorMilestones: ancestorMilestonesByNode.get(weakId) ?? [],
+					courseById,
+					activeConstraints,
+					nowMs,
+				});
+				warmups.push({
+					itemId: warmupItemId,
+					nodeId: weakId,
+					title: weakNode.name,
+					courseId: weakPrimary,
+					chapterId: chapterForNode(weakId, weakPrimary)?.chapterId,
+					actionKind: "warmup_review",
+					phase: "warmup",
+					estimatedMinutes: WARMUP_REVIEW_MINUTES,
+					expectedReadinessGain: weakGain.gain,
+					priorityScore: +(weakGain.gain / WARMUP_REVIEW_MINUTES).toFixed(6),
+					retrievability: +weakR.toFixed(4),
+					isWarmupForNodeId: node.id,
+					milestoneIds: weakGain.milestoneIds,
+					reasons: ["prerequisite_decay_warmup"],
+				});
+			}
+			const totalMinutes =
+				primary.estimatedMinutes + warmups.reduce((sum, w) => sum + w.estimatedMinutes, 0);
+			const totalGain =
+				primary.expectedReadinessGain +
+				warmups.reduce((sum, w) => sum + w.expectedReadinessGain, 0);
+			const bundleScore = isLowEnergy
+				? priorityScore
+				: +(totalGain / Math.max(1, totalMinutes)).toFixed(6);
+			bundles.push({
+				primary,
+				warmups,
+				totalMinutes,
+				totalGain,
+				bundleScore,
+				courseKey: courseId,
+				obligation: false,
+				...(chapter
+					? {
+							chapterOrder: chapter.order,
+							chapterId: chapter.chapterId,
+							...(nodeChapterIndex !== undefined
+								? { nodeOrderInChapter: nodeChapterIndex }
+								: {}),
+					  }
+					: {}),
+			});
+			bundledItemIds.add(primary.itemId);
+		}
 	}
 
 	// 2. Candidate bundles for already-grounded due / at-risk / misconception nodes.
@@ -1266,6 +1587,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			if (!skippedNodeIds.includes(node.id)) skippedNodeIds.push(node.id);
 			continue;
 		}
+		if (isNodeExcludedFor(node.id, primaryCourseId)) continue;
 		const chapter = chapterForNode(node.id, primaryCourseId);
 		const state = lookupState(node.id, primaryCourseId);
 		if (!state) continue;
@@ -1342,6 +1664,8 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		});
 
 		if (actionKind === "l2_probe") {
+			// A verified teaching gap is taught directly, never diagnosed again today.
+			if (targetedTeachingNodeIds.has(node.id)) continue;
 			const ownChapters = chaptersForNodeInCourse(node.id, primaryCourseId);
 			const nonSkippedChapters = ownChapters.filter(
 				(ch) => ch.materializationStatus !== "skipped",
@@ -1396,8 +1720,11 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		if (deferredByEnergy) reasons.push("low_energy_suppressed");
 
 		const primaryChapter = chapterForNode(node.id, primaryCourseId);
+		const primaryChapterNodeIndex = chapterNodeIndex(primaryChapter, node.id);
+		const groundedItemId = `q:${actionKind}:${node.id}`;
+		if (excludedItemIds.has(groundedItemId) || bundledItemIds.has(groundedItemId)) continue;
 		const primary: QueueItem = {
-			itemId: `q:${actionKind}:${node.id}`,
+			itemId: groundedItemId,
 			nodeId: node.id,
 			title: node.name,
 			courseId: primaryCourseId,
@@ -1425,16 +1752,30 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 				? { highConfidenceRepair: repairState?.highConfidence === true }
 				: {}),
 			...(primaryChapter
-				? { chapterOrder: primaryChapter.order, chapterId: primaryChapter.chapterId }
+				? {
+						chapterOrder: primaryChapter.order,
+						chapterId: primaryChapter.chapterId,
+						...(primaryChapterNodeIndex !== undefined
+							? { nodeOrderInChapter: primaryChapterNodeIndex }
+							: {}),
+				  }
 				: {}),
 		});
+		bundledItemIds.add(primary.itemId);
 	}
 
 	// Build one integrated diagnostic per course/chapter (single-node chapters included).
 	for (const group of pendingProbeGroups.values()) {
-		const targets = [...group.targets].sort((a, b) =>
-			a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
-		);
+		const targets = [...group.targets]
+			.filter(
+				(target) =>
+					!targetedTeachingNodeIds.has(target.id) &&
+					!(group.courseId
+						? isNodeExcludedInCourse(target.id, group.courseId)
+						: isNodeExcludedAnywhere(target.id)),
+			)
+			.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+		if (targets.length === 0) continue;
 		const representative = targets[0]!;
 		const totalGain = +targets
 			.reduce((sum, target) => sum + target.gain, 0)
@@ -1446,7 +1787,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		const itemId = group.chapterId
 			? `q:l2_probe:chapter:${courseKey}:${group.chapterId}`
 			: `q:l2_probe:node:${courseKey}:${representative.id}`;
-		if (completedProbeItemIds.has(itemId)) continue;
+		if (completedProbeItemIds.has(itemId) || excludedItemIds.has(itemId)) continue;
 		const title =
 			typeof group.chapterTitle === "string" && group.chapterTitle.trim().length > 0
 				? group.chapterTitle
@@ -1482,17 +1823,19 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			chapterOrder: group.chapterOrder,
 			...(group.chapterId ? { chapterId: group.chapterId } : {}),
 		});
+		bundledItemIds.add(primary.itemId);
 	}
 
-	// 3. Budgeted knapsack selection: obligations first, then ready new
-	//    teaching before optional probes, with deterministic early chapter
-	//    prefixes and fair course interleaving within each tier.
+	// 3. Budgeted knapsack selection: new teaching gets a ~50% target first
+	//    (in course/chapter order, with prerequisite warmups), then obligations
+	//    and practice/reviews, then optional probes, then any remaining capacity
+	//    tops up new teaching. Caps are always based on the total day budget.
 	const orderedBundles = orderBundlesForSelection(bundles);
 
-	let remainingMinutes = budgetMinutes;
+	let remainingMinutes = normalAvailableMinutes;
 	let repairUsedMinutes = 0;
 	let probeUsedMinutes = 0;
-	const probeCapMinutes = l2ProbeCapMinutes(budgetMinutes);
+	const probeCapMinutes = l2ProbeCapMinutes(normalBudgetMinutes);
 	const priorProbeMinutes =
 		new Set([...completedProbeItemIds, ...activeProbeItemIds]).size *
 		L2_PROBE_MINUTES;
@@ -1506,7 +1849,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		});
 	}
 	const courseUsedMinutes = new Map<string, number>();
-	const scheduledWarmupNodeIds = new Set<string>();
+	const scheduledNodeIds = new Set<string>();
 	const encodeUnits: Array<{ courseKey: string; priority: number; items: QueueItem[] }> = [];
 	const practiceItems: QueueItem[] = [];
 	const slotCursors = slotWindows.map((slot) => ({
@@ -1551,17 +1894,60 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		return { place: false, reason: "no_slot_fits_activity" };
 	};
 
-	for (const bundle of orderedBundles) {
-		if (remainingMinutes <= 0 && practiceItems.length === 0) break;
+	type BundleSelectionOutcome =
+		| { status: "selected"; netCost: number }
+		| { status: "unplaced" | "skipped" };
+	const attemptedBundleItemIds = new Set<string>();
+	const trySelectBundle = (
+		bundle: CandidateBundle,
+		options: {
+			retryAttempted?: boolean;
+			budgetLimit?: number;
+			suppressBudgetUnplaced?: boolean;
+		} = {},
+	): BundleSelectionOutcome => {
+		const itemId = bundle.primary.itemId;
+		if (excludedItemIds.has(itemId)) return { status: "skipped" };
+		if (!options.retryAttempted && attemptedBundleItemIds.has(itemId)) {
+			return { status: "skipped" };
+		}
+		attemptedBundleItemIds.add(itemId);
 		const candidateNodeIds =
 			bundle.primary.actionKind === "l2_probe" && bundle.primary.probeTargets?.length
 				? bundle.primary.probeTargets.map((target) => target.id)
 				: [bundle.primary.nodeId];
-		if (
-			bundle.primary.actionKind !== "new_encode" &&
-			candidateNodeIds.every((nodeId) => scheduledWarmupNodeIds.has(nodeId))
-		) {
-			continue;
+		if (bundle.primary.actionKind === "l2_probe") {
+			if (candidateNodeIds.some((id) => targetedTeachingNodeIds.has(id))) {
+				return { status: "skipped" };
+			}
+			if (
+				candidateNodeIds.some((id) =>
+					bundle.primary.courseId
+						? isNodeExcludedInCourse(id, bundle.primary.courseId)
+						: isNodeExcludedAnywhere(id),
+				)
+			) {
+				return { status: "skipped" };
+			}
+			if (candidateNodeIds.some((id) => scheduledNodeIds.has(id))) {
+				return { status: "skipped" };
+			}
+		} else {
+			const isTargetedTeachingBundle =
+				bundle.primary.actionKind === "new_encode" &&
+				bundle.primary.reasons.includes("targeted_teaching");
+			const completedProbeOverride =
+				isTargetedTeachingBundle &&
+				isCompletedProbeGapTarget(bundle.primary.nodeId, bundle.primary.courseId);
+			if (
+				isNodeExcludedFor(bundle.primary.nodeId, bundle.primary.courseId) &&
+				!completedProbeOverride
+			) {
+				return { status: "skipped" };
+			}
+			if (scheduledNodeIds.has(bundle.primary.nodeId)) {
+				return { status: "skipped" };
+			}
 		}
 
 		const isAutoRepair = bundle.primary.actionKind === "micro_repair";
@@ -1573,7 +1959,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 				estimatedMinutes: bundle.primary.estimatedMinutes,
 				reason: "micro_repair_cap",
 			});
-			continue;
+			return { status: "unplaced" };
 		}
 		const isExternalProbe = bundle.primary.actionKind === "l2_probe";
 		const isReservedActiveProbe =
@@ -1591,16 +1977,23 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 				estimatedMinutes: bundle.primary.estimatedMinutes,
 				reason: "l2_probe_cap",
 			});
-			continue;
+			return { status: "unplaced" };
 		}
 
 		// Warmups for `new_encode` must precede the encoding item; if a weak premise
 		// was already tentatively placed in `practiceItems`, promote it to a 5-min warmup.
-		const neededWarmups = bundle.warmups.filter((w) => !scheduledWarmupNodeIds.has(w.nodeId));
+		const eligibleWarmups = bundle.warmups.filter(
+			(w) =>
+				!excludedItemIds.has(w.itemId) &&
+				!isNodeExcludedFor(w.nodeId, w.courseId),
+		);
+		const neededWarmups = eligibleWarmups.filter(
+			(w) => !scheduledNodeIds.has(w.nodeId),
+		);
 		const promotedFromPractice: QueueItem[] = [];
 		let refundedMinutes = 0;
 		if (bundle.primary.actionKind === "new_encode") {
-			for (const w of bundle.warmups) {
+			for (const w of eligibleWarmups) {
 				const pIdx = practiceItems.findIndex(
 					(p) =>
 						p.nodeId === w.nodeId &&
@@ -1632,11 +2025,15 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 				estimatedMinutes: bundle.primary.estimatedMinutes,
 				reason: placement.reason ?? "no_slot_fits_activity",
 			});
-			continue;
+			return { status: "unplaced" };
 		}
 
-		if (netCost > remainingMinutes) {
-			if (remainingMinutes > 0) {
+		const budgetLimit = Math.min(
+			remainingMinutes,
+			Math.max(0, options.budgetLimit ?? remainingMinutes),
+		);
+		if (netCost > budgetLimit) {
+			if (!options.suppressBudgetUnplaced && budgetLimit > 0) {
 				unplacedItems.push({
 					itemId: bundle.primary.itemId,
 					title: bundle.primary.title,
@@ -1645,7 +2042,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 					reason: "budget_exhausted",
 				});
 			}
-			continue;
+			return { status: "unplaced" };
 		}
 
 		// Respect per-course daily cap constraints.
@@ -1657,8 +2054,16 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			for (const removed of promotedFromPractice) {
 				if (removed.courseId === cid) sameCourseRefund += removed.estimatedMinutes;
 			}
-			if (used - sameCourseRefund + bundle.primary.estimatedMinutes + neededWarmups.filter((w) => w.courseId === cid).reduce((s, w) => s + w.estimatedMinutes, 0) > cap) {
-				continue;
+			if (
+				used -
+					sameCourseRefund +
+					bundle.primary.estimatedMinutes +
+					neededWarmups
+						.filter((w) => w.courseId === cid)
+						.reduce((s, w) => s + w.estimatedMinutes, 0) >
+				cap
+			) {
+				return { status: "skipped" };
 			}
 		}
 
@@ -1689,7 +2094,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		}
 
 		for (const w of neededWarmups) {
-			scheduledWarmupNodeIds.add(w.nodeId);
+			scheduledNodeIds.add(w.nodeId);
 			if (w.courseId) {
 				courseUsedMinutes.set(
 					w.courseId,
@@ -1698,13 +2103,17 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			}
 		}
 		if (bundle.primary.actionKind === "new_encode") {
+			scheduledNodeIds.add(bundle.primary.nodeId);
 			encodeUnits.push({
 				courseKey: bundle.courseKey,
 				priority: bundle.bundleScore,
 				items: [...neededWarmups, bundle.primary],
 			});
 		} else {
-			scheduledWarmupNodeIds.add(bundle.primary.nodeId);
+			scheduledNodeIds.add(bundle.primary.nodeId);
+			if (isExternalProbe) {
+				for (const nodeId of candidateNodeIds) scheduledNodeIds.add(nodeId);
+			}
 			practiceItems.push(bundle.primary);
 		}
 
@@ -1718,6 +2127,389 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 				cid,
 				(courseUsedMinutes.get(cid) ?? 0) + bundle.primary.estimatedMinutes,
 			);
+		}
+		for (let i = unplacedItems.length - 1; i >= 0; i -= 1) {
+			if (
+				unplacedItems[i]!.itemId === itemId &&
+				unplacedItems[i]!.reason === "budget_exhausted"
+			) {
+				unplacedItems.splice(i, 1);
+			}
+		}
+		return { status: "selected", netCost };
+	};
+
+	const selectedBundleItemIds = new Set<string>();
+	const newBundles = orderedBundles.filter(
+		(bundle) => bundle.primary.actionKind === "new_encode",
+	);
+	const otherBundles = orderedBundles.filter(
+		(bundle) => bundle.primary.actionKind !== "new_encode",
+	);
+	const newTeachingTargetMinutes = Math.ceil(normalAvailableMinutes * 0.5);
+	let newTeachingMinutes = 0;
+	const runBundle = (bundle: CandidateBundle): BundleSelectionOutcome => {
+		const outcome = trySelectBundle(bundle);
+		if (outcome.status === "selected") {
+			selectedBundleItemIds.add(bundle.primary.itemId);
+		}
+		return outcome;
+	};
+
+	// First pass: prioritized continuous new teaching (course/chapter order and
+	// prerequisite warmups) up to the ~50% target.
+	for (const bundle of newBundles) {
+		if (newTeachingMinutes >= newTeachingTargetMinutes) break;
+		if (remainingMinutes <= 0 && practiceItems.length === 0) break;
+		const outcome = runBundle(bundle);
+		if (outcome.status === "selected") newTeachingMinutes += outcome.netCost;
+	}
+	// Obligations and practice/reviews next, then probes (existing bucket order).
+	for (const bundle of otherBundles) {
+		if (remainingMinutes <= 0 && practiceItems.length === 0) break;
+		runBundle(bundle);
+	}
+	// If capacity remains after everything else, top up with more new teaching so
+	// a day with only new material still uses the available budget.
+	for (const bundle of newBundles) {
+		if (selectedBundleItemIds.has(bundle.primary.itemId)) continue;
+		if (attemptedBundleItemIds.has(bundle.primary.itemId)) continue;
+		if (remainingMinutes <= 0 && practiceItems.length === 0) break;
+		const outcome = runBundle(bundle);
+		if (outcome.status === "selected") newTeachingMinutes += outcome.netCost;
+	}
+
+	// Any unused normal capacity is available after the normal plan; the reserved
+	// explicit-extra portion is included in `availableMinutes` but not in
+	// `normalAvailableMinutes`, so ordinary work could not consume it.
+	const ordinaryUsedMinutes = normalAvailableMinutes - remainingMinutes;
+	remainingMinutes = Math.max(0, availableMinutes - ordinaryUsedMinutes);
+
+	// 3b. Extra plan: explicit learner extension gets its reserved portion first,
+	//     then allocates matching work for the requested course/preference.
+	if (extraPlan) {
+		const requestedExtra = requestedExtraMinutes;
+		const preference = extraPlan.preference;
+		const preferredCourseId =
+			typeof extraPlan.courseId === "string" && extraPlan.courseId.trim().length > 0
+				? extraPlan.courseId.trim()
+				: undefined;
+		let preferredCourseAllowed = true;
+		if (preferredCourseId) {
+			if (blockedCourseIds.has(preferredCourseId)) preferredCourseAllowed = false;
+			if (hasCourseCatalog) {
+				const preferred = courseById.get(preferredCourseId);
+				if (!preferred || !isCourseSchedulable(preferred)) preferredCourseAllowed = false;
+			}
+		}
+		let extraRemaining = preferredCourseAllowed
+			? Math.min(remainingMinutes, requestedExtra)
+			: 0;
+		let extraTeachingSelected = false;
+		let extraPracticeSelected = false;
+
+		const markExtraTeaching = (bundle: CandidateBundle): void => {
+			if (!bundle.primary.reasons.includes("extra_plan")) {
+				bundle.primary.reasons.push("extra_plan");
+			}
+			const reason = `extra_${preference}_teaching`;
+			if (!bundle.primary.reasons.includes(reason)) {
+				bundle.primary.reasons.push(reason);
+			}
+		};
+
+		// Real new teaching bundles (new_encode, including targeted teaching) for
+		// explicit repair requests and as an auto fallback when practice has no
+		// candidate; explicit new requests select only genuinely new teaching.
+		const selectExtraNewTeaching = (
+			mode: "all" | "targeted" | "non_targeted",
+		): void => {
+			if (!preferredCourseAllowed || extraRemaining <= 0) return;
+			for (const bundle of newBundles) {
+				if (extraRemaining <= 0) break;
+				if (bundle.primary.actionKind !== "new_encode") continue;
+				const targeted = bundle.primary.reasons.includes("targeted_teaching");
+				if (mode === "targeted" && !targeted) continue;
+				if (mode === "non_targeted" && targeted) continue;
+				if (preferredCourseId && bundle.primary.courseId !== preferredCourseId) {
+					continue;
+				}
+				if (selectedBundleItemIds.has(bundle.primary.itemId)) continue;
+				if (scheduledNodeIds.has(bundle.primary.nodeId)) continue;
+				const outcome = trySelectBundle(bundle, {
+					retryAttempted: true,
+					budgetLimit: extraRemaining,
+					suppressBudgetUnplaced: true,
+				});
+				if (outcome.status === "selected") {
+					selectedBundleItemIds.add(bundle.primary.itemId);
+					markExtraTeaching(bundle);
+					extraTeachingSelected = true;
+					extraRemaining -= outcome.netCost;
+				}
+			}
+		};
+
+		if (preference === "new") {
+			selectExtraNewTeaching("non_targeted");
+		} else if (preference === "repair") {
+			selectExtraNewTeaching("targeted");
+		}
+
+		if (preference !== "new" && extraRemaining >= 8 && preferredCourseAllowed) {
+			interface ExtraCandidate {
+				node: SchedulableNode;
+				courseId?: string;
+				state: DerivedNodeState;
+				r: number;
+				gain: number;
+				milestoneIds: string[];
+				priorityScore: number;
+				deferredByEnergy: boolean;
+				rank: number;
+				chapterId?: string;
+				chapterOrder?: number;
+				nodeOrderInChapter?: number;
+			}
+			const extraCandidates: ExtraCandidate[] = [];
+			for (const node of [...nodeById.values()].sort((a, b) =>
+				a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+			)) {
+				if (node.nodeRole === "supporting") continue;
+				if (scheduledNodeIds.has(node.id)) continue;
+				if (targetedTeachingNodeIds.has(node.id)) continue;
+				const extraItemId = `q:practice_interleave:${node.id}`;
+				if (excludedItemIds.has(extraItemId)) continue;
+				const courseIdsForNode = node.courseIds ?? [];
+				let courseId: string | undefined;
+				if (preferredCourseId) {
+					const inPreferred =
+						courseIdsForNode.includes(preferredCourseId) ||
+						(chaptersByNodeId.get(node.id) ?? []).some(
+							(ch) => ch.courseId === preferredCourseId,
+						);
+					if (!inPreferred) continue;
+					courseId = preferredCourseId;
+				} else {
+					courseId = pickPrimaryCourseForNode(node.id, courseIdsForNode);
+					if ((hasCourseCatalog || courseIdsForNode.length > 0) && !courseId) continue;
+				}
+				if (courseId) {
+					if (hasCourseCatalog) {
+						const course = courseById.get(courseId);
+						if (!course || !isCourseSchedulable(course)) continue;
+					}
+					if (
+						blockedCourseIds.has(courseId) ||
+						isNodeExcludedInCourse(node.id, courseId) ||
+						isNodeDeferredInCourse(deferredIndex, node.id, courseId)
+					) {
+						continue;
+					}
+				} else if (
+					isNodeExcludedAnywhere(node.id) ||
+					(courseIdsForNode.length === 0 &&
+						isNodeDeferredAnywhere(deferredIndex, node.id))
+				) {
+					continue;
+				}
+				const state = lookupState(node.id, courseId);
+				if (!state || !isStateGrounded(state)) continue;
+				if (
+					state.schedulingPolicy === "shadow_retired" ||
+					state.schedulingPolicy === "dormant"
+				) {
+					continue;
+				}
+				if (
+					state.grounding === "externally_covered" &&
+					state.tier === 0 &&
+					state.fsrs.reps === 0
+				) {
+					continue;
+				}
+				if (state.microRepair?.active) continue;
+				const chapter = chapterForNode(node.id, courseId);
+				const nodeChapterIndex = chapterNodeIndex(chapter, node.id);
+				const r = estimateStateRetrievability(state, nowMs);
+				const courseIdsForGain = courseId
+					? [courseId]
+					: (node.courseIds ?? []);
+				const { gain, milestoneIds } = computeExpectedReadinessGain({
+					nodeId: node.id,
+					courseIds: courseIdsForGain,
+					currentR: r,
+					projectedR: 0.92,
+					outDegree: outDegreeByNode.get(node.id) ?? 0,
+					directMilestones: directMilestonesByNode.get(node.id) ?? [],
+					ancestorMilestones: ancestorMilestonesByNode.get(node.id) ?? [],
+					courseById,
+					activeConstraints,
+					nowMs,
+				});
+				const { priorityScore, deferredByEnergy } = applyEnergyAndPriority(
+					node,
+					"practice_interleave",
+					gain,
+					8,
+					state,
+				);
+				let preferenceMultiplier = 1;
+				if (preference === "auto") {
+					preferenceMultiplier = 1 + 0.5 * Math.max(0, 1 - r);
+				} else if (preference === "repair") {
+					const misconceptionBoost = state.activeMisconceptions.length > 0 ? 2.5 : 1;
+					preferenceMultiplier =
+						misconceptionBoost * (1 + Math.max(0, 0.85 - r) * 2);
+				} else if (preference === "exam") {
+					const linked = [
+						...(directMilestonesByNode.get(node.id) ?? []),
+						...(ancestorMilestonesByNode.get(node.id) ?? []),
+					];
+					let nearestDays: number | null = null;
+					for (const milestone of linked) {
+						if (courseId && milestone.courseId !== courseId) continue;
+						const dueMs = Date.parse(milestone.dueDate);
+						if (!Number.isFinite(dueMs)) continue;
+						const days = Math.max(0.25, (dueMs - nowMs) / MS_PER_DAY);
+						if (nearestDays === null || days < nearestDays) nearestDays = days;
+					}
+					preferenceMultiplier =
+						nearestDays === null ? 0.1 : 1 + 3 * Math.exp(-nearestDays / 14);
+				}
+				const rank = +(priorityScore * preferenceMultiplier).toFixed(6);
+				extraCandidates.push({
+					node,
+					courseId,
+					state,
+					r,
+					gain,
+					milestoneIds,
+					priorityScore,
+					deferredByEnergy,
+					rank,
+					chapterId: chapter?.chapterId,
+					...(chapter?.order !== undefined
+						? { chapterOrder: chapter.order }
+						: {}),
+					...(nodeChapterIndex !== undefined
+						? { nodeOrderInChapter: nodeChapterIndex }
+						: {}),
+				});
+			}
+			extraCandidates.sort((a, b) => {
+				const rankDiff = b.rank - a.rank;
+				if (rankDiff !== 0) return rankDiff;
+				const aChapterOrder = a.chapterOrder ?? Number.POSITIVE_INFINITY;
+				const bChapterOrder = b.chapterOrder ?? Number.POSITIVE_INFINITY;
+				if (aChapterOrder !== bChapterOrder) return aChapterOrder - bChapterOrder;
+				const aChapter = a.chapterId ?? "";
+				const bChapter = b.chapterId ?? "";
+				if (aChapter !== bChapter) return aChapter < bChapter ? -1 : 1;
+				const aNodeOrder = a.nodeOrderInChapter ?? Number.POSITIVE_INFINITY;
+				const bNodeOrder = b.nodeOrderInChapter ?? Number.POSITIVE_INFINITY;
+				if (aNodeOrder !== bNodeOrder) return aNodeOrder - bNodeOrder;
+				return a.node.id < b.node.id ? -1 : a.node.id > b.node.id ? 1 : 0;
+			});
+			let orderedExtraCandidates = extraCandidates;
+			if (preference === "mixed" && extraCandidates.length > 1) {
+				const groups = new Map<string, ExtraCandidate[]>();
+				for (const candidate of extraCandidates) {
+					const key = `${candidate.courseId ?? ""}::${candidate.chapterId ?? ""}`;
+					const list = groups.get(key);
+					if (list) list.push(candidate);
+					else groups.set(key, [candidate]);
+				}
+				const groupKeys = [...groups.keys()].sort((a, b) =>
+					a < b ? -1 : a > b ? 1 : 0,
+				);
+				const mixed: ExtraCandidate[] = [];
+				let offset = 0;
+				let added = true;
+				while (added) {
+					added = false;
+					for (const key of groupKeys) {
+						const list = groups.get(key)!;
+						if (offset < list.length) {
+							mixed.push(list[offset]!);
+							added = true;
+						}
+					}
+					offset += 1;
+				}
+				orderedExtraCandidates = mixed;
+			}
+			for (const candidate of orderedExtraCandidates) {
+				if (extraRemaining < 8) break;
+				if (scheduledNodeIds.has(candidate.node.id)) continue;
+				const itemId = `q:practice_interleave:${candidate.node.id}`;
+				if (excludedItemIds.has(itemId)) continue;
+				const cid = candidate.courseId;
+				if (cid && courseMinuteCaps.has(cid)) {
+					const cap = courseMinuteCaps.get(cid)!;
+					const used = courseUsedMinutes.get(cid) ?? 0;
+					if (used + 8 > cap) continue;
+				}
+				const primary: QueueItem = {
+					itemId,
+					nodeId: candidate.node.id,
+					title: candidate.node.name,
+					courseId: cid,
+					chapterId: candidate.chapterId,
+					actionKind: "practice_interleave",
+					phase: "interleave_practice",
+					estimatedMinutes: 8,
+					expectedReadinessGain: candidate.gain,
+					priorityScore: candidate.priorityScore,
+					retrievability: +candidate.r.toFixed(4),
+					milestoneIds: candidate.milestoneIds,
+					reasons: [
+						"extra_plan",
+						`extra_${preference}_practice`,
+						...(candidate.deferredByEnergy ? ["low_energy_suppressed"] : []),
+					],
+					...(candidate.deferredByEnergy ? { deferredByEnergy: true } : {}),
+				};
+				const placement = findSlotFit([primary], 8);
+				if (!placement.place) {
+					unplacedItems.push({
+						itemId,
+						title: primary.title,
+						actionKind: primary.actionKind,
+						estimatedMinutes: primary.estimatedMinutes,
+						reason: placement.reason ?? "no_slot_fits_activity",
+					});
+					continue;
+				}
+				if (hasSlots && placement.slotIndex !== undefined) {
+					const slot = slotCursors[placement.slotIndex]!;
+					const start = placement.start ?? slot.cursor;
+					primary.slot = {
+						start: formatClockMinutes(start),
+						end: formatClockMinutes(start + 8),
+					};
+					slot.cursor += 8;
+				}
+				practiceItems.push(primary);
+				scheduledNodeIds.add(candidate.node.id);
+				extraPracticeSelected = true;
+				remainingMinutes -= 8;
+				extraRemaining -= 8;
+				if (cid) {
+					courseUsedMinutes.set(cid, (courseUsedMinutes.get(cid) ?? 0) + 8);
+				}
+			}
+		}
+
+		if (preference === "auto" && extraRemaining > 0) {
+			selectExtraNewTeaching("all");
+		} else if (
+			preference === "repair" &&
+			!extraTeachingSelected &&
+			!extraPracticeSelected &&
+			extraRemaining > 0
+		) {
+			selectExtraNewTeaching("all");
 		}
 	}
 
@@ -1737,7 +2529,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		totalMinutes,
 		budgetMinutes,
 		rawBudgetMinutes,
-		remainingMinutes: Math.max(0, budgetMinutes - totalMinutes),
+		remainingMinutes: Math.max(0, budgetMinutes - usedMinutes - totalMinutes),
 		energyLevel: energy,
 		blockedByConstraints: [...new Set(blockedByConstraints)],
 		budgetAssumption: resolution.assumption,
@@ -1748,7 +2540,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		deadlineRisk,
 		microRepairCapMinutes: repairCapMinutes,
 		microRepairMinutes: repairUsedMinutes,
-		generalMinutesLeft: Math.max(0, Math.min(budgetMinutes - totalMinutes, hasSlots
+		generalMinutesLeft: Math.max(0, Math.min(budgetMinutes - usedMinutes - totalMinutes, hasSlots
 			? slotCursors.reduce((sum, slot) => sum + (slot.courseId ? 0 : slot.end - slot.cursor), 0)
 			: budgetMinutes)),
 		nextChapters,

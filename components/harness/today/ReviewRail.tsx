@@ -3,7 +3,7 @@
 import type { QueueItem } from "@/src/core";
 import { Button } from "@/components/ui/button";
 import {
-  ACTION_LABEL,
+  formatActionLabel,
   formatReasonList,
   isReviewItem,
 } from "./format";
@@ -68,7 +68,7 @@ export function ReviewRail({
                       {item.title}
                     </p>
                     <p className="break-words text-xs leading-4 text-ink-secondary">
-                      {ACTION_LABEL[item.actionKind]}
+                      {formatActionLabel(item)}
                       {reasonLine ? ` · ${reasonLine}` : ""}
                     </p>
                     <p className="break-words text-xs leading-4 text-ink-tertiary">

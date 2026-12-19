@@ -7,10 +7,11 @@ import { StatusDot } from "@/components/ui/badge";
 import { ProgressBar } from "@/components/ui/primitives";
 import { TodayLink } from "./BriefLink";
 import {
-  ACTION_LABEL,
   actionTone,
+  formatActionLabel,
   formatHumanReason,
   formatMemoryStrengthLabel,
+  formatStudyBlockCount,
 } from "./format";
 
 export function TodayHero({
@@ -32,6 +33,8 @@ export function TodayHero({
   onStart: () => void;
 }) {
   const memoryLabel = formatMemoryStrengthLabel(hero);
+  const actionLabel = formatActionLabel(hero);
+  const studyBlockCount = formatStudyBlockCount(hero);
   const rawMemory = `R=${Math.round(hero.retrievability * 100)}% · +${hero.expectedReadinessGain.toFixed(2)} readiness`;
   const memoryText = telemetry ? `${memoryLabel} · ${rawMemory}` : memoryLabel;
   const hasMemory = hero.retrievability > 0;
@@ -66,10 +69,11 @@ export function TodayHero({
               <span className="font-medium text-ink-secondary">Up next</span>
               <StatusDot
                 tone={actionTone(hero.actionKind)}
-                label={ACTION_LABEL[hero.actionKind]}
+                label={actionLabel}
               />
               <span className="whitespace-nowrap tabular-nums text-ink-tertiary">
                 ~{hero.estimatedMinutes} min planned
+                {studyBlockCount ? ` · ${studyBlockCount}` : ""}
               </span>
             </div>
             <h2
@@ -136,6 +140,7 @@ export function TodayHero({
         </span>
         <span className="text-sm tabular-nums text-ink-secondary">
           ~{hero.estimatedMinutes} min planned
+          {studyBlockCount ? ` · ${studyBlockCount}` : ""}
         </span>
       </div>
       <h2
@@ -152,7 +157,7 @@ export function TodayHero({
       <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-accent-border pt-4">
         <StatusDot
           tone={actionTone(hero.actionKind)}
-          label={ACTION_LABEL[hero.actionKind]}
+          label={actionLabel}
         />
         {reasonLine && (
           <span className="min-w-0 text-sm text-ink-secondary">{reasonLine}</span>
