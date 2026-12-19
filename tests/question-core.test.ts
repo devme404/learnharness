@@ -58,10 +58,11 @@ describe("the schema's argument order (reasoning before the pick)", () => {
 		// The 2026-09-25 ruling stands for the CONTENT fields (reasoning
 		// before the pick); the 2026-10-09 reorder adds its mirror for the
 		// teach schema — the required pair (`type`, `nodeId`) LEADS the
-		// object, because glm-5.3 dropped exactly those fields when they
-		// trailed every long content field (the tools_fails_2 drops).
-		// Models emit tool args in schema order: commit to the role and the
-		// target first, reason, then pick.
+		// object, with the explicit graph-target field (`graphNodeId`)
+		// immediately after `nodeId`, because glm-5.3 dropped exactly those
+		// fields when they trailed every long content field (the
+		// tools_fails_2 drops). Models emit tool args in schema order:
+		// commit to the role and the targets first, reason, then pick.
 		for (const schema of [quizInputSchema, probeQuizInputSchema]) {
 			const keys = Object.keys((schema as { properties: Record<string, unknown> }).properties);
 			assert.ok(
@@ -69,7 +70,7 @@ describe("the schema's argument order (reasoning before the pick)", () => {
 				`explanation must precede correctAnswer in the emitted schema (got: ${keys.join(", ")})`,
 			);
 			assert.deepEqual(keys, schema === quizInputSchema
-				? ["type", "nodeId", "question", "options", "multiSelect", "explanation", "correctAnswer", "details"]
+				? ["type", "nodeId", "graphNodeId", "question", "options", "multiSelect", "explanation", "correctAnswer", "details"]
 				: ["question", "options", "multiSelect", "explanation", "correctAnswer", "details"]);
 		}
 	});
@@ -661,13 +662,14 @@ describe("explainInputBase / explainInputProblems (the commitment contract)", ()
 		assert.deepEqual(keys, ["question", "correctAnswer", "details"]);
 	});
 
-	it("the teach object LEADS with the required pair (type, nodeId) — base fields follow", () => {
+	it("the teach object LEADS with type, nodeId, graphNodeId — base fields follow", () => {
 		// Owner, 2026-10-09: glm-5.3 dropped `type`/`nodeId` when they trailed
 		// the content fields — required fields generated FIRST get dropped
-		// least, and the order doubles as the authoring order (role, target,
-		// then the question). Mirrors the quiz reorder (see above).
+		// least, and the order doubles as the authoring order (role, targets,
+		// then the question). The explicit graph-target field (`graphNodeId`)
+		// sits immediately after `nodeId`. Mirrors the quiz reorder (see above).
 		const keys = Object.keys(explainInputObject.properties);
-		assert.deepEqual(keys, ["type", "nodeId", ...Object.keys(explainInputBase.properties)]);
+		assert.deepEqual(keys, ["type", "nodeId", "graphNodeId", ...Object.keys(explainInputBase.properties)]);
 	});
 
 	it("an empty commitment is the one authoring problem", () => {

@@ -62,7 +62,7 @@ export function PracticeTimer({ timer }: { timer: PracticeTimerView }) {
 			className="mx-1.5 mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-card border border-border-subtle bg-surface-subtle px-2.5 py-2 text-xs text-ink-secondary"
 		>
 			<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-				<span className="font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+				<span className="font-ui text-xs font-medium tracking-wide text-muted-foreground">
 					Practice timer
 				</span>
 				<span
@@ -89,7 +89,7 @@ export function PracticeTimer({ timer }: { timer: PracticeTimerView }) {
 				{timer.submitted && (
 					<span
 						data-testid="practice-timer-submitted"
-						className="rounded-control border border-border-subtle bg-surface-elevated px-1.5 py-0.5 font-ui text-[11px] text-ink-secondary"
+						className="rounded-control border border-border-subtle bg-surface-elevated px-1.5 py-0.5 font-ui text-xs text-ink-secondary"
 					>
 						Submitted
 					</span>
