@@ -1,8 +1,148 @@
 "use client";
 
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { StatusDot } from "@/components/ui/badge";
+import { useNotifyHub } from "@/components/server-events";
 import { TodayLink } from "./BriefLink";
 import { chapterHref } from "./format";
 import type { NextChapter } from "./types";
+
+interface PreparationCandidate {
+  courseId: string;
+  chapterId: string;
+  order: number;
+  title: string;
+  status: "ready" | "pending" | "preparing" | "backoff" | "insufficient_material";
+  reason?: string;
+  attempts?: number;
+  nextRetryAt?: number;
+}
+
+interface PreparationFailure {
+  chapterId: string;
+  courseId: string;
+  title: string;
+  attempts: number;
+  code: string;
+  message: string;
+  nextRetryAt: number;
+}
+
+interface PreparationStatus {
+  enabled: boolean;
+  running: boolean;
+  lookahead: number;
+  activeChapterId?: string | null;
+  costNotice?: string;
+  chapters: PreparationCandidate[];
+  failures: PreparationFailure[];
+}
+
+const DEFAULT_COST_NOTICE =
+  "Automatic preparation calls your configured Strong model at most once per uncovered chapter, up to 2 chapters ahead per active course. It uses only the chapter title and existing outline key points and never marks a chapter done or demonstrates mastery.";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parsePreparationStatus(raw: unknown): PreparationStatus | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.enabled !== "boolean" || !Array.isArray(raw.chapters)) {
+    return null;
+  }
+  const chapters: PreparationCandidate[] = [];
+  for (const item of raw.chapters) {
+    if (!isRecord(item)) continue;
+    if (
+      typeof item.courseId !== "string" ||
+      typeof item.chapterId !== "string" ||
+      typeof item.title !== "string" ||
+      typeof item.status !== "string"
+    ) {
+      continue;
+    }
+    const status = item.status;
+    if (
+      status !== "ready" &&
+      status !== "pending" &&
+      status !== "preparing" &&
+      status !== "backoff" &&
+      status !== "insufficient_material"
+    ) {
+      continue;
+    }
+    chapters.push({
+      courseId: item.courseId,
+      chapterId: item.chapterId,
+      order: typeof item.order === "number" ? item.order : 0,
+      title: item.title,
+      status,
+      ...(typeof item.reason === "string" ? { reason: item.reason } : {}),
+      ...(typeof item.attempts === "number" ? { attempts: item.attempts } : {}),
+      ...(typeof item.nextRetryAt === "number"
+        ? { nextRetryAt: item.nextRetryAt }
+        : {}),
+    });
+  }
+  const failures: PreparationFailure[] = [];
+  if (Array.isArray(raw.failures)) {
+    for (const item of raw.failures) {
+      if (!isRecord(item)) continue;
+      if (
+        typeof item.chapterId !== "string" ||
+        typeof item.courseId !== "string" ||
+        typeof item.title !== "string"
+      ) {
+        continue;
+      }
+      failures.push({
+        chapterId: item.chapterId,
+        courseId: item.courseId,
+        title: item.title,
+        attempts: typeof item.attempts === "number" ? item.attempts : 1,
+        code: typeof item.code === "string" ? item.code : "preparation_failed",
+        message:
+          typeof item.message === "string"
+            ? item.message
+            : "Chapter preparation failed.",
+        nextRetryAt:
+          typeof item.nextRetryAt === "number" ? item.nextRetryAt : 0,
+      });
+    }
+  }
+  return {
+    enabled: raw.enabled,
+    running: raw.running === true,
+    lookahead: typeof raw.lookahead === "number" ? raw.lookahead : 2,
+    ...(typeof raw.activeChapterId === "string" || raw.activeChapterId === null
+      ? { activeChapterId: raw.activeChapterId }
+      : {}),
+    ...(typeof raw.costNotice === "string"
+      ? { costNotice: raw.costNotice }
+      : {}),
+    chapters,
+    failures,
+  };
+}
+
+function statusLabel(candidate: PreparationCandidate | undefined): string | null {
+  if (!candidate) return null;
+  switch (candidate.status) {
+    case "ready":
+      return "Concepts ready";
+    case "pending":
+      return candidate.reason ? "Ready to retry" : "Queued";
+    case "preparing":
+      return "Preparing…";
+    case "backoff":
+      return "Retry later";
+    case "insufficient_material":
+      return candidate.reason ?? "Add outline key points to prepare";
+    default:
+      return null;
+  }
+}
 
 export function NextChapters({
   chapters,
@@ -11,7 +151,168 @@ export function NextChapters({
   chapters: NextChapter[];
   courseName: (courseId?: string) => string;
 }) {
-  if (chapters.length === 0) return null;
+  const notifyHub = useNotifyHub();
+  const [status, setStatus] = useState<PreparationStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const inFlightRef = useRef<Promise<void> | null>(null);
+  const rerunRef = useRef(false);
+  const latestRequestRef = useRef<
+    (body: Record<string, unknown>, coalesce: boolean) => Promise<void>
+  >(async () => {});
+
+  const performRequest = useCallback(
+    async (body: Record<string, unknown>, coalesce: boolean): Promise<void> => {
+      if (coalesce && inFlightRef.current) {
+        rerunRef.current = true;
+        return;
+      }
+      if (!coalesce && inFlightRef.current) return;
+      if (mountedRef.current) {
+        setBusy(true);
+        setError(null);
+      }
+      const request = (async () => {
+        try {
+          const res = await fetch("/api/chapter-preparation", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          const payload: unknown = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            const message =
+              isRecord(payload) && typeof payload.error === "string"
+                ? payload.error
+                : `Chapter preparation failed (${res.status})`;
+            throw new Error(message);
+          }
+          const nextStatus = isRecord(payload)
+            ? (parsePreparationStatus(payload.status) ??
+              parsePreparationStatus(payload))
+            : null;
+          if (mountedRef.current && nextStatus) setStatus(nextStatus);
+        } catch (err) {
+          if (mountedRef.current) {
+            setError(
+              err instanceof Error
+                ? err.message
+                : "Could not prepare chapters",
+            );
+          }
+        }
+      })();
+      inFlightRef.current = request;
+      try {
+        await request;
+      } finally {
+        if (inFlightRef.current === request) inFlightRef.current = null;
+        if (mountedRef.current) setBusy(false);
+        if (rerunRef.current && mountedRef.current) {
+          rerunRef.current = false;
+          void latestRequestRef.current({ action: "run" }, true);
+        }
+      }
+    },
+    [],
+  );
+  latestRequestRef.current = performRequest;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void performRequest({ action: "run" }, true);
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [performRequest]);
+
+  useEffect(() => {
+    if (!notifyHub) return;
+    const triggerRun = () => {
+      void performRequest({ action: "run" }, true);
+    };
+    const offs = [
+      notifyHub.subscribe("curriculum-changed", triggerRun),
+      notifyHub.subscribe("epistemic-changed", triggerRun),
+      notifyHub.subscribe("queue-changed", triggerRun),
+      notifyHub.onResync(triggerRun),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
+  }, [notifyHub, performRequest]);
+
+  const chapterSignature = chapters
+    .map((chapter) => `${chapter.courseId}:${chapter.chapterId}`)
+    .join("|");
+  const initialSignatureRef = useRef(chapterSignature);
+  useEffect(() => {
+    if (initialSignatureRef.current === chapterSignature) return;
+    initialSignatureRef.current = chapterSignature;
+    void performRequest({ action: "run" }, true);
+  }, [chapterSignature, performRequest]);
+
+  const statusByChapter = useMemo(() => {
+    const map = new Map<string, PreparationCandidate>();
+    for (const candidate of status?.chapters ?? []) {
+      map.set(candidate.chapterId, candidate);
+    }
+    return map;
+  }, [status]);
+
+  const failures = status?.failures ?? [];
+  const chapterIds = new Set(chapters.map((chapter) => chapter.chapterId));
+  const extraFailures = failures.filter(
+    (failure) => !chapterIds.has(failure.chapterId),
+  );
+
+  const handleRetry = (chapterId?: string) => {
+    if (busy || inFlightRef.current) return;
+    void performRequest(
+      {
+        action: "retry",
+        ...(chapterId ? { chapterId } : {}),
+      },
+      false,
+    );
+  };
+
+  const handleToggle = () => {
+    if (busy || inFlightRef.current) return;
+    const nextEnabled = !(status?.enabled ?? true);
+    void performRequest(
+      {
+        action: "set_enabled",
+        enabled: nextEnabled,
+      },
+      false,
+    );
+  };
+
+  const hasVisibleStatus =
+    status !== null &&
+    (status.enabled === false ||
+      status.running ||
+      status.failures.length > 0 ||
+      status.chapters.some((candidate) => candidate.status !== "ready"));
+
+  if (chapters.length === 0 && !hasVisibleStatus) return null;
+
+  const enabled = status?.enabled ?? true;
+  const preparing = busy || status?.running === true;
+  const statusTone = preparing
+    ? "info"
+    : failures.length > 0
+      ? "warning"
+      : "neutral";
+  const statusText = preparing
+    ? "Preparing concepts…"
+    : failures.length > 0
+      ? "Preparation needs attention"
+      : enabled
+        ? "Automatic prep on"
+        : "Automatic prep off";
 
   return (
     <section
@@ -22,33 +323,132 @@ export function NextChapters({
         <h2 className="text-base font-semibold text-ink-primary">
           Next chapters
         </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusDot tone={statusTone} label={statusText} />
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            data-testid="chapter-preparation-toggle"
+            aria-pressed={enabled}
+            disabled={busy}
+            onClick={handleToggle}
+          >
+            {enabled ? "Automatic prep: On" : "Automatic prep: Off"}
+          </Button>
+        </div>
       </div>
       <p className="text-sm leading-relaxed text-ink-secondary">
-        These chapters are still outlines. Materialize their concepts before
-        they can be scheduled. Nothing is generated automatically.
+        Materialize their concepts before they can be scheduled.{" "}
+        {status?.costNotice ?? DEFAULT_COST_NOTICE}
       </p>
+      {error && (
+        <p
+          role="alert"
+          data-testid="chapter-preparation-error"
+          className="mt-2 border-l-2 border-danger-fg bg-danger-subtle px-3 py-2 text-xs text-danger-fg"
+        >
+          {error}
+        </p>
+      )}
+      {failures.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-l-2 border-warning-border bg-warning-subtle px-3 py-2 text-xs text-ink-secondary">
+          <span data-testid="chapter-preparation-failures">
+            {failures.length} chapter{failures.length === 1 ? "" : "s"} could not
+            be prepared yet. Automatic retry backs off; manual retry skips the
+            wait.
+          </span>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            data-testid="chapter-preparation-retry"
+            disabled={busy}
+            onClick={() => handleRetry()}
+          >
+            Retry preparation
+          </Button>
+        </div>
+      )}
       <ul className="mt-2 flex flex-col divide-y divide-border-subtle border-y border-border-subtle">
-        {chapters.map((chapter) => (
+        {chapters.map((chapter) => {
+          const candidate = statusByChapter.get(chapter.chapterId);
+          const label = statusLabel(candidate);
+          const canRetry =
+            candidate?.status === "backoff" ||
+            (candidate?.status === "pending" && Boolean(candidate.reason));
+          return (
+            <li
+              key={`${chapter.courseId}:${chapter.chapterId}`}
+              data-testid={`today-next-chapter-${chapter.chapterId}`}
+              className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5"
+            >
+              <div className="min-w-0">
+                <p className="truncate text-base text-ink-primary">
+                  {chapter.title}
+                </p>
+                <p className="text-xs text-ink-secondary">
+                  {courseName(chapter.courseId)}
+                  {label ? (
+                    <>
+                      {" · "}
+                      <span
+                        data-testid={`today-next-chapter-status-${chapter.chapterId}`}
+                      >
+                        {label}
+                      </span>
+                    </>
+                  ) : null}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {canRetry && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    data-testid={`chapter-preparation-retry-${chapter.chapterId}`}
+                    disabled={busy}
+                    onClick={() => handleRetry(chapter.chapterId)}
+                  >
+                    Retry
+                  </Button>
+                )}
+                <TodayLink
+                  href={chapterHref(chapter.courseId, chapter.chapterId)}
+                  data-testid={`today-next-chapter-link-${chapter.chapterId}`}
+                  className="inline-flex h-6 shrink-0 items-center rounded-control px-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-hover hover:text-ink-primary"
+                >
+                  Prepare concepts
+                </TodayLink>
+              </div>
+            </li>
+          );
+        })}
+        {extraFailures.map((failure) => (
           <li
-            key={`${chapter.courseId}:${chapter.chapterId}`}
-            data-testid={`today-next-chapter-${chapter.chapterId}`}
+            key={`failure:${failure.chapterId}`}
+            data-testid={`chapter-preparation-failure-${failure.chapterId}`}
             className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5"
           >
             <div className="min-w-0">
               <p className="truncate text-base text-ink-primary">
-                {chapter.title}
+                {failure.title}
               </p>
               <p className="text-xs text-ink-secondary">
-                {courseName(chapter.courseId)}
+                {courseName(failure.courseId)} · {failure.message}
               </p>
             </div>
-            <TodayLink
-              href={chapterHref(chapter.courseId, chapter.chapterId)}
-              data-testid={`today-next-chapter-link-${chapter.chapterId}`}
-              className="inline-flex h-6 shrink-0 items-center rounded-control px-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-hover hover:text-ink-primary"
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-testid={`chapter-preparation-retry-${failure.chapterId}`}
+              disabled={busy}
+              onClick={() => handleRetry(failure.chapterId)}
             >
-              Prepare concepts
-            </TodayLink>
+              Retry
+            </Button>
           </li>
         ))}
       </ul>
