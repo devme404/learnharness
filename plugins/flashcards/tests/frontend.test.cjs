@@ -1339,6 +1339,37 @@ test('activation reports missing public host capabilities clearly', async () => 
   }
 });
 
+test('saved cards render raw math Markdown through host mountMarkdown in preview, scheduled review and practice', async () => {
+  const h = await setup();
+  try {
+    const question = 'Solve **$x^{2}$**?', answer = '$$\nx^2 = 4\n$$';
+    h.state.propositions[0].cues[0].question = question; h.state.propositions[0].cues[0].answer = answer;
+    h.overrides['next-review'] = async () => ({ ticket: { id: 't1', propositionId: 'p1', cueId: 'c1', question, propositionName: 'Fact one' }, remaining: 1 });
+    h.overrides['reveal-review'] = async () => ({ answer, intervals: { 1: 60000, 2: 300000, 3: 600000, 4: 86400000 } });
+    h.state.revision++; h.notify(); await flush(); openAll(h);
+
+    rowNode(h, 'deck:d1:p:p1:cue:c1').querySelector('button.fc-tree-label').click(); await flush();
+    let preview = document.querySelector('[role=dialog]'); assert.ok(preview);
+    assert.equal(preview.querySelector('.fc-review-card > .fc-markdown').textContent, question);
+    assert.equal(preview.querySelector('.fc-answer .fc-markdown').textContent, answer);
+    assert.ok(h.markdowns.some(item => item.text === question));
+    assert.ok(h.markdowns.some(item => item.text === answer));
+    click(h, 'Close', preview); await flush();
+
+    click(h, 'Review', rowNode(h, 'deck:d1')); await flush();
+    assert.ok(surfaceRoot(h).querySelector('.fc-review-card > .fc-markdown').textContent.includes(question));
+    click(h, 'Reveal answer', surfaceRoot(h)); await flush();
+    assert.equal(surfaceRoot(h).querySelector('.fc-answer .fc-markdown').textContent, answer);
+    closeSurface(h); await flush();
+
+    click(h, 'Practice all'); await flush();
+    assert.ok(surfaceRoot(h).querySelector('.fc-review-card > .fc-markdown').textContent.includes(question));
+    click(h, 'Reveal answer', surfaceRoot(h)); await flush();
+    assert.equal(surfaceRoot(h).querySelector('.fc-answer .fc-markdown').textContent, answer);
+    closeSurface(h);
+  } finally { h.dispose(); }
+});
+
 if (process.env.FLASHCARDS_BROWSER_FIXTURE) {
   const html = '<!doctype html><html><head><meta charset="utf-8"><style>' + fs.readFileSync(path.join(__dirname, '../src/styles.css'), 'utf8') + '</style></head><body><script type="module">' + source + '\nwindow.h = (' + fixture.toString() + ')(document); activate(window.h.ctx); window.h.mount();</script></body></html>';
   fs.writeFileSync(process.env.FLASHCARDS_BROWSER_FIXTURE, html);

@@ -5,6 +5,7 @@ const { openStore } = require('./store.cjs');
 const scheduler = require('./scheduler.cjs');
 const { statistics } = require('./statistics.cjs');
 const fileGeneration = require('./file-generation.cjs');
+const { canonicalQuestion } = require('./content-identity.cjs');
 
 const { graphInstructions: instructions, graphPromptFor: promptFor } = require('./generation-prompts.cjs');
 const resultSchema = {
@@ -22,6 +23,63 @@ const isLocal = p => p.origin === 'file' || p.origin === 'manual';
 const reviewConfiguration = s => fingerprint({ retention: s.retention, learningSteps: s.learningSteps, relearningSteps: s.relearningSteps, dayStart: s.dayStart, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 const fail = (message) => { throw new Error(message); };
 function requiredText(value, label) { if (typeof value !== 'string' || !value.trim()) fail(`${label} must not be blank.`); return value; }
+const candidateQuestionKey = question => fingerprint(canonicalQuestion(question));
+function liveCueTarget(s, entry) {
+  const p = s.propositions[entry.propositionId];
+  const c = p?.cues.find(cue => cue.id === entry.cueId && !cue.deleted);
+  return p && c ? { propositionId: p.id, cueId: c.id } : null;
+}
+function propositionNodeIds(p) {
+  return new Set([p.id, p.sourceNodeId, p.nodeId, p.snapshot?.id].filter(key => typeof key === 'string' && key));
+}
+function compatibleNode(p, nodeId) {
+  if (!nodeId) return true;
+  if (propositionNodeIds(p).has(nodeId)) return true;
+  return isLocal(p) && !p.sourceNodeId && !p.nodeId && !p.snapshot?.id;
+}
+function findContentMatch(s, canonical, nodeId) {
+  for (const p of Object.values(s.propositions)) {
+    if (!compatibleNode(p, nodeId)) continue;
+    for (const cue of p.cues) if (!cue.deleted && canonicalQuestion(cue.question) === canonical) return { propositionId: p.id, cueId: cue.id };
+  }
+  return null;
+}
+function candidateIndex(s) {
+  const sourceMap = new Map(), contentMap = new Map(), ignoredSources = new Set(), ignoredQuestions = new Map();
+  for (const p of Object.values(s.propositions)) for (const cue of p.cues) {
+    if (cue.deleted) continue;
+    const target = { propositionId: p.id, cueId: cue.id };
+    if (typeof cue.sourceKey === 'string' && cue.sourceKey.trim() && !sourceMap.has(cue.sourceKey.trim())) sourceMap.set(cue.sourceKey.trim(), target);
+    const canonical = canonicalQuestion(cue.question);
+    if (canonical) {
+      const matches = contentMap.get(canonical) ?? [];
+      matches.push({ ...target, nodeIds: propositionNodeIds(p), unbound: isLocal(p) && !p.sourceNodeId && !p.nodeId && !p.snapshot?.id });
+      contentMap.set(canonical, matches);
+    }
+  }
+  for (const entry of s.candidateSources ?? []) {
+    if (!entry || typeof entry.sourceKey !== 'string' || !entry.sourceKey.trim()) continue;
+    const target = liveCueTarget(s, entry);
+    if (target) sourceMap.set(entry.sourceKey.trim(), target);
+  }
+  for (const entry of s.ignoredCandidates ?? []) {
+    if (!entry || typeof entry.sourceKey !== 'string' || !entry.sourceKey.trim()) continue;
+    ignoredSources.add(entry.sourceKey.trim());
+    if (typeof entry.questionKey === 'string' && entry.questionKey) {
+      const nodes = ignoredQuestions.get(entry.questionKey) ?? [];
+      nodes.push(entry.nodeId);
+      ignoredQuestions.set(entry.questionKey, nodes);
+    }
+  }
+  return { sourceMap, contentMap, ignoredSources, ignoredQuestions };
+}
+function compatibleIgnoredNode(entryNodeId, nodeId) {
+  return !entryNodeId || !nodeId || entryNodeId === nodeId;
+}
+function ignoredCandidate(s, sourceKey, questionKey, nodeId) {
+  return (s.ignoredCandidates ?? []).some(entry => entry && (entry.sourceKey === sourceKey ||
+    (entry.questionKey === questionKey && compatibleIgnoredNode(entry.nodeId, nodeId))));
+}
 function validateSettings(patch, old) {
   const allowed = new Set(['retention', 'learningSteps', 'relearningSteps', 'dayStart', 'chunkBudget', 'modelOverride', 'thinkingOverride']);
   for (const key of Object.keys(patch)) if (!allowed.has(key)) fail(`Unsupported setting: ${key}`);
@@ -306,19 +364,24 @@ function activate(ctx) {
       if (prior.hash !== hash) fail('This request ID was already used for different work.');
       return { state: view(), propositionId: prior.propositionId, cueId: prior.cueId, sourceKey: data.sourceKey, deduplicated: true };
     }
+    const canonical = canonicalQuestion(data.question), questionKey = fingerprint(canonical);
     const savedSource = (store.get().candidateSources ?? []).find(entry => entry.sourceKey === data.sourceKey);
     if (savedSource) {
-      const p = store.get().propositions[savedSource.propositionId];
-      const c = p?.cues.find(cue => cue.id === savedSource.cueId && !cue.deleted);
-      if (p && c) return { state: view(), propositionId: p.id, cueId: c.id, sourceKey: data.sourceKey, deduplicated: true };
+      const target = liveCueTarget(store.get(), savedSource);
+      if (target) return { state: view(), propositionId: target.propositionId, cueId: target.cueId, sourceKey: data.sourceKey, deduplicated: true };
     }
+    const existingContent = findContentMatch(store.get(), canonical, data.nodeId);
+    if (existingContent) return { state: view(), propositionId: existingContent.propositionId, cueId: existingContent.cueId, sourceKey: data.sourceKey, deduplicated: true };
+    if (ignoredCandidate(store.get(), data.sourceKey, questionKey, data.nodeId)) fail('This candidate was ignored.');
     const created = change(s => {
       const existingSource = (s.candidateSources ?? []).find(entry => entry.sourceKey === data.sourceKey);
       if (existingSource) {
-        const p = s.propositions[existingSource.propositionId];
-        const c = p?.cues.find(cue => cue.id === existingSource.cueId && !cue.deleted);
-        if (p && c) return { propositionId: p.id, cueId: c.id, deduplicated: true };
+        const target = liveCueTarget(s, existingSource);
+        if (target) return { propositionId: target.propositionId, cueId: target.cueId, deduplicated: true };
       }
+      const contentMatch = findContentMatch(s, canonical, data.nodeId);
+      if (contentMatch) return { propositionId: contentMatch.propositionId, cueId: contentMatch.cueId, deduplicated: true };
+      if (ignoredCandidate(s, data.sourceKey, questionKey, data.nodeId)) fail('This candidate was ignored.');
       const destinationDeck = () => {
         if (data.deckId) return deck(s, data.deckId);
         let d = s.decks.find(candidate => candidate.name === data.deckName);
@@ -354,20 +417,56 @@ function activate(ctx) {
   function candidateStatus(input) {
     const keys = input.sourceKeys === undefined ? undefined : input.sourceKeys;
     if (keys !== undefined && (!Array.isArray(keys) || keys.some(key => typeof key !== 'string' || !key.trim()))) fail('Invalid source keys.');
+    const candidatesInput = input.candidates === undefined ? [] : input.candidates;
+    if (!Array.isArray(candidatesInput)) fail('Invalid candidates.');
+    const candidates = candidatesInput.map(candidate => {
+      if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) fail('Invalid candidate.');
+      const sourceKey = requiredText(candidate.sourceKey, 'Source key').trim();
+      const question = requiredText(candidate.question, 'Question');
+      if (candidate.answer !== undefined && typeof candidate.answer !== 'string') fail('Candidate answer must be a string.');
+      if (candidate.nodeId !== undefined && candidate.nodeId !== null && typeof candidate.nodeId !== 'string') fail('Invalid candidate node ID.');
+      const nodeId = typeof candidate.nodeId === 'string' && candidate.nodeId.trim() ? candidate.nodeId.trim() : undefined;
+      const canonical = canonicalQuestion(question);
+      return { sourceKey, canonical, questionKey: fingerprint(canonical), nodeId };
+    });
     const wanted = keys ? new Set(keys.map(key => key.trim())) : null;
-    const s = store.get(), saved = {}, sources = [];
+    const s = store.get(), saved = {}, sources = [], index = candidateIndex(s);
     for (const entry of s.candidateSources ?? []) {
       if (wanted && !wanted.has(entry.sourceKey)) continue;
-      const p = s.propositions[entry.propositionId];
-      const c = p?.cues.find(cue => cue.id === entry.cueId && !cue.deleted);
-      if (!p || !c) continue;
-      saved[entry.sourceKey] = { propositionId: p.id, cueId: c.id };
-      sources.push({ sourceKey: entry.sourceKey, propositionId: p.id, cueId: c.id });
+      const target = liveCueTarget(s, entry);
+      if (!target) continue;
+      saved[entry.sourceKey] = target;
+      sources.push({ sourceKey: entry.sourceKey, ...target });
     }
-    return { saved, sources };
+    const order = [], suppressed = new Set();
+    const suppress = key => { if (key && !suppressed.has(key)) { suppressed.add(key); order.push(key); } };
+    if (wanted) for (const key of keys.map(value => value.trim())) {
+      if (index.sourceMap.has(key) || index.ignoredSources.has(key)) suppress(key);
+    }
+    for (const candidate of candidates) {
+      const contentMatch = (index.contentMap.get(candidate.canonical) ?? []).some(target => !candidate.nodeId || target.nodeIds.has(candidate.nodeId) || target.unbound);
+      const ignoredContent = (index.ignoredQuestions.get(candidate.questionKey) ?? []).some(nodeId => compatibleIgnoredNode(nodeId, candidate.nodeId));
+      if (index.sourceMap.has(candidate.sourceKey) || index.ignoredSources.has(candidate.sourceKey) ||
+        contentMatch || ignoredContent) suppress(candidate.sourceKey);
+    }
+    return { saved, sources, suppressedSourceKeys: order };
   }
   register('candidate-status', candidateStatus);
   register('get-candidate-status', candidateStatus);
+  register('ignore-candidate', input => {
+    requiredText(input.sourceKey, 'Source key');
+    const data = candidateInput(input);
+    const questionKey = candidateQuestionKey(data.question);
+    const sameIgnore = entry => entry && entry.sourceKey === data.sourceKey && entry.questionKey === questionKey && (entry.nodeId ?? undefined) === (data.nodeId ?? undefined);
+    const existing = (store.get().ignoredCandidates ?? []).some(sameIgnore);
+    if (!existing) change(s => {
+      s.ignoredCandidates ??= [];
+      if (!s.ignoredCandidates.some(sameIgnore)) {
+        s.ignoredCandidates.push({ sourceKey: data.sourceKey, questionKey, ...(data.nodeId ? { nodeId: data.nodeId } : {}) });
+      }
+    }, 'changed');
+    return { state: view(), sourceKey: data.sourceKey, ignored: true, ok: true };
+  });
   register('save-deck', patch => {
     change(s => {
       const d = deck(s, patch.id);

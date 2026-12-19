@@ -54,6 +54,14 @@ function migrate(state) {
       changed = true;
     }
   }
+  if (state.ignoredCandidates !== undefined && !Array.isArray(state.ignoredCandidates)) throw new Error('Unsupported or invalid Flashcards data. No data was changed.');
+  if (Array.isArray(state.ignoredCandidates)) {
+    const remaining = state.ignoredCandidates.filter(entry => entry && typeof entry.sourceKey === 'string' && entry.sourceKey.trim() && typeof entry.questionKey === 'string' && entry.questionKey);
+    if (remaining.length !== state.ignoredCandidates.length) {
+      if (remaining.length) state.ignoredCandidates = remaining; else delete state.ignoredCandidates;
+      changed = true;
+    }
+  }
   return changed;
 }
 const defaults = () => ({ retention: 0.9, learningSteps: [1, 10], relearningSteps: [10], dayStart: 4, fuzz: false, chunkBudget: 4000, modelOverride: null });
