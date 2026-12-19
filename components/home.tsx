@@ -29,6 +29,7 @@ import type { EnergyLevel, QueueItem } from "@/src/core";
 import { learningDateIso, queueItemLaunchPayload } from "@/src/core";
 import { useLearningRollover } from "./use-learning-rollover";
 import { WholeCourseDiagnostic } from "./whole-course-diagnostic";
+import { ModelEffectivenessPanel } from "./model-effectiveness-panel";
 
 /**
  * Home (`/`) — strictly the Today Focus Brief: renders the editorial TopBar,
@@ -393,6 +394,8 @@ export function Home({
 						rolloverError={rollover.error}
 						onRetryRollover={rollover.retry}
 					/>
+
+					<ModelEffectivenessPanel />
 				</main>
 				<SurfaceRegion target={surfaceTarget} />
 			</div>
