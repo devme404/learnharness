@@ -45,9 +45,9 @@ export const MODEL_EFFECTIVENESS_LIMITATIONS: readonly string[] = [
 	"Teacher = teaching sessions; examiner = practice sessions. Course is explicit chat binding only.",
 	"Latency is the learner-answer timestamp to the end of the responding assistant turn; missing assistant duration uses only an exact matching turn completion record, otherwise it stays missing.",
 	"Problem time comes only from explicitly measured, submitted timer records.",
-	"Follow-up 24h/7d counts only the first chronological eligible independent, no-hint, cross-session ledger-recorded retry at or after the window for the same explicit course and node.",
+	"Follow-up 24h/7d counts only the first chronological eligible independent, no-hint, cross-session ledger-recorded retry at or after the window for the same explicit course and node; its denominator counts each unique retry occurrence (session + tool call) once per model/provider, role and course group, never once per node or repeated baseline, and mixed multi-node verdicts count as success only when every matched verdict passes.",
 	"Follow-up baselines require ledger-recorded evidence: teacher graded quiz answers, or examiner ledger-recorded practice outcomes; null-course and synthetic sources are excluded.",
-	"High-confidence error recurrence uses the first eligible independent no-hint delayed (>=24h) cross-session retry under the same ledger, explicit-course and node criteria; bypassed attempts are excluded and a later success never replaces a failed first retest.",
+	"High-confidence error recurrence uses the first eligible independent no-hint delayed (>=24h) cross-session retry under the same ledger, explicit-course and node criteria; its denominator counts each unique retry occurrence (session + tool call) once per model/provider, role and course group, any matched multi-node failure counts as recurrence, and bypassed attempts are excluded so a later success never replaces a failed first retest.",
 ];
 
 export type ModelEffectivenessRole = "teacher" | "examiner";
@@ -287,6 +287,10 @@ function courseNodeKey(courseId: string | null, nodeId: string): string {
 	return `${courseId ?? ""}\u0000${nodeId}`;
 }
 
+function courseOccurrenceKey(courseId: string | null, occurrenceId: string): string {
+	return `${courseId ?? ""}\u0000${occurrenceId}`;
+}
+
 function normalizeLookupText(value: string): string {
 	return value.trim().toLowerCase().replace(/\s+/g, " ");
 }
@@ -505,6 +509,7 @@ function resolveExplicitTeachingNode(
 interface EvidenceItem {
 	key: string;
 	baseEventId: string;
+	occurrenceId: string;
 	courseId: string | null;
 	nodeId: string;
 	timestampMs: number | null;
@@ -533,6 +538,62 @@ function splitLedgerEventId(
 	const callId = eventId.slice(separator + 1, eventId.length - suffix.length);
 	if (!callId) return null;
 	return { chatId, callId };
+}
+
+function ledgerOccurrenceId(
+	eventId: string,
+	nodeId: string,
+	parsed: { chatId: string; callId: string } | null,
+): string {
+	if (parsed) return `${parsed.chatId}:${parsed.callId}`;
+	const suffix = `:${nodeId}`;
+	if (eventId.endsWith(suffix) && eventId.length > suffix.length) {
+		return eventId.slice(0, -suffix.length);
+	}
+	return eventId;
+}
+
+function isSyntheticEvidenceItem(item: EvidenceItem): boolean {
+	const owner = item.modelOwner;
+	if (owner) {
+		if (
+			owner.provider === "synthetic" ||
+			owner.model === "synthetic-conclude" ||
+			owner.model.startsWith("synthetic-")
+		) {
+			return true;
+		}
+	}
+	if (item.sourceKind === "synthetic" || item.sourceKind.startsWith("synthetic-")) {
+		return true;
+	}
+	if (item.baseEventId.includes("call_conc_")) return true;
+	return false;
+}
+
+function evidenceSessionId(item: EvidenceItem): string {
+	const separator = item.baseEventId.indexOf(":");
+	return separator > 0 ? item.baseEventId.slice(0, separator) : item.baseEventId;
+}
+
+function isEligibleOccurrenceVerdict(item: EvidenceItem): boolean {
+	return (
+		item.ledgerRecorded &&
+		item.directAttempt &&
+		item.hintRung === 0 &&
+		item.timestampMs !== null &&
+		item.status !== "bypassed" &&
+		item.errorKind !== "regime_bypassed" &&
+		!isSyntheticEvidenceItem(item)
+	);
+}
+
+function occurrenceVerdicts(
+	occurrenceItems: ReadonlyArray<EvidenceItem> | undefined,
+	fallback: EvidenceItem,
+): EvidenceItem[] {
+	const eligible = (occurrenceItems ?? []).filter(isEligibleOccurrenceVerdict);
+	return eligible.length > 0 ? eligible : [fallback];
 }
 
 function ledgerEventAllowed(event: EpistemicEvent): boolean {
@@ -642,40 +703,17 @@ function followUpMetric(
 	initialItems: ReadonlyArray<EvidenceItem>,
 	windowMs: number,
 	evidenceByCourseNode: ReadonlyMap<string, EvidenceItem[]>,
+	evidenceByCourseOccurrence: ReadonlyMap<string, EvidenceItem[]>,
 	minSample: number,
 ): RatioMetric {
-	let numerator = 0;
-	let denominator = 0;
 	let missing = 0;
-
-	const isSyntheticSource = (item: EvidenceItem): boolean => {
-		const owner = item.modelOwner;
-		if (owner) {
-			if (
-				owner.provider === "synthetic" ||
-				owner.model === "synthetic-conclude" ||
-				owner.model.startsWith("synthetic-")
-			) {
-				return true;
-			}
-		}
-		if (item.sourceKind === "synthetic" || item.sourceKind.startsWith("synthetic-")) {
-			return true;
-		}
-		if (item.baseEventId.includes("call_conc_")) return true;
-		return false;
-	};
-
-	const sessionIdFor = (item: EvidenceItem): string => {
-		const separator = item.baseEventId.indexOf(":");
-		return separator > 0 ? item.baseEventId.slice(0, separator) : item.baseEventId;
-	};
+	const matchedOccurrences = new Map<string, boolean>();
 
 	const isEligibleBaseline = (item: EvidenceItem): boolean => {
 		if (!item.ledgerRecorded) return false;
 		if (!item.courseId) return false;
 		if (item.status === "bypassed" || item.errorKind === "regime_bypassed") return false;
-		if (isSyntheticSource(item)) return false;
+		if (isSyntheticEvidenceItem(item)) return false;
 		return true;
 	};
 
@@ -693,8 +731,8 @@ function followUpMetric(
 		if (candidate.status === "bypassed" || candidate.errorKind === "regime_bypassed") {
 			return false;
 		}
-		if (isSyntheticSource(candidate)) return false;
-		if (sessionIdFor(candidate) === sessionIdFor(item)) return false;
+		if (isSyntheticEvidenceItem(candidate)) return false;
+		if (evidenceSessionId(candidate) === evidenceSessionId(item)) return false;
 		return true;
 	};
 
@@ -727,13 +765,24 @@ function followUpMetric(
 			missing++;
 			continue;
 		}
+		const occurrenceKey = courseOccurrenceKey(item.courseId, firstAttempt.occurrenceId);
+		if (matchedOccurrences.has(occurrenceKey)) continue;
+		const verdicts = occurrenceVerdicts(
+			evidenceByCourseOccurrence.get(occurrenceKey),
+			firstAttempt,
+		);
+		const allPass = verdicts.every(
+			(verdict) =>
+				verdict.status === "demonstrated" &&
+				verdict.errorKind !== "regime_bypassed",
+		);
+		matchedOccurrences.set(occurrenceKey, allPass);
+	}
+	let numerator = 0;
+	let denominator = 0;
+	for (const allPass of matchedOccurrences.values()) {
 		denominator++;
-		if (
-			firstAttempt.status === "demonstrated" &&
-			firstAttempt.errorKind !== "regime_bypassed"
-		) {
-			numerator++;
-		}
+		if (allPass) numerator++;
 	}
 	return ratioMetric(numerator, denominator, missing, minSample);
 }
@@ -741,6 +790,7 @@ function followUpMetric(
 function finalizeGroup(
 	acc: GroupAccumulator,
 	evidenceByCourseNode: ReadonlyMap<string, EvidenceItem[]>,
+	evidenceByCourseOccurrence: ReadonlyMap<string, EvidenceItem[]>,
 	minSample: number,
 ): ModelEffectivenessGroup {
 	let correct = 0;
@@ -770,37 +820,16 @@ function finalizeGroup(
 		followUpBaselineItems,
 		MODEL_EFFECTIVENESS_FOLLOW_UP_24H_MS,
 		evidenceByCourseNode,
+		evidenceByCourseOccurrence,
 		minSample,
 	);
 	const follow7d = followUpMetric(
 		followUpBaselineItems,
 		MODEL_EFFECTIVENESS_FOLLOW_UP_7D_MS,
 		evidenceByCourseNode,
+		evidenceByCourseOccurrence,
 		minSample,
 	);
-
-	const isSyntheticSource = (item: EvidenceItem): boolean => {
-		const owner = item.modelOwner;
-		if (owner) {
-			if (
-				owner.provider === "synthetic" ||
-				owner.model === "synthetic-conclude" ||
-				owner.model.startsWith("synthetic-")
-			) {
-				return true;
-			}
-		}
-		if (item.sourceKind === "synthetic" || item.sourceKind.startsWith("synthetic-")) {
-			return true;
-		}
-		if (item.baseEventId.includes("call_conc_")) return true;
-		return false;
-	};
-
-	const sessionIdFor = (item: EvidenceItem): string => {
-		const separator = item.baseEventId.indexOf(":");
-		return separator > 0 ? item.baseEventId.slice(0, separator) : item.baseEventId;
-	};
 
 	const firstEligibleDelayedRetry = (
 		item: EvidenceItem,
@@ -826,8 +855,8 @@ function finalizeGroup(
 			) {
 				continue;
 			}
-			if (isSyntheticSource(candidate)) continue;
-			if (sessionIdFor(candidate) === sessionIdFor(item)) continue;
+			if (isSyntheticEvidenceItem(candidate)) continue;
+			if (evidenceSessionId(candidate) === evidenceSessionId(item)) continue;
 			if (firstAttempt === null) {
 				firstAttempt = candidate;
 				continue;
@@ -845,15 +874,14 @@ function finalizeGroup(
 	};
 
 	let initialHighConfidenceMisses = 0;
-	let recurrenceNumerator = 0;
-	let recurrenceDenominator = 0;
 	let recurrenceMissing = 0;
+	const recurrenceOccurrences = new Map<string, boolean>();
 	for (const item of acc.evidenceItems) {
 		if (item.status === "demonstrated") continue;
 		if (item.status === "bypassed" || item.errorKind === "regime_bypassed") continue;
 		if (item.confidence === null || item.confidence < MODEL_EFFECTIVENESS_HIGH_CONFIDENCE) continue;
 		if (!item.ledgerRecorded || !item.courseId) continue;
-		if (isSyntheticSource(item)) continue;
+		if (isSyntheticEvidenceItem(item)) continue;
 		initialHighConfidenceMisses++;
 		if (item.timestampMs === null) {
 			recurrenceMissing++;
@@ -864,8 +892,20 @@ function finalizeGroup(
 			recurrenceMissing++;
 			continue;
 		}
+		const occurrenceKey = courseOccurrenceKey(item.courseId, retry.occurrenceId);
+		if (recurrenceOccurrences.has(occurrenceKey)) continue;
+		const verdicts = occurrenceVerdicts(
+			evidenceByCourseOccurrence.get(occurrenceKey),
+			retry,
+		);
+		const anyFailure = verdicts.some((verdict) => verdict.status !== "demonstrated");
+		recurrenceOccurrences.set(occurrenceKey, anyFailure);
+	}
+	let recurrenceNumerator = 0;
+	let recurrenceDenominator = 0;
+	for (const anyFailure of recurrenceOccurrences.values()) {
 		recurrenceDenominator++;
-		if (retry.status !== "demonstrated") recurrenceNumerator++;
+		if (anyFailure) recurrenceNumerator++;
 	}
 	const recurrence = ratioMetric(
 		recurrenceNumerator,
@@ -1225,6 +1265,7 @@ export function buildModelEffectivenessReport(
 							const item: EvidenceItem = {
 								key,
 								baseEventId,
+								occurrenceId: `${record.id}:${pose.callId}`,
 								courseId: index.courseId,
 								nodeId,
 								timestampMs: answeredAtMs,
@@ -1328,6 +1369,7 @@ export function buildModelEffectivenessReport(
 					const item: EvidenceItem = {
 						key,
 						baseEventId,
+						occurrenceId: `${record.id}:${event.callId}`,
 						courseId: index.courseId,
 						nodeId: attrNodeId,
 						timestampMs: event.atMs ?? problem.atMs ?? null,
@@ -1509,6 +1551,7 @@ export function buildModelEffectivenessReport(
 		const item: EvidenceItem = {
 			key: itemKey,
 			baseEventId: event.eventId,
+			occurrenceId: ledgerOccurrenceId(event.eventId, nodeId, entry.parsed),
 			courseId,
 			nodeId,
 			timestampMs: parseTimestampMs(event.timestamp),
@@ -1542,11 +1585,16 @@ export function buildModelEffectivenessReport(
 		if (item.gradedQuiz && item.ledgerRecorded) totals.ledgerRecordedQuizzes++;
 	}
 	const evidenceByCourseNode = new Map<string, EvidenceItem[]>();
+	const evidenceByCourseOccurrence = new Map<string, EvidenceItem[]>();
 	for (const item of allEvidence) {
 		const key = courseNodeKey(item.courseId, item.nodeId);
 		const list = evidenceByCourseNode.get(key);
 		if (list) list.push(item);
 		else evidenceByCourseNode.set(key, [item]);
+		const occurrenceKey = courseOccurrenceKey(item.courseId, item.occurrenceId);
+		const occurrenceList = evidenceByCourseOccurrence.get(occurrenceKey);
+		if (occurrenceList) occurrenceList.push(item);
+		else evidenceByCourseOccurrence.set(occurrenceKey, [item]);
 	}
 
 	// 6. Group by actual assistant model/provider, role, and explicit course.
@@ -1572,7 +1620,7 @@ export function buildModelEffectivenessReport(
 	}
 
 	const finalized = [...groups.values()].map((acc) =>
-		finalizeGroup(acc, evidenceByCourseNode, minSample),
+		finalizeGroup(acc, evidenceByCourseNode, evidenceByCourseOccurrence, minSample),
 	);
 	const priority = (group: ModelEffectivenessGroup): number =>
 		group.samples.evidence +

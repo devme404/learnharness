@@ -756,6 +756,239 @@ describe("model effectiveness — real evidence semantics", () => {
 	});
 });
 
+describe("model effectiveness — unique delayed retest occurrences", () => {
+	it("counts one independent delayed retest once across six repeated teaching baselines per window", () => {
+		const chat = teachChat({
+			id: "chat_dup_teach",
+			courseId: "course_dup",
+			targetNodeIds: ["n_dup"],
+			messages: [],
+		});
+		const messages: LhMessage[] = [user("dup_u0", T0)];
+		const ledgerEvents: EpistemicEvent[] = [];
+		for (let i = 0; i < 6; i++) {
+			const poseAt = T0 + 1_000 + i * 10_000;
+			const answerAt = poseAt + 1_000;
+			messages.push(
+				assistant(`dup_pose_${i}`, poseAt, "prov-dup", "model-dup", [
+					quizCall(`dq${i}`, "plan-dup", "n_dup"),
+				]),
+				quizAnswerResult(`dup_ans_${i}`, answerAt, `dq${i}`, true, 80),
+				assistant(`dup_resp_${i}`, answerAt + 500, "prov-dup", "model-dup", [
+					{ type: "text", text: "ok" },
+				]),
+				user(`dup_u${i + 1}`, answerAt + 3_000),
+			);
+			ledgerEvents.push(
+				event({
+					eventId: `${chat.id}:dq${i}:n_dup`,
+					timestamp: iso(answerAt),
+					courseId: "course_dup",
+					nodeId: "n_dup",
+					sourceKind: "teach_check",
+					status: "demonstrated",
+					confidence: 0.8,
+				}),
+			);
+		}
+		const teach = { ...chat, messages };
+		const report = buildModelEffectivenessReport({
+			chats: [{ record: teach }],
+			events: [
+				...ledgerEvents,
+				// Same-session retry is excluded even though it is earlier.
+				event({
+					eventId: `${teach.id}:call_same:n_dup`,
+					timestamp: iso(T0 + 30 * HOUR),
+					courseId: "course_dup",
+					nodeId: "n_dup",
+					status: "failed",
+				}),
+				// First independent eligible retry wins over the later failure.
+				event({
+					eventId: "chat_dup_retest:call_first:n_dup",
+					timestamp: iso(T0 + 2 * DAY),
+					courseId: "course_dup",
+					nodeId: "n_dup",
+					status: "demonstrated",
+				}),
+				event({
+					eventId: "chat_dup_retest_late:call_late:n_dup",
+					timestamp: iso(T0 + 3 * DAY),
+					courseId: "course_dup",
+					nodeId: "n_dup",
+					status: "failed",
+				}),
+				// Separate 7d window occurrence, still counted once for all baselines.
+				event({
+					eventId: "chat_dup_retest_7d:call_7d:n_dup",
+					timestamp: iso(T0 + 8 * DAY),
+					courseId: "course_dup",
+					nodeId: "n_dup",
+					status: "demonstrated",
+				}),
+			],
+		});
+		const group = groupFor(report, "prov-dup", "model-dup", "teacher", "course_dup");
+		assert.equal(group.gradedTeachingQuiz.total, 6);
+		assert.equal(group.gradedTeachingQuiz.correct, 6);
+		assert.equal(group.gradedTeachingQuiz.ledgerRecorded, 6);
+		assert.equal(group.followUp24h.state, "observed");
+		assert.equal(group.followUp24h.numerator, 1);
+		assert.equal(group.followUp24h.denominator, 1);
+		assert.equal(group.samples.followUp24h, 1);
+		assert.equal(group.followUp7d.state, "observed");
+		assert.equal(group.followUp7d.numerator, 1);
+		assert.equal(group.followUp7d.denominator, 1);
+		assert.equal(group.samples.followUp7d, 1);
+	});
+
+	it("uses conservative mixed multi-node verdicts for follow-up and recurrence while keeping raw initial counts", () => {
+		const chat = teachChat({
+			id: "chat_mix_teach",
+			courseId: "course_mix",
+			targetNodeIds: ["n_mix"],
+			messages: [
+				user("mix_u0", T0),
+				assistant("mix_pose_1", T0 + 1_000, "prov-mix", "model-mix", [
+					quizCall("mix_q1", "plan-mix", "n_mix"),
+				]),
+				quizAnswerResult("mix_ans_1", T0 + 2_000, "mix_q1", false, 90),
+				assistant("mix_resp_1", T0 + 2_500, "prov-mix", "model-mix", [
+					{ type: "text", text: "ok" },
+				]),
+				user("mix_u1", T0 + 5_000),
+				assistant("mix_pose_2", T0 + 10_000, "prov-mix", "model-mix", [
+					quizCall("mix_q2", "plan-mix", "n_mix"),
+				]),
+				quizAnswerResult("mix_ans_2", T0 + 11_000, "mix_q2", false, 90),
+				assistant("mix_resp_2", T0 + 11_500, "prov-mix", "model-mix", [
+					{ type: "text", text: "ok" },
+				]),
+				user("mix_u2", T0 + 14_000),
+			],
+		});
+		const report = buildModelEffectivenessReport({
+			chats: [{ record: chat }],
+			events: [
+				event({
+					eventId: `${chat.id}:mix_q1:n_mix`,
+					timestamp: iso(T0 + 2_000),
+					courseId: "course_mix",
+					nodeId: "n_mix",
+					sourceKind: "teach_check",
+					status: "failed",
+					confidence: 0.9,
+				}),
+				event({
+					eventId: `${chat.id}:mix_q2:n_mix`,
+					timestamp: iso(T0 + 11_000),
+					courseId: "course_mix",
+					nodeId: "n_mix",
+					sourceKind: "teach_check",
+					status: "failed",
+					confidence: 0.9,
+				}),
+				// One retest occurrence (same session + tool call) with mixed node verdicts.
+				event({
+					eventId: "chat_mix_retest:call_mix:n_mix",
+					timestamp: iso(T0 + 2 * DAY),
+					courseId: "course_mix",
+					nodeId: "n_mix",
+					status: "demonstrated",
+				}),
+				event({
+					eventId: "chat_mix_retest:call_mix:n_other",
+					timestamp: iso(T0 + 2 * DAY + 60_000),
+					courseId: "course_mix",
+					nodeId: "n_other",
+					status: "failed",
+				}),
+			],
+		});
+		const group = groupFor(report, "prov-mix", "model-mix", "teacher", "course_mix");
+		assert.equal(group.gradedTeachingQuiz.total, 2);
+		assert.equal(group.highConfidenceErrorRecurrence.initialHighConfidenceMisses, 2);
+		assert.equal(group.samples.highConfidenceErrorRecurrence, 2);
+		assert.equal(group.followUp24h.state, "observed");
+		assert.equal(group.followUp24h.numerator, 0);
+		assert.equal(group.followUp24h.denominator, 1);
+		assert.equal(group.highConfidenceErrorRecurrence.state, "observed");
+		assert.equal(group.highConfidenceErrorRecurrence.numerator, 1);
+		assert.equal(group.highConfidenceErrorRecurrence.denominator, 1);
+	});
+
+	it("counts one all-pass multi-node retest occurrence once across nodes", () => {
+		const chat = teachChat({
+			id: "chat_multi_teach",
+			courseId: "course_multi",
+			targetNodeIds: ["n_a", "n_b"],
+			messages: [
+				user("multi_u0", T0),
+				assistant("multi_pose_1", T0 + 1_000, "prov-multi", "model-multi", [
+					quizCall("multi_q1", "plan-multi", "n_a"),
+				]),
+				quizAnswerResult("multi_ans_1", T0 + 2_000, "multi_q1", true, 80),
+				assistant("multi_resp_1", T0 + 2_500, "prov-multi", "model-multi", [
+					{ type: "text", text: "ok" },
+				]),
+				user("multi_u1", T0 + 5_000),
+				assistant("multi_pose_2", T0 + 10_000, "prov-multi", "model-multi", [
+					quizCall("multi_q2", "plan-multi", "n_b"),
+				]),
+				quizAnswerResult("multi_ans_2", T0 + 11_000, "multi_q2", true, 80),
+				assistant("multi_resp_2", T0 + 11_500, "prov-multi", "model-multi", [
+					{ type: "text", text: "ok" },
+				]),
+				user("multi_u2", T0 + 14_000),
+			],
+		});
+		const report = buildModelEffectivenessReport({
+			chats: [{ record: chat }],
+			events: [
+				event({
+					eventId: `${chat.id}:multi_q1:n_a`,
+					timestamp: iso(T0 + 2_000),
+					courseId: "course_multi",
+					nodeId: "n_a",
+					sourceKind: "teach_check",
+					status: "demonstrated",
+					confidence: 0.8,
+				}),
+				event({
+					eventId: `${chat.id}:multi_q2:n_b`,
+					timestamp: iso(T0 + 11_000),
+					courseId: "course_multi",
+					nodeId: "n_b",
+					sourceKind: "teach_check",
+					status: "demonstrated",
+					confidence: 0.8,
+				}),
+				event({
+					eventId: "chat_multi_retest:call_multi:n_a",
+					timestamp: iso(T0 + 2 * DAY),
+					courseId: "course_multi",
+					nodeId: "n_a",
+					status: "demonstrated",
+				}),
+				event({
+					eventId: "chat_multi_retest:call_multi:n_b",
+					timestamp: iso(T0 + 2 * DAY + 60_000),
+					courseId: "course_multi",
+					nodeId: "n_b",
+					status: "demonstrated",
+				}),
+			],
+		});
+		const group = groupFor(report, "prov-multi", "model-multi", "teacher", "course_multi");
+		assert.equal(group.gradedTeachingQuiz.total, 2);
+		assert.equal(group.followUp24h.state, "observed");
+		assert.equal(group.followUp24h.numerator, 1);
+		assert.equal(group.followUp24h.denominator, 1);
+		assert.equal(group.samples.followUp24h, 1);
+	});
+});
+
 describe("model effectiveness — server and API aggregate surface", () => {
 	it("reads saved chats, ledger and measured practice timing without exposing transcripts", async () => {
 		const { chatStore } = await import("../src/store/chats.ts");
