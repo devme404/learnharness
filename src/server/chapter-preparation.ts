@@ -854,7 +854,9 @@ async function executeChapterPreparationRun(
     else skippedCount += 1;
   };
 
+  let stoppedForOptOut = false;
   for (const { targets } of plan.targetsByCourse) {
+    if (stoppedForOptOut) break;
     const filteredTargets = onlyChapterIds.size
       ? targets.filter((t) => onlyChapterIds.has(t.chapter.chapterId))
       : targets;
@@ -880,6 +882,15 @@ async function executeChapterPreparationRun(
         break;
       }
       const latestPersisted = readChapterPreparationState();
+      if (!force && !latestPersisted.enabled) {
+        pushOutcome({
+          ...baseOutcome,
+          status: "skipped",
+          reason: "Automatic chapter preparation is turned off.",
+        });
+        stoppedForOptOut = true;
+        break;
+      }
       const failure = latestPersisted.failures[chapter.chapterId];
       const targetForced = onlyChapterIds.size > 0 || force;
       if (

@@ -289,4 +289,200 @@ describe("Today next chapters continuous preparation UI", () => {
     assert.equal(requests.length, 2);
     assert.deepEqual(requests[1]!.body, { action: "retry" });
   });
+
+  it("keeps a compact persisted control when status only has ready chapters and no outline frontier", async () => {
+    const requests: Array<{ body: unknown }> = [];
+    const readyChapters = [
+      {
+        courseId: "ee201",
+        courseTitle: "Signals",
+        chapterId: "ch_a",
+        order: 1,
+        title: "First",
+        status: "ready",
+      },
+      {
+        courseId: "ee201",
+        courseTitle: "Signals",
+        chapterId: "ch_b",
+        order: 2,
+        title: "Second",
+        status: "ready",
+      },
+    ];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body =
+        typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
+      requests.push({ body });
+      const enabled =
+        typeof body === "object" &&
+        body !== null &&
+        (body as { action?: string }).action === "set_enabled"
+          ? Boolean((body as { enabled?: boolean }).enabled)
+          : true;
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          status: statusPayload({ enabled, chapters: readyChapters }),
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    assert.equal(
+      renderToStaticMarkup(
+        <NextChapters chapters={[]} courseName={() => "Signals"} />,
+      ),
+      "",
+      "empty SSR without status stays empty",
+    );
+
+    const container = mount();
+    await act(async () => {
+      root!.render(
+        <NextChapters chapters={[]} courseName={() => "Signals"} />,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.ok(
+      container.querySelector('[data-testid="today-next-chapters"]'),
+      "compact section remains visible when status has ready chapters",
+    );
+    assert.match(container.innerHTML, /Automatic prep: On/);
+    assert.doesNotMatch(container.innerHTML, /Materialize their concepts/);
+
+    const toggle = container.querySelector(
+      '[data-testid="chapter-preparation-toggle"]',
+    ) as HTMLButtonElement | null;
+    assert.ok(toggle);
+    await act(async () => {
+      toggle!.dispatchEvent(
+        new dom.window.Event("click", { bubbles: true }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.deepEqual(requests[1]!.body, {
+      action: "set_enabled",
+      enabled: false,
+    });
+    assert.match(container.innerHTML, /Automatic prep: Off/);
+  });
+
+  it("allows opt-out during an in-flight run, ignores stale run status, and respects switching back on", async () => {
+    const pending: Array<{
+      body: unknown;
+      resolve: (response: Response) => void;
+    }> = [];
+    globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((resolve) => {
+        pending.push({
+          body:
+            typeof init?.body === "string" ? JSON.parse(init.body) : init?.body,
+          resolve,
+        });
+      })) as typeof fetch;
+
+    const container = mount();
+    await act(async () => {
+      root!.render(
+        <NextChapters
+          chapters={[sampleChapter()]}
+          courseName={() => "Signals"}
+        />,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.equal(pending.length, 1);
+    assert.deepEqual(pending[0]!.body, { action: "run" });
+
+    const clickToggle = async () => {
+      const toggle = container.querySelector(
+        '[data-testid="chapter-preparation-toggle"]',
+      ) as HTMLButtonElement;
+      assert.ok(toggle);
+      await act(async () => {
+        toggle.dispatchEvent(
+          new dom.window.Event("click", { bubbles: true }),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+
+    await clickToggle();
+    assert.equal(pending.length, 2);
+    assert.deepEqual(pending[1]!.body, {
+      action: "set_enabled",
+      enabled: false,
+    });
+
+    await act(async () => {
+      pending[1]!.resolve(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            status: statusPayload({
+              enabled: false,
+              running: true,
+              chapters: [],
+            }),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.match(container.innerHTML, /Automatic prep: Off/);
+
+    await act(async () => {
+      pending[0]!.resolve(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            status: statusPayload({
+              enabled: true,
+              running: false,
+              chapters: [
+                {
+                  courseId: "ee201",
+                  courseTitle: "Signals",
+                  chapterId: "ch_fourier",
+                  order: 2,
+                  title: "Fourier Transform",
+                  status: "ready",
+                },
+              ],
+            }),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.match(container.innerHTML, /Automatic prep: Off/);
+    assert.doesNotMatch(container.innerHTML, /Automatic prep: On/);
+
+    await clickToggle();
+    assert.equal(pending.length, 3);
+    assert.deepEqual(pending[2]!.body, {
+      action: "set_enabled",
+      enabled: true,
+    });
+    await act(async () => {
+      pending[2]!.resolve(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            status: statusPayload({
+              enabled: true,
+              running: false,
+              chapters: [],
+            }),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.match(container.innerHTML, /Automatic prep: On/);
+  });
 });

@@ -153,14 +153,71 @@ export function NextChapters({
 }) {
   const notifyHub = useNotifyHub();
   const [status, setStatus] = useState<PreparationStatus | null>(null);
+  const [manualEnabled, setManualEnabled] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const inFlightRef = useRef<Promise<void> | null>(null);
   const rerunRef = useRef(false);
+  const manualEnabledRef = useRef<boolean | null>(null);
+  const toggleSeqRef = useRef(0);
   const latestRequestRef = useRef<
     (body: Record<string, unknown>, coalesce: boolean) => Promise<void>
   >(async () => {});
+
+  const applyStatus = useCallback((nextStatus: PreparationStatus) => {
+    if (!mountedRef.current) return;
+    const manual = manualEnabledRef.current;
+    setStatus(
+      manual === null ? nextStatus : { ...nextStatus, enabled: manual },
+    );
+  }, []);
+
+  const performToggle = useCallback(
+    async (
+      nextEnabled: boolean,
+      seq: number,
+      previousEnabled: boolean,
+    ): Promise<void> => {
+      if (mountedRef.current) setError(null);
+      try {
+        const res = await fetch("/api/chapter-preparation", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "set_enabled",
+            enabled: nextEnabled,
+          }),
+        });
+        const payload: unknown = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const message =
+            isRecord(payload) && typeof payload.error === "string"
+              ? payload.error
+              : `Chapter preparation failed (${res.status})`;
+          throw new Error(message);
+        }
+        if (seq !== toggleSeqRef.current) return;
+        const nextStatus = isRecord(payload)
+          ? (parsePreparationStatus(payload.status) ??
+            parsePreparationStatus(payload))
+          : null;
+        if (nextStatus) applyStatus(nextStatus);
+      } catch (err) {
+        if (seq !== toggleSeqRef.current) return;
+        if (mountedRef.current) {
+          manualEnabledRef.current = previousEnabled;
+          setManualEnabled(previousEnabled);
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Could not prepare chapters",
+          );
+        }
+      }
+    },
+    [applyStatus],
+  );
 
   const performRequest = useCallback(
     async (body: Record<string, unknown>, coalesce: boolean): Promise<void> => {
@@ -192,7 +249,7 @@ export function NextChapters({
             ? (parsePreparationStatus(payload.status) ??
               parsePreparationStatus(payload))
             : null;
-          if (mountedRef.current && nextStatus) setStatus(nextStatus);
+          if (nextStatus) applyStatus(nextStatus);
         } catch (err) {
           if (mountedRef.current) {
             setError(
@@ -215,7 +272,7 @@ export function NextChapters({
         }
       }
     },
-    [],
+    [applyStatus],
   );
   latestRequestRef.current = performRequest;
 
@@ -279,15 +336,13 @@ export function NextChapters({
   };
 
   const handleToggle = () => {
-    if (busy || inFlightRef.current) return;
-    const nextEnabled = !(status?.enabled ?? true);
-    void performRequest(
-      {
-        action: "set_enabled",
-        enabled: nextEnabled,
-      },
-      false,
-    );
+    const currentEnabled =
+      manualEnabledRef.current ?? status?.enabled ?? true;
+    const nextEnabled = !currentEnabled;
+    manualEnabledRef.current = nextEnabled;
+    setManualEnabled(nextEnabled);
+    const seq = ++toggleSeqRef.current;
+    void performToggle(nextEnabled, seq, currentEnabled);
   };
 
   const hasVisibleStatus =
@@ -295,11 +350,12 @@ export function NextChapters({
     (status.enabled === false ||
       status.running ||
       status.failures.length > 0 ||
-      status.chapters.some((candidate) => candidate.status !== "ready"));
+      status.chapters.length > 0);
 
   if (chapters.length === 0 && !hasVisibleStatus) return null;
 
-  const enabled = status?.enabled ?? true;
+  const enabled = manualEnabled ?? status?.enabled ?? true;
+  const compact = chapters.length === 0 && failures.length === 0;
   const preparing = busy || status?.running === true;
   const statusTone = preparing
     ? "info"
@@ -319,7 +375,13 @@ export function NextChapters({
       data-testid="today-next-chapters"
       className="min-w-0 border-t border-border-subtle pt-5"
     >
-      <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+      <div
+        className={
+          compact
+            ? "flex flex-wrap items-center justify-between gap-2"
+            : "mb-1 flex flex-wrap items-baseline justify-between gap-2"
+        }
+      >
         <h2 className="text-base font-semibold text-ink-primary">
           Next chapters
         </h2>
@@ -331,17 +393,12 @@ export function NextChapters({
             variant="outline"
             data-testid="chapter-preparation-toggle"
             aria-pressed={enabled}
-            disabled={busy}
             onClick={handleToggle}
           >
             {enabled ? "Automatic prep: On" : "Automatic prep: Off"}
           </Button>
         </div>
       </div>
-      <p className="text-sm leading-relaxed text-ink-secondary">
-        Materialize their concepts before they can be scheduled.{" "}
-        {status?.costNotice ?? DEFAULT_COST_NOTICE}
-      </p>
       {error && (
         <p
           role="alert"
@@ -351,7 +408,13 @@ export function NextChapters({
           {error}
         </p>
       )}
-      {failures.length > 0 && (
+      {!compact && (
+        <p className="text-sm leading-relaxed text-ink-secondary">
+          Materialize their concepts before they can be scheduled.{" "}
+          {status?.costNotice ?? DEFAULT_COST_NOTICE}
+        </p>
+      )}
+      {!compact && failures.length > 0 && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-l-2 border-warning-border bg-warning-subtle px-3 py-2 text-xs text-ink-secondary">
           <span data-testid="chapter-preparation-failures">
             {failures.length} chapter{failures.length === 1 ? "" : "s"} could not
@@ -370,6 +433,7 @@ export function NextChapters({
           </Button>
         </div>
       )}
+      {!compact && (
       <ul className="mt-2 flex flex-col divide-y divide-border-subtle border-y border-border-subtle">
         {chapters.map((chapter) => {
           const candidate = statusByChapter.get(chapter.chapterId);
@@ -452,6 +516,7 @@ export function NextChapters({
           </li>
         ))}
       </ul>
+      )}
     </section>
   );
 }

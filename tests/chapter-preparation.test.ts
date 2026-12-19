@@ -736,4 +736,59 @@ describe("continuous chapter preparation", () => {
     );
     assert.equal(badRes.status, 400);
   });
+
+  it("checks persisted opt-out before each automatic model request and stops after the in-flight chapter", async () => {
+    seed(
+      [makeCourse("c_stop")],
+      [
+        makeChapter("c_stop", "ch_stop1", 1, "One", {
+          keyPoints: ["One point"],
+        }),
+        makeChapter("c_stop", "ch_stop2", 2, "Two", {
+          keyPoints: ["Two point"],
+        }),
+        makeChapter("c_stop", "ch_stop3", 3, "Three", {
+          keyPoints: ["Three point"],
+        }),
+      ],
+    );
+    const calls: Array<{
+      chapterId: string;
+      courseId: string;
+      title: string;
+      sourceText: string;
+    }> = [];
+    const fake = makeFakeMaterializer(calls, ({ chapter }) => {
+      if (chapter.chapterId === "ch_stop1") {
+        setChapterPreparationEnabled(false);
+      }
+    });
+
+    const stopped = await runChapterPreparation(
+      { nowMs: NOW_MS },
+      { materializeChapter: fake },
+    );
+    assert.deepEqual(
+      calls.map((call) => call.chapterId),
+      ["ch_stop1"],
+      "in-flight chapter finishes but no further automatic model call starts",
+    );
+    assert.equal(stopped.preparedCount, 1);
+    assert.equal(stopped.skippedCount, 1);
+    assert.equal(stopped.status.enabled, false);
+    assert.equal(stopped.outcomes[1]!.chapterId, "ch_stop2");
+    assert.equal(stopped.outcomes[1]!.status, "skipped");
+
+    const retried = await retryChapterPreparation(
+      { nowMs: NOW_MS + 1_000, chapterId: "ch_stop2" },
+      { materializeChapter: fake },
+    );
+    assert.deepEqual(
+      calls.map((call) => call.chapterId),
+      ["ch_stop1", "ch_stop2"],
+      "manual retry is still allowed while automatic preparation is off",
+    );
+    assert.equal(retried.preparedCount, 1);
+    assert.equal(retried.status.enabled, false);
+  });
 });
