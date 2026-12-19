@@ -33,6 +33,7 @@ import {
 const { stores } = await import("../src/server/stores.ts");
 const { getTodayQueue } = await import("../src/server/queue-service.ts");
 const { startQueueActivity } = await import("../src/server/learning-activity.ts");
+const { studyBlockItemIds } = await import("../src/core/study-blocks.ts");
 
 after(async () => {
 	await stores.derivedIndex.close();
@@ -218,32 +219,39 @@ describe("daily grouped probe budget accounting", () => {
 		}
 	});
 
-	it("counts completed and active probes, excludes completed chapters, and resumes without double count", async () => {
+	it("counts completed and active grouped probes and resumes without double count", async () => {
 		const budgetMinutes = 60; // 20% cap = 12 min = 2 probes
 		const initial = await getTodayQueue({ nowMs: NOW_MS, budgetMinutes, horizonDays: 14 });
-		const initialProbes = initial.items.filter((item) => item.actionKind === "l2_probe");
-		assert.deepEqual(
-			initialProbes.map((item) => item.chapterId),
-			["pb_ch1", "pb_ch2"],
+		const initialProbes = initial.items.filter(
+			(item) =>
+				item.actionKind === "l2_probe" && item.courseId === PROBE_COURSE,
 		);
-		const ch1 = initialProbes.find((item) => item.chapterId === "pb_ch1")!;
-		assert.ok(ch1.activityRef);
-		const started = await startQueueActivity(ch1.activityRef, NOW_MS);
+		assert.equal(initialProbes.length, 1, "the two probe chapters form one study block");
+		const block = initialProbes[0]!;
+		assert.deepEqual(studyBlockItemIds(block.itemId), [
+			`q:l2_probe:chapter:${PROBE_COURSE}:pb_ch1`,
+			`q:l2_probe:chapter:${PROBE_COURSE}:pb_ch2`,
+		]);
+		assert.ok(block.activityRef);
+		const started = await startQueueActivity(block.activityRef, NOW_MS);
 		assert.equal(started.status, "started");
 		assert.ok(started.chatId);
 		const chatsAfterStart = stores.chatStore.listChats().length;
 
-		const withActive = await getTodayQueue({ nowMs: NOW_MS, budgetMinutes, horizonDays: 14 });
-		assert.deepEqual(
-			withActive.items
-				.filter((item) => item.actionKind === "l2_probe")
-				.map((item) => item.chapterId),
-			["pb_ch1", "pb_ch2"],
-			"active probe stays resumable and still shares the 20% cap",
+		const withActive = await getTodayQueue({
+			nowMs: NOW_MS,
+			budgetMinutes,
+			horizonDays: 14,
+		});
+		assert.equal(
+			withActive.items.filter(
+				(item) =>
+					item.actionKind === "l2_probe" && item.courseId === PROBE_COURSE,
+			).length,
+			0,
+			"an active grouped probe block is no longer pending",
 		);
-		const sameActive = withActive.items.find((item) => item.chapterId === "pb_ch1")!;
-		assert.equal(sameActive.activityRef, ch1.activityRef, "active activity ref stays stable");
-		const resumed = await startQueueActivity(sameActive.activityRef, NOW_MS);
+		const resumed = await startQueueActivity(block.activityRef, NOW_MS);
 		assert.equal(resumed.status, "resumed");
 		assert.equal(resumed.chatId, started.chatId);
 		assert.equal(stores.chatStore.listChats().length, chatsAfterStart);
@@ -257,33 +265,13 @@ describe("daily grouped probe budget accounting", () => {
 			budgetMinutes,
 			horizonDays: 14,
 		});
-		const completedProbes = afterComplete.items.filter(
-			(item) => item.actionKind === "l2_probe",
-		);
-		assert.deepEqual(
-			completedProbes.map((item) => item.chapterId),
-			["pb_ch2"],
-			"completed chapter disappears and consumed minutes reduce today's remaining cap",
-		);
-
-		const ch2 = completedProbes[0]!;
-		const ch2Start = await startQueueActivity(ch2.activityRef!, NOW_MS);
-		assert.equal(ch2Start.status, "started");
-		const withActiveAndCompleted = await getTodayQueue({
-			nowMs: NOW_MS,
-			budgetMinutes,
-			horizonDays: 14,
-		});
-		assert.deepEqual(
-			withActiveAndCompleted.items
-				.filter((item) => item.actionKind === "l2_probe")
-				.map((item) => item.chapterId),
-			["pb_ch2"],
-			"completed + active already fill the 20% cap; no third new probe",
-		);
 		assert.equal(
-			withActiveAndCompleted.items.filter((item) => item.actionKind === "l2_probe").length,
-			1,
+			afterComplete.items.filter(
+				(item) =>
+					item.actionKind === "l2_probe" && item.courseId === PROBE_COURSE,
+			).length,
+			0,
+			"completed grouped probes fill the 20% cap and leave no pending new probes",
 		);
 	});
 
@@ -314,12 +302,19 @@ describe("daily grouped probe budget accounting", () => {
 		stores.chatStore.setChatCompleted(manual.id, new Date(nowMs + 60_000).toISOString());
 		const queue = await getTodayQueue({ nowMs, budgetMinutes: 120, horizonDays: 14 });
 		const probes = queue.items.filter((item) => item.actionKind === "l2_probe");
-		assert.equal(probes.length, 4, "manual practice consumes no part of the automatic cap");
-		const ids = probes.map((item) => item.chapterId);
-		assert.ok(ids.includes("manual_ch1"), "manual practice never excludes the auto chapter");
-		assert.ok(ids.includes("manual_ch2"));
-		assert.ok(ids.includes("pb_ch1"));
-		assert.ok(ids.includes("pb_ch2"));
+		const ids = probes.flatMap((item) => studyBlockItemIds(item.itemId));
+		assert.equal(ids.length, 4, "manual practice consumes no part of the automatic cap");
+		const chapterIds = ids.map((itemId) => itemId.split(":").at(-1));
+		assert.deepEqual(
+			chapterIds.filter((chapterId) => chapterId?.startsWith("manual_")).sort(),
+			["manual_ch1", "manual_ch2"],
+			"manual practice never excludes the manual chapters",
+		);
+		assert.equal(
+			chapterIds.filter((chapterId) => chapterId?.startsWith("pb_")).length,
+			2,
+			"the remaining probe cap is still available",
+		);
 	});
 
 	it("aligns today's forecast with completed probe usage", () => {

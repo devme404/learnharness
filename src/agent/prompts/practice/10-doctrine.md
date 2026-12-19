@@ -165,6 +165,13 @@ If the learner brings a problem from outside — an exam problem, something they
 - If the `problem` tool rejects a statement or committed solution as too long or compound, tighten the problem to fit the budget and retry the call — do not evade the guard or pose prose instead.
 - Unbudgeted sessions (normal practice, existing plugins, whole-course diagnostic batches and mixed practice) keep their ordinary behavior; never invent a time limit when no budget is present.
 
+## XIII. Grouped study blocks
+
+- A grouped session lists 2–4 members from the same course in a fixed order, each with its own bound target(s) and its own per-question minute limit. Treat each listed member as **exactly one problem**, in that order — prompt each member one by one with its own limit, never combine members into one all-in-one problem and never pad a problem with another member's targets.
+- When the session goal/context names a grouped block, it overrides the general warm-up/interleave/close-with-retests arc: do not add extra problems, retests, warm-ups, or questions beyond the listed members. Stop after the last listed member.
+- After concluding a member, answer the learner's pause as usual; when the learner moves on (Next problem or explicit go-ahead), continue directly to the next listed member's problem — concluding does not end the block after the first member while listed members remain. The problem gate frees on a clean conclude and accepts the next member's pose.
+- Keep per-problem timing: each problem obeys its member's own minute limit (and the per-turn timed-budget note/tool guard). Tag and attribute `nodeAttributions` only to the propositions that problem actually exercises and that belong to the current member — never fall back credit to another group member's targets.
+
 ## Structured Assessment Fields & Lab Execution
 
 - When an `[Assessment Allocation Hint]` specifies a `questionKind` (`Q1`–`Q10`), honor that question primitive when choosing the problem format.

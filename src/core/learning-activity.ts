@@ -8,6 +8,11 @@
  */
 
 import type { QueueItem } from "./scheduler/daily-queue.ts";
+import {
+	studyBlockItemIds,
+	type StudyBlockMember,
+	type StudyBlockMetadata,
+} from "./study-blocks.ts";
 
 export const ACTIVITY_REF_PREFIX = "a1_";
 const ACTIVITY_REF_RE = /^[A-Za-z0-9_-]{4,512}$/;
@@ -412,30 +417,336 @@ export function normalizeQueueProbeTargets(raw: unknown): QueueProbeTarget[] {
 	return targets;
 }
 
+export type QueueLaunchItem = Pick<
+	QueueItem,
+	"title" | "actionKind" | "nodeId" | "courseId" | "chapterId"
+> & {
+	itemId?: string;
+	estimatedMinutes?: number;
+	reasons?: readonly string[];
+	probeTargets?: ReadonlyArray<QueueProbeTarget>;
+	studyBlock?: StudyBlockMetadata;
+};
+
+export type QueueOpeningItem = Partial<
+	Pick<
+		QueueItem,
+		| "title"
+		| "nodeId"
+		| "courseId"
+		| "chapterId"
+		| "estimatedMinutes"
+		| "reasons"
+		| "probeTargets"
+	>
+> & {
+	actionKind: QueueItem["actionKind"];
+	itemId?: string;
+	studyBlock?: StudyBlockMetadata;
+};
+
+export const TARGETED_TEACHING_GOAL_PREFIX = "针对性重讲缺口：";
+export const STUDY_BLOCK_GOAL_PREFIX = "连续分组练习：";
+
+function isTargetedTeachingItem(
+	item: Partial<Pick<QueueItem, "actionKind">> & { reasons?: readonly string[] },
+): boolean {
+	return (
+		item.actionKind === "new_encode" &&
+		Array.isArray(item.reasons) &&
+		item.reasons.includes("targeted_teaching")
+	);
+}
+
+export function isTargetedTeachingGoal(goal: unknown): boolean {
+	return (
+		typeof goal === "string" && goal.startsWith(TARGETED_TEACHING_GOAL_PREFIX)
+	);
+}
+
+export function isStudyBlockGoal(goal: unknown): boolean {
+	return typeof goal === "string" && goal.startsWith(STUDY_BLOCK_GOAL_PREFIX);
+}
+
+export function targetedTeachingGoal(
+	item: Partial<Pick<QueueItem, "title" | "estimatedMinutes">>,
+): string {
+	const title = item.title?.trim() || "薄弱缺口";
+	const budget = isValidBudgetMinutes(item.estimatedMinutes)
+		? `（限时 ${item.estimatedMinutes} 分钟）`
+		: "";
+	return (
+		`${TARGETED_TEACHING_GOAL_PREFIX}${title}${budget}。` +
+		"只针对已诊断出的薄弱缺口重新讲解（reteach the diagnosed gaps）：澄清误解、关键条件和推理步骤，不泛讲整章，不扩展到清单之外的缺口；每讲清一个缺口只做一次简短确认，不追加额外问题或新题，确认理解后即停止。"
+	);
+}
+
+export function targetedTeachingOpeningPrompt(
+	item: Partial<Pick<QueueItem, "title" | "estimatedMinutes">>,
+): string {
+	const title = item.title?.trim() || "the diagnosed gap";
+	const budget = isValidBudgetMinutes(item.estimatedMinutes)
+		? ` Time budget: ${item.estimatedMinutes} minutes.`
+		: "";
+	return (
+		`Start a targeted reteaching session for ${title} now.` +
+		budget +
+		" Reteach only the diagnosed gap(s) in context: address the specific misunderstanding, key condition, and reasoning step that broke, one gap at a time." +
+		" Do not re-teach the whole chapter or expand beyond the listed gap(s), and do not add extra questions or practice problems beyond a short confirmation that the gap is repaired."
+	);
+}
+
+const FALLBACK_MEMBER_MINUTES: Readonly<
+	Partial<Record<QueueItem["actionKind"], number>>
+> = {
+	l2_probe: 6,
+	review_recall: 6,
+	practice_interleave: 8,
+	micro_repair: 7,
+	warmup_review: 5,
+	new_encode: 15,
+	closed_book_drill: 10,
+};
+
+function fallbackMemberFromItemId(
+	itemId: string,
+	item: QueueLaunchItem,
+): StudyBlockMember {
+	const parts = itemId.split(":");
+	let nodeId = item.nodeId;
+	let courseId = item.courseId;
+	let chapterId = item.chapterId;
+	const parsedKind = parts[0] === "q" ? parts[1] : undefined;
+	if (parsedKind === "l2_probe" && parts[2] === "chapter") {
+		courseId = parts[3] || courseId;
+		chapterId = parts.slice(4).join(":") || chapterId;
+	} else if (parsedKind === "l2_probe" && parts[2] === "node") {
+		courseId = parts[3] || courseId;
+		nodeId = parts.slice(4).join(":") || nodeId;
+	} else if (parts[0] === "q" && parts[1]) {
+		nodeId = parts.slice(2).join(":") || nodeId;
+	}
+	const actionKind =
+		parsedKind && parsedKind !== "warmup"
+			? (parsedKind as QueueItem["actionKind"])
+			: item.actionKind;
+	// A grouped item's own estimatedMinutes is the session total; never reuse
+	// it as each member's budget. Infer the atomic kind's default budget so a
+	// mixed-budget block (e.g. recall 6 + interleave 8) keeps both member
+	// limits when metadata crossed a serialization seam.
+	const defaultMinutes = FALLBACK_MEMBER_MINUTES[actionKind];
+	return {
+		itemId,
+		nodeId,
+		title: item.title,
+		...(courseId ? { courseId } : {}),
+		...(chapterId ? { chapterId } : {}),
+		actionKind,
+		estimatedMinutes:
+			defaultMinutes ??
+			(isValidBudgetMinutes(item.estimatedMinutes)
+				? item.estimatedMinutes
+				: 6),
+	};
+}
+
+/** Study-block members from the attached metadata, or decoded atomic item ids
+ * as a conservative fallback when a grouped item crossed a serialization seam. */
+function studyBlockMembersFor(
+	item: Partial<QueueLaunchItem>,
+): StudyBlockMember[] | undefined {
+	const metadata = item.studyBlock;
+	if (
+		metadata &&
+		Array.isArray(metadata.members) &&
+		metadata.members.length >= 2
+	) {
+		return metadata.members;
+	}
+	if (typeof item.itemId !== "string") return undefined;
+	const ids = studyBlockItemIds(item.itemId);
+	if (ids.length < 2) return undefined;
+	if (
+		!item.title ||
+		!item.nodeId ||
+		!item.actionKind
+	) {
+		return ids.map((id) => ({
+			itemId: id,
+			nodeId: id,
+			title: id,
+			actionKind: "practice_interleave",
+			estimatedMinutes: 6,
+		}));
+	}
+	return ids.map((id) => fallbackMemberFromItemId(id, item as QueueLaunchItem));
+}
+
+function memberTargets(member: StudyBlockMember): QueueProbeTarget[] {
+	const provided = normalizeQueueProbeTargets(member.probeTargets);
+	if (provided.length > 0) return provided;
+	return [{ id: member.nodeId, name: member.title, statement: member.title }];
+}
+
+function unionMemberTargets(
+	members: ReadonlyArray<StudyBlockMember>,
+): QueueProbeTarget[] {
+	const seen = new Set<string>();
+	const targets: QueueProbeTarget[] = [];
+	for (const member of members) {
+		for (const target of memberTargets(member)) {
+			if (seen.has(target.id)) continue;
+			seen.add(target.id);
+			targets.push(target);
+		}
+	}
+	return targets;
+}
+
+function sharedChapterId(
+	members: ReadonlyArray<StudyBlockMember>,
+): string | undefined {
+	if (members.length === 0) return undefined;
+	const chapter = members[0]!.chapterId?.trim();
+	if (!chapter) return undefined;
+	return members.every((member) => (member.chapterId?.trim() ?? "") === chapter)
+		? chapter
+		: undefined;
+}
+
+function groupPerProblemBudget(
+	members: ReadonlyArray<StudyBlockMember>,
+): number | undefined {
+	const valid = members
+		.map((member) => member.estimatedMinutes)
+		.filter((minutes) => isValidBudgetMinutes(minutes));
+	if (valid.length === 0) return undefined;
+	// Homogeneous groups share one per-question budget; mixed-review blocks
+	// (e.g. recall 6 + interleave 8) and synthetic blocks with differing member
+	// minutes use the largest member's limit as the conservative per-problem
+	// timer/guard bound (never the 14-minute session total), while each
+	// member's own tighter limit is stated explicitly in the prompt.
+	return Math.max(...valid);
+}
+
+function truncateText(value: string, limit: number): string {
+	const clean = value.trim();
+	if (limit <= 0) return "";
+	if (clean.length <= limit) return clean;
+	return `${clean.slice(0, Math.max(0, limit - 1)).trimEnd()}…`;
+}
+
+export function studyBlockGoal(
+	members: ReadonlyArray<StudyBlockMember>,
+): string {
+	const count = members.length;
+	const targetLists = members.map(memberTargets);
+	const header =
+		`${STUDY_BLOCK_GOAL_PREFIX}共 ${count} 题，按成员顺序逐题 one by one 进行，绝不合并成一道综合题（never all-in-one）：`;
+	const footer =
+		` 每一题只使用当前成员自己的目标并遵守该题自己的分钟限制（own per-question minute limit）；` +
+		`完成一题并 conclude 后，在继续信号到来时直接进入下一题，直到 ${count} 题全部完成，不能在第 1 题后停止。` +
+		`只完成清单中的 ${count} 题，不追加清单之外的额外问题、复测或热身（no extra questions）。` +
+		"conclude 的 nodeAttributions 只显式记录当前题实际考查且属于当前成员的目标，绝不把其他成员或其他题的目标作为兜底归因（no fallback credit to other group targets）。";
+	const fixedLength = header.length + footer.length + 2;
+	const available = Math.max(120, 1000 - fixedLength);
+	const descriptors = members.map((member, index) => {
+		const title = member.title.trim() || `成员 ${index + 1}`;
+		const ids = targetLists[index]!.map((target) => target.id).join(",");
+		const probeNote =
+			member.actionKind === "l2_probe"
+				? "；该成员按自己的章节目标池出一道聚焦无提示题（可用子集）"
+				: "";
+		return `${index + 1}. 《${title}》 — 本题限时 ${member.estimatedMinutes} 分钟（own limit ${member.estimatedMinutes}m）；目标：${ids || member.nodeId}${probeNote}`;
+	});
+	let joined = descriptors.join("；");
+	if (joined.length > available) {
+		const separator = "；";
+		const perMember = Math.max(
+			24,
+			Math.floor(
+				(available - separator.length * Math.max(0, count - 1)) /
+					Math.max(1, count),
+			),
+		);
+		// Truncate inside each member's line so every listed member (and its
+		// own minute limit) survives the 1000-char goal envelope; never trim
+		// the joined list as a whole, which would silently drop later members.
+		joined = members
+			.map((member, index) => {
+				const prefix = `${index + 1}. 《`;
+				const suffix = `》 ${member.estimatedMinutes}m 目标：`;
+				const room = Math.max(8, perMember - prefix.length - suffix.length);
+				const titleLimit = Math.max(6, Math.floor(room * 0.45));
+				const title = truncateText(
+					member.title.trim() || `成员 ${index + 1}`,
+					titleLimit,
+				);
+				const ids = truncateText(
+					targetLists[index]!.map((target) => target.id).join(",") ||
+						member.nodeId,
+					Math.max(4, room - title.length),
+				);
+				return `${prefix}${title}${suffix}${ids}`;
+			})
+			.join(separator);
+	}
+	return `${header} ${joined}.${footer}`.slice(0, 1000).trim();
+}
+
+export function studyBlockOpeningPrompt(
+	members: ReadonlyArray<StudyBlockMember>,
+): string {
+	const count = members.length;
+	const targetLists = members.map(memberTargets);
+	const memberLines = members.map((member, index) => {
+		const ids = targetLists[index]!.map((target) => target.id).join(", ");
+		const kindNote =
+			member.actionKind === "l2_probe"
+				? "single focused no-hint probe from this member's own target pool (a subset is allowed for its short budget; do not merge chapters/members)"
+				: member.actionKind === "review_recall"
+					? "single focused recall review for this member's target"
+					: "single focused interleaved practice problem for this member's target";
+		return `${index + 1}. "${member.title}" — own per-question limit: ${member.estimatedMinutes} minutes; target id(s): ${ids || member.nodeId}; ${kindNote}.`;
+	});
+	return [
+		`Start this grouped study block now: ${count} members from the same course, one by one in this exact order — never combine them into one all-in-one integrated problem and never mix their targets into one problem.`,
+		...memberLines,
+		`Pose ONLY member 1's problem now: use only member 1's listed target(s), enforce member 1's own ${members[0]!.estimatedMinutes}-minute per-question limit, call the problem tool, and end the turn. Do not pose any other member's problem in this turn and do not ask extra clarifying questions first.`,
+		`Each member gets exactly one problem with its own per-question minute constraint; never all-in-one.`,
+		`After a member is concluded, wait for the learner's move-on signal, then continue directly to the next member in this list until all ${count} members are done. Concluding does not end the block after the first member while listed members remain — never stop after the first member while listed members remain.`,
+		`Do not add any extra problems (no extra problems), retests, warm-ups, or questions beyond these ${count} listed members — no extra undesired questions.`,
+		`Target only the current member's propositions, tag the problem only to the targets it actually exercises, and attribute evidence explicitly only to those tested targets — never fall back credit to any other group target.`,
+	].join("\n");
+}
+
 /** Opening message for a queue activity when the server owns one, so Today
  * and deep links send the same explicit instructions. */
 export function queueItemOpeningPrompt(
-	item: Pick<QueueItem, "actionKind"> & { estimatedMinutes?: number },
+	item: QueueOpeningItem,
 ): string | undefined {
+	const members = studyBlockMembersFor(item);
+	if (members && members.length >= 2) {
+		return studyBlockOpeningPrompt(members);
+	}
+	if (isTargetedTeachingItem(item)) {
+		return targetedTeachingOpeningPrompt(item);
+	}
 	return item.actionKind === "l2_probe"
 		? chapterProbeOpeningPrompt(item.estimatedMinutes)
 		: undefined;
 }
 
 /** The single payload builder shared by Home's start action and deep links. */
-export function queueItemLaunchPayload(
-	item: Pick<
-		QueueItem,
-		"title" | "actionKind" | "nodeId" | "courseId" | "chapterId"
-	> & {
-		estimatedMinutes?: number;
-		probeTargets?: ReadonlyArray<QueueProbeTarget>;
-	},
-): QueueLaunchPayload {
+export function queueItemLaunchPayload(item: QueueLaunchItem): QueueLaunchPayload {
 	const budgetMinutes = isValidBudgetMinutes(item.estimatedMinutes)
 		? item.estimatedMinutes
 		: undefined;
+	const groupMembers = studyBlockMembersFor(item);
+	const isGroup = Boolean(groupMembers && groupMembers.length >= 2);
+	const isTargetedTeaching = isTargetedTeachingItem(item);
 	const isPractice =
+		isGroup ||
 		item.actionKind === "l2_probe" ||
 		item.actionKind === "practice_interleave" ||
 		item.actionKind === "review_recall" ||
@@ -444,22 +755,38 @@ export function queueItemLaunchPayload(
 		item.actionKind === "warmup_review";
 	const microRepairGoal =
 		"针对上次出错的关键条件，用一道新情境题延迟复测。先让学习者独立判断，结论后结束，本轮不追加同型练习。";
-	const goal =
-		item.actionKind === "l2_probe"
+	const goal = isGroup
+		? studyBlockGoal(groupMembers!)
+		: item.actionKind === "l2_probe"
 			? chapterProbeGoal(budgetMinutes)
-			: item.actionKind === "micro_repair"
-				? budgetMinutes !== undefined
-					? `${microRepairGoal}（限时 ${budgetMinutes} 分钟：一道聚焦新情境题，短决策短推理，不拆多问、不做长计算。）`
-					: microRepairGoal
-				: isPractice && budgetMinutes !== undefined
-					? `限时 ${budgetMinutes} 分钟练习：${item.title}。一道聚焦短题，短决策短推理，不拆多问、不做长计算。`
-					: undefined;
-	const probeTargets = item.actionKind === "l2_probe"
-		? normalizeQueueProbeTargets(item.probeTargets)
-		: [];
-	const propositions: QueueProbeTarget[] = probeTargets.length > 0
-		? probeTargets
-		: [{ id: item.nodeId, name: item.title, statement: item.title }];
+			: isTargetedTeaching
+				? targetedTeachingGoal(item)
+				: item.actionKind === "micro_repair"
+					? budgetMinutes !== undefined
+						? `${microRepairGoal}（限时 ${budgetMinutes} 分钟：一道聚焦新情境题，短决策短推理，不拆多问、不做长计算。）`
+						: microRepairGoal
+					: isPractice && budgetMinutes !== undefined
+						? `限时 ${budgetMinutes} 分钟练习：${item.title}。一道聚焦短题，短决策短推理，不拆多问、不做长计算。`
+						: undefined;
+	const groupBudgetMinutes = isGroup
+		? groupPerProblemBudget(groupMembers!)
+		: undefined;
+	const effectiveBudgetMinutes = isGroup
+		? groupBudgetMinutes
+		: budgetMinutes;
+	const probeTargets = isGroup
+		? unionMemberTargets(groupMembers!)
+		: item.actionKind === "l2_probe" ||
+			  (isTargetedTeaching && item.probeTargets?.length)
+			? normalizeQueueProbeTargets(item.probeTargets)
+			: [];
+	const propositions: QueueProbeTarget[] =
+		probeTargets.length > 0
+			? probeTargets
+			: [{ id: item.nodeId, name: item.title, statement: item.title }];
+	const chapterId = isGroup
+		? sharedChapterId(groupMembers!)
+		: item.chapterId;
 	return {
 		title: `${item.title} (${item.actionKind.replace(/_/g, " ")})`,
 		...(isPractice ? { kind: "practice" as const } : {}),
@@ -471,8 +798,10 @@ export function queueItemLaunchPayload(
 					learningContext: {
 						courseId: item.courseId,
 						...(goal ? { goal } : {}),
-						...(item.chapterId ? { chapterId: item.chapterId } : {}),
-						...(budgetMinutes !== undefined ? { budgetMinutes } : {}),
+						...(chapterId ? { chapterId } : {}),
+						...(effectiveBudgetMinutes !== undefined
+							? { budgetMinutes: effectiveBudgetMinutes }
+							: {}),
 					},
 				}
 			: {}),

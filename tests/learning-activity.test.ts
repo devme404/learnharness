@@ -247,8 +247,29 @@ describe("queue activity resolution and starts", () => {
 
   it("reports completed, stale-day, archived, expired and invalid states without creating", async () => {
     const nowMs = Date.parse("2030-03-05T02:00:00Z");
+    const state = stores.curriculumStore.readState();
+    state.courses.push({
+      courseId: "course_state",
+      termId: "t1",
+      title: "State Course",
+      memoryPoolId: "formal_derivation",
+      lifecycle: "active",
+      prerequisiteCourseIds: [],
+      assessmentProfile: { formats: [] },
+      targetRetentionBand: [0.8, 0.9],
+    });
+    state.chapters.push({
+      chapterId: "ch_state",
+      courseId: "course_state",
+      order: 1,
+      title: "State Chapter",
+      materializationStatus: "materialized",
+      nodeIds: ["n_state"],
+    });
+    stores.curriculumStore.writeState(state);
+    stores.graphStore.appendScopedNode(scopedNode("n_state", "State Node", "course_state"));
     const queue = await getTodayQueue({ nowMs });
-    const item = queue.items.find((candidate) => candidate.courseId === "course_a")!;
+    const item = queue.items.find((candidate) => candidate.courseId === "course_state")!;
     const active = await startQueueActivity(item.activityRef, nowMs);
     assert.ok(active.status === "started" || active.status === "resumed");
     assert.ok(active.chatId);
