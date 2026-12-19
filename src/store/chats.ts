@@ -138,6 +138,12 @@ function createChat(
               ? { targetNodeIds: [...learningContext.targetNodeIds] }
               : {}),
             ...(learningContext.goal ? { goal: learningContext.goal } : {}),
+            ...(typeof learningContext.budgetMinutes === "number" &&
+            Number.isInteger(learningContext.budgetMinutes) &&
+            learningContext.budgetMinutes > 0 &&
+            learningContext.budgetMinutes <= 1440
+              ? { budgetMinutes: learningContext.budgetMinutes }
+              : {}),
           },
         }
       : {}),

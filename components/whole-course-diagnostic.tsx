@@ -4,11 +4,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useNotifyHub } from "@/components/server-events";
-import type {
-	DiagnosticActionResponse,
-	DiagnosticOverviewResponse,
-	DiagnosticSessionLaunch,
-	DiagnosticStat,
+import {
+	DIAGNOSTIC_CHAPTER_PROBE_BUDGET_OPTIONS,
+	DIAGNOSTIC_CHAPTER_PROBE_DEFAULT_MINUTES,
+	type DiagnosticActionResponse,
+	type DiagnosticOverviewResponse,
+	type DiagnosticSessionLaunch,
+	type DiagnosticStat,
 } from "@/src/core";
 
 export interface WholeCourseDiagnosticProps {
@@ -58,6 +60,9 @@ export function WholeCourseDiagnostic({
 	const [data, setData] = useState<DiagnosticOverviewResponse | null>(null);
 	const [selectedCourseId, setSelectedCourseId] = useState<string | undefined>(undefined);
 	const [selectedChapterId, setSelectedChapterId] = useState<string>("");
+	const [chapterProbeMinutes, setChapterProbeMinutes] = useState<number>(
+		DIAGNOSTIC_CHAPTER_PROBE_DEFAULT_MINUTES,
+	);
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
@@ -119,7 +124,7 @@ export function WholeCourseDiagnostic({
 				| "start_mixed"
 				| "start_delayed_retest"
 				| "start_chapter_probe",
-			options: { chapterId?: string } = {},
+			options: { chapterId?: string; budgetMinutes?: number } = {},
 		) => {
 			if (!overview || busy) return;
 			if (!configured) {
@@ -137,6 +142,9 @@ export function WholeCourseDiagnostic({
 						action,
 						courseId: overview.courseId,
 						...(options.chapterId ? { chapterId: options.chapterId } : {}),
+						...(options.budgetMinutes !== undefined
+							? { budgetMinutes: options.budgetMinutes }
+							: {}),
 					}),
 				});
 				const payload = (await response.json().catch(() => ({}))) as
@@ -391,6 +399,19 @@ export function WholeCourseDiagnostic({
 										</option>
 									))}
 								</select>
+								<select
+									aria-label="Chapter probe time budget"
+									data-testid="diagnostic-chapter-probe-budget"
+									value={chapterProbeMinutes}
+									onChange={(event) => setChapterProbeMinutes(Number(event.target.value))}
+									className="h-8 rounded-control border border-border-subtle bg-surface-elevated px-2 text-xs text-ink-primary"
+								>
+									{DIAGNOSTIC_CHAPTER_PROBE_BUDGET_OPTIONS.map((option) => (
+										<option key={option.minutes} value={option.minutes}>
+											{option.label}
+										</option>
+									))}
+								</select>
 								<Button
 									type="button"
 									size="sm"
@@ -406,6 +427,7 @@ export function WholeCourseDiagnostic({
 									onClick={() =>
 										void runAction("start_chapter_probe", {
 											chapterId: chapterProbeId,
+											budgetMinutes: chapterProbeMinutes,
 										})
 									}
 								>
@@ -415,7 +437,7 @@ export function WholeCourseDiagnostic({
 								</Button>
 							</div>
 							<p className="m-0 mt-1 text-xs text-ink-tertiary">
-								Voluntary one-problem probe over this chapter&apos;s gaps, independent of automatic caps.
+								Voluntary timed probe over this chapter&apos;s gaps, independent of automatic caps. Choose short focused (6 min) or longer comprehensive (15/30 min); the time budget is enforced.
 							</p>
 						</div>
 

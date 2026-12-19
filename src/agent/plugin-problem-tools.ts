@@ -15,7 +15,7 @@ export interface NativePluginProblemContribution {
   requireActive(): void;
 }
 export function pluginProblemTools(contributions: readonly NativePluginProblemContribution[], chatId: string,
-  gate: PracticeGate, graphNodes?: PracticeToolContext["graphNodes"]): AgentTool<any>[] {
+  gate: PracticeGate, graphNodes?: PracticeToolContext["graphNodes"], budgetMinutes?: PracticeToolContext["budgetMinutes"]): AgentTool<any>[] {
   return contributions.map(contribution => {
     const { definition, pluginId } = contribution;
     const parameters = createPluginProblemParameters(definition);
@@ -41,7 +41,7 @@ export function pluginProblemTools(contributions: readonly NativePluginProblemCo
           requiresSubmissionRefinement: !!definition.validateSubmission, requiresProcessing: !!definition.processSubmission,
         });
         contribution.requireActive();
-        const refused = admitPracticeProblem(gate, accepted.value, graphNodes, definition.tool.toolName);
+        const refused = admitPracticeProblem(gate, accepted.value, graphNodes, definition.tool.toolName, undefined, budgetMinutes);
         return refused ?? { ...problemResult(), details: { pluginProblem } };
       },
     };

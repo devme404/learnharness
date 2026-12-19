@@ -31,6 +31,13 @@ export const DIAGNOSTIC_METHODS: readonly DiagnosticMethod[] = [
 export const DIAGNOSTIC_BATCH_SIZE = 4;
 export const DIAGNOSTIC_MIXED_TARGET_LIMIT = 8;
 export const DIAGNOSTIC_DELAYED_RETEST_MS = 86_400_000;
+/** Timed voluntary chapter probe choices: short focused vs longer comprehensive. */
+export const DIAGNOSTIC_CHAPTER_PROBE_BUDGET_OPTIONS = [
+	{ minutes: 6, label: "Short · 6 min" },
+	{ minutes: 15, label: "Standard · 15 min" },
+	{ minutes: 30, label: "Comprehensive · 30 min" },
+] as const;
+export const DIAGNOSTIC_CHAPTER_PROBE_DEFAULT_MINUTES = 6;
 /** Epistemic confidence is stored as a probability, so 0.7 = 70%. */
 export const DIAGNOSTIC_CONFIDENCE_THRESHOLD = 0.7;
 

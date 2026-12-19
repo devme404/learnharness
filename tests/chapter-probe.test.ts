@@ -19,6 +19,8 @@ const { createChatFromBody } = await import("../src/server/chat-creation.ts");
 const {
 	CHAPTER_PROBE_GOAL,
 	CHAPTER_PROBE_OPENING_PROMPT,
+	chapterProbeGoal,
+	chapterProbeOpeningPrompt,
 	queueItemLaunchPayload,
 	newGraphContextMessage,
 	newThinkingMessage,
@@ -524,12 +526,15 @@ describe("queue chapter probe launch end-to-end", () => {
 		);
 		const started = await startQueueActivity(item!.activityRef, nowMs);
 		assert.equal(started.status, "started");
-		assert.equal(started.openingPrompt, CHAPTER_PROBE_OPENING_PROMPT);
+		assert.equal(item!.estimatedMinutes, 6);
+		assert.equal(started.openingPrompt, chapterProbeOpeningPrompt(6));
+		assert.match(started.openingPrompt ?? "", /Time budget: 6 minutes/);
 		const record = stores.chatStore.getChat(started.chatId!)!;
 		assert.equal(record.kind, "practice");
 		assert.equal(record.learningContext?.chapterId, "ch_queue_probe");
+		assert.equal(record.learningContext?.budgetMinutes, 6);
 		assert.deepEqual(record.learningContext?.targetNodeIds, ["n_q1", "n_q2"]);
-		assert.equal(record.learningContext?.goal, CHAPTER_PROBE_GOAL);
+		assert.equal(record.learningContext?.goal, chapterProbeGoal(6));
 		const marker = record.messages.find(
 			(message) => message.role === "custom" && message.customType === "graph-context",
 		) as { details?: { propositions?: Array<{ id: string; name: string; statement: string }> } } | undefined;

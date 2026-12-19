@@ -330,6 +330,23 @@ describe("WholeCourseDiagnostic", () => {
 			'select[aria-label="Chapter to probe"]',
 		);
 		assert.ok(select);
+		const budgetSelect = document.querySelector<HTMLSelectElement>(
+			'select[aria-label="Chapter probe time budget"]',
+		);
+		assert.ok(budgetSelect);
+		assert.deepEqual(
+			[...budgetSelect!.options].map((option) => option.value),
+			["6", "15", "30"],
+		);
+		await act(async () => {
+			const option = [...budgetSelect!.options].find((candidate) => candidate.value === "30");
+			assert.ok(option);
+			option.selected = true;
+			budgetSelect!.dispatchEvent(
+				new dom.window.Event("change", { bubbles: true, cancelable: true }),
+			);
+		});
+		await flush();
 		const probeButton = document.querySelector<HTMLButtonElement>(
 			'[data-testid="diagnostic-start-chapter-probe"]',
 		);
@@ -347,6 +364,7 @@ describe("WholeCourseDiagnostic", () => {
 				action: "start_chapter_probe",
 				courseId: "c_diag",
 				chapterId: "ch1",
+				budgetMinutes: 30,
 			},
 		});
 		assert.equal(opened[0]?.chatId, "chat_chapter_probe");

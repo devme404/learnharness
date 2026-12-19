@@ -50,6 +50,9 @@ import { resolveTombstoneChain } from "../core/hypergraph/tombstones.ts";
 import {
   CHAPTER_PROBE_GOAL,
   CHAPTER_PROBE_OPENING_PROMPT,
+  chapterProbeGoal,
+  chapterProbeOpeningPrompt,
+  isValidBudgetMinutes,
 } from "../core/learning-activity.ts";
 import { createChatFromBody } from "./chat-creation.ts";
 import { readHypergraphData } from "./course-scoped-state.ts";
@@ -212,6 +215,7 @@ function makeChatBody(input: {
 	goal: string;
 	targetNodeIds: string[];
 	ctx: CourseContext;
+	budgetMinutes?: number;
 }): Record<string, unknown> {
 	const propositions = input.targetNodeIds
 		.map((id) => input.ctx.graphById.get(id))
@@ -228,6 +232,9 @@ function makeChatBody(input: {
 			courseId: input.courseId,
 			...(input.chapterId ? { chapterId: input.chapterId } : {}),
 			goal: input.goal,
+			...(input.budgetMinutes !== undefined
+				? { budgetMinutes: input.budgetMinutes }
+				: {}),
 		},
 		...(propositions.length > 0 ? { graphContext: { propositions } } : {}),
 	};
@@ -323,14 +330,14 @@ function chatHasConversation(chat: ChatRecord | null): boolean {
 }
 
 function openingPromptForChat(
-	input: { title: string; courseId: string; chapterId?: string; goal: string; targetNodeIds: string[]; ctx: CourseContext },
+	input: { title: string; courseId: string; chapterId?: string; goal: string; targetNodeIds: string[]; ctx: CourseContext; budgetMinutes?: number },
 	chatId: string,
 	deps: ResolvedDeps,
 ): string | undefined {
 	const record = deps.chatStore.getChat(chatId);
 	if (chatHasConversation(record)) return undefined;
 	const title = input.title;
-	if (title.startsWith("Chapter probe")) return CHAPTER_PROBE_OPENING_PROMPT;
+	if (title.startsWith("Chapter probe")) return chapterProbeOpeningPrompt(input.budgetMinutes);
 	if (title.startsWith("Mixed practice")) return openingPromptForMixed(input.ctx.courseTitle);
 	if (title.startsWith("Delayed error retest")) return openingPromptForDelayedRetest(input.ctx.courseTitle);
 	if (input.targetNodeIds.length > 0) {
@@ -638,6 +645,19 @@ export interface DiagnosticActionRequest {
 	action?: unknown;
 	courseId?: unknown;
 	chapterId?: unknown;
+	budgetMinutes?: unknown;
+}
+
+function parseChapterProbeBudgetMinutes(raw: unknown): number | undefined {
+	if (raw === undefined) return undefined;
+	if (!isValidBudgetMinutes(raw)) {
+		throw new DiagnosticServiceError(
+			"budgetMinutes must be an integer from 1 through 1440",
+			400,
+			"invalid_budget_minutes",
+		);
+	}
+	return raw;
 }
 
 export async function runDiagnosticAction(
@@ -818,6 +838,7 @@ export async function runDiagnosticAction(
 	}
 
 	if (action === "start_chapter_probe") {
+		const budgetMinutes = parseChapterProbeBudgetMinutes(request.budgetMinutes);
 		const chapterId =
 			typeof request.chapterId === "string" ? request.chapterId.trim() : "";
 		if (!chapterId) {
@@ -862,14 +883,23 @@ export async function runDiagnosticAction(
 		}
 		const label = chapter.title?.trim() || chapter.chapterId;
 		const title = `Chapter probe · ${label}`;
+		const goal =
+			budgetMinutes !== undefined
+				? chapterProbeGoal(budgetMinutes)
+				: CHAPTER_PROBE_GOAL;
+		const openingPrompt =
+			budgetMinutes !== undefined
+				? chapterProbeOpeningPrompt(budgetMinutes)
+				: CHAPTER_PROBE_OPENING_PROMPT;
 		const created = await createPracticeChat(
 			{
 				title,
 				courseId,
 				chapterId,
-				goal: CHAPTER_PROBE_GOAL,
+				goal,
 				targetNodeIds: targetIds,
 				ctx,
+				...(budgetMinutes !== undefined ? { budgetMinutes } : {}),
 			},
 			resolved,
 		);
@@ -879,7 +909,7 @@ export async function runDiagnosticAction(
 			overview: buildCourseOverview(ctx.course, resolved, nowMs),
 			session: {
 				...created,
-				openingPrompt: CHAPTER_PROBE_OPENING_PROMPT,
+				openingPrompt,
 			},
 		};
 	}

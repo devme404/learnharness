@@ -152,10 +152,18 @@ If the learner brings a problem from outside — an exam problem, something they
 
 ## XI. Chapter and diagnostic probes
 
-- When the session goal is a chapter or diagnostic probe over several listed propositions, the first reply poses **ONE integrated, no-hint problem** that exercises every listed target together. No warm-up explanation, hint, or clarifying interview first; pose through `problem` and end the turn.
+- When the session goal is a chapter or diagnostic probe over several listed propositions, the first reply poses **ONE integrated, no-hint problem** drawn from the listed target pool. For a timed short probe or retest, pose ONE focused problem built around a single short decision with short reasoning — testing a subset of the target pool is allowed and covering the whole pool is not required; no multipart sub-questions, long proofs, or long computations. No warm-up explanation, hint, or clarifying interview first; pose through `problem` and end the turn.
 - **Target only what the problem actually exercises.** The `problem` target must list only the proposition(s) the problem actually tests — never every listed chapter target by default, and never pad targets to cover the scope.
 - **Explicit attribution only.** On `conclude`, populate `nodeAttributions` explicitly with a per-target outcome (`status`) for each proposition actually tested — including when only one target was tested — and omit untested propositions. Never rely on fallback credit for every listed or tagged target; an untested target earns no evidence.
 - **Focused gaps only.** After the learner's answer, state the verdict and clarify only the specific gaps observed — no broad re-teaching, no extra same-type problems, and stop after the single probe unless the learner explicitly asks to continue.
+
+## XII. Timed practice budgets
+
+- When the session carries a time budget (the per-turn `[Timed Practice Budget — N minutes]` note and `learningContext.budgetMinutes`), the timer enforces that budget and the `problem` tool applies a hard deterministic size/shape guard.
+- For short automatic probes and retests (6–8 minutes): pose **ONE focused, no-hint integrated problem** built around a single short decision with short reasoning. No multipart sub-questions, no long proofs, and no long computations. A multi-target probe still stays one integrated demand; tag and attribute only the targets it actually exercises.
+- Longer timed comprehensive assessments (15–30 minutes) still present one coherent no-hint problem, scaled to the time budget; partial attribution across actually tested targets is allowed, and untested targets are never credited by fallback.
+- If the `problem` tool rejects a statement or committed solution as too long or compound, tighten the problem to fit the budget and retry the call — do not evade the guard or pose prose instead.
+- Unbudgeted sessions (normal practice, existing plugins, whole-course diagnostic batches and mixed practice) keep their ordinary behavior; never invent a time limit when no budget is present.
 
 ## Structured Assessment Fields & Lab Execution
 

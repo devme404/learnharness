@@ -44,12 +44,14 @@ export async function POST(req: Request) {
 		action?: unknown;
 		courseId?: unknown;
 		chapterId?: unknown;
+		budgetMinutes?: unknown;
 	};
 	try {
 		const result = await runDiagnosticAction({
 			action: record.action,
 			courseId: record.courseId,
 			chapterId: record.chapterId,
+			budgetMinutes: record.budgetMinutes,
 		});
 		return Response.json(result);
 	} catch (err) {

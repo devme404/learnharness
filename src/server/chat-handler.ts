@@ -84,6 +84,7 @@ import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-ser
 import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf, activeProblemOf } from "../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
+import { practiceBudgetPromptNote } from "../core/learning-activity.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
@@ -1260,6 +1261,8 @@ export async function handleChatInput(
 		const pace = resolveTeachingPace(record.settings, effective.agent);
 		dynamicNotes.push(buildTeachingPaceNote(pace));
 	} else if (record.kind === "practice") {
+		const budgetNote = practiceBudgetPromptNote(record.learningContext?.budgetMinutes);
+		if (budgetNote) dynamicNotes.push(budgetNote);
 		const allocatorHint = buildPracticeAllocatorHint(agentMessages, resolvedScope);
 		if (allocatorHint) dynamicNotes.push(allocatorHint);
 	}
@@ -1311,6 +1314,7 @@ export async function handleChatInput(
 								graphNodes: () => scopedGraphNodesForSession(resolvedScope),
 								graphChains: () => scopedGraphChainsForSession(resolvedScope),
 								toolScope,
+								budgetMinutes: record.learningContext?.budgetMinutes,
 								// THE RARELY-NEEDED SET (owner round 10): research + pdf jobs
 								// (same runner/gating as the teacher's — research honestly
 								// absent when no engine is live) and the map readers behind

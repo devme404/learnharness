@@ -43,6 +43,10 @@ export interface LearningContext {
 	targetNodeIds?: string[];
 	/** Short initial learning goal carried through compaction. */
 	goal?: string;
+	/** Optional per-problem time budget in minutes for timed practice. Set from
+	 * a queue item's estimatedMinutes or an explicit timed diagnostic choice;
+	 * absent means an untimed session. The timer executor reads this value. */
+	budgetMinutes?: number;
 }
 
 /** One persisted native session under data/chats/<id>.json. Messages retain

@@ -9,9 +9,9 @@
  */
 
 import {
-  CHAPTER_PROBE_GOAL,
-  CHAPTER_PROBE_OPENING_PROMPT,
+  chapterProbeOpeningPrompt,
   decodeActivityReference,
+  isChapterProbeGoal,
   learningDateIso,
   queueItemLaunchPayload,
   queueItemOpeningPrompt,
@@ -120,8 +120,12 @@ export async function resolveQueueActivity(
       activityRef,
       chatId: existing.id,
       title: existing.title,
-      ...(existing.learningContext?.goal === CHAPTER_PROBE_GOAL
-        ? { openingPrompt: CHAPTER_PROBE_OPENING_PROMPT }
+      ...(isChapterProbeGoal(existing.learningContext?.goal)
+        ? {
+            openingPrompt: chapterProbeOpeningPrompt(
+              existing.learningContext?.budgetMinutes,
+            ),
+          }
         : {}),
     };
   }

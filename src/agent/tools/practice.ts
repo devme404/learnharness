@@ -34,6 +34,7 @@ import { createShowImageTool } from "./show-image.ts";
 import type { ChatStore } from "../../core/ports.ts";
 import { activeProblemOf } from "../../core/native-messages.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
+import { practiceProblemBudgetProblems } from "../../core/learning-activity.ts";
 import { concludeResult, invalidInputResult, problemResult, serverExecute } from "../tool-execute.ts";
 import { healEncodedArguments, healToolRecord } from "./heal.ts";
 import type { ToolScope } from "../../core/session-scope.ts";
@@ -60,6 +61,8 @@ export interface PracticeToolContext {
 	jobs?: JobToolContext;
 	/** Optional isolated Track A lab runner (`run_lab_probe` tool). */
 	labRunner?: LabRunnerPort;
+	/** Optional per-problem time budget (learningContext.budgetMinutes). */
+	budgetMinutes?: number;
 }
 
 /** TURN-SCOPED GATE STATE (the BKT incident, 2026-10-05): the gates used
@@ -150,6 +153,7 @@ export function problemTool(
 	gate: PracticeGate,
 	graphNodes?: PracticeToolContext["graphNodes"],
 	graphChains?: PracticeToolContext["graphChains"],
+	budgetMinutes?: number,
 ): AgentTool<typeof problemInputObject> {
 	return {
 		name: "problem",
@@ -161,7 +165,8 @@ export function problemTool(
 			"reveal needs no new field). Only one problem may be active — conclude it before posing the next. " +
 			"Use recent course-scoped evidence first: diagnose, skip reskinned exercises after an independent solution, " +
 			"test assumptions/transfer/method selection rather than merely harder math, and stop when evidence is sufficient. " +
-			"For chapter/diagnostic probes, set target only to the propositions this problem actually exercises — never tag every listed target by default.",
+			"For chapter/diagnostic probes, set target only to the propositions this problem actually exercises — never tag every listed target by default. " +
+			"In timed sessions, keep the problem and committed solution within the session time budget; the tool rejects overlong or compound output so you can retry tighter.",
 		parameters: problemInputObject,
 		executionMode: "sequential",
 		prepareArguments: (args: unknown) => {
@@ -190,7 +195,10 @@ export function problemTool(
 			return { ...(healed as Record<string, unknown>), target: normalized } as never;
 		},
 		execute: async (_toolCallId, input) => {
-			return admitPracticeProblem(gate, input, graphNodes, "problem", graphChains) ?? problemResult();
+			return (
+				admitPracticeProblem(gate, input, graphNodes, "problem", graphChains, budgetMinutes) ??
+				problemResult()
+			);
 		},
 	};
 }
@@ -198,10 +206,16 @@ export function problemTool(
 /** One synchronous admission for native AND plugin poses; no await can split the gate. */
 export function admitPracticeProblem(
 	gate: PracticeGate,
-	input: { target?: string[]; targetChainId?: string },
+	input: {
+		target?: string[];
+		targetChainId?: string;
+		statement?: unknown;
+		modelSolution?: unknown;
+	},
 	graphNodes?: PracticeToolContext["graphNodes"],
 	toolName = "problem",
 	graphChains?: PracticeToolContext["graphChains"],
+	budgetMinutes?: number,
 ) {
 	if (gate.problemActive) return invalidInputResult(toolName, ["a problem is already active — call conclude on it before posing the next one"]);
 	if (graphNodes && input.target?.length) {
@@ -219,6 +233,8 @@ export function admitPracticeProblem(
 			]);
 		}
 	}
+	const budgetProblems = practiceProblemBudgetProblems(input, budgetMinutes);
+	if (budgetProblems.length) return invalidInputResult(toolName, budgetProblems);
 	gate.problemActive = true;
 	return undefined;
 }
@@ -556,7 +572,7 @@ export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = cre
 	// keep their own (target-normalizing) prepareArguments as the composed
 	// inner pass; the double heal is idempotent by construction.
 	return healToolRecord({
-		problem: problemTool(gate, ctx.graphNodes, ctx.graphChains),
+		problem: problemTool(gate, ctx.graphNodes, ctx.graphChains, ctx.budgetMinutes),
 		conclude: concludeTool(gate),
 		...(!narrow
 			? {

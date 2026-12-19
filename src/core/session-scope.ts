@@ -23,6 +23,7 @@ import type {
 } from "./contracts.ts";
 import type { CourseScope } from "./contracts/curriculum.ts";
 import type { GraphContextPick, SessionLearningSummary } from "./native-messages.ts";
+import { isValidBudgetMinutes } from "./learning-activity.ts";
 
 export type SessionScopeSource = "material" | "chapter" | "nodes" | "course";
 
@@ -625,6 +626,7 @@ export interface SessionCreationInput {
 		courseId?: unknown;
 		chapterId?: unknown;
 		goal?: unknown;
+		budgetMinutes?: unknown;
 		material?: MaterialSelectionSnapshot;
 	};
 	graphContext?: {
@@ -735,6 +737,7 @@ export function prepareSessionCreation(input: SessionCreationInput): SessionCrea
 	let chapter: NaturalChapter | undefined;
 	let material: MaterialSelectionSnapshot | undefined;
 	let goal: string | undefined;
+	let budgetMinutes: number | undefined;
 	if (context) {
 		const courseId = typeof context.courseId === "string" ? context.courseId.trim() : "";
 		if (!courseId) {
@@ -769,6 +772,17 @@ export function prepareSessionCreation(input: SessionCreationInput): SessionCrea
 					code: "invalid_goal",
 				};
 			}
+		}
+		if (context.budgetMinutes !== undefined) {
+			if (!isValidBudgetMinutes(context.budgetMinutes)) {
+				return {
+					ok: false,
+					status: 400,
+					error: "learningContext.budgetMinutes must be an integer from 1 through 1440",
+					code: "invalid_budget",
+				};
+			}
+			budgetMinutes = context.budgetMinutes;
 		}
 		material = context.material;
 		if (material && canonicalPickIds.length > 0) {
@@ -857,6 +871,7 @@ export function prepareSessionCreation(input: SessionCreationInput): SessionCrea
 			source: source as SessionScopeSource,
 			targetNodeIds,
 			goal,
+			...(budgetMinutes !== undefined ? { budgetMinutes } : {}),
 		};
 		learningSummary = {
 			courseTitle: course.title ?? course.courseId,
