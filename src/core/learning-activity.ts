@@ -9,6 +9,11 @@
 
 import type { QueueItem } from "./scheduler/daily-queue.ts";
 import {
+	activeProblemOccurrenceOf,
+	PRACTICE_PROBLEM_TOOL,
+	type LhMessage,
+} from "./native-messages.ts";
+import {
 	studyBlockItemIds,
 	type StudyBlockMember,
 	type StudyBlockMetadata,
@@ -548,6 +553,82 @@ function fallbackMemberFromItemId(
 				? item.estimatedMinutes
 				: 6),
 	};
+}
+
+/** Accepted native practice problem poses in record order (clean acks only;
+ *  errored/dangling poses never consume a group member). Dismissed/skipped
+ *  poses keep their clean ack and therefore count as consumed. */
+function acceptedNativePracticeProblemPoses(
+	messages: readonly LhMessage[],
+): string[] {
+	const cleanResultIds = new Set<string>();
+	for (const message of messages) {
+		if ((message as { role?: string }).role !== "toolResult") continue;
+		const result = message as { isError?: unknown; toolCallId?: unknown };
+		if (result.isError !== true && typeof result.toolCallId === "string") {
+			cleanResultIds.add(result.toolCallId);
+		}
+	}
+	const ids: string[] = [];
+	for (const message of messages) {
+		if ((message as { role?: string }).role !== "assistant") continue;
+		const content = (message as { content?: unknown }).content;
+		if (!Array.isArray(content)) continue;
+		for (const block of content) {
+			if (!block || typeof block !== "object") continue;
+			const call = block as { type?: unknown; name?: unknown; id?: unknown };
+			if (
+				call.type === "toolCall" &&
+				call.name === PRACTICE_PROBLEM_TOOL &&
+				typeof call.id === "string" &&
+				cleanResultIds.has(call.id)
+			) {
+				ids.push(call.id);
+			}
+		}
+	}
+	return ids;
+}
+
+function itemIdMemberMinutes(itemId: string): number | undefined {
+	const parts = itemId.split(":");
+	if (parts[0] !== "q" || !parts[1] || parts[1] === "warmup") return undefined;
+	return FALLBACK_MEMBER_MINUTES[parts[1] as QueueItem["actionKind"]];
+}
+
+/**
+ * Exact minute budget for the current member of a native queued study-block
+ * group, decoded from the opaque activityRef (never parsed out of prompt/goal
+ * text). UI passes target "active" (the active accepted pose's member index);
+ * the server passes target "next" (count of accepted poses, so an active or
+ * skipped pose counts as consumed before the next problem). Any unknown ref,
+ * non-grouped item, out-of-range index or unknown member kind keeps the
+ * existing persisted group fallback (the group's max budget).
+ */
+export function practiceMemberBudgetMinutes(input: {
+	activityRef?: unknown;
+	messages: readonly LhMessage[];
+	target: "active" | "next";
+	fallbackMinutes?: number;
+}): number | undefined {
+	const fallback = input.fallbackMinutes;
+	const decoded = decodeActivityReference(input.activityRef);
+	if (!decoded) return fallback;
+	const memberIds = studyBlockItemIds(decoded.itemId);
+	if (memberIds.length < 2) return fallback;
+	const poses = acceptedNativePracticeProblemPoses(input.messages);
+	let index: number;
+	if (input.target === "next") {
+		index = poses.length;
+	} else {
+		const active = activeProblemOccurrenceOf(input.messages);
+		if (!active || active.toolName !== PRACTICE_PROBLEM_TOOL) return fallback;
+		index = poses.indexOf(active.toolCallId);
+		if (index < 0) return fallback;
+	}
+	const memberId = memberIds[index];
+	if (!memberId) return fallback;
+	return itemIdMemberMinutes(memberId) ?? fallback;
 }
 
 /** Study-block members from the attached metadata, or decoded atomic item ids

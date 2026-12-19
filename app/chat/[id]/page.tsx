@@ -98,6 +98,7 @@ export default async function ChatPage({
 			initiallyCompacting={compactionInFlight(chat.id)}
 			codeDefenseContext={codeDefenseContext}
 			learningContext={chat.learningContext}
+			activityRef={chat.activityRef}
 			keyConditions={candidateSeeds.length > 0 ? candidateSeeds : undefined}
 			scopeLabel={scope.label}
 			scopeRestricted={scope.status === "restricted"}

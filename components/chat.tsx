@@ -165,6 +165,7 @@ import {
 import { ReadingThinkingField } from "@/components/reading-thinking";
 import { readPracticeBudgetMinutes, usePracticeStopwatch, type PracticeStopwatchController } from "@/components/practice-timer";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
+import { practiceMemberBudgetMinutes } from "@/src/core";
 import { buildPracticeReasoningCandidates } from "@/components/flashcards/candidate-source";
 
 /**
@@ -370,6 +371,7 @@ export function Chat({
 	initialCompletedAt = null,
 	initialSettings,
 	learningContext,
+	activityRef,
 	keyConditions,
 	scopeLabel,
 	scopeRestricted = false,
@@ -387,6 +389,8 @@ export function Chat({
 	kind?: "teach" | "practice" | "free_explore" | "code_defense";
 	/** The course/chapter saved on this session at creation, if any. */
 	learningContext?: LearningContext;
+	/** Opaque queue-activity ref for exact study-block member budgets. */
+	activityRef?: string;
 	keyConditions?: readonly import("./flashcards/types").FlashcardKeyConditionInput[];
 	/** Server-derived scope label (course/chapter, material page or single target). */
 	scopeLabel?: string;
@@ -794,7 +798,12 @@ export function Chat({
 			!examShieldActive && !completedAt && activeProblem && !activeProblem.pluginProblem
 				? activeProblem.toolCallId
 				: null,
-		budgetMinutes: readPracticeBudgetMinutes(learningContext),
+		budgetMinutes: practiceMemberBudgetMinutes({
+			activityRef,
+			messages: nativeMessages,
+			target: "active",
+			fallbackMinutes: readPracticeBudgetMinutes(learningContext),
+		}),
 	});
 	practiceTimerRef.current = practiceTimer;
 	// The real open loop: a pending question or active problem, in the same
