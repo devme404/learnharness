@@ -163,6 +163,7 @@ import {
 	questionNeedsReveal,
 } from "@/src/core";
 import { ReadingThinkingField } from "@/components/reading-thinking";
+import { readPracticeBudgetMinutes, usePracticeStopwatch, type PracticeStopwatchController } from "@/components/practice-timer";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
 
 /**
@@ -650,6 +651,7 @@ export function Chat({
 	const [abortAsk, setAbortAsk] = useState<AbortMode | null>(null);
 	const abortAskRef = useRef<AbortMode | null>(null);
 	abortAskRef.current = abortAsk;
+	const practiceTimerRef = useRef<PracticeStopwatchController | null>(null);
 	const pluginAbortTarget = useRef<PluginQuestionDismissalTarget | null>(null);
 	const pluginDismissal = useRef({ canonicalMessages, reconciliation, stop, dismissPluginQuestion });
 	pluginDismissal.current = { canonicalMessages, reconciliation, stop, dismissPluginQuestion };
@@ -718,6 +720,7 @@ export function Chat({
 			// discard also kills the running turn (same park + settle law).
 			const problem = activeProblemRef.current;
 			if (problem) {
+				practiceTimerRef.current?.stop();
 				void dismissProblem(problem.toolCallId);
 				if (busyRef.current) abortInFlightTurn();
 			}
@@ -772,6 +775,18 @@ export function Chat({
 	const [undoingSkippedProblem, setUndoingSkippedProblem] = useState(false);
 	const activeProblemRef = useRef(activeProblem);
 	activeProblemRef.current = activeProblem;
+	// The manual stopwatch is scoped to an exact native practice problem
+	// occurrence; plugin problems, exam simulation and completed sessions get
+	// no timer. Other learning-budget logic owns learningContext.budgetMinutes.
+	const practiceTimer = usePracticeStopwatch({
+		chatId,
+		problemCallId:
+			!examShieldActive && !completedAt && activeProblem && !activeProblem.pluginProblem
+				? activeProblem.toolCallId
+				: null,
+		budgetMinutes: readPracticeBudgetMinutes(learningContext),
+	});
+	practiceTimerRef.current = practiceTimer;
 	// The real open loop: a pending question or active problem, in the same
 	// precedence the dock uses. The under-header cue only reveals itself when
 	// that dock is collapsed, obscured, or being read past.
@@ -845,7 +860,10 @@ export function Chat({
 		(text: string) => {
 			const problem = activeProblemRef.current;
 			if (!problem) return;
-			void send({ type: "thinking", problemCallId: problem.toolCallId, text });
+			void send(
+				{ type: "thinking", problemCallId: problem.toolCallId, text },
+				() => practiceTimerRef.current?.commitSubmission(problem.toolCallId),
+			);
 		},
 		[send],
 	);
@@ -1138,7 +1156,12 @@ export function Chat({
 			const input = { type: "thinking" as const, problemCallId: target.problem.occurrence.toolCallId, occurrence: target.problem.occurrence, text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) };
 			if (clipboard?.files.length && input.images) assertClipboardSubmissionFits(chatId, input);
 			attempt.deliver();
-			return send(input, () => { clear(captured); clipboard?.accepted(); attempt.accepted(); }, undefined, attempt.refused);
+			return send(input, () => {
+				practiceTimerRef.current?.commitSubmission(target.problem.occurrence.toolCallId);
+				clear(captured);
+				clipboard?.accepted();
+				attempt.accepted();
+			}, undefined, attempt.refused);
 		});
 	};
 	const pluginProblemTarget = (): Extract<PluginSubmissionTarget, { type: "plugin-problem-submission" }> | undefined => {
@@ -1383,6 +1406,7 @@ export function Chat({
 	const skipActiveProblem = useCallback(() => {
 		const problem = activeProblemRef.current;
 		if (!problem) return;
+		practiceTimerRef.current?.stop();
 		void dismissProblem(problem.toolCallId);
 		if (busyRef.current) abortInFlightTurn();
 		requestAnimationFrame(() => composerInputRef.current?.focus());
@@ -1705,6 +1729,7 @@ export function Chat({
 
 	const handleFinishCompleted = useCallback(
 		(result: { completedAt: string; settledNodeIds: string[]; extractionStarted: boolean }) => {
+			practiceTimerRef.current?.stop();
 			setCompletedAt(result.completedAt);
 			setCompletionNotice({ settledNodeIds: result.settledNodeIds, extractionStarted: result.extractionStarted });
 			void syncFromServer();
@@ -2827,6 +2852,7 @@ export function Chat({
 					onSubmitThinking={submitThinking}
 					onSkipQuestion={skipPendingQuestion}
 					onSkipProblem={skipActiveProblem}
+					practiceTimer={practiceTimer.view}
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
 					plan={

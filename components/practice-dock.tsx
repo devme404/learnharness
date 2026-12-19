@@ -13,6 +13,7 @@ import { PathInput } from "@/components/path-input";
 import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { cn } from "@/lib/utils";
+import { PracticeTimer, type PracticeTimerView } from "./practice-timer";
 
 /**
  * The practice dock (practice sessions, owner design 2026-10-04): an
@@ -73,9 +74,11 @@ export interface PracticeDockProps {
 	onPreserveNativeThinking?: (thinking: string) => void;
 	/** Drop any preserved native thinking once an accepted submit clears it. */
 	onClearNativeThinking?: () => void;
+	/** Native practice stopwatch view; omitted for plugins/custom editors. */
+	timer?: PracticeTimerView;
 }
 
-export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false, onSkip, initialNativeThinking, onPreserveNativeThinking, onClearNativeThinking }: PracticeDockProps) {
+export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false, onSkip, initialNativeThinking, onPreserveNativeThinking, onClearNativeThinking, timer }: PracticeDockProps) {
 	const controller = useOptionalInteractionLayers();
 	const clipboard = useLearnerImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput));
 	const rootRef = useRef<HTMLElement>(null);
@@ -167,6 +170,8 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 					<ToolContentResponse>{input.statement}</ToolContentResponse>
 				</div>
 			</div>
+
+			{timer && !customInput && <PracticeTimer timer={timer} />}
 
 			{customInput?.editor}
 

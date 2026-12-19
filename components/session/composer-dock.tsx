@@ -110,6 +110,7 @@ import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadP
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
 import { useRouter } from "next/navigation";
 import { PracticeDock } from "@/components/practice-dock";
+import type { PracticeTimerView } from "@/components/practice-timer";
 import { PluginProblemDockContent, type PluginProblemDockProps } from "@/components/plugin-problem-dock";
 import { practiceProblemForCall } from "@/src/core";
 import { PluginProblemSubmitted } from "@/components/plugin-problem-submitted";
@@ -239,6 +240,7 @@ export function DockOverlay({
 	setupCta,
 	queuedSteers,
 	examShieldActive = false,
+	practiceTimer,
 }: {
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
@@ -276,6 +278,8 @@ export function DockOverlay({
 	compactionRunning: boolean;
 	/** Closed-book exam simulation shield (Cognitive Harness 2.0). */
 	examShieldActive?: boolean;
+	/** Native practice stopwatch view (hidden in plugin/exam cases). */
+	practiceTimer?: PracticeTimerView;
 	/** The ACTIVE practice problem (practice sessions, 2026-10-04):
 	 *  {toolCallId, input} — dock ownership exactly like a pending
 	 *  question (the composer is replaced); null in teaching sessions. */
@@ -946,6 +950,7 @@ export function DockOverlay({
 										initialNativeThinking={preservedNativeThinking}
 										onPreserveNativeThinking={preserveNativeThinking}
 										onClearNativeThinking={clearNativeThinking}
+										timer={examShieldActive ? undefined : practiceTimer}
 									/>
 								</>
 							) : (
