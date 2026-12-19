@@ -11,7 +11,7 @@ import {
 	useState,
 	type ReactNode,
 } from "react";
-import { ArrowUpRightIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronDownIcon } from "lucide-react";
 import {
 	formatSessionEvidenceSummary,
 	gradedOutcomesFromAnswers,
@@ -22,14 +22,20 @@ import {
 	type QuestionAnswerData,
 } from "@/src/core";
 import {
-	buildKeyConditionCandidate,
+	buildCandidateFromSeed,
 	buildMissedQuestionCandidate,
 } from "@/components/flashcards/candidate-source";
 import { FlashcardCandidateList } from "@/components/flashcards/flashcard-candidate-action";
-import type { FlashcardKeyConditionInput } from "@/components/flashcards/types";
-import { useFlashcardPlugin } from "@/components/flashcards/use-flashcard-plugin";
+import type {
+	FlashcardCandidateSource,
+	FlashcardKeyConditionInput,
+} from "@/components/flashcards/types";
+import {
+	useFlashcardPlugin,
+	type FlashcardPluginClient,
+} from "@/components/flashcards/use-flashcard-plugin";
 
-interface RegisteredOutcome {
+export interface RegisteredOutcome {
 	outcome: GradedQuizOutcome;
 	element: HTMLElement | null;
 	answer?: QuestionAnswerData;
@@ -211,64 +217,248 @@ function excerpt(text: string): string {
 	return text.replace(/\s+/g, " ").trim();
 }
 
-function SessionEvidenceCandidates({
-	entries,
-	keyConditions,
-	sessionId,
-	singleTargetId,
+export const MAX_FLASHCARD_RECOMMENDATIONS = 2;
+const MAX_RECOMMENDATION_POOL = 12;
+
+function recommendationPriority(
+	entry: RegisteredOutcome | undefined,
+	source: FlashcardCandidateSource,
+	index: number,
+): number {
+	if (entry) {
+		const confidence = entry.outcome.confidence;
+		if (entry.outcome.dontKnow) return 2500 - index;
+		if (confidence !== null && confidence >= 70) return 4000 + confidence - index;
+		return 3000 + (confidence ?? 0) - index;
+	}
+	if (source.origin === "missed_practice") return 2000 - index;
+	if (source.kind === "key_condition") return 1000 - index;
+	return 1500 - index;
+}
+
+function recommendationFingerprint(source: FlashcardCandidateSource): string {
+	return `${source.question.replace(/\s+/g, " ").trim()}\n${source.answer.replace(/\s+/g, " ").trim()}`;
+}
+
+/** Build a bounded, deduplicated, quality-filtered recommendation pool. The
+ * UI selects at most two candidates for the whole session; the larger pool
+ * only supplies candidates when the initial status check suppresses the top. */
+export function buildFlashcardRecommendationPool(
+	entries: ReadonlyArray<RegisteredOutcome>,
+	seeds: ReadonlyArray<FlashcardKeyConditionInput> | undefined,
+	extras: { sessionId?: string; singleTargetId?: string } = {},
+): FlashcardCandidateSource[] {
+	const ranked: Array<{ source: FlashcardCandidateSource; priority: number; order: number }> = [];
+	const seenKeys = new Set<string>();
+	const seenContent = new Set<string>();
+	let order = 0;
+	const add = (
+		source: FlashcardCandidateSource | null,
+		entry: RegisteredOutcome | undefined,
+		index: number,
+	) => {
+		if (!source) return;
+		if (seenKeys.has(source.sourceKey)) return;
+		const fingerprint = recommendationFingerprint(source);
+		if (seenContent.has(fingerprint)) return;
+		seenKeys.add(source.sourceKey);
+		seenContent.add(fingerprint);
+		ranked.push({
+			source,
+			priority: recommendationPriority(entry, source, index),
+			order: order++,
+		});
+	};
+	for (const [index, entry] of entries.entries()) {
+		if (entry.outcome.correct) continue;
+		add(
+			buildMissedQuestionCandidate(entry.outcome, entry.answer, {
+				sessionId: extras.sessionId,
+				nodeId: extras.singleTargetId,
+			}),
+			entry,
+			index,
+		);
+	}
+	for (const [index, seed] of (seeds ?? []).entries()) {
+		add(buildCandidateFromSeed(seed), undefined, index);
+	}
+	ranked.sort((a, b) => b.priority - a.priority || a.order - b.order);
+	return ranked.slice(0, MAX_RECOMMENDATION_POOL).map((item) => item.source);
+}
+
+function suppressedSourceKeysFromStatus(result: unknown): Set<string> {
+	const out = new Set<string>();
+	const record =
+		result && typeof result === "object" && !Array.isArray(result)
+			? (result as Record<string, unknown>)
+			: undefined;
+	if (!record) return out;
+	if (Array.isArray(record.suppressedSourceKeys)) {
+		for (const key of record.suppressedSourceKeys) {
+			if (typeof key === "string" && key.trim()) out.add(key.trim());
+		}
+	}
+	if (Array.isArray(record.sources)) {
+		for (const entry of record.sources) {
+			const key =
+				entry && typeof entry === "object"
+					? (entry as { sourceKey?: unknown }).sourceKey
+					: undefined;
+			if (typeof key === "string" && key.trim()) out.add(key.trim());
+		}
+	}
+	if (record.saved && typeof record.saved === "object" && !Array.isArray(record.saved)) {
+		for (const key of Object.keys(record.saved as Record<string, unknown>)) {
+			if (key.trim()) out.add(key.trim());
+		}
+	}
+	return out;
+}
+
+function SessionEvidenceRecommendations({
+	pool,
 }: {
-	entries: ReadonlyArray<RegisteredOutcome>;
-	keyConditions?: ReadonlyArray<FlashcardKeyConditionInput>;
-	sessionId?: string;
-	singleTargetId?: string;
+	pool: ReadonlyArray<FlashcardCandidateSource>;
 }) {
 	const client = useFlashcardPlugin();
-	const missed = useMemo(
-		() =>
-			entries
-				.filter((entry) => !entry.outcome.correct)
-				.map((entry) =>
-					buildMissedQuestionCandidate(entry.outcome, entry.answer, {
-						sessionId,
-						nodeId: singleTargetId,
-					}),
-				),
-		[entries, sessionId, singleTargetId],
+	const candidateSignature = pool
+		.map((source) => `${source.sourceKey}\u0001${source.question}\u0001${source.answer}\u0001${source.nodeId ?? ""}`)
+		.join("\u0000");
+	const [snapshot, setSnapshot] = useState<{
+		signature: string;
+		suppressed: ReadonlySet<string>;
+	} | null>(null);
+	const [dismissed, setDismissed] = useState<ReadonlySet<string>>(
+		() => new Set(),
 	);
-	const conditions = useMemo(
-		() =>
-			(keyConditions ?? [])
-				.map(buildKeyConditionCandidate)
-				.filter((source) => source.question.trim() && source.answer.trim()),
-		[keyConditions],
+	// Per-session suggestion budget: once a card has been shown, saving or
+	// ignoring it never pulls a replacement from the larger pool.
+	const suggestedKeysRef = useRef<string[]>([]);
+
+	useEffect(() => {
+		if (!client.enabled || pool.length === 0) {
+			setSnapshot(null);
+			return;
+		}
+		let live = true;
+		const payload = {
+			sourceKeys: pool.map((source) => source.sourceKey),
+			candidates: pool.map((source) => ({
+				sourceKey: source.sourceKey,
+				question: source.question,
+				answer: source.answer,
+				...(source.nodeId ? { nodeId: source.nodeId } : {}),
+			})),
+		};
+		void client
+			.call<{
+				saved?: Record<string, unknown>;
+				sources?: Array<{ sourceKey?: string }>;
+				suppressedSourceKeys?: string[];
+			}>("candidate-status", payload)
+			.then((result) => {
+				if (!live) return;
+				const suppressed = suppressedSourceKeysFromStatus(result);
+				const suggested = suggestedKeysRef.current;
+				if (suggested.length < MAX_FLASHCARD_RECOMMENDATIONS) {
+					const chosenByKey = new Map(
+						pool
+							.filter((source) => suggested.includes(source.sourceKey))
+							.map((source) => [source.sourceKey, source] as const),
+					);
+					const chosenContent = new Set(
+						[...chosenByKey.values()].map(recommendationFingerprint),
+					);
+					for (const source of pool) {
+						if (suggested.length >= MAX_FLASHCARD_RECOMMENDATIONS) break;
+						if (suppressed.has(source.sourceKey) || chosenByKey.has(source.sourceKey)) continue;
+						const fingerprint = recommendationFingerprint(source);
+						if (chosenContent.has(fingerprint)) continue;
+						suggested.push(source.sourceKey);
+						chosenByKey.set(source.sourceKey, source);
+						chosenContent.add(fingerprint);
+					}
+				}
+				setSnapshot({ signature: candidateSignature, suppressed });
+			})
+			.catch(() => {
+				if (!live) return;
+				// Fail closed: if suppression cannot be verified, show nothing.
+				setSnapshot(null);
+			});
+		return () => {
+			live = false;
+		};
+		// client.call is a stable callback; candidateSignature tracks pool content.
+	}, [client.enabled, client.call, candidateSignature]);
+
+	if (!client.enabled || !snapshot || snapshot.signature !== candidateSignature) return null;
+	const byKey = new Map(pool.map((source) => [source.sourceKey, source] as const));
+	const visible: FlashcardCandidateSource[] = [];
+	const visibleContent = new Set<string>();
+	for (const key of suggestedKeysRef.current) {
+		if (visible.length >= MAX_FLASHCARD_RECOMMENDATIONS) break;
+		if (snapshot.suppressed.has(key) || dismissed.has(key)) continue;
+		const source = byKey.get(key);
+		if (!source) continue;
+		const fingerprint = recommendationFingerprint(source);
+		if (visibleContent.has(fingerprint)) continue;
+		visibleContent.add(fingerprint);
+		visible.push(source);
+	}
+	if (visible.length === 0) return null;
+	return (
+		<RecommendationDisclosure
+			candidates={visible}
+			client={client}
+			onIgnored={(sourceKey) => {
+				setDismissed((previous) => {
+					const next = new Set(previous);
+					next.add(sourceKey);
+					return next;
+				});
+			}}
+		/>
 	);
-	if (!client.enabled || (missed.length === 0 && conditions.length === 0)) return null;
+}
+
+function RecommendationDisclosure({
+	candidates,
+	client,
+	onIgnored,
+}: {
+	candidates: ReadonlyArray<FlashcardCandidateSource>;
+	client: FlashcardPluginClient;
+	onIgnored: (sourceKey: string) => void;
+}) {
+	const [open, setOpen] = useState(false);
 	return (
 		<div
-			data-testid="session-evidence-flashcard-candidates"
-			className="mt-2 flex flex-col gap-2.5 border-t border-border-subtle pt-2.5"
+			data-testid="flashcard-recommendations"
+			className="mt-2 border-t border-border-subtle pt-2"
 		>
-			{missed.length > 0 && (
-				<div className="flex flex-col gap-2">
-					<span className="text-xs font-medium text-ink-secondary">
-						Missed checks
-					</span>
+			<button
+				type="button"
+				data-testid="flashcard-recommendations-toggle"
+				aria-expanded={open}
+				onClick={() => setOpen((value) => !value)}
+				className="inline-flex items-center gap-1 text-xs font-medium text-ink-tertiary transition-colors hover:text-ink-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-border"
+			>
+				<span>推荐闪卡</span>
+				<span className="tabular-nums">{candidates.length}</span>
+				<ChevronDownIcon
+					aria-hidden
+					className={`size-3.5 transition-transform ${open ? "rotate-180" : ""}`}
+				/>
+			</button>
+			{open && (
+				<div className="mt-2" data-testid="flashcard-recommendations-body">
 					<FlashcardCandidateList
-						sources={missed}
+						sources={candidates}
 						client={client}
-						testId="session-evidence-missed-candidates"
-					/>
-				</div>
-			)}
-			{conditions.length > 0 && (
-				<div className="flex flex-col gap-2">
-					<span className="text-xs font-medium text-ink-secondary">
-						Key conditions
-					</span>
-					<FlashcardCandidateList
-						sources={conditions}
-						client={client}
-						testId="session-evidence-key-conditions"
+						testId="session-evidence-flashcard-candidates"
+						onIgnored={onIgnored}
 					/>
 				</div>
 			)}
@@ -282,20 +472,42 @@ export interface SessionEvidenceLedgerProps {
 }
 
 /** Compact in-session retrospective. Hidden until at least one graded check
- *  has been answered; gives one-click navigation back to confident misses. */
+ *  has been answered; gives one-click navigation back to confident misses.
+ *  Flashcard recommendations are a collapsed, unobtrusive addition only at
+ *  the end of a completed session. */
 export function SessionEvidenceLedger({ keyConditions, completed }: SessionEvidenceLedgerProps = {}) {
 	const evidence = useSessionEvidence();
-	const outcomes = useMemo(
-		() => (evidence ? [...evidence.entries.values()].map((entry) => entry.outcome) : []),
+	const entries = useMemo(
+		() => (evidence ? [...evidence.entries.values()] : []),
 		[evidence],
 	);
+	const outcomes = useMemo(
+		() => entries.map((entry) => entry.outcome),
+		[entries],
+	);
 	const summary = useMemo(() => summarizeConfidenceCalibration(outcomes), [outcomes]);
+	const seeds = keyConditions ?? evidence?.keyConditions;
+	const recommendationPool = useMemo(
+		() =>
+			evidence
+				? buildFlashcardRecommendationPool(entries, seeds, {
+						sessionId: evidence.sessionId,
+						singleTargetId: evidence.singleTargetId,
+					})
+				: [],
+		[evidence, entries, seeds],
+	);
 	if (!evidence) return null;
 	if (summary.checks === 0) {
-		const conditions = keyConditions ?? evidence.keyConditions;
-		return completed && conditions?.length
-			? <SessionEvidenceCandidates entries={[]} keyConditions={conditions} sessionId={evidence.sessionId} />
-			: null;
+		if (!completed || recommendationPool.length === 0) return null;
+		return (
+			<section
+				aria-label="Flashcard recommendations"
+				className="mt-2 border-t border-border-subtle pt-3 font-ui"
+			>
+				<SessionEvidenceRecommendations pool={recommendationPool} />
+			</section>
+		);
 	}
 	const line = formatSessionEvidenceSummary(summary);
 	if (!line) return null;
@@ -354,12 +566,9 @@ export function SessionEvidenceLedger({ keyConditions, completed }: SessionEvide
 					})}
 				</div>
 			)}
-			<SessionEvidenceCandidates
-				entries={[...evidence.entries.values()]}
-				keyConditions={keyConditions ?? evidence.keyConditions}
-				sessionId={evidence.sessionId}
-				singleTargetId={evidence.singleTargetId}
-			/>
+			{completed && recommendationPool.length > 0 && (
+				<SessionEvidenceRecommendations pool={recommendationPool} />
+			)}
 		</section>
 	);
 }

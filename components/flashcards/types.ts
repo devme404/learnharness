@@ -1,10 +1,16 @@
 export type FlashcardCandidateKind = "missed_question" | "key_condition";
 
+export type FlashcardCandidateOrigin =
+  | "missed_check"
+  | "missed_practice"
+  | "key_condition";
+
 /** Source-backed flashcard candidate. The source key is the durable dedup key
  * shared with the Flashcards plugin; edits never change which source it came
  * from. */
 export interface FlashcardCandidateSource {
   kind: FlashcardCandidateKind;
+  origin?: FlashcardCandidateOrigin;
   sourceKey: string;
   question: string;
   answer: string;
@@ -17,7 +23,12 @@ export interface FlashcardCandidateSource {
   dontKnow?: boolean;
 }
 
+/** Seed passed from the server session page or an in-session producer. Explicit
+ * missed-check/practice seeds carry their grounded question and answer; key
+ * conditions are only offered when a real pedagogical question is supplied. */
 export interface FlashcardKeyConditionInput {
+  kind?: FlashcardCandidateKind;
+  origin?: FlashcardCandidateOrigin;
   key?: string;
   sourceKey?: string;
   label?: string;
@@ -27,6 +38,7 @@ export interface FlashcardKeyConditionInput {
   answer?: string;
   nodeId?: string;
   deckName?: string;
+  sessionId?: string;
 }
 
 export interface FlashcardTodayReview {

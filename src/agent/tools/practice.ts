@@ -349,6 +349,22 @@ export const concludeInputObject = Type.Object({
 			{ description: "Optional recurring bug/error patterns observed during this attempt." },
 		),
 	),
+	reviewCard: Type.Optional(
+		Type.Object(
+			{
+				question: Type.String({
+					description: "Optional short standalone Chinese conceptual-error question (at most 140 characters) grounded in this learner's specific misconception or missed condition.",
+				}),
+				answer: Type.String({
+					description: "Optional concise Chinese corrective answer (at most 240 characters), using math notation when useful.",
+				}),
+			},
+			{
+				description:
+					"OPTIONAL — only for a formal eligible missed practice conclusion (solvedWithHints / movedOn / surrendered): distill ONE short standalone Chinese conceptual-error question (<=140 characters) and its concise answer (<=240 characters, with math when useful), grounded only in the learner's specific misconception or missed condition. Never include the learner's verbatim work, never guess, and never emit a generic prompt; omit this field when no specific grounded error exists. Supply it on this existing conclude call — no new model request is made. Invalid suggestions are ignored when recommending cards and never affect grading.",
+			},
+		),
+	),
 });
 
 export type ConcludeInput = Static<typeof concludeInputObject>;

@@ -165,6 +165,7 @@ import {
 import { ReadingThinkingField } from "@/components/reading-thinking";
 import { readPracticeBudgetMinutes, usePracticeStopwatch, type PracticeStopwatchController } from "@/components/practice-timer";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
+import { buildPracticeReasoningCandidates } from "@/components/flashcards/candidate-source";
 
 /**
  * Width tokens (wave-5 reskin, owner decision): the teaching PROSE spans the
@@ -501,6 +502,15 @@ export function Chat({
 	// honest with the record; the agent section's save signal refreshes
 	// the global pace.
 	const [completedAt, setCompletedAt] = useState<string | null>(initialCompletedAt ?? null);
+	// Live completion seeds come from the current native history, so a practice
+	// session finished in this tab surfaces its saved reviewCard without a
+	// reload (the server page only computes the initial mount seed). Pure scan:
+	// no extra model requests; exam/restricted gates stay at the transcript edge.
+	const resolvedKeyConditions = useMemo(() => {
+		if (kind !== "practice" || !completedAt) return keyConditions;
+		const liveSeeds = buildPracticeReasoningCandidates(nativeMessages, { sessionId: chatId });
+		return liveSeeds.length > 0 ? liveSeeds : keyConditions;
+	}, [keyConditions, kind, completedAt, nativeMessages, chatId]);
 	const [chatSettings, setChatSettings] = useState<ChatSettings>(initialSettings ?? {});
 	const [defaultTeachingPace, setDefaultTeachingPace] = useState<TeachingPace>("standard");
 	const [finishOpen, setFinishOpen] = useState(false);
@@ -2561,7 +2571,7 @@ export function Chat({
 						completed={Boolean(completedAt)}
 						sessionId={chatId}
 						singleTargetId={!scopeRestricted && learningContext?.targetNodeIds?.length === 1 ? learningContext.targetNodeIds[0] : undefined}
-						keyConditions={examShieldActive || scopeRestricted ? undefined : keyConditions}
+						keyConditions={examShieldActive || scopeRestricted ? undefined : resolvedKeyConditions}
 						exitFloor={dockExitFloor}
 						columnRef={transcriptColumnRef}
 						className={COLUMN}
