@@ -78,7 +78,7 @@ export function Home({
 	const fetchQueue = useCallback(async (expectedDay?: string, force = false) => {
 		if (initialQueue !== undefined && !expectedDay && !force) return;
 		const seq = ++queueRequestSeq.current;
-		const res = await fetch("/api/queue");
+		const res = await fetch("/api/queue", { cache: "no-store" });
 		if (!res.ok) throw new Error(`Queue request failed (${res.status})`);
 		const data = (await res.json()) as TodayQueueData;
 		if (seq !== queueRequestSeq.current) return;
@@ -97,7 +97,9 @@ export function Home({
 	const fetchQueueForEnergy = useCallback(async (energy: EnergyLevel) => {
 		const seq = ++queueRequestSeq.current;
 		try {
-			const res = await fetch(`/api/queue?energyLevel=${encodeURIComponent(String(energy))}`);
+			const res = await fetch(`/api/queue?energyLevel=${encodeURIComponent(String(energy))}`, {
+				cache: "no-store",
+			});
 			if (!res.ok) return;
 			const data = (await res.json()) as TodayQueueData;
 			if (seq !== queueRequestSeq.current) return;
@@ -118,17 +120,21 @@ export function Home({
 	}, [fetchQueue]);
 
 	useEffect(() => {
-		if (!notifyHub || initialQueue !== undefined) return;
+		if (!notifyHub) return;
+		const refresh = () => void fetchQueue(undefined, true).catch(() => {});
 		const offs = [
-			notifyHub.subscribe("queue-changed", () => void fetchQueue().catch(() => {})),
-			notifyHub.subscribe("curriculum-changed", () => void fetchQueue().catch(() => {})),
-			notifyHub.subscribe("epistemic-changed", () => void fetchQueue().catch(() => {})),
-			notifyHub.subscribe("code-defense-changed", () => void fetchQueue().catch(() => {})),
+			notifyHub.subscribe("queue-changed", refresh),
+			notifyHub.subscribe("curriculum-changed", refresh),
+			notifyHub.subscribe("epistemic-changed", refresh),
+			notifyHub.subscribe("code-defense-changed", refresh),
+			notifyHub.subscribe("turn-settled", refresh),
+			notifyHub.subscribe("chats-changed", refresh),
+			notifyHub.onResync(refresh),
 		];
 		return () => {
 			for (const off of offs) off();
 		};
-	}, [notifyHub, initialQueue, fetchQueue]);
+	}, [notifyHub, fetchQueue]);
 
 	const launchSession = async (opts: {
 		title: string;
@@ -233,7 +239,7 @@ export function Home({
 				} else {
 					setActivityNotice(message);
 				}
-				void fetchQueue().catch(() => {});
+				void fetchQueue(undefined, true).catch(() => {});
 			})
 			.catch(() => {
 				startingRef.current = false;
@@ -390,6 +396,8 @@ export function Home({
 						hasCourses={Object.keys(queueSnapshot?.courseTitles ?? {}).length > 0}
 						showScheduleAction={false}
 						showQuickAskAction={false}
+						refreshOnFocusVisibility={false}
+						refreshOnSignals={false}
 						rolloverState={rollover.stale ? rollover.status : "idle"}
 						rolloverError={rollover.error}
 						onRetryRollover={rollover.retry}
@@ -404,7 +412,7 @@ export function Home({
 				open={negotiateOpen}
 				onClose={() => setNegotiateOpen(false)}
 				onApplied={() => {
-					void fetchQueue();
+					void fetchQueue(undefined, true);
 				}}
 			/>
 

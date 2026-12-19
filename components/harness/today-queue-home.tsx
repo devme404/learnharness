@@ -31,6 +31,12 @@ import { WeekRail, weekHasItems } from "@/components/harness/today/WeekRail";
 import { CodeDefenseRail } from "@/components/harness/today/CodeDefenseRail";
 import { TimeAllocation } from "@/components/harness/today/TimeAllocation";
 import {
+  ActiveSessions,
+  CompletedSessions,
+  ProgressAccounting,
+} from "@/components/harness/today/TodayProgress";
+import { ExtendPlan } from "@/components/harness/today/ExtendPlan";
+import {
   BudgetEditor,
   type BudgetEditorSaveResult,
 } from "@/components/harness/today/BudgetEditor";
@@ -46,11 +52,21 @@ import {
 import type {
   CodeDefenseSummary,
   ExternalSyncPrompt,
+  QueuePreference,
+  TodayProgress,
   TodayQueueData,
+  TodayRow,
 } from "@/components/harness/today/types";
 
 export { humanizeCourseId, dueState };
-export type { CodeDefenseSummary, ExternalSyncPrompt, TodayQueueData };
+export type {
+  CodeDefenseSummary,
+  ExternalSyncPrompt,
+  QueuePreference,
+  TodayProgress,
+  TodayQueueData,
+  TodayRow,
+};
 
 const ENERGY_OPTIONS: ReadonlyArray<{
   value: "low" | "normal" | "high";
@@ -160,6 +176,12 @@ export interface TodayQueueHomeProps {
   rolloverState?: "idle" | "refreshing" | "error";
   rolloverError?: string;
   onRetryRollover?: () => void;
+  /** Controlled mode: Home owns focus/visibility rollover refresh; default
+   *  keeps standalone controlled renders self-sufficient. */
+  refreshOnFocusVisibility?: boolean;
+  /** Controlled mode: Home owns event-signal subscriptions; default keeps
+   *  standalone controlled renders self-sufficient. */
+  refreshOnSignals?: boolean;
 }
 
 /**
@@ -187,6 +209,8 @@ export function TodayQueueHome({
   rolloverState = "idle",
   rolloverError,
   onRetryRollover,
+  refreshOnFocusVisibility = true,
+  refreshOnSignals = true,
 }: TodayQueueHomeProps) {
   const notifyHub = useNotifyHub();
   const { appearance } = useAppearance();
@@ -220,14 +244,21 @@ export function TodayQueueHome({
   const activeQueue =
     controlledQueue !== undefined ? controlledQueue : fetchedQueue;
 
+  const queueSeqRef = useRef(0);
+  const returnRefreshScheduledRef = useRef(false);
+
   const refreshQueue = useCallback(
     async (energy: EnergyLevel = energyChoice, expectedDay?: string): Promise<boolean> => {
+      const seq = ++queueSeqRef.current;
       try {
         const params = new URLSearchParams();
         params.set("energyLevel", String(energy));
-        const res = await fetch(`/api/queue?${params.toString()}`);
+        const res = await fetch(`/api/queue?${params.toString()}`, {
+          cache: "no-store",
+        });
         if (!res.ok) return false;
         const data = (await res.json()) as TodayQueueData;
+        if (seq !== queueSeqRef.current) return true;
         if (expectedDay && learningDateIso() !== expectedDay) return true;
         setFetchedQueue(data);
         onQueueUpdated?.(data);
@@ -236,7 +267,7 @@ export function TodayQueueHome({
         /* Keep existing view on transient network failure */
         return false;
       } finally {
-        setLoading(false);
+        if (seq === queueSeqRef.current) setLoading(false);
       }
     },
     [energyChoice, onQueueUpdated],
@@ -263,11 +294,15 @@ export function TodayQueueHome({
 
   useEffect(() => {
     if (!notifyHub || controlledQueue !== undefined) return;
+    const refresh = () => void refreshQueue();
     const offs = [
-      notifyHub.subscribe("queue-changed", () => void refreshQueue()),
-      notifyHub.subscribe("curriculum-changed", () => void refreshQueue()),
-      notifyHub.subscribe("epistemic-changed", () => void refreshQueue()),
-      notifyHub.subscribe("code-defense-changed", () => void refreshQueue()),
+      notifyHub.subscribe("queue-changed", refresh),
+      notifyHub.subscribe("curriculum-changed", refresh),
+      notifyHub.subscribe("epistemic-changed", refresh),
+      notifyHub.subscribe("code-defense-changed", refresh),
+      notifyHub.subscribe("turn-settled", refresh),
+      notifyHub.subscribe("chats-changed", refresh),
+      notifyHub.onResync(refresh),
     ];
     return () => {
       for (const off of offs) off();
@@ -297,13 +332,77 @@ export function TodayQueueHome({
     try {
       if (controlledQueue === undefined) {
         await refreshQueue();
+      } else if (onRefreshQueue) {
+        await onRefreshQueue();
       } else {
-        await onRefreshQueue?.();
+        await refreshQueue(energyChoice);
       }
     } catch {
       /* Local resolved state keeps the action result visible if refresh fails */
     }
-  }, [controlledQueue, refreshQueue, onRefreshQueue]);
+  }, [controlledQueue, energyChoice, refreshQueue, onRefreshQueue]);
+
+  const refreshAfterExtend = useCallback(async () => {
+    if (controlledQueue === undefined) {
+      const ok = await refreshQueue();
+      if (!ok) throw new Error("Could not refresh Today's plan");
+      return;
+    }
+    if (onRefreshQueue) {
+      await onRefreshQueue();
+      return;
+    }
+    const ok = await refreshQueue(energyChoice);
+    if (!ok) throw new Error("Could not refresh Today's plan");
+  }, [controlledQueue, energyChoice, onRefreshQueue, refreshQueue]);
+
+  const refreshOnReturn = useCallback(() => {
+    if (returnRefreshScheduledRef.current) return;
+    returnRefreshScheduledRef.current = true;
+    Promise.resolve().then(() => {
+      returnRefreshScheduledRef.current = false;
+      void refreshAfterAction();
+    });
+  }, [refreshAfterAction]);
+
+  useEffect(() => {
+    const onPageShow = () => refreshOnReturn();
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, [refreshOnReturn]);
+
+  useEffect(() => {
+    if (controlledQueue === undefined || !refreshOnFocusVisibility) return;
+    const onVisibility = () => {
+      if (document.visibilityState !== "hidden") refreshOnReturn();
+    };
+    const onFocus = () => {
+      if (document.visibilityState !== "hidden") refreshOnReturn();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [controlledQueue, refreshOnFocusVisibility, refreshOnReturn]);
+
+  useEffect(() => {
+    if (!notifyHub || controlledQueue === undefined || !refreshOnSignals) return;
+    const refresh = () => void refreshAfterAction();
+    const offs = [
+      notifyHub.subscribe("queue-changed", refresh),
+      notifyHub.subscribe("curriculum-changed", refresh),
+      notifyHub.subscribe("epistemic-changed", refresh),
+      notifyHub.subscribe("code-defense-changed", refresh),
+      notifyHub.subscribe("turn-settled", refresh),
+      notifyHub.subscribe("chats-changed", refresh),
+      notifyHub.onResync(refresh),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
+  }, [notifyHub, controlledQueue, refreshOnSignals, refreshAfterAction]);
 
   const handleExternalAction = async (
     chapterId: string,
@@ -401,7 +500,27 @@ export function TodayQueueHome({
   const retryRollover =
     controlledQueue !== undefined ? onRetryRollover : localRollover.retry;
 
-  const items = activeQueue?.items ?? [];
+  const progress = activeQueue?.progress ?? null;
+  const activeProgressRows =
+    progress && Array.isArray(progress.active) ? progress.active : [];
+  const completedProgressRows =
+    progress && Array.isArray(progress.completed) ? progress.completed : [];
+  const finishedActivityRefs = new Set(
+    [...activeProgressRows, ...completedProgressRows]
+      .map((row) => row?.activityRef)
+      .filter((ref): ref is string => typeof ref === "string" && ref.length > 0),
+  );
+  const rawQueueItems = activeQueue?.items ?? [];
+  const items =
+    finishedActivityRefs.size > 0
+      ? rawQueueItems.filter(
+          (item) =>
+            !(
+              item.activityRef &&
+              finishedActivityRefs.has(item.activityRef)
+            ),
+        )
+      : rawQueueItems;
   const hero = items[0] ?? null;
   const rest = items.slice(1);
   const pendingChapters = pendingQueueChapters.filter(
@@ -446,7 +565,45 @@ export function TodayQueueHome({
     ? resolveChapterTitle(continueChat.learningContext?.chapterId, curriculum)
     : null;
 
-  const totalMinutes = activeQueue?.totalMinutes ?? 0;
+  const courseOptions = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const courseId of Object.keys(queueCourseTitles ?? {})) {
+      byId.set(
+        courseId,
+        resolveCourseName(courseId, queueCourseTitles, curriculum),
+      );
+    }
+    for (const course of curriculum?.courses ?? []) {
+      if (!course?.courseId || byId.has(course.courseId)) continue;
+      const title = course.title?.trim();
+      byId.set(
+        course.courseId,
+        title || humanizeCourseId(course.courseId),
+      );
+    }
+    if (progress?.courseId && !byId.has(progress.courseId)) {
+      byId.set(
+        progress.courseId,
+        resolveCourseName(progress.courseId, queueCourseTitles, curriculum),
+      );
+    }
+    return [...byId.entries()]
+      .map(([courseId, label]) => ({ courseId, label }))
+      .sort((a, b) => a.label.localeCompare(b.label) || a.courseId.localeCompare(b.courseId));
+  }, [queueCourseTitles, curriculum, progress?.courseId]);
+
+  const totalMinutes =
+    items.length === rawQueueItems.length
+      ? (activeQueue?.totalMinutes ?? 0)
+      : items.reduce(
+          (sum, item) =>
+            sum +
+            (typeof item.estimatedMinutes === "number" &&
+            Number.isFinite(item.estimatedMinutes)
+              ? Math.max(0, item.estimatedMinutes)
+              : 0),
+          0,
+        );
   const plannedMinutes = displayMinutes(totalMinutes);
   const availableBudget = displayMinutes(activeQueue?.budgetMinutes);
   const rawBudget = displayMinutes(
@@ -529,6 +686,13 @@ export function TodayQueueHome({
     activeQueue?.dayBudgets?.find(
       (day) => day.date === learningDateIso(),
     ) ?? null;
+  const usedMinutes = progress ? displayMinutes(progress.usedMinutes) : 0;
+  const accountedMinutes = usedMinutes + plannedMinutes;
+  const remainingAfterPlans = progress
+    ? typeof activeQueue?.remainingMinutes === "number"
+      ? displayMinutes(activeQueue.remainingMinutes)
+      : Math.max(0, availableBudget - accountedMinutes)
+    : displayMinutes(activeQueue?.remainingMinutes);
   let budgetStatus: string;
   let budgetLimitNote: string | null = null;
   if (rawBudget <= 0) {
@@ -536,16 +700,28 @@ export function TodayQueueHome({
       activeQueue?.budgetAssumption,
       todayBudgetPlan?.blockedByConstraints ?? [],
     );
-    if (plannedMinutes > availableBudget) {
-      budgetLimitNote = `Over available time by ${plannedMinutes - availableBudget} min`;
+    if (accountedMinutes > availableBudget) {
+      budgetLimitNote = `Over available time by ${accountedMinutes - availableBudget} min`;
     }
   } else if (availableBudget <= 0) {
     budgetStatus =
       clippedAvailabilityReason(rawBudget, availableBudget, todayBudgetPlan) ??
       "No available study time today";
-    if (plannedMinutes > 0) {
-      budgetLimitNote = `Over available time by ${plannedMinutes} min`;
+    if (accountedMinutes > 0) {
+      budgetLimitNote = `Over available time by ${accountedMinutes} min`;
     }
+  } else if (progress) {
+    budgetStatus =
+      accountedMinutes > availableBudget
+        ? `Over available time by ${accountedMinutes - availableBudget} min`
+        : accountedMinutes === availableBudget
+          ? "All available time is used or planned"
+          : `${Math.max(0, availableBudget - accountedMinutes)} min left after plans`;
+    budgetLimitNote = clippedAvailabilityReason(
+      rawBudget,
+      availableBudget,
+      todayBudgetPlan,
+    );
   } else {
     budgetStatus =
       plannedMinutes > availableBudget
@@ -561,7 +737,9 @@ export function TodayQueueHome({
   }
   const hasReadyNewEncode = items.some((item) => item.actionKind === "new_encode");
   const hasGroupedChapterProbes = items.some((item) => item.actionKind === "l2_probe");
-  const sparePlanMinutes = Math.max(0, availableBudget - plannedMinutes);
+  const sparePlanMinutes = progress
+    ? remainingAfterPlans
+    : Math.max(0, availableBudget - plannedMinutes);
   const budgetExplanationParts: string[] = [];
   if (sparePlanMinutes > 0 && hasReadyNewEncode) {
     budgetExplanationParts.push(
@@ -653,7 +831,10 @@ export function TodayQueueHome({
         ? "Forecast incomplete"
         : "Schedule tight";
   const hasItems = items.length > 0;
-  const hasDeskActivity = hasItems || milestones.length > 0 || Boolean(triage);
+  const hasProgressActivity =
+    activeProgressRows.length > 0 || completedProgressRows.length > 0;
+  const hasDeskActivity =
+    hasItems || hasProgressActivity || milestones.length > 0 || Boolean(triage);
   const hasWeek =
     curriculumStatus === "error" ||
     (curriculum ? weekHasItems(curriculum) : hasItems);
@@ -725,6 +906,13 @@ export function TodayQueueHome({
             />
           )}
 
+          {!loading && progress && (
+            <ActiveSessions
+              active={activeProgressRows}
+              courseName={courseName}
+            />
+          )}
+
           {loading ? (
             <div className="border-b border-border-subtle pb-5 text-sm text-ink-secondary">
               Preparing today&apos;s desk…
@@ -745,6 +933,22 @@ export function TodayQueueHome({
               primary={!continueChat}
               onStart={() => onStartItem?.(hero)}
             />
+          ) : progress ? (
+            <section
+              data-testid="today-queue-pending-empty"
+              className="min-w-0 border-b border-border-subtle pb-5"
+            >
+              <h2 className="text-base font-semibold text-ink-primary">
+                No pending work right now
+              </h2>
+              <p className="mt-1 text-sm leading-relaxed text-ink-secondary">
+                {activeProgressRows.length > 0
+                  ? "Resume an active session above, or extend today's plan for more eligible work."
+                  : completedProgressRows.length > 0
+                    ? "Everything planned so far is done. Extend today's plan if you want more eligible work."
+                    : "There is no eligible pending work for today's plan. Extend today's plan to authorize more time."}
+              </p>
+            </section>
           ) : continueChat ? null : (
             <FirstRunChecklist
               step1Done={step1Done}
@@ -761,6 +965,13 @@ export function TodayQueueHome({
               chapterName={chapterName}
               telemetry={telemetry}
               onStartItem={onStartItem}
+            />
+          )}
+
+          {!loading && progress && (
+            <CompletedSessions
+              completed={completedProgressRows}
+              courseName={courseName}
             />
           )}
 
@@ -840,7 +1051,7 @@ export function TodayQueueHome({
                 </p>
                 <div data-testid="today-queue-budget">
                   <TimeAllocation
-                    items={activeQueue.items}
+                    items={items}
                     totalMinutes={totalMinutes}
                     availableMinutes={availableBudget}
                   />
@@ -867,6 +1078,12 @@ export function TodayQueueHome({
                     {budgetExplanation}
                   </p>
                 )}
+                {progress && (
+                  <ProgressAccounting
+                    progress={progress}
+                    remainingMinutes={remainingAfterPlans}
+                  />
+                )}
                 <BudgetEditor
                   termDefaultMinutes={termDefaultMinutes}
                   termId={budgetTermId}
@@ -878,6 +1095,13 @@ export function TodayQueueHome({
                 <p className="mt-2 text-xs text-ink-tertiary">
                   Planned estimate — not measured.
                 </p>
+                <ExtendPlan
+                  courseOptions={courseOptions}
+                  initialCourseId={progress?.courseId}
+                  initialPreference={progress?.preference}
+                  pendingItemCount={items.length}
+                  onApplied={refreshAfterExtend}
+                />
               </section>
             )}
 

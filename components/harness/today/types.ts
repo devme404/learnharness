@@ -34,6 +34,29 @@ export interface NextChapter {
 
 export type TodayTimeSource = "ps-follow-slots" | "dtudy-autonomous";
 
+export type QueuePreference = "auto" | "new" | "repair" | "exam" | "mixed";
+
+export interface TodayRow {
+  chatId: string;
+  title: string;
+  activityRef: string;
+  courseId?: string;
+  minutes: number;
+  measured: boolean;
+}
+
+export interface TodayProgress {
+  completed: TodayRow[];
+  active: TodayRow[];
+  measuredMinutes: number;
+  estimatedMinutes: number;
+  usedMinutes: number;
+  addedMinutes: number;
+  date: string;
+  preference?: string;
+  courseId?: string;
+}
+
 export interface TodayQueueData {
   items: QueueItem[];
   totalMinutes: number;
@@ -67,4 +90,6 @@ export interface TodayQueueData {
   nextChapters?: NextChapter[];
   /** courseId → title from the queue payload (absent on legacy seeds). */
   courseTitles?: Record<string, string>;
+  /** Today's completed/active sessions and time accounting (absent on legacy seeds). */
+  progress?: TodayProgress | null;
 }
