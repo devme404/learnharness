@@ -88,6 +88,7 @@ import { composeInstructions } from "../agent/teacher-agent.ts";
 import { practiceBudgetPromptNote, practiceMemberBudgetMinutes } from "../core/learning-activity.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight, getCapacityReport } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
+import { measureRequestFootprint, type RequestFootprintContext } from "../core/request-footprint.ts";
 import {
 	capacityOverloadMessage,
 	capacityReportFromPlan,
@@ -993,7 +994,7 @@ export async function handleChatInput(
 		const budget = window === undefined ? thresholdTokens : Math.max(1, window - sideReserveTokens);
 		return projectedContextTokens(live, systemPromptTokens, estimateModel) <= budget;
 	};
-	const capacitySendFailure = (messages: readonly LhMessage[]): CapacityReport | undefined => {
+	const capacitySendFailure = (messages: readonly LhMessage[], requestContext?: RequestFootprintContext): CapacityReport | undefined => {
 		if (!capacityOn || nativeConversation) return undefined;
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
 		const window = requestWindowFor(messages);
@@ -1004,22 +1005,39 @@ export async function handleChatInput(
 			modelMaxTokens: conversationEngine.model.maxTokens,
 		});
 		if (limits.hardCapacityTokens === null) return undefined;
-		const estimate = estimateCapacityTokens(live, systemPromptTokens, estimateModel);
-		if (estimate.totalTokens <= limits.hardCapacityTokens) return undefined;
+		// The final admission estimate covers the REAL prepared request:
+		// effective prompt/overrides, plugin instructions, dynamic evidence/scope
+		// and actual tool declarations, not just a bare prompt length.
+		const footprint = measureRequestFootprint(
+			requestContext ?? { messages: messages as unknown as RequestFootprintContext["messages"] },
+		);
+		const nonMessageTokens =
+			footprint.system.estimatedTokens + footprint.tools.estimatedTokens +
+			footprint.scope.estimatedTokens + footprint.evidence.estimatedTokens;
+		const liveEstimate = estimateCapacityTokens(live, 0, estimateModel);
+		// Compare two complete estimates conservatively: the usage-anchored one
+		// already includes the original prompt/tools, while the full footprint
+		// covers current prompt/tools/messages. Never add both prompt terms.
+		const fullEstimateTokens = liveEstimate.usageAnchored
+			? Math.max(liveEstimate.totalTokens, footprint.total.estimatedTokens)
+			: Math.max(footprint.total.estimatedTokens, liveEstimate.totalTokens + nonMessageTokens);
+		if (fullEstimateTokens <= limits.hardCapacityTokens) return undefined;
 		const plan = planContextCapacity({
 			messages: live,
 			projectedMessages: live,
-			systemPromptTokens,
+			systemPromptTokens: nonMessageTokens,
 			configuredThresholdTokens: effective.compaction?.thresholdTokens,
 			contextWindowTokens: window,
 			reserveTokens: engineReserveTokens,
 			modelMaxTokens: conversationEngine.model.maxTokens,
 			model: estimateModel,
 		});
-		return capacityReportFromPlan(plan, {
+		const report = capacityReportFromPlan(plan, {
 			status: "overload",
 			unresolvedReasons: ["actual-send-exceeds-hard-capacity"],
 		});
+		report.estimatedTokensBefore = fullEstimateTokens;
+		return report;
 	};
 	const sideBudgetError = () => new Error(nativeConversation ? ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR : SIDE_CONTEXT_BUDGET_ERROR);
 	const beforeCompaction = record.messages;
@@ -1380,12 +1398,12 @@ export async function handleChatInput(
 			},
 		} : {}),
 		messages: asAgentMessages(agentMessages),
-		validateContext: (messages) => {
+		validateContext: (messages, requestContext) => {
 			// This is the SDK's ACTUAL request, after both prepared references
 			// and already-drained steering have joined it. A pre-queue estimate
 			// cannot authorize this combined payload.
 			preparedSideIds = new Set(messages.map((message) => (message as LhMessage).id).filter((id) => tentativeSideIds.has(id)));
-			const capacityFailure = capacityOn && !nativeAcp ? capacitySendFailure(messages as readonly LhMessage[]) : undefined;
+			const capacityFailure = capacityOn && !nativeAcp ? capacitySendFailure(messages as readonly LhMessage[], requestContext) : undefined;
 			if (capacityFailure) providerEventNote(chatId, "turn", `capacity-report ${JSON.stringify(capacityFailure)}`);
 			if (pendingSideBudgetError || capacityFailure || (preparedSideIds.size > 0 && !fitsSideContext(messages as readonly LhMessage[]))) {
 				pendingSideBudgetError = capacityFailure

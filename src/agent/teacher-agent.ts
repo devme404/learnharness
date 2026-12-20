@@ -55,7 +55,7 @@ import { activeProblemOf, toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
-import { measureRequestFootprint } from "../core/request-footprint.ts";
+import { measureRequestFootprint, type RequestFootprintContext } from "../core/request-footprint.ts";
 import { estimateContextTokens } from "../core/compaction.ts";
 import { createRequestObserver, type BeginObservation, type ObservationToken } from "./usage-observation.ts";
 import {
@@ -219,7 +219,7 @@ export interface AgentBuildOptions {
 	/** Validate the actual selected context after prepared/queued messages
 	 * join, before dispatch. Throws through the SDK's normal failed-response
 	 * lifecycle, never through the conversion seam. */
-	validateContext?: (messages: readonly AgentMessage[]) => void;
+	validateContext?: (messages: readonly AgentMessage[], context?: RequestFootprintContext) => void;
 	/** Tests may pass a bare tool registry to drive deterministic flows.
 	 *  An explicit registry is NEVER toggle-filtered — the caller owns it. */
 	tools?: Record<string, AgentTool<any>>;
@@ -746,7 +746,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 				else if (learner) opts.callPurpose.background = false;
 			}
 			opts.requestCycle?.prepare(request);
-			try { opts.validateContext?.(request.context.messages); }
+			try { opts.validateContext?.(request.context.messages, request.context); }
 			catch (error) {
 				opts.requestCycle?.rejectLocalRequest();
 				throw error;
