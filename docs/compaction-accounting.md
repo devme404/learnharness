@@ -205,6 +205,133 @@ legacy evidence/scope behavior and clearing the in-memory read cache); original
 chats, evidence archives, graph ledgers, and local diagnostic data remain
 untouched.
 
+## Phase 5–10 rules, tool context, side chat, prefix, capacity, and release accounting
+
+The third- and fourth-batch paths are opt-in and independent, all default-off:
+`LH_CONTEXT_RULES=1` (with optional per-rule
+`LH_CONTEXT_RULES_FALLBACK=<ruleId,...>`), `LH_CONTEXT_TOOL_SCHEMA=1`,
+`LH_CONTEXT_TOOL_OUTPUT=1`, `LH_CONTEXT_SIDE_CHAT=1`,
+`LH_CONTEXT_SIDE_CHAT_ACP=1`, `LH_CONTEXT_PREFIX=1`, and
+`LH_CONTEXT_CAPACITY=1`. Unset or non-`1` keeps the previous prompt, tool,
+side-chat, prefix, and compaction paths. Phase 9 modules are still being
+finished in the working tree; the report does not treat them as a published
+stage. No real teaching-quality equivalence, default enablement, or billing
+saving is claimed.
+
+- **Rule ledger (`LH_CONTEXT_RULES`)**: the source prompt fragments remain the
+  sole authority. The ledger indexes source lines in the fixed migration order
+  with rule id, source file/location, exact quote, stable key, trigger,
+  priority, conflict policy, category, residency, injection phase, dependent
+  tools, scenarios, and override/fallback versions, and verifies per-file
+  source digests. Source drift, missing sources, unresolved conflicts, or an
+  invalid ledger fall back to the original composition with a fixed reason.
+  Enabled user overrides stay verbatim, unfiltered, and unduplicated. Practice
+  gates drop only special capability sections; resident prompt, verification,
+  stop, and safety rules stay protected. The rule manifest contains enums,
+  counts, ids, and ordering only (no source prose, override text, or chat
+  identity) and is emitted only through existing debug events.
+- **Tool schema grouping and output recycling (`LH_CONTEXT_TOOL_SCHEMA`,
+  `LH_CONTEXT_TOOL_OUTPUT`)**: grouping only reorders the existing tool
+  registry into stable groups; tool objects, descriptions, constraints, and
+  examples stay byte-identical, with no dynamic discovery or shortening.
+  Output recycling is a pure per-request-view transform. Only under verified
+  tight capacity pressure, on an ordinary API/custom channel with known
+  provider, no duplicate identifiers, a resolved active compaction visibility
+  boundary, an earlier still-visible exact single-text raw payload from
+  `read`/`ls`/`find`/`grep`, and a shorter reference does it replace a later
+  duplicate with a recoverable reference. Proof/verdict/citation/version fields
+  and persisted messages are never mutated; errors, images, mixed blocks,
+  non-identical text, extension-shadowed builtins, and large outputs (including
+  a 50KB `read`) are untouched. Unknown window/estimate, non-tight pressure,
+  unverified channel, duplicate ids, uncertain visibility, no redundant
+  payload, failed recovery verification, or internal error return the original
+  view with a fixed fallback reason. Manifests contain enums, counts, recovery
+  handles, and verification status only. The offline tool replay reads only an
+  explicit source directory; its recycling figure is a simulated-pressure
+  upper bound, not online savings, and historical failure rates are not
+  version-quality evidence.
+- **Side-chat context (`LH_CONTEXT_SIDE_CHAT`, `LH_CONTEXT_SIDE_CHAT_ACP`)**:
+  ordinary and ACP/native side chats have independent switches. Selection uses
+  deterministic text classification without an extra model call and only the
+  existing spoiler-safe public lesson projection; missing/ambiguous context or
+  review/summary intents expand to the original authorized public lesson.
+  Private answers, hidden grading, unpublished solutions, internal scores, and
+  private summaries stay isolated. Ordinary side chat remains tool-less; ACP
+  applies selection only to its native handoff and keeps history isolated and
+  the main record unchanged. Main-session entries remain append-only raw
+  increments; when either switch is on, shared exchanges carry explicit
+  source and public-visibility markers, and private content is never merged
+  automatically.
+- **Stable prefix and cache accounting (`LH_CONTEXT_PREFIX`)**: the pure
+  builder partitions already-composed text and only adopts a layout when its
+  output is byte-identical to the existing composed system prompt. Ordinary
+  API, subscription, and custom profiles may place identity/tools/resident
+  rules ahead of dynamic evidence/overrides/runtime rules; Claude Code and ACP
+  preserve original order, while unknown provider, plugin instructions, or
+  unknown part kinds fall back to original text and order. Temporary overrides
+  remain in the suffix and apply immediately. The manifest reports channel,
+  breakpoint policy, layout/reason, part counts, stable-prefix hash/chars, and
+  contiguous-prefix status without prompt text or identifiers. Cache usage
+  separates uncached input, cache read, cache write, cache-write-1h subset, and
+  output; absent fields stay `null` with a missing list, never zero or assumed
+  hits/savings. Per-channel real cache behavior is still pending verification.
+- **Dynamic capacity and compaction provenance (`LH_CONTEXT_CAPACITY`)**: with
+  a known model window W and reserve R (at most 16,384 tokens and the model's
+  `maxTokens`), hard input capacity is W−R while the trigger threshold stays
+  separate. A small window lowers the trigger to hard capacity; an unknown
+  window keeps the configured threshold and records unknown markers rather
+  than inventing a hard overload. Anchored usage already includes the system
+  prompt and is not charged again; unanchored heuristics count the prompt once
+  and mark usage unknown. Dynamic tails follow legal message boundaries and
+  structurally protect caller ids, explicit graph selections, pending poses/
+  tool calls, the active problem and thinking submission, the current turn,
+  latest error/repair pairing, and latest source/citation-bearing message.
+  Reclaim-tier decisions are recorded explicitly: earlier projections count
+  once; exact-duplicate view, recoverable tool projection, low-relevance
+  evidence, and graph background are conservatively retained unless recovery/
+  relevance is verified; history summary is selected only when triggered and
+  the cut can advance; hard-capacity or protected-content failure reports
+  overload with configured/trigger thresholds, window, reserve, hard capacity,
+  before/after estimates, protected/tail/summary-reserve/recoverable budgets,
+  unknown markers, unresolved reasons, and reclaim outcomes. Overload returns
+  an explicit preflight refusal without sending or truncating history;
+  non-advancing cuts cannot regenerate the same summary or replace an existing
+  marker; post-summary re-estimation rejects oversized summaries, dropped
+  protected messages, or bridge failure before commit. Capacity prompts ask
+  the summarizer not to duplicate resident/protected facts or unchanged prior
+  conclusions and citations. Compaction markers may store this numeric/enum
+  provenance only, never learner text. Real compaction/recovery samples and
+  protection acceptance remain pending.
+- **Offline release gate and follow-up limits**: `scripts/context-release.ts`
+  is a fail-closed local aggregator over supplied sanitized aggregates and the
+  frozen synthetic scenario registry; it never reads real chats, data/,
+  credentials, or the network by itself. The 62 registered scenarios are
+  coverage, not evaluated passes: automatic judge, human review, and long-term
+  follow-up are reported separately. Quality, per-channel cost, and 24h/7d
+  long-term gates require paired baseline/candidate values, confidence
+  intervals covering the paired difference, and non-regression structure;
+  complete single-version samples or opaque supplied flags do not approve.
+  Unknown/unpriced cost, missing or insufficient 24h/7d samples, incomplete
+  stage records, all-disabled stages, or any severe regression retain the
+  baseline or trigger stop/rollback with fixed reason codes. Even an automatic
+  approval does not claim real teaching equivalence, and the report states
+  real model quality as not established. The gate supports only supplied
+  local aggregates; real candidate billing, seven-day samples, real compaction
+  recovery, and per-channel real cache/estimate-error conclusions are not yet
+  available, and historical replay may contain no recoverable duplicate tool
+  output.
+
+Both scripts accept explicit placeholders and are offline/read-only:
+`node --import tsx scripts/context-release.ts --input <sanitized-release-input.json>`
+and `node --import tsx scripts/context-tool-replay.ts --source <read-only-chats-dir>`.
+Rollback is disabling each independent stage switch to restore the prior path
+while keeping manifests, original chats, archives, overrides, and local
+observation files untouched; no dual path writes duplicate learning state or
+schedules duplicate background work. Full delivery status, transition-path
+maintainer roles, enable/removal conditions, structural checks, and release
+limits are recorded in
+[context-optimization-results.md](./context-optimization-results.md).
+
 ## Compaction and maintainer references
 
 Compaction summarizes older context for future requests; original messages remain stored. The next-request estimate is separate from the displayed last-call measurement: it anchors on reported usage, estimates later messages, and falls back to active-transcript/system-prompt heuristics. Antigravity anchors on context occupancy rather than cumulative tool-turn usage; without occupancy the estimator falls back to an earlier valid anchor or the existing transcript heuristic. The trigger is the smaller of the configured threshold and catalog window minus reserve. Unknown catalog windows use the configured threshold alone; CLI display metadata does not change that trigger.

@@ -1,6 +1,6 @@
 # Dtudy Context 优化方案 v1.0
 
-- 状态：已批准；第一批 Phase 0–2 工程实现已完成；第二批 Phase 3–4 以默认关的独立开关交付。当前处于验证阶段（质量放行仍待多轮教学盲评、足量长期复测与真实压缩恢复样本；未宣称教学等价）
+- 状态：已批准；第一批 Phase 0–2 工程实现已完成；第二批 Phase 3–4 以默认关的独立开关交付；第三批 Phase 5–7 与第四批 Phase 8–10 的工程实现、离线校验和严格门禁已落地，所有新行为均为独立开关默认关（Phase 9 相关模块仍在收尾，源码提交状态以分支历史为准，不计为已发布）。当前处于验证阶段（质量放行仍待多轮教学盲评、足量长期复测与真实压缩恢复样本；未宣称教学等价、默认启用或真实节省）
 - 文档性质：独立完整的工程实施文档
 - 适用范围：Dtudy 上下文构建、工具门控、学习证据、课程范围、压缩预算、成本计量与长期评测
 - 标记约定：【基线】为前次实测或现有约束，【提案】为待实施方案，【估计】为尚未实测的预测或粗估
@@ -582,3 +582,60 @@ Practice 的阶段限制、限时、章节、实验门控按台账执行。提�
 - 脱敏脚本：`node --import tsx scripts/context-scope-compare.ts --synthetic` 跑 10/100/500/1000 节点合成场景；真实数据只读模式为 `node --import tsx scripts/context-scope-compare.ts --source <chats> --graph <graph-dir> --courses <courses.json>`（可加 `--max-files`、`--max-bytes`，默认 500/32 MiB）。输出仅固定枚举与聚合数字，不输出正文、路径、ID、哈希或错误文本，不联网、不调用模型，不宣称实测 token 或真实工具往返；当前快照按会话最终状态重算，不重建历史图谱。
 - 对应测试：`tests/scope-projection.test.ts`、`tests/turn-scope-projection.test.ts`、`tests/context-scope-compare.test.ts`；实现位于 [src/core/scope-projection.ts](../src/core/scope-projection.ts)、[src/server/turn-context.ts](../src/server/turn-context.ts)、[src/core/session-scope.ts](../src/core/session-scope.ts) 与 [src/server/session-scope.ts](../src/server/session-scope.ts)。
 - 回退方式：取消 `LH_CONTEXT_SCOPE` 即恢复原范围提示与助手路径；取消 `LH_CONTEXT_EVIDENCE` 恢复原证据投影/排序；取消 `LH_CONTEXT_EVIDENCE_CACHE` 恢复原证据文件读取并清空内存缓存。三者无持久化结构或索引迁移，原始聊天、证据档案和图谱数据保持不变；离线脚本只读，可随时停止。
+
+## 附录：第三批（Phase 5–7）与第四批（Phase 8–10）实施与回退索引
+
+第三批与第四批工程实现已按独立默认关开关落地，Phase 9 相关模块仍在收尾；未设置开关或非 `1` 均走原路径。未宣称教学等价、默认启用或真实节省；完整交付状态、结构检查、过渡路径与发布限制见 [context-optimization-results.md](./context-optimization-results.md)，压缩账目口径见 [compaction-accounting.md](./compaction-accounting.md)。
+
+### 第三批 Phase 5：教学规则台账（默认关）
+
+- 开关：`LH_CONTEXT_RULES=1` 启用台账组合；`LH_CONTEXT_RULES_FALLBACK=<ruleId,...>` 或 `fallbackRuleIds` 单条规则回退到原文版本。默认关时 `composeInstructions` 原路径逐字节不变。
+- 台账：按固定非字典顺序索引 10 个源片段（40-jobs → 50-demos → 55-images → formatting → 20-question-tools → 10-planning → 28-predictions → 20-teaching → 05-method → practice doctrine），逐行记录规则 ID、源文件、行位置、原文引用、稳定键、触发条件、优先级、冲突策略、类别、常驻、注入阶段、依赖工具、测试场景、覆盖版本与回退版本；每文件校验源摘要。原文仍是唯一事实来源，摘要只引用不改写。
+- 冲突与回退：显式冲突登记双方来源、优先级与结论；存在未解决冲突、源缺失/变化或台账无效时，整体回退原组合并输出固定原因。启用用户 override 保持原文，不筛选、不合并、不重复注入；工具依赖规则复用 Phase 2 `applyToolGuidance`，不改变工具注册集合或权限。
+- Practice 专项门控：仅按章节探测、限时预算、分组练习与实验可用性裁掉对应专项能力说明；提示、验证、停止条件、安全检查与常驻教学语义保留在受保护规则集。
+- 观测：规则 manifest 仅含固定原因、顺序、类别计数与规则 ID 等枚举/数量，经现有 `LH_PROVIDER_EVENTS=1` 调试事件输出，不含原文、用户覆盖正文或会话标识。
+- 对应测试：`tests/context-prompt-rules.test.ts`、`tests/context-agent-integration.test.ts`、`tests/context-release.test.ts`（62 场景结构检查）。实现位于 [src/agent/prompt-rules.ts](../src/agent/prompt-rules.ts)、[src/agent/prompt-segments.ts](../src/agent/prompt-segments.ts)、[src/agent/teacher-agent.ts](../src/agent/teacher-agent.ts)。
+- 回退方式：取消 `LH_CONTEXT_RULES` 恢复原组合；单条规则可临时用 `LH_CONTEXT_RULES_FALLBACK` 回退并重跑相关场景。台账与原文保留只读，不删除源文件、用户 override 或学习状态。
+
+### 第三批 Phase 6：Schema 分组与工具输出回收（默认关）
+
+- 独立开关：`LH_CONTEXT_TOOL_SCHEMA=1` 仅按固定分组稳定排序并生成 manifest，保留全部工具对象、描述、约束与示例，不做动态发现或缩短说明；`LH_CONTEXT_TOOL_OUTPUT=1` 仅在纯请求视图上回收可恢复工具输出，不修改保存消息或代理状态。
+- 回收范围与条件：只有容量压力已确认为紧张、渠道为已确认的普通 API/自定义端点且 provider 已知、消息与调用 ID 无重复、活动压缩边界可确定、较早原文仍对模型可见、工具结果成功且属于原始载荷工具 `read`/`ls`/`find`/`grep`、单文本块完全重复且引用更短时，才把较晚重复替换为带来源和恢复句柄的引用；活动证明、引用、版本等其它字段保持原样。`quiz`/`conclude`、错误结果、图像、混合块、非完全相同文本、被扩展工具同名覆盖的内置工具及大输出均不改写，`read` 50KB 上限不静默截断。
+- 保守回退：未知窗口/未知估计、非紧张压力、渠道未验证、provider 未知、重复标识、压缩可见性不确定、无冗余载荷、恢复校验失败或内部错误时原样返回并记录固定原因。
+- 观测：工具上下文 manifest 仅含模式、计数、固定原因、恢复句柄与校验状态，经现有调试事件输出；不含正文或无关标识。
+- 对应测试：`tests/context-tool-context.test.ts`、`tests/context-agent-integration.test.ts`、`tests/context-tool-replay.test.ts`。实现位于 [src/agent/tool-context.ts](../src/agent/tool-context.ts) 与 [src/agent/teacher-agent.ts](../src/agent/teacher-agent.ts)。
+- 只读回放：`node --import tsx scripts/context-tool-replay.ts --source <read-only-chats-dir> [--max-files <n>] [--max-bytes <n>]` 输出脱敏聚合，按真实消息顺序检查工具配对与参数差异；回收数字来自显式模拟紧张压力下的离线上界，不是线上节省，历史失败率不作为新版本质量证据，匹配缺失或 ID 不匹配不臆造。
+- 回退方式：取消对应环境变量恢复原始工具顺序/请求视图；已生成的引用仅存在于单次请求视图，原始载荷和持久化历史不被删除。
+
+### 第三批 Phase 7：侧聊上下文（默认关）
+
+- 独立开关：`LH_CONTEXT_SIDE_CHAT=1` 仅普通侧聊；`LH_CONTEXT_SIDE_CHAT_ACP=1` 仅原生/ACP 侧聊。两者互不代替，默认关走原上下文装配。
+- 选择策略：按词句、公式、证明、回顾、比较、练习、总结七类意图做确定性词句分类，不调用独立模型；只从既有防剧透公开课程投影选择锚点与必要前提。信息不足、锚点缺失、未分类或回顾/总结等场景保守扩大到原已授权公开课程；私有答案、隐藏评测、未公开解析、内部评分和未公开摘要保持隔离，不读取主会话私有内容。
+- 渠道分离：普通侧聊保持无工具；ACP 仅在原生 handoff 应用对应选择并保留公开评估，历史隔离且不修改主记录。回到主会话仅在开关启用时为追加式交换附加显式来源与公开可见性标记，不自动合并私有内容，主会话原始增量不改写。
+- 对应测试：`tests/side-chat-phase7.test.ts`；相关实现位于 [src/core/side-chat-context.ts](../src/core/side-chat-context.ts)、[src/core/side-chat.ts](../src/core/side-chat.ts)、[src/server/side-chat.ts](../src/server/side-chat.ts)、[src/agent/side-chat.ts](../src/agent/side-chat.ts)。
+- 回退方式：取消对应环境变量恢复侧聊原上下文与标记行为；侧聊与主会话记录保留，不自动合并。发生私有内容泄漏时先隔离相关缓存/索引再复核。
+
+### 第四批 Phase 8：稳定前缀与缓存（默认关）
+
+- 开关：`LH_CONTEXT_PREFIX=1`。纯内存构建器只对已组合文本分段，仅当新布局与既有系统提示逐字节相同才采用；不改写原文、用户覆盖或插件指令。
+- 渠道策略：普通 API、自定义端点按稳定段（身份/工具/常驻规则）与后缀段（动态证据/临时覆盖/运行时规则）分开，临时覆盖仍为后缀并在当轮生效；订阅渠道标记 provider-managed 且可重排；Claude Code（cli-owned）与 ACP（session-owned）保持原顺序；未知 provider、插件指令或未知分段类型回退原顺序与原文。稳定前缀哈希对动态证据变化稳定，常驻规则或用户覆盖变化时立即改变。
+- 缓存账目：usage manifest 仅含渠道、断点策略、布局/原因、分段计数、稳定前缀哈希/字符数、前缀连续性以及 uncached input、cache read、cache write、cache write 1h 子集、output 等数值；缺失字段保持 `null` 并列入 missing，不当作 0、不假设命中或账单节省。观测经现有调试事件输出，不含提示正文、标识或凭据。
+- 对应测试：`tests/context-prefix.test.ts`、`tests/context-agent-integration.test.ts`。实现位于 [src/agent/context-prefix.ts](../src/agent/context-prefix.ts) 与 [src/agent/teacher-agent.ts](../src/agent/teacher-agent.ts)。
+- 回退方式：取消 `LH_CONTEXT_PREFIX` 即恢复上一版提示布局与断点；缓存统计仅作为观察数据。分渠道真实缓存命中/断点行为仍待验证，不把单元测试外推为渠道结论。
+
+### 第四批 Phase 9：动态容量与分级回收（默认关，收尾中）
+
+- 开关：`LH_CONTEXT_CAPACITY=1`。默认关走旧阈值与旧裁剪路径；相关模块仍在工作区收尾，未计入本索引所列已提交阶段记录，不视为已发布。
+- 容量公式：以模型已知窗口 W 与输出/安全预留 R（取 `min(16384, model.maxTokens)`）得硬输入容量 W−R，触发阈值与硬容量分离；小窗口触发阈值不超过硬容量，未知窗口保留配置阈值并标记 unknown，不臆造硬过载。有 usage 锚点时不再重复加提示估计，无锚点启发式恰好计一次提示估计并标记 usage unknown。
+- 保护与回收：按合法消息边界动态调整保留尾窗；结构化保护类别包括调用方指定、用户显式图谱选择、未返回的待答问题/工具调用、当前活动题目及思考提交、当前轮、最近错误/修复配对与最近来源引用。回收顺序在各层结果中显式记录：前序投影已计入、精确重复视图/可恢复工具投影/低相关证据/图谱背景在恢复或相关性未验证时保守保留、历史摘要仅在容量触发且可推进时选择、硬容量或保护项无法装入时报告过载。
+- 过载与摘要：过载报告含触发阈值、模型窗口、预留、硬容量、保护项/尾窗/摘要预留/可回收预算、未知标记与未解决原因；预检过载在构造代理或发送前显式拒绝并保留历史。无法推进裁剪时禁止重复生成同一摘要，不替换既有标记；摘要后重新估算，若超硬容量、丢失保护项或摘要桥接失败则不提交。容量说明要求摘要不重复常驻/保护事实与既有结论引用。
+- 对应测试：`tests/context-capacity-phase9.test.ts`。实现（工作区收尾中）位于 [src/core/context-capacity.ts](../src/core/context-capacity.ts)、[src/core/compaction.ts](../src/core/compaction.ts)、[src/server/compaction.ts](../src/server/compaction.ts)、[src/server/chat-handler.ts](../src/server/chat-handler.ts)。
+- 回退方式：取消 `LH_CONTEXT_CAPACITY` 即恢复旧压缩阈值与旧回收顺序；新 manifest 与容量 provenance 只读保留，保护项和原始数据不删除。真实压缩恢复与保护项验收仍待样本。
+
+### 第四批 Phase 10：全面回归、长期归因与严格门禁（离线）
+
+- 离线脚本：`node --import tsx scripts/context-release.ts [--input <sanitized-release-input.json>] [--scenarios <json>]` 为严格 fail-closed 的脱敏聚合门禁；`node --import tsx scripts/context-tool-replay.ts --source <read-only-chats-dir>` 为本地只读工具使用回放。两者不读写学习状态、不联网、不调用模型，仅输出固定枚举/缺失码/聚合数字，不输出原文、标识、路径、哈希或模型/供应商名。
+- 门禁规则：62 个登记场景只算覆盖，不自动算通过；自动盲评仅作辅助，与人工复核、长期复测分别报告；质量、分渠道成本与 24 小时/7 天长期证据均要求配对基线与候选值、置信区间及非退化结构，单版本完整样本或不透明“已提供”标志不能放行；任何严重退化或保留率/复发/成本下降触发 stop/rollback，未知成本、缺失阶段证据、不足样本、全阶段禁用或缺失记录保留基线并 fail closed。
+- 结论边界：自动通过也不代表真实教学等价；门禁自身声明真实模型质量结论未建立。未进行真实候选计费、真实历史 7 天样本或真实压缩恢复验收；历史回放未必包含可回收工具输出，离线工具回收数字仅为模拟上界。
+- 对应测试：`tests/context-release.test.ts`、`tests/context-tool-replay.test.ts`。实现位于 [scripts/context-release.ts](../scripts/context-release.ts) 与 [scripts/context-tool-replay.ts](../scripts/context-tool-replay.ts)。
+- 发布与回退：Phase 0–10 共享同一回退原则，逐阶段取消各自独立开关即可回原路径，保留只读 manifest；门禁未满足时默认停止或保留基线，不新增人工口头例外。
