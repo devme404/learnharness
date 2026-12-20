@@ -213,16 +213,19 @@ function getChat(id: string): StoredChatRecord | null {
 }
 
 /** Phase 3 evidence-read acceleration (docs/context-optimization-plan.md §8).
- *  Opt-in: LH_CONTEXT_EVIDENCE_CACHE=1. Only newestFirst reads use the bounded
- *  process-local cache of fully validated records; every other read, and the
- *  disabled path, stays byte-for-byte on the old bounded file path. Entries
- *  never hold graph projections and are keyed by file identity/version so
- *  rewrites, deletion, directory switches, permissions and corrupt files fail
- *  closed. Returned records are clones; callers cannot poison cached data. */
+ *  Default on: unset or "1"; "0" disables and clears, other explicit values
+ *  stay conservatively off. Only newestFirst reads use the bounded process-local
+ *  cache of fully validated records; every other read stays on the old bounded
+ *  file path. Entries never hold graph projections and are keyed by file
+ *  identity/version revalidated through the per-file O_NOFOLLOW open + fstat,
+ *  so rewrites, deletion, directory switches, permissions and corrupt files
+ *  fail closed even if the ordering lstat is stale. Returned records are clones;
+ *  callers cannot poison cached data, and clone failures bypass the cache. */
 export const EVIDENCE_CACHE_ENV = "LH_CONTEXT_EVIDENCE_CACHE";
 
 export function evidenceReadCacheEnabled(): boolean {
-	return process.env[EVIDENCE_CACHE_ENV] === "1";
+	const value = process.env[EVIDENCE_CACHE_ENV];
+	return value === undefined || value === "1";
 }
 
 export interface EvidenceReadStats {
@@ -296,6 +299,14 @@ function ensureEvidenceCacheDirectory(): void {
 	evidenceCacheDirectory = PATHS.chats;
 }
 
+function cloneEvidenceRecord(record: ChatRecord): ChatRecord | null {
+	try {
+		return structuredClone(record);
+	} catch {
+		return null;
+	}
+}
+
 function cacheEvidenceRecord(id: string, file: string, version: string, size: number, record: ChatRecord): void {
 	if (size > EVIDENCE_CACHE_MAX_BYTES) return;
 	const previous = evidenceCache.get(id);
@@ -303,40 +314,17 @@ function cacheEvidenceRecord(id: string, file: string, version: string, size: nu
 	// that thrashes the whole cache every pass. Skip admission instead; stale
 	// or deleted entries are removed on invalidation/pruning, freeing slots.
 	if (!previous && (evidenceCache.size >= EVIDENCE_CACHE_MAX_ENTRIES || evidenceCacheBytes + size > EVIDENCE_CACHE_MAX_BYTES)) return;
+	// Clone before storing so a caller mutating the cold-read result cannot
+	// alter what later readers observe. A clone failure is not a read failure.
+	const cloned = cloneEvidenceRecord(record);
+	if (!cloned) return;
 	if (previous) {
 		evidenceCache.delete(id);
 		evidenceCacheBytes -= previous.size;
 	}
 	if (evidenceCacheBytes + size > EVIDENCE_CACHE_MAX_BYTES) return;
-	// Clone before storing so a caller mutating the cold-read result cannot
-	// alter what later readers observe.
-	evidenceCache.set(id, { path: file, version, size, record: structuredClone(record) });
+	evidenceCache.set(id, { path: file, version, size, record: cloned });
 	evidenceCacheBytes += size;
-}
-
-async function readEvidenceFileCached(
-	id: string,
-	maxFileBytes: number,
-	signal: AbortSignal,
-	current: { version: string; size: number },
-): Promise<ChatRecord | null> {
-	const file = chatFile(id);
-	const cached = evidenceCache.get(id);
-	if (current.size > maxFileBytes) {
-		removeCachedEvidence(id);
-		return null;
-	}
-	if (cached && cached.path === file && cached.version === current.version && cached.size === current.size) {
-		evidenceCache.delete(id);
-		evidenceCache.set(id, cached); // LRU touch
-		evidenceStats.cacheHits++;
-		return structuredClone(cached.record);
-	}
-	if (cached) removeCachedEvidence(id);
-	evidenceStats.cacheMisses++;
-	// Cold miss: the directory-order lstat already established identity and
-	// permissions; go straight to the O_NOFOLLOW open/read validation.
-	return readEvidenceFile(id, maxFileBytes, signal, true);
 }
 
 /** Read canonical saved records for session evidence, without the list view's
@@ -363,7 +351,7 @@ export async function* readSavedChatsForEvidence(
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
 		throw error;
 	}
-	async function* candidates(): AsyncGenerator<{ id: string; isFile: boolean; version?: string; size?: number }> {
+	async function* candidates(): AsyncGenerator<{ id: string; isFile: boolean }> {
 		for await (const entry of directory) {
 			signal.throwIfAborted();
 			if (!entry.name.endsWith(".json")) continue;
@@ -382,10 +370,9 @@ export async function* readSavedChatsForEvidence(
 			evidenceStats.fileStats++;
 			const stat = await fs.promises.lstat(/* turbopackIgnore: true */ chatFile(entry.id), { bigint: true }).catch(() => null);
 			if (stat?.isFile()) files.push({
-				...entry,
+				id: entry.id,
+				isFile: true,
 				modifiedNs: stat.mtimeNs,
-				version: evidenceFileVersion(stat),
-				size: Number(stat.size),
 			});
 		}
 		if (useCache && options?.sessionId === undefined) {
@@ -399,38 +386,51 @@ export async function* readSavedChatsForEvidence(
 	const entries = options?.newestFirst ? await newestFirst() : options?.ordered
 		? (await Array.fromAsync(candidates())).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 		: candidates();
-	for await (const { id, isFile, version, size } of entries) {
+	for await (const { id, isFile } of entries) {
 		signal.throwIfAborted();
 		if (!isFile || !/^[A-Za-z0-9_-]+$/.test(id)) {
 			yield null;
 			continue;
 		}
-		if (useCache) {
-			yield await readEvidenceFileCached(id, maxFileBytes, signal, {
-				version: version ?? "",
-				size: size ?? 0,
-			});
-		} else {
-			evidenceStats.cacheBypasses++;
-			yield await readEvidenceFile(id, maxFileBytes, signal, false);
-		}
+		if (!useCache) evidenceStats.cacheBypasses++;
+		yield await readEvidenceFile(id, maxFileBytes, signal, useCache);
 	}
 }
 
-async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortSignal, storeCache = false): Promise<ChatRecord | null> {
+async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortSignal, useCache = false): Promise<ChatRecord | null> {
 	const file = chatFile(id);
 	try {
-		evidenceStats.fileReads++;
 		const handle = await fs.promises.open(/* turbopackIgnore: true */ file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
 		try {
+			signal.throwIfAborted();
 			evidenceStats.fileStats++;
 			const stat = await handle.stat({ bigint: true });
 			const size = Number(stat.size);
 			if (!stat.isFile() || size > maxFileBytes) {
-				if (storeCache) removeCachedEvidence(id);
+				if (useCache) removeCachedEvidence(id);
 				return null;
 			}
-			const version = storeCache ? evidenceFileVersion(stat) : "";
+			const version = useCache ? evidenceFileVersion(stat) : "";
+			if (useCache) {
+				signal.throwIfAborted();
+				const cached = evidenceCache.get(id);
+				if (cached && cached.path === file && cached.version === version && cached.size === size) {
+					const cloned = cloneEvidenceRecord(cached.record);
+					if (cloned) {
+						evidenceCache.delete(id);
+						evidenceCache.set(id, cached); // LRU touch
+						evidenceStats.cacheHits++;
+						return cloned;
+					}
+					removeCachedEvidence(id);
+					evidenceStats.cacheBypasses++;
+				} else {
+					if (cached) removeCachedEvidence(id);
+					evidenceStats.cacheMisses++;
+				}
+			}
+			signal.throwIfAborted();
+			evidenceStats.fileReads++;
 			const bytes = Buffer.allocUnsafe(size + 1);
 			let length = 0;
 			while (length < bytes.length) {
@@ -443,7 +443,7 @@ async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortS
 			// Store writes normally rename. An in-place change in length is not
 			// a complete observation and must not grow an unbounded allocation.
 			if (length !== size) {
-				if (storeCache) removeCachedEvidence(id);
+				if (useCache) removeCachedEvidence(id);
 				return null;
 			}
 			signal.throwIfAborted();
@@ -452,17 +452,17 @@ async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortS
 			if (!record || record.id !== id || typeof record.title !== "string" || typeof record.createdAt !== "string" ||
 				typeof record.updatedAt !== "string" || !Array.isArray(record.messages) ||
 				(record.version !== undefined && (!Number.isInteger(record.version) || record.version < 1 || record.version > CURRENT_CHAT_VERSION))) {
-				if (storeCache) removeCachedEvidence(id);
+				if (useCache) removeCachedEvidence(id);
 				return null;
 			}
-			if (storeCache) cacheEvidenceRecord(id, file, version, size, record);
+			if (useCache) cacheEvidenceRecord(id, file, version, size, record);
 			return record;
 		} finally {
 			await handle.close();
 		}
 	} catch {
 		signal.throwIfAborted();
-		if (storeCache) removeCachedEvidence(id);
+		if (useCache) removeCachedEvidence(id);
 		return null;
 	}
 }

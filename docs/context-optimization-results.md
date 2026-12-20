@@ -13,7 +13,7 @@
 | Phase 0 冻结基线 | 已实现离线只读回放、62 场景合成登记、脱敏机制；真实历史回放与盲评待验收 | `scripts/context-replay.ts`、`scripts/context-blind-review.ts` | 不改变线上构建；源读取异常停止并保留只读数据；历史固定回放与反事实分开 | `tests/context-replay.test.ts`、`tests/context-blind-review.test.ts` |
 | Phase 1 成本账与 usage 锚点 | 已实现离线成本/校准聚合与默认关影子观察；真实分渠道成本、估算误差与真实候选计费待验收 | `LH_USAGE_OBSERVATION=1`（默认关）；`scripts/context-cost.ts`、`scripts/context-calibration.ts` | 未知/缺失/未定价保持未知或下界，不伪造 $0；shadow 失败不阻断请求；取消变量即关闭 | `tests/usage-observation*.test.ts`、`tests/context-cost.test.ts`、`tests/context-calibration.test.ts` |
 | Phase 2 实际工具门控 | 已实现默认关说明裁剪与默认生效性能索引/源缓存；真实工具质量对照待验收 | `LH_CONTEXT_TOOL_GUIDANCE=1`（默认关）；历史反向索引与静态源缓存为性能路径 | 只裁不适用说明，不改工具注册/权限；已有禁用规则与启用覆盖保留；取消变量或恢复旧实现 | `tests/context-tool-guidance.test.ts`、`tests/context-history-index.test.ts` |
-| Phase 3 近期证据 | 已实现默认关优化投影与证据读缓存；真实恢复率与多轮盲评待验收 | `LH_CONTEXT_EVIDENCE=1`、`LH_CONTEXT_EVIDENCE_CACHE=1`（默认关） | 可见性不确定不去重；原文/来源/修复关系保留；索引/缓存只读且可关闭；空可见消息不作去重收益声明 | `tests/recent-evidence-phase3.test.ts`、`tests/evidence-read-cache.test.ts`、`tests/recent-evidence-server.test.ts`、`tests/context-evidence-compare.test.ts` |
+| Phase 3 近期证据 | 已实现默认关优化投影与默认生效证据读缓存；真实恢复率与多轮盲评待验收 | `LH_CONTEXT_EVIDENCE=1`（默认关）、`LH_CONTEXT_EVIDENCE_CACHE`（默认开；未设置或 `1` 开启，显式 `0` 或其他显式值关闭，下次读取清缓存） | 可见性不确定不去重；原文/来源/修复关系保留；缓存只读且可显式关闭（热读仍逐项安全打开并用文件句柄 stat 复核，命中跳过正文读取与解析）；空可见消息不作去重收益声明 | `tests/recent-evidence-phase3.test.ts`、`tests/evidence-read-cache.test.ts`、`tests/recent-evidence-server.test.ts`、`tests/context-evidence-compare.test.ts` |
 | Phase 4 课程范围 | 已实现默认关局部范围投影与只读对比脚本；真实 token/往返与多节点召回待验收 | `LH_CONTEXT_SCOPE=1`（默认关） | 仅内置活跃练习命中时投影目标/授权前置/确认混淆；其余情况按原因回退全量授权范围；权限不扩大；受限回退显式 | `tests/scope-projection.test.ts`、`tests/turn-scope-projection.test.ts`、`tests/context-scope-compare.test.ts` |
 | Phase 5 教学规则台账 | 已实现默认关逐条台账、Practice 能力门控、单规则回退与 62 场景结构保护；真实教学盲评待验收 | `LH_CONTEXT_RULES=1`；`LH_CONTEXT_RULES_FALLBACK=<ruleId,...>` | 源摘要变化/缺失、未解决冲突、台账无效回退原组合；启用用户覆盖保持原文；提示/验证/停止/安全规则保留 | `tests/context-prompt-rules.test.ts`、`tests/context-agent-integration.test.ts`、`tests/context-release.test.ts` |
 | Phase 6 Schema 与工具输出回收 | 已实现默认关稳定分组与纯请求视图可逆回收、离线工具回放；真实调用成功率/恢复验收待验收 | `LH_CONTEXT_TOOL_SCHEMA=1`、`LH_CONTEXT_TOOL_OUTPUT=1`（默认关） | 未证实可缩短的 Schema 保留原文；仅紧张压力+已确认渠道+可见完全重复原始载荷才回收，否则原样返回；不截断大输出；不修改持久化历史 | `tests/context-tool-context.test.ts`、`tests/context-agent-integration.test.ts`、`tests/context-tool-replay.test.ts` |
@@ -154,7 +154,7 @@ node --import tsx scripts/context-release.ts --input <sanitized-release-input.js
 - 保守能力限制：不保证自然语言承诺均被识别；未证实可恢复或低相关的层保留原文；未证实可缩短的 Schema 保留原文；Phase 8 按字节不变且仅作观测，不主张缓存收益。
 - 已知真实回放没有 7 天样本或真实压缩，未必存在可回收工具输出；无真实候选计费；现有触发器与回收器只支持部分触发条件（例如范围局部化、证据可见去重、规则 Practice 门控、工具输出回收、动态容量触发均有明确前置条件，其他情况保守回退原路径）。这些是待验收缺口，不是等价证据。
 - 停止条件沿用方案 §15.4：出现保护信息丢失、关键证据不可恢复、错误证据强化、私有答案或权限泄漏、Schema 调用可靠性下降、缓存导致成本失控、长期复测理解/保持下降、无法解释的非确定性、未知成本失控或样本不足却宣称等价时，立即停止推进并回退相关独立开关；涉及隐私/权限先隔离缓存与索引再复核。
-- 回退记录：当前全部第三、四批新行为默认关，未在真实流量中启用，因此没有因真实事故触发的回退事件；最近一次已知基线文档回退记录为 `c7364b9f` 所载 Phase 3–4 默认关状态。回退以阶段开关为单位，不删除原始数据、证据档案、旧版本或 manifest。
+- 回退记录：当前全部第三、四批新行为默认关，未在真实流量中启用，因此没有因真实事故触发的回退事件；最近一次已知基线文档回退记录为 `c7364b9f` 所载 Phase 3–4 状态。本次仅将 Phase 3 证据读缓存改为默认生效（显式 `0` 或其他非 `1` 值关闭并在下次读取清缓存），其余原默认关开关继续默认关闭，教学放行状态不变。回退以阶段开关为单位，不删除原始数据、证据档案、旧版本或 manifest。
 - 上线前置：在已提交 `fbf8e1fc` 与 `5d3f4adc` 的 Phase 9 模块基础上，按本机只读命令生成脱敏配对聚合，补齐全量真实盲评（三项初版合成试跑不能替代），经自动盲评（辅助）、人工复核与 24h/7d 长期复测独立通过，按渠道验证缓存与成本，完成真实压缩恢复与工具/侧聊验收，再由 Phase 10 门禁输出 `proceed`；未通过前继续保持默认关与基线行为，Phase 10 未获放行。未执行任何 push。
 
 ## 附录　最终工程回归与合成试跑

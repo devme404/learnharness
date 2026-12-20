@@ -148,19 +148,24 @@ fresh read-only snapshot instead of using incomplete aggregates.
 
 ## Phase 3/4 evidence, scope, and cache accounting
 
-The second-batch Phase 3/4 paths are opt-in and independent, all default-off:
-`LH_CONTEXT_EVIDENCE_CACHE=1`, `LH_CONTEXT_EVIDENCE=1`, and `LH_CONTEXT_SCOPE=1`.
-Unset or non-`1` keeps the previous bounded evidence, prompt, and compaction
-behavior. No schema migration, long-term reindex, or new retrieval tool is
-introduced.
+The second-batch Phase 3/4 paths are independent: the Phase 3 evidence read
+cache is default-on (`LH_CONTEXT_EVIDENCE_CACHE` unset or `1`; explicit `0` or
+any other explicit value disables it and clears entries on the next read),
+while `LH_CONTEXT_EVIDENCE=1` and `LH_CONTEXT_SCOPE=1` remain opt-in and
+default-off. Unset or non-`1` for those two keeps the previous bounded evidence
+projection, prompt, and compaction behavior. No schema migration, long-term
+reindex, or new retrieval tool is introduced.
 
 - **Evidence read cache (`LH_CONTEXT_EVIDENCE_CACHE`)**: process-local bounded
-  cache for `newestFirst` saved-chat reads only (64 entries and 64 MiB total);
-  validated records are cloned on return, invalidated by directory/file
-  identity and version, and never store graph projections. Warm reads still
-  recheck file identity/permissions per file but skip opening, reading, and
-  parsing; cold misses do not evict warm entries. Disabling the switch clears
-  memory entries and returns to the original bounded read path.
+  cache for `newestFirst` saved-chat reads only (64 entries or 64 MiB source
+  bytes; this source-byte cap is not an actual memory ceiling); validated
+  records are cloned on return, invalidated by directory/file identity and
+  version, and never store graph projections. Every read, including warm hits,
+  still safely opens each file and rechecks identity/version/permissions via
+  file-handle stat; a hit skips body reading and parsing. Cold misses do not
+  evict warm entries. Disabling the switch (explicit `0` or any other explicit
+  non-`1` value) clears memory entries on the next read and returns to the
+  original bounded read path.
 - **Evidence projection (`LH_CONTEXT_EVIDENCE`)**: keeps structured original
   text, sources, stable evidence id, and parseable `lh-evidence://v1/...`
   locations while model-facing notes render only bounded excerpts. Exact-text
@@ -200,10 +205,12 @@ introduced.
 
 Limitations: multi-round teaching blind evaluation and real compaction-recovery
 samples are not yet complete; no full graph version index or long-term
-migration was added. Rollback is turning off the independent switches (restoring
-legacy evidence/scope behavior and clearing the in-memory read cache); original
-chats, evidence archives, graph ledgers, and local diagnostic data remain
-untouched.
+migration was added. Rollback is disabling the independent switches (explicitly
+disabling the default-on read cache with `LH_CONTEXT_EVIDENCE_CACHE=0` or
+another non-`1` value so the next read clears the in-memory cache, and
+unsetting/not enabling the opt-in evidence/scope switches to restore legacy
+behavior); original chats, evidence archives, graph ledgers, and local
+diagnostic data remain untouched.
 
 ## Phase 5–10 rules, tool context, side chat, prefix, capacity, and release accounting
 
