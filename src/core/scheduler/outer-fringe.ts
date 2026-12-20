@@ -43,6 +43,9 @@ export interface OuterFringeInput {
 	states?: NodeStateLookup;
 	/** Deterministic primary course per resolved node id (same source as queue items). */
 	primaryCourseByNode?: ReadonlyMap<string, string>;
+	/** Completed-probe targets released for ordinary teaching even when their
+	 *  only state is external coverage; still subject to normal fringe gates. */
+	forceUngroundedNodeIds?: ReadonlySet<string>;
 	chapters?: ReadonlyArray<NaturalChapter>;
 	courses?: ReadonlyArray<CourseScope>;
 	deferredNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
@@ -272,7 +275,10 @@ export function computeOuterFringe(input: OuterFringeInput): OuterFringeResult {
 		if (state?.schedulingPolicy === "dormant") {
 			continue;
 		}
-		if (isStateGrounded(state)) {
+		if (
+			isStateGrounded(state) &&
+			!input.forceUngroundedNodeIds?.has(node.id)
+		) {
 			continue;
 		}
 

@@ -547,9 +547,17 @@ describe("solver completed-probe gap override", () => {
 			teachingGapNodeIdsByCourse: { c1: [] },
 			completedProbeGapNodeIdsByCourse: { c1: ["gap_target"] },
 		});
+		const releasedOrdinary = notTeachingGap.items.find(
+			(item) =>
+				item.actionKind === "new_encode" && item.nodeId === "gap_target",
+		);
 		assert.ok(
-			!notTeachingGap.items.some((item) => item.nodeId === "gap_target"),
-			"completed-probe override only applies to matching teachingGap nodes",
+			releasedOrdinary,
+			"completed-probe target without a teaching gap is released as ordinary new_encode",
+		);
+		assert.ok(
+			!releasedOrdinary.reasons.includes("targeted_teaching"),
+			"completed-probe targeted-teaching override only applies to matching teachingGap nodes",
 		);
 	});
 });

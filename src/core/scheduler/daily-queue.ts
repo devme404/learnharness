@@ -161,8 +161,10 @@ export interface DailyQueueInput {
 	};
 	/** Verified gaps in externally covered material, targeted for teaching rather than probes. */
 	teachingGapNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
-	/** Completed-probe gap nodes (course-scoped) allowed to bypass today's
-	 *  scoped node exclusion inside targeted teaching, but never an excluded item id. */
+	/** Completed-probe target nodes (course-scoped), already filtered for active
+	 *  and already-taught same-day blockers. Verified external gaps may bypass
+	 *  scoped node exclusion inside targeted teaching; still-ungrounded targets
+	 *  may be released as ordinary new_encode. Never an excluded item id. */
 	completedProbeGapNodeIdsByCourse?: Readonly<Record<string, ReadonlyArray<string>>>;
 	/** Total authorized minutes for the day, including any explicit extension. */
 	budgetMinutes?: number;
@@ -968,13 +970,19 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		}
 		completedProbeGapNodeIdsByCourse.set(courseId, set);
 	}
+	const isCompletedProbeTarget = (
+		nodeId: string,
+		courseId: string | undefined,
+	): boolean =>
+		!!courseId &&
+		(completedProbeGapNodeIdsByCourse.get(courseId)?.has(nodeId) ?? false);
 	const isCompletedProbeGapTarget = (
 		nodeId: string,
 		courseId: string | undefined,
 	): boolean =>
 		!!courseId &&
-		(teachingGapNodeIdsByCourse.get(courseId)?.has(nodeId) ?? false) &&
-		(completedProbeGapNodeIdsByCourse.get(courseId)?.has(nodeId) ?? false);
+		isCompletedProbeTarget(nodeId, courseId) &&
+		(teachingGapNodeIdsByCourse.get(courseId)?.has(nodeId) ?? false);
 
 	const primaryCourseByNode = new Map<string, string>();
 	const stateLookup = {
@@ -991,6 +999,27 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	};
 	const lookupState = (nodeId: string, courseId?: string) =>
 		stateLookup.getNodeState(nodeId, courseId ?? primaryCourseByNode.get(nodeId));
+	const isCompletedProbeReleaseTarget = (
+		nodeId: string,
+		courseId: string | undefined,
+	): boolean => {
+		if (!isCompletedProbeTarget(nodeId, courseId)) return false;
+		if (isTargetedTeachingNode(nodeId, courseId)) return false;
+		const state = stateLookup.getNodeState(nodeId, courseId);
+		if (!state) return true;
+		if (
+			state.schedulingPolicy === "shadow_retired" ||
+			state.schedulingPolicy === "dormant"
+		) {
+			return false;
+		}
+		// A demonstrated success already grounds the node; mere external coverage
+		// (or unseen/imported state) is still released for ordinary teaching.
+		return (
+			state.grounding !== "derived_once" &&
+			state.grounding !== "multiply_grounded"
+		);
+	};
 
 	const isChapterExplicitlyCovered = (chapter: NaturalChapter): boolean =>
 		(typeof chapter.completedAt === "string" && chapter.completedAt.trim().length > 0) ||
@@ -1081,8 +1110,23 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		);
 		if (nonSkipped.length === 0) return false;
 		const earliest = earliestUncoveredChapterByCourse.get(courseId);
-		if (!earliest) return false;
-		return nonSkipped.some((chapter) => chapter.chapterId === earliest.chapterId);
+		if (earliest) {
+			if (
+				nonSkipped.some((chapter) => chapter.chapterId === earliest.chapterId)
+			) {
+				return true;
+			}
+		}
+		if (!isCompletedProbeReleaseTarget(nodeId, courseId)) return false;
+		// Released probe targets in already-covered chapters may be taught as long
+		// as they do not jump ahead of the earliest uncovered chapter.
+		if (!earliest) return true;
+		return nonSkipped.some(
+			(chapter) =>
+				chapter.order < earliest.order ||
+				(chapter.order === earliest.order &&
+					chapter.chapterId <= earliest.chapterId),
+		);
 	};
 
 	const pickPrimaryCourseForNode = (
@@ -1095,7 +1139,8 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 				if (
 					blockedCourseIds.has(cid) ||
 					isNodeDeferredInCourse(deferredIndex, nodeId, cid) ||
-					isNodeExcludedInCourse(nodeId, cid)
+					(isNodeExcludedInCourse(nodeId, cid) &&
+						!isCompletedProbeReleaseTarget(nodeId, cid))
 				) {
 					return false;
 				}
@@ -1105,6 +1150,10 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			})
 			.sort();
 		if (eligible.length === 0) return undefined;
+		const releaseMatch = eligible.find((cid) =>
+			isCompletedProbeReleaseTarget(nodeId, cid),
+		);
+		if (releaseMatch) return releaseMatch;
 		const currentMatch = eligible.find((cid) => {
 			const currentId = courseById.get(cid)?.currentChapterId;
 			if (!currentId) return false;
@@ -1122,9 +1171,15 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	};
 
 	const nodeForFringe: SchedulableNode[] = [];
+	const forcedFringeNodeIds = new Set<string>();
 	for (const node of nodeById.values()) {
 		const primary = pickPrimaryCourseForNode(node.id, node.courseIds ?? []);
-		if (primary) primaryCourseByNode.set(node.id, primary);
+		if (primary) {
+			primaryCourseByNode.set(node.id, primary);
+			if (isCompletedProbeReleaseTarget(node.id, primary)) {
+				forcedFringeNodeIds.add(node.id);
+			}
+		}
 		if (hasCourseCatalog && !primary) {
 			// Keep supporting-role metadata available to the fringe so it can
 			// strip supporting premises from chains even when every course
@@ -1141,6 +1196,7 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		tombstones,
 		states: stateLookup,
 		primaryCourseByNode,
+		forceUngroundedNodeIds: forcedFringeNodeIds,
 		chapters,
 		courses,
 		deferredNodeIdsByCourse: input.deferredNodeIdsByCourse,
@@ -1200,7 +1256,10 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			continue;
 		}
 		let primaryCourseId = pickPrimaryCourseForNode(node.id, courseIds);
-		if (isNodeExcludedFor(node.id, primaryCourseId)) {
+		if (
+			isNodeExcludedFor(node.id, primaryCourseId) &&
+			!isCompletedProbeReleaseTarget(node.id, primaryCourseId)
+		) {
 			skippedNodeIds.push(node.id);
 			continue;
 		}
@@ -1220,7 +1279,8 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 					(cid) =>
 						!blockedCourseIds.has(cid) &&
 						!isNodeDeferredInCourse(deferredIndex, node.id, cid) &&
-						!isNodeExcludedInCourse(node.id, cid),
+						(!isNodeExcludedInCourse(node.id, cid) ||
+							isCompletedProbeReleaseTarget(node.id, cid)),
 				)
 				.filter((cid) => {
 					if (!hasCourseCatalog) return true;
@@ -1235,7 +1295,10 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			if (fallbackCourseId) primaryCourseId = fallbackCourseId;
 			else continue;
 		}
-		if (isNodeExcludedFor(node.id, primaryCourseId)) {
+		if (
+			isNodeExcludedFor(node.id, primaryCourseId) &&
+			!isCompletedProbeReleaseTarget(node.id, primaryCourseId)
+		) {
 			skippedNodeIds.push(node.id);
 			continue;
 		}
@@ -1939,9 +2002,17 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 			const completedProbeOverride =
 				isTargetedTeachingBundle &&
 				isCompletedProbeGapTarget(bundle.primary.nodeId, bundle.primary.courseId);
+			const completedProbeRelease =
+				bundle.primary.actionKind === "new_encode" &&
+				!isTargetedTeachingBundle &&
+				isCompletedProbeReleaseTarget(
+					bundle.primary.nodeId,
+					bundle.primary.courseId,
+				);
 			if (
 				isNodeExcludedFor(bundle.primary.nodeId, bundle.primary.courseId) &&
-				!completedProbeOverride
+				!completedProbeOverride &&
+				!completedProbeRelease
 			) {
 				return { status: "skipped" };
 			}

@@ -854,6 +854,42 @@ function resolveItemExclusionTargets(
 	];
 }
 
+function resolveActivityExclusionTargets(
+	source: TodayActivityChat,
+	chapters: ReadonlyArray<NaturalChapter>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+): Array<{ courseId: string; nodeIds: string[] }> {
+	const explicitTargets = source.chat.learningContext?.targetNodeIds;
+	if (
+		Array.isArray(explicitTargets) &&
+		explicitTargets.some((id) => typeof id === "string" && id.length > 0)
+	) {
+		return [
+			{
+				courseId: source.courseId ?? "__general__",
+				nodeIds: resolvedNodeIds(
+					explicitTargets.filter(
+						(id): id is string => typeof id === "string" && id.length > 0,
+					),
+					tombstones,
+				),
+			},
+		];
+	}
+	const targets: Array<{ courseId: string; nodeIds: string[] }> = [];
+	for (const itemId of source.allItemIds) {
+		targets.push(
+			...resolveItemExclusionTargets(
+				itemId,
+				source.courseId,
+				chapters,
+				tombstones,
+			),
+		);
+	}
+	return targets;
+}
+
 function buildTodayExclusions(
 	activityChats: ReadonlyArray<TodayActivityChat>,
 	chapters: ReadonlyArray<NaturalChapter>,
@@ -889,31 +925,12 @@ function buildTodayExclusions(
 	};
 	for (const source of activityChats) {
 		for (const itemId of source.allItemIds) itemIds.add(itemId);
-		const explicitTargets = source.chat.learningContext?.targetNodeIds;
-		if (
-			Array.isArray(explicitTargets) &&
-			explicitTargets.some((id) => typeof id === "string" && id.length > 0)
-		) {
-			addNodes({
-				courseId: source.courseId ?? "__general__",
-				nodeIds: resolvedNodeIds(
-					explicitTargets.filter(
-						(id): id is string => typeof id === "string" && id.length > 0,
-					),
-					tombstones,
-				),
-			});
-			continue;
-		}
-		for (const itemId of source.allItemIds) {
-			for (const target of resolveItemExclusionTargets(
-				itemId,
-				source.courseId,
-				chapters,
-				tombstones,
-			)) {
-				addNodes(target);
-			}
+		for (const target of resolveActivityExclusionTargets(
+			source,
+			chapters,
+			tombstones,
+		)) {
+			addNodes(target);
 		}
 	}
 	const excludedNodeIdsByCourse: Record<string, string[]> = {};
@@ -1065,49 +1082,63 @@ function resolveProbeChatTargets(
 	return targets;
 }
 
-function buildCompletedProbeGapNodeIdsByCourse(
+function buildCompletedProbeNodeIdsByCourse(
 	activityChats: ReadonlyArray<TodayActivityChat>,
-	teachingGapNodeIdsByCourse: Readonly<Record<string, ReadonlyArray<string>>>,
 	chapters: ReadonlyArray<NaturalChapter>,
 	tombstones: ReadonlyArray<TombstoneEntry>,
 	excludedItemIds: ReadonlyArray<string>,
 ): Record<string, string[]> {
-	const activeProbeNodesByCourse = new Map<string, Set<string>>();
 	const completedProbeNodesByCourse = new Map<string, Set<string>>();
+	const blockerNodesByCourse = new Map<string, Set<string>>();
+	const generalBlockerNodeIds = new Set<string>();
+	const addNodes = (
+		map: Map<string, Set<string>>,
+		target: { courseId: string; nodeIds: string[] },
+	) => {
+		if (target.nodeIds.length === 0) return;
+		const set = map.get(target.courseId) ?? new Set<string>();
+		for (const nodeId of target.nodeIds) set.add(nodeId);
+		map.set(target.courseId, set);
+	};
 	for (const source of activityChats) {
-		if (
-			!source.members.some((itemId) => isAutoProbeActivityItemId(itemId))
-		) {
+		const isAutoProbe = source.members.some((itemId) =>
+			isAutoProbeActivityItemId(itemId),
+		);
+		if (isAutoProbe && source.chat.completedAt) {
+			for (const target of resolveProbeChatTargets(
+				source,
+				chapters,
+				tombstones,
+			)) {
+				addNodes(completedProbeNodesByCourse, target);
+			}
 			continue;
 		}
-		const targetMap = source.chat.completedAt
-			? completedProbeNodesByCourse
-			: activeProbeNodesByCourse;
-		for (const target of resolveProbeChatTargets(
+		// Active sessions (including active probes) and completed non-probe
+		// activities block releasing a submitted probe target for teaching.
+		for (const target of resolveActivityExclusionTargets(
 			source,
 			chapters,
 			tombstones,
 		)) {
-			if (target.nodeIds.length === 0) continue;
-			const set = targetMap.get(target.courseId) ?? new Set<string>();
-			for (const nodeId of target.nodeIds) set.add(nodeId);
-			targetMap.set(target.courseId, set);
+			if (target.courseId === "__general__") {
+				for (const nodeId of target.nodeIds) generalBlockerNodeIds.add(nodeId);
+			} else {
+				addNodes(blockerNodesByCourse, target);
+			}
 		}
 	}
 	const excludedItems = new Set(excludedItemIds);
 	const result: Record<string, string[]> = {};
-	for (const [courseId, gapNodeIds] of Object.entries(
-		teachingGapNodeIdsByCourse,
-	).sort(([a], [b]) => a.localeCompare(b))) {
-		const completed = completedProbeNodesByCourse.get(courseId);
-		if (!completed || completed.size === 0) continue;
-		const active = activeProbeNodesByCourse.get(courseId);
-		const gapSet = new Set(gapNodeIds);
+	for (const [courseId, completed] of [...completedProbeNodesByCourse.entries()].sort(
+		([a], [b]) => a.localeCompare(b),
+	)) {
+		const blockers = blockerNodesByCourse.get(courseId);
 		const eligible = [...completed]
 			.filter(
 				(nodeId) =>
-					gapSet.has(nodeId) &&
-					!active?.has(nodeId) &&
+					!blockers?.has(nodeId) &&
+					!generalBlockerNodeIds.has(nodeId) &&
 					!excludedItems.has(`q:new_encode:${nodeId}`),
 			)
 			.sort();
@@ -1177,9 +1208,8 @@ export async function getTodayQueue(
 		tombstones,
 	);
 	const completedProbeGapNodeIdsByCourse =
-		buildCompletedProbeGapNodeIdsByCourse(
+		buildCompletedProbeNodeIdsByCourse(
 			todayActivityChats,
-			teachingGapNodeIdsByCourse,
 			state.chapters,
 			tombstones,
 			excludedItemIds,

@@ -111,6 +111,53 @@ function seedCourse(
   }
 }
 
+function seedCourseChapters(
+  courseId: string,
+  chapters: Array<{ chapterId: string; nodeIds: string[] }>,
+) {
+  stores.curriculumStore.writeState({
+    terms: [
+      {
+        termId: "t1",
+        name: "Term",
+        startDate: "2030-01-01",
+        endDate: "2030-12-31",
+        active: true,
+      },
+    ],
+    courses: [
+      {
+        courseId,
+        termId: "t1",
+        title: `Course ${courseId}`,
+        memoryPoolId: "formal_derivation",
+        lifecycle: "active",
+        prerequisiteCourseIds: [],
+        assessmentProfile: { formats: [] },
+        targetRetentionBand: [0.8, 0.9],
+      },
+    ],
+    chapters: chapters.map((chapter, index) => ({
+      chapterId: chapter.chapterId,
+      courseId,
+      order: index + 1,
+      title: `Chapter ${chapter.chapterId}`,
+      materializationStatus: "materialized",
+      nodeIds: chapter.nodeIds,
+    })),
+    milestones: [],
+    constraints: [],
+  });
+  const seen = new Set<string>();
+  for (const chapter of chapters) {
+    for (const nodeId of chapter.nodeIds) {
+      if (seen.has(nodeId)) continue;
+      seen.add(nodeId);
+      stores.graphStore.appendScopedNode(scopedNode(nodeId, courseId));
+    }
+  }
+}
+
 function externalSync(courseId: string, nodeId: string, timestamp: string) {
   return {
     eventId: `external_sync:${courseId}:${nodeId}:${timestamp}`,
@@ -482,15 +529,35 @@ describe("today activity progress and exclusions", () => {
       Math.max(0, queue.budgetMinutes - 30 - queue.totalMinutes),
     );
 
-    const excludedNodes = new Set(nodeIds.slice(0, 5));
+    const stillExcludedNodes = new Set([
+      "n_done_recall",
+      "n_done_interleave",
+      "n_active_probe",
+    ]);
     assert.ok(
       queue.items.every(
         (item) =>
-          !excludedNodes.has(item.nodeId) &&
+          !stillExcludedNodes.has(item.nodeId) &&
           item.activityRef !== doneProbeRef &&
           item.activityRef !== activeRef,
       ),
-      "completed and active items/nodes are excluded from pending items",
+      "completed non-probe items and active sessions stay excluded from pending items",
+    );
+    const releasedProbeItems = queue.items.filter(
+      (item) =>
+        item.actionKind === "new_encode" &&
+        (item.nodeId === "n_done_probe" ||
+          item.nodeId === "n_measured_probe"),
+    );
+    assert.deepEqual(
+      releasedProbeItems.map((item) => item.nodeId).sort(),
+      ["n_done_probe", "n_measured_probe"],
+      "completed probe targets are released as ordinary new teaching once",
+    );
+    assert.ok(
+      releasedProbeItems.every(
+        (item) => !item.reasons.includes("targeted_teaching"),
+      ),
     );
     assert.ok(
       queue.items.some((item) => item.nodeId === "n_other"),
@@ -516,7 +583,16 @@ describe("today activity progress and exclusions", () => {
     assert.equal(afterComplete.progress?.active.length, 0);
     assert.equal(afterComplete.progress?.completed.length, 5);
     assert.equal(afterComplete.progress?.usedMinutes, 30);
-    assert.ok(!afterComplete.items.some((item) => item.nodeId === "n_active_probe"));
+    const completedProbeRelease = afterComplete.items.find(
+      (item) => item.nodeId === "n_active_probe",
+    );
+    assert.ok(
+      completedProbeRelease,
+      "completed probe target is released as ordinary new teaching",
+    );
+    assert.equal(completedProbeRelease.actionKind, "new_encode");
+    assert.ok(!completedProbeRelease.reasons.includes("targeted_teaching"));
+    assert.notEqual(completedProbeRelease.activityRef, activeRef);
   });
 });
 
@@ -932,10 +1008,22 @@ describe("grouped study-block progress and same-day real scenario", () => {
     assert.ok(
       completedQueue.items.every(
         (item) =>
-          !nodeIds.includes(item.nodeId) &&
-          (item.actionKind !== "l2_probe" || item.courseId !== courseId),
+          item.actionKind !== "l2_probe" || item.courseId !== courseId,
       ),
-      "all atomic group nodes and probe items stay excluded today",
+      "completed grouped probe is not repeated today",
+    );
+    const releasedGroupItems = completedQueue.items.filter(
+      (item) => item.actionKind === "new_encode" && nodeIds.includes(item.nodeId),
+    );
+    assert.deepEqual(
+      releasedGroupItems.map((item) => item.nodeId).sort(),
+      [...nodeIds].sort(),
+      "completed grouped probe targets are released as ordinary teaching once",
+    );
+    assert.ok(
+      releasedGroupItems.every(
+        (item) => !item.reasons.includes("targeted_teaching"),
+      ),
     );
     void today;
   });
@@ -1089,9 +1177,341 @@ describe("grouped study-block progress and same-day real scenario", () => {
       Math.max(0, queue.budgetMinutes - 56 - queue.totalMinutes),
     );
     assert.ok(
-      queue.items.every((item) => !allNodes.includes(item.nodeId)),
-      "none of the completed same-day activities reappear as pending work",
+      queue.items.every(
+        (item) =>
+          ![...recallNodes, ...interleaveNodes].includes(item.nodeId),
+      ),
+      "completed reviews and interleaved practice do not reappear as pending work",
     );
+    const releasedProbeItems = queue.items.filter(
+      (item) =>
+        item.actionKind === "new_encode" && probeNodes.includes(item.nodeId),
+    );
+    assert.deepEqual(
+      releasedProbeItems.map((item) => item.nodeId).sort(),
+      [...probeNodes].sort(),
+      "completed probe targets are released as ordinary teaching once",
+    );
+    assert.ok(
+      releasedProbeItems.every(
+        (item) => !item.reasons.includes("targeted_teaching"),
+      ),
+    );
+    assert.ok(
+      queue.items.every(
+        (item) =>
+          item.actionKind !== "l2_probe" || item.courseId !== courseId,
+      ),
+      "completed probes are never repeated",
+    );
+    assert.ok(allNodes.length > 0);
     void today;
+  });
+});
+describe("completed-probe same-day release for ordinary teaching", () => {
+  it("releases no-state, unseen, externally-covered-only and untested probe targets as ordinary new_encode, but not a grounded success", async () => {
+    clearDailyExtension();
+    clearExplicitBudget();
+    const nowMs = Date.parse("2030-04-18T02:00:00.000Z");
+    const today = learningDateIso(nowMs);
+    const courseId = "course_probe_release";
+    const chapterId = "ch_probe_release";
+    const nodes = [
+      "n_pr_release",
+      "n_pr_unseen",
+      "n_pr_external",
+      "n_pr_success",
+    ];
+    seedCourseChapters(courseId, [{ chapterId, nodeIds: nodes }]);
+    stores.epistemicStore.appendEvents([
+      externalSync(courseId, "n_pr_external", "2030-04-10T00:00:00.000Z"),
+      {
+        eventId: "pr_unseen_fail",
+        timestamp: new Date(nowMs - 120_000).toISOString(),
+        courseId,
+        sourceKind: "practice" as const,
+        nodeId: "n_pr_unseen",
+        status: "failed" as const,
+        errorKind: "structural" as const,
+        tierEvaluated: 1 as const,
+        directAttempt: true,
+        hintRung: 0 as const,
+      },
+      {
+        eventId: "pr_success",
+        timestamp: new Date(nowMs - 60_000).toISOString(),
+        courseId,
+        sourceKind: "practice" as const,
+        nodeId: "n_pr_success",
+        status: "demonstrated" as const,
+        tierEvaluated: 1 as const,
+        directAttempt: true,
+        hintRung: 0 as const,
+      },
+    ]);
+    const probe = stores.chatStore.createChat(
+      "Completed chapter diagnostic",
+      "practice",
+      {
+        courseId,
+        chapterId,
+        targetNodeIds: nodes,
+      },
+      encodeActivityReference({
+        date: today,
+        courseId,
+        itemId: `q:l2_probe:chapter:${courseId}:${chapterId}`,
+      }),
+    );
+    stores.chatStore.setChatCompleted(
+      probe.id,
+      new Date(nowMs - 30_000).toISOString(),
+    );
+
+    const queue = await getTodayQueue({
+      nowMs,
+      horizonDays: 14,
+      budgetMinutes: 600,
+      onBeforeQueueRead: () => {},
+    });
+    const released = queue.items.filter(
+      (item) => item.actionKind === "new_encode",
+    );
+    assert.deepEqual(
+      released.map((item) => item.nodeId).sort(),
+      ["n_pr_external", "n_pr_release", "n_pr_unseen"],
+      "no-state, still-unseen and externally-covered-only probe targets are released; a grounded success is not",
+    );
+    assert.ok(
+      released.every(
+        (item) =>
+          !item.reasons.includes("targeted_teaching") &&
+          item.reasons.includes("outer_fringe_ready"),
+      ),
+      "released targets use ordinary fringe new_encode, not targeted-teaching bypass",
+    );
+    assert.ok(
+      !queue.items.some((item) => item.nodeId === "n_pr_success"),
+      "grounded success is not re-taught or otherwise rescheduled today",
+    );
+    assert.ok(
+      !queue.items.some(
+        (item) =>
+          item.actionKind === "l2_probe" && item.courseId === courseId,
+      ),
+      "completed diagnostic probe is never repeated",
+    );
+    assert.ok(
+      queue.items.every(
+        (item) => item.actionKind === "new_encode",
+      ),
+      "released nodes never leak into probes, reviews, or extra practice",
+    );
+  });
+
+  it("does not override active sessions or already-taught nodes, and starts/resumes the released lesson", async () => {
+    clearDailyExtension();
+    clearExplicitBudget();
+    const nowMs = Date.parse("2030-04-19T02:00:00.000Z");
+    const today = learningDateIso(nowMs);
+    const courseId = "course_probe_blockers";
+    const chapterId = "ch_probe_blockers";
+    const nodes = [
+      "n_pb_release",
+      "n_pb_active_probe",
+      "n_pb_active_lesson",
+      "n_pb_taught",
+    ];
+    seedCourseChapters(courseId, [{ chapterId, nodeIds: nodes }]);
+    const ref = (itemId: string) =>
+      encodeActivityReference({ date: today, courseId, itemId });
+    const probe = stores.chatStore.createChat(
+      "Completed diagnostic",
+      "practice",
+      { courseId, chapterId, targetNodeIds: nodes },
+      ref(`q:l2_probe:chapter:${courseId}:${chapterId}`),
+    );
+    stores.chatStore.setChatCompleted(
+      probe.id,
+      new Date(nowMs - 60_000).toISOString(),
+    );
+
+    const activeProbe = stores.chatStore.createChat(
+      "Active probe",
+      "practice",
+      { courseId, targetNodeIds: ["n_pb_active_probe"] },
+      ref(`q:l2_probe:node:${courseId}:n_pb_active_probe`),
+    );
+    const activeLessonRef = ref("q:new_encode:n_pb_active_lesson");
+    const activeLesson = stores.chatStore.createChat(
+      "Active lesson",
+      "practice",
+      { courseId, targetNodeIds: ["n_pb_active_lesson"] },
+      activeLessonRef,
+    );
+    const taught = stores.chatStore.createChat(
+      "Completed lesson",
+      "practice",
+      { courseId, targetNodeIds: ["n_pb_taught"] },
+      ref("q:new_encode:n_pb_taught"),
+    );
+    stores.chatStore.setChatCompleted(
+      taught.id,
+      new Date(nowMs - 30_000).toISOString(),
+    );
+
+    const queue = await getTodayQueue({
+      nowMs,
+      horizonDays: 14,
+      budgetMinutes: 600,
+      onBeforeQueueRead: () => {},
+    });
+    const released = queue.items.find(
+      (item) =>
+        item.actionKind === "new_encode" && item.nodeId === "n_pb_release",
+    );
+    assert.ok(released?.activityRef, "ungrounded target is released");
+    assert.ok(!released!.reasons.includes("targeted_teaching"));
+    for (const blocked of [
+      "n_pb_active_probe",
+      "n_pb_active_lesson",
+      "n_pb_taught",
+    ]) {
+      assert.ok(
+        !queue.items.some((item) => item.nodeId === blocked),
+        `${blocked} must stay excluded`,
+      );
+    }
+
+    const resolvedActive = await startQueueActivity(activeLessonRef, nowMs);
+    assert.equal(resolvedActive.status, "resumed");
+    assert.equal(resolvedActive.chatId, activeLesson.id);
+    assert.ok(activeProbe.id);
+
+    const started = await startQueueActivity(released!.activityRef!, nowMs);
+    assert.equal(started.status, "started");
+    assert.ok(started.chatId);
+    const resumed = await startQueueActivity(released!.activityRef!, nowMs);
+    assert.equal(resumed.status, "resumed");
+    assert.equal(resumed.chatId, started.chatId);
+
+    const afterStart = await getTodayQueue({
+      nowMs,
+      horizonDays: 14,
+      budgetMinutes: 600,
+      onBeforeQueueRead: () => {},
+    });
+    assert.ok(
+      !afterStart.items.some((item) => item.nodeId === "n_pb_release"),
+      "started/active released lesson is no longer pending",
+    );
+    stores.chatStore.setChatCompleted(
+      started.chatId!,
+      new Date(nowMs + 60_000).toISOString(),
+    );
+    const afterComplete = await getTodayQueue({
+      nowMs,
+      horizonDays: 14,
+      budgetMinutes: 600,
+      onBeforeQueueRead: () => {},
+    });
+    assert.ok(
+      !afterComplete.items.some(
+        (item) =>
+          item.nodeId === "n_pb_release" ||
+          (item.actionKind === "l2_probe" && item.courseId === courseId),
+      ),
+      "completed released lesson is not repeated or re-probed today",
+    );
+  });
+
+  it("preserves earliest chapter order and chapter node order while resolving tombstoned targets", async () => {
+    clearDailyExtension();
+    clearExplicitBudget();
+    const nowMs = Date.parse("2030-04-20T02:00:00.000Z");
+    const today = learningDateIso(nowMs);
+    const courseId = "course_probe_order";
+    seedCourseChapters(courseId, [
+      { chapterId: "ch_order_1", nodeIds: ["n_ord_early"] },
+      {
+        chapterId: "ch_order_2",
+        nodeIds: ["n_ord_late_a", "n_ord_late_b"],
+      },
+    ]);
+    stores.graphStore.appendTombstone({
+      id: "tb_probe_order",
+      kind: "merge_into",
+      fromIds: ["n_ord_late_a_old"],
+      toId: "n_ord_late_a",
+      reason: "merge",
+      createdAt: "2030-04-01T00:00:00.000Z",
+    });
+    const probe = stores.chatStore.createChat(
+      "Completed later-chapter diagnostic",
+      "practice",
+      {
+        courseId,
+        chapterId: "ch_order_2",
+        targetNodeIds: ["n_ord_late_b", "n_ord_late_a_old"],
+      },
+      encodeActivityReference({
+        date: today,
+        courseId,
+        itemId: `q:l2_probe:chapter:${courseId}:ch_order_2`,
+      }),
+    );
+    stores.chatStore.setChatCompleted(
+      probe.id,
+      new Date(nowMs - 30_000).toISOString(),
+    );
+
+    const blockedByEarlyChapter = await getTodayQueue({
+      nowMs,
+      horizonDays: 14,
+      budgetMinutes: 600,
+      onBeforeQueueRead: () => {},
+    });
+    assert.deepEqual(
+      blockedByEarlyChapter.items
+        .filter((item) => item.actionKind === "new_encode")
+        .map((item) => item.nodeId),
+      ["n_ord_early"],
+      "later-chapter released targets wait for the earliest uncovered chapter",
+    );
+
+    stores.epistemicStore.appendEvents([
+      {
+        eventId: "order_early_success",
+        timestamp: new Date(nowMs - 10_000).toISOString(),
+        courseId,
+        sourceKind: "practice",
+        nodeId: "n_ord_early",
+        status: "demonstrated",
+        tierEvaluated: 1,
+        directAttempt: true,
+        hintRung: 0,
+      },
+    ]);
+    const ordered = await getTodayQueue({
+      nowMs,
+      horizonDays: 14,
+      budgetMinutes: 600,
+      onBeforeQueueRead: () => {},
+    });
+    const released = ordered.items.filter(
+      (item) => item.actionKind === "new_encode",
+    );
+    assert.deepEqual(
+      released.map((item) => item.nodeId),
+      ["n_ord_late_a", "n_ord_late_b"],
+      "once the earliest chapter is covered, released targets keep chapter node order and tombstone resolution",
+    );
+    assert.ok(
+      released.every(
+        (item) =>
+          item.courseId === courseId &&
+          !item.reasons.includes("targeted_teaching"),
+      ),
+    );
   });
 });
