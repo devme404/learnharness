@@ -43,6 +43,9 @@ import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
+import { measureRequestFootprint } from "../core/request-footprint.ts";
+import { estimateContextTokens } from "../core/compaction.ts";
+import { createRequestObserver } from "./usage-observation.ts";
 
 /**
  * The two teaching-side agents (the probe→teach split): the PROBER and the
@@ -204,6 +207,14 @@ export interface AgentBuildOptions {
 	 *  <chatId>.jsonl via providerEventObserver — the GLM-truncation /
 	 *  DeepSeek-id incident layer. Absent or env-off → no observer. */
 	chatId?: string;
+	/** Stable per-turn anchor for the env-gated shadow usage observation
+	 *  (LH_USAGE_OBSERVATION=1). Never persisted or sent to the provider. */
+	observationAnchor?: string;
+	/** Existing compaction gate's system-prompt estimate (chars/4), recorded
+	 *  beside the shadow footprint when observation is enabled. */
+	legacySystemPromptTokens?: number;
+	/** Existing compaction gate's optional reasoning-aware model. */
+	legacyEstimateModel?: PiEngine["model"];
 }
 
 /**
@@ -406,6 +417,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).
 	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, kind) : undefined;
+	const observer = createRequestObserver(opts.observationAnchor);
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
 	const agent = createAppAgent({
@@ -478,9 +490,27 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 				opts.requestCycle?.rejectLocalRequest();
 				throw error;
 			}
+			if (observer) {
+				const live = request.context.messages.filter((message) => (message as { role?: string }).role !== "system");
+				const legacy = estimateContextTokens(live, opts.legacyEstimateModel);
+				observer.begin({
+					role: kind,
+					model: `${request.model.provider}:${request.model.id}`,
+					provider: request.model.provider,
+					footprint: measureRequestFootprint(request.context, { role: kind }),
+					legacyEstimateTokens: legacy.lastUsageIndex !== null
+						? legacy.tokens
+						: legacy.tokens + (opts.legacySystemPromptTokens ?? 0),
+				});
+			}
 		},
 	}, {
-		chatId: opts.chatId, onUsage: opts.onUsage, runAcp: opts.runAcp, ...opts.acpResume,
+		chatId: opts.chatId,
+		onUsage: observer
+			? (usage: Usage) => { observer.finish({ status: "acp", usage, usageAvailable: true }); opts.onUsage?.(usage); }
+			: opts.onUsage,
+		runAcp: opts.runAcp,
+		...opts.acpResume,
 		// Main tutoring/practice turns must actually reply or call a LearnHarness
 		// tool. Background and worker adapters have independent completion rules.
 		requireVisibleReply: nativeAcp && !!opts.chatId,
@@ -494,14 +524,32 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	questionLedger?.bind(agent);
 	// ACP reports aggregate prompt usage after streamed tool-call snapshots
 	// have settled; its dedicated callback, not each snapshot, owns billing.
-	if (opts.onUsage && !nativeAcp) {
+	if ((opts.onUsage || observer) && !nativeAcp) {
 		agent.subscribe((event: AgentEvent) => {
-			if (event.type === "message_end" && event.message.role === "assistant" && "usage" in event.message) {
-				// A cancelled call is not a billed step (partial/estimated
-				// usage on an aborted message is not money spent).
-				if (event.message.stopReason === "aborted" || !usageWasAdmitted(event.message.usage) || (opts.requestCycle && !opts.requestCycle.acceptsUsage(event.message))) return;
-				opts.onUsage!(event.message.usage);
+			if (event.type !== "message_end" || event.message.role !== "assistant") return;
+			const message = event.message as AssistantMessage;
+			const admitted = message.stopReason !== "aborted" && usageWasAdmitted(message.usage) && (!opts.requestCycle || opts.requestCycle.acceptsUsage(message));
+			if (observer) {
+				const measured = admitted && "usage" in message && (message.stopReason === "stop" || message.stopReason === "length" || message.stopReason === "toolUse");
+				observer.finish({
+					status: message.stopReason ?? "unknown",
+					usage: (message as { usage?: unknown }).usage,
+					usageAvailable: measured,
+					message: { stopReason: message.stopReason, content: message.content },
+				});
 			}
+			// A cancelled call is not a billed step (partial/estimated
+			// usage on an aborted message is not money spent).
+			if (opts.onUsage && admitted && "usage" in message) opts.onUsage(message.usage);
+		});
+	}
+	if (observer) {
+		agent.subscribe((event: AgentEvent) => {
+			// Native ACP reports aggregate usage through the dedicated onUsage
+			// callback above; streamed message_end snapshots must not consume the
+			// pending slot before that callback arrives. Any request that ends
+			// without a response is closed explicitly as missing usage.
+			if (event.type === "agent_end") observer.finishPending();
 		});
 	}
 	return agent;

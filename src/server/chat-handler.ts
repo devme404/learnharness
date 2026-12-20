@@ -1238,6 +1238,9 @@ export async function handleChatInput(
 			return asAgentMessages(updates);
 		},
 		onUsage: collectUsage,
+		observationAnchor: turnUsageId,
+		legacySystemPromptTokens: systemPromptTokens,
+		legacyEstimateModel: estimateModel,
 		toolToggles: effective.agent.tools,
 		sessionMemory: savedSessionMemory,
 		// Debug (owner, 2026-10-04): teacher/prober raw provider events under
