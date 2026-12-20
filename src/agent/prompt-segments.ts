@@ -147,6 +147,16 @@ export function effectivePromptSegments(
 	});
 }
 
+/** Read one source segment by its stable override key (ledger traceability).
+ *  Uses the same stat-keyed source cache as prompt composition. */
+export function readPromptSourceSegment(segmentPath: string): string | null {
+	for (const agent of ["teacher", "prober", "practice"] as const) {
+		const segment = listSourceSegments(agent).find((candidate) => candidate.path === segmentPath);
+		if (segment) return readSourceText(segment.file) || null;
+	}
+	return null;
+}
+
 /** Every known segment path across both agents (route validation). */
 export function allSegmentPaths(): string[] {
 	const paths = new Set<string>();
