@@ -88,6 +88,13 @@ export interface TodayContinuation {
   blockers: string[];
 }
 
+export interface LessonGap {
+  courseId: string;
+  nodeId: string;
+  chatId: string;
+  title: string;
+}
+
 export interface TodayQueueData {
   items: QueueItem[];
   totalMinutes: number;
@@ -118,6 +125,8 @@ export interface TodayQueueData {
   lectureChoices?: LectureChoice[];
   /** Locked, conditional follow-up work previewed below the ready agenda. */
   continuation?: TodayContinuation;
+  /** Completed same-day lessons whose failed teach check is still ungrounded. */
+  lessonGaps?: LessonGap[];
   codeDefenseSummary: CodeDefenseSummary;
   horizonFeasible: boolean;
   milestoneForecasts: MilestoneForecast[];

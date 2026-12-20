@@ -22,6 +22,7 @@ import { TodayHero } from "@/components/harness/today/TodayHero";
 import { FirstRunChecklist } from "@/components/harness/today/FirstRunChecklist";
 import { AgendaList } from "@/components/harness/today/AgendaList";
 import { ContinuationPreview } from "@/components/harness/today/ContinuationPreview";
+import { LessonGaps } from "@/components/harness/today/LessonGaps";
 import { ExternalCheckIn } from "@/components/harness/today/ExternalCheckIn";
 import { NextChapters } from "@/components/harness/today/NextChapters";
 import { TriageBanner } from "@/components/harness/today/TriageBanner";
@@ -712,6 +713,36 @@ export function TodayQueueHome({
       ? displayMinutes(activeQueue.remainingMinutes)
       : Math.max(0, availableBudget - accountedMinutes)
     : displayMinutes(activeQueue?.remainingMinutes);
+  const continuation = activeQueue?.continuation;
+  const continuationItemMinutes = Array.isArray(continuation?.items)
+    ? continuation.items.reduce((sum, item) => {
+        if (!item || typeof item !== "object") return sum;
+        const title = typeof item.title === "string" ? item.title.trim() : "";
+        if (!title) return sum;
+        return sum + displayMinutes(item.estimatedMinutes);
+      }, 0)
+    : 0;
+  const continuationDeclaredMinutes =
+    typeof continuation?.totalMinutes === "number" &&
+    Number.isFinite(continuation.totalMinutes)
+      ? Math.max(0, Math.round(continuation.totalMinutes))
+      : 0;
+  const continuationLockedMinutes = Math.max(
+    continuationItemMinutes,
+    continuationDeclaredMinutes,
+  );
+  const continuationUnallocatedMinutes = displayMinutes(
+    continuation?.unallocatedMinutes,
+  );
+  const hasContinuationBudget = Boolean(
+    continuation &&
+      (continuationLockedMinutes > 0 || continuationUnallocatedMinutes > 0),
+  );
+  const continuationBudgetTotal =
+    usedMinutes +
+    plannedMinutes +
+    continuationLockedMinutes +
+    continuationUnallocatedMinutes;
   let budgetStatus: string;
   let budgetLimitNote: string | null = null;
   if (rawBudget <= 0) {
@@ -753,6 +784,21 @@ export function TodayQueueHome({
       availableBudget,
       todayBudgetPlan,
     );
+  }
+  let continuationBudgetStatus: string | null = null;
+  if (hasContinuationBudget) {
+    if (rawBudget <= 0) {
+      continuationBudgetStatus = zeroBudgetReason(
+        activeQueue?.budgetAssumption,
+        todayBudgetPlan?.blockedByConstraints ?? [],
+      );
+    } else if (availableBudget <= 0) {
+      continuationBudgetStatus =
+        clippedAvailabilityReason(rawBudget, availableBudget, todayBudgetPlan) ??
+        "No available study time today";
+    } else if (accountedMinutes > availableBudget) {
+      continuationBudgetStatus = `Over available time by ${accountedMinutes - availableBudget} min`;
+    }
   }
   const hasReadyNewEncode = items.some((item) => item.actionKind === "new_encode");
   const hasGroupedChapterProbes = items.some((item) => item.actionKind === "l2_probe");
@@ -988,6 +1034,13 @@ export function TodayQueueHome({
           )}
 
           {!loading && (
+            <LessonGaps
+              lessonGaps={activeQueue?.lessonGaps}
+              courseName={courseName}
+            />
+          )}
+
+          {!loading && (
             <ContinuationPreview
               continuation={activeQueue?.continuation}
               courseName={courseName}
@@ -1050,26 +1103,46 @@ export function TodayQueueHome({
                 data-budget-raw={rawBudget}
                 data-budget-available={availableBudget}
                 data-budget-planned={plannedMinutes}
+                data-budget-used={usedMinutes}
+                data-budget-locked={
+                  hasContinuationBudget ? continuationLockedMinutes : undefined
+                }
+                data-budget-unallocated={
+                  hasContinuationBudget
+                    ? continuationUnallocatedMinutes
+                    : undefined
+                }
                 data-budget-assumption={activeQueue.budgetAssumption}
                 data-time-source={activeQueue.timeSource}
                 aria-labelledby="today-budget-heading"
                 className="py-4 first:pt-0 last:pb-0"
               >
-                <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
                   <h2
                     id="today-budget-heading"
                     className="text-sm font-semibold text-ink-primary"
                   >
                     Daily budget
                   </h2>
-                  <span
-                    data-testid="today-budget-ratio"
-                    aria-label={`${plannedMinutes} minutes planned as ready work of ${availableBudget} minutes available`}
-                    className="text-sm tabular-nums text-ink-secondary"
-                  >
-                    {plannedMinutes} / {availableBudget} min
-                  </span>
+                  {!hasContinuationBudget && (
+                    <span
+                      data-testid="today-budget-ratio"
+                      aria-label={`${plannedMinutes} minutes planned as ready work of ${availableBudget} minutes available`}
+                      className="text-sm tabular-nums text-ink-secondary"
+                    >
+                      {plannedMinutes} / {availableBudget} min
+                    </span>
+                  )}
                 </div>
+                {hasContinuationBudget && (
+                  <p
+                    data-testid="today-budget-breakdown"
+                    aria-label={`Budget breakdown: ${usedMinutes} used plus ${plannedMinutes} ready plus ${continuationLockedMinutes} locked plus ${continuationUnallocatedMinutes} unallocated equals ${continuationBudgetTotal} minutes`}
+                    className="mb-1.5 break-words text-sm font-medium tabular-nums text-ink-primary"
+                  >
+                    {`${usedMinutes} used + ${plannedMinutes} ready + ${continuationLockedMinutes} locked + ${continuationUnallocatedMinutes} unallocated = ${continuationBudgetTotal} min`}
+                  </p>
+                )}
                 <p
                   data-testid="today-budget-values"
                   className="mb-1.5 text-xs tabular-nums text-ink-tertiary"
@@ -1081,14 +1154,34 @@ export function TodayQueueHome({
                     items={items}
                     totalMinutes={totalMinutes}
                     availableMinutes={availableBudget}
+                    breakdown={
+                      hasContinuationBudget
+                        ? {
+                            usedMinutes,
+                            lockedMinutes: continuationLockedMinutes,
+                            unallocatedMinutes: continuationUnallocatedMinutes,
+                          }
+                        : undefined
+                    }
                   />
                 </div>
-                <p
-                  data-testid="today-budget-status"
-                  className="mt-2 text-sm text-ink-secondary"
-                >
-                  {budgetStatus}
-                </p>
+                {hasContinuationBudget ? (
+                  continuationBudgetStatus && (
+                    <p
+                      data-testid="today-budget-status"
+                      className="mt-2 text-sm text-ink-secondary"
+                    >
+                      {continuationBudgetStatus}
+                    </p>
+                  )
+                ) : (
+                  <p
+                    data-testid="today-budget-status"
+                    className="mt-2 text-sm text-ink-secondary"
+                  >
+                    {budgetStatus}
+                  </p>
+                )}
                 {budgetLimitNote && (
                   <p
                     data-testid="today-budget-limit"
@@ -1109,6 +1202,11 @@ export function TodayQueueHome({
                   <ProgressAccounting
                     progress={progress}
                     remainingMinutes={remainingAfterPlans}
+                    unallocatedMinutes={
+                      hasContinuationBudget
+                        ? continuationUnallocatedMinutes
+                        : undefined
+                    }
                   />
                 )}
                 <BudgetEditor

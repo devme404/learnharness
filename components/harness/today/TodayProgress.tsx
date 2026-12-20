@@ -157,15 +157,20 @@ export function CompletedSessions({
 export function ProgressAccounting({
   progress,
   remainingMinutes,
+  unallocatedMinutes,
 }: {
   progress: TodayProgress;
   remainingMinutes: number;
+  unallocatedMinutes?: number;
 }) {
   const measured = minutesOf(progress.measuredMinutes);
   const estimated = minutesOf(progress.estimatedMinutes);
   const used = minutesOf(progress.usedMinutes);
   const added = minutesOf(progress.addedMinutes);
-  const remaining = minutesOf(remainingMinutes);
+  const hasUnallocated = typeof unallocatedMinutes === "number";
+  const remaining = hasUnallocated
+    ? minutesOf(unallocatedMinutes)
+    : minutesOf(remainingMinutes);
 
   return (
     <section
@@ -217,7 +222,9 @@ export function ProgressAccounting({
           </dd>
         </div>
         <div className="col-span-2 min-w-0">
-          <dt className="text-ink-tertiary">Left after used and ready plans</dt>
+          <dt className="text-ink-tertiary">
+            {hasUnallocated ? "Unallocated" : "Left after used and ready plans"}
+          </dt>
           <dd
             data-testid="today-progress-remaining"
             className="tabular-nums text-ink-secondary"
@@ -233,6 +240,9 @@ export function ProgressAccounting({
         Measured and estimated are disjoint session buckets; used counts each
         session once, so nothing is double-counted. Ready-now plan minutes are
         separate estimates.
+        {hasUnallocated
+          ? " Locked conditional minutes are separate, not ready now or used."
+          : ""}
       </p>
     </section>
   );

@@ -551,13 +551,124 @@ describe("Today locked continuation preview and accounting distinctions", () => 
     assert.match(html, /data-testid="today-progress-measured"[^>]*>12 min</);
     assert.match(html, /data-testid="today-progress-estimated"[^>]*>8 min</);
     assert.match(html, /data-testid="today-progress-used"[^>]*>20 min</);
-    assert.match(html, /data-testid="today-progress-remaining"[^>]*>50 min</);
-    assert.ok(html.includes("Left after used and ready plans"));
+    assert.match(html, /data-testid="today-progress-remaining"[^>]*>15 min</);
+    assert.ok(html.includes("Unallocated"));
+    assert.ok(!html.includes("Left after used and ready plans"));
     assert.ok(html.includes("Ready-now plan minutes are separate estimates."));
-    assert.ok(html.includes("50 min left after used and ready plans"));
+    assert.ok(
+      html.includes(
+        "Locked conditional minutes are separate, not ready now or used.",
+      ),
+    );
+    assert.ok(!html.includes("50 min left after used and ready plans"));
+    assert.ok(!html.includes('data-testid="today-budget-ratio"'));
+    assert.ok(!html.includes("30 / 100 min"));
+    assert.ok(html.includes('data-testid="today-budget-breakdown"'));
+    assert.ok(html.includes("20 used"));
+    assert.ok(html.includes("30 ready"));
+    assert.ok(html.includes("35 locked"));
+    assert.ok(html.includes("15 unallocated"));
+    assert.ok(html.includes("= 100 min"));
+    assert.ok(
+      html.match(
+        /data-testid="today-budget-used-segment"[^>]*data-minutes="20"/,
+      ),
+      "used minutes are included in the time bar",
+    );
+    assert.ok(html.includes('aria-label="Used: 20 minutes already spent"'));
+    assert.ok(
+      html.match(
+        /data-testid="today-budget-locked-segment"[^>]*data-minutes="35"/,
+      ),
+      "locked minutes are included in the time bar",
+    );
+    assert.ok(
+      html.includes(
+        'aria-label="Locked: 35 conditional minutes, not ready now or spent"',
+      ),
+    );
+    const unallocatedSegment = html.match(
+      /data-testid="today-budget-unallocated-segment"[^>]*data-minutes="15"/,
+    );
+    assert.ok(unallocatedSegment, "unallocated minutes are included in the time bar");
+    assert.match(
+      html,
+      /data-testid="today-budget-active"[^>]*data-active-minutes="30"/,
+    );
+    assert.match(
+      html,
+      /data-testid="today-budget-track"[^>]*data-used-minutes="20"[^>]*data-locked-minutes="35"[^>]*data-unallocated-minutes="15"/,
+    );
     assert.ok(html.includes("Conditional plan: 1 step · ~35 min (locked, not ready now)"));
     assert.ok(html.includes("Still unallocated: 15 min"));
     assert.ok(html.includes("Waiting on prerequisite practice"));
+    assert.ok(!html.includes("NaN"));
+  });
+
+  it("shows the four-way continuation breakdown instead of a misleading leftover total", () => {
+    const queue = sampleQueue();
+    queue.budgetMinutes = 180;
+    queue.rawBudgetMinutes = 180;
+    queue.remainingMinutes = 103;
+    queue.items = [
+      {
+        ...queue.items[0]!,
+        estimatedMinutes: 67,
+        itemId: "q:new_encode:n_ready_1",
+        nodeId: "n_ready_1",
+        title: "Ready lesson one",
+      },
+      {
+        ...queue.items[1]!,
+        estimatedMinutes: 10,
+        itemId: "q:practice_interleave:n_ready_2",
+        nodeId: "n_ready_2",
+        title: "Ready lesson two",
+      },
+    ];
+    queue.totalMinutes = 77;
+    queue.continuation = {
+      items: [
+        {
+          courseId: "ee201",
+          chapterId: "ch_laplace",
+          nodeId: "n_conditional",
+          title: "Conditional lesson",
+          estimatedMinutes: 90,
+          unlockAfter: "Ready lesson one",
+        },
+      ],
+      totalMinutes: 90,
+      unallocatedMinutes: 13,
+      blockers: [],
+    };
+    const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+    assert.ok(html.includes('data-testid="today-budget-breakdown"'));
+    assert.ok(html.includes("0 used"));
+    assert.ok(html.includes("77 ready"));
+    assert.ok(html.includes("90 locked"));
+    assert.ok(html.includes("13 unallocated"));
+    assert.ok(html.includes("= 180 min"));
+    assert.ok(!html.includes("77 / 180 min"));
+    assert.ok(!html.includes("103 min left"));
+    assert.ok(!html.includes("left after used and ready plans"));
+    assert.ok(
+      !html.includes('data-testid="today-budget-used-segment"'),
+      "zero used minutes do not invent a used segment",
+    );
+    assert.ok(
+      html.match(
+        /data-testid="today-budget-locked-segment"[^>]*data-minutes="90"/,
+      ),
+    );
+    assert.match(
+      html,
+      /data-testid="today-budget-unallocated-segment"[^>]*data-minutes="13"/,
+    );
+    assert.match(
+      html,
+      /data-testid="today-budget-active"[^>]*data-active-minutes="77"/,
+    );
     assert.ok(!html.includes("NaN"));
   });
 });

@@ -236,7 +236,7 @@ export function ExternalCheckIn({
         {pending.length > 0 ? (
           <StatusDot tone="info" label={`${pending.length} pending`} />
         ) : (
-          <StatusDot tone="info" label={`${choices.length} chosen today`} />
+          <StatusDot tone="info" label={`${choices.length} saved choices`} />
         )}
       </div>
       <p
@@ -282,7 +282,7 @@ export function ExternalCheckIn({
             className="min-w-0"
           >
             <summary className="w-fit cursor-pointer text-sm font-medium text-ink-primary">
-              Today&apos;s lecture choices ({choices.length})
+              Lecture choices ({choices.length})
             </summary>
             <p className="mt-1 text-xs leading-4 text-ink-tertiary">
               Change an earlier coverage choice with the same three options.

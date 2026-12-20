@@ -23,20 +23,36 @@ function segmentColor(actionKind: QueueItem["actionKind"]): string {
 /** Keep the rail legend compact for normal queues; longer queues disclose the rest. */
 const MAX_VISIBLE_LEGEND = 5;
 
+export interface TimeAllocationBreakdown {
+  usedMinutes: number;
+  lockedMinutes: number;
+  unallocatedMinutes: number;
+}
+
+function allocationMinutes(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
+}
+
 /**
  * Miniature allocation of the day's planned minutes. Every segment is an
  * actual agenda item; nothing here represents measured study time or
  * invented progress. The legend and each segment's title/label carry the
  * same real title and minutes.
+ *
+ * When a locked continuation exists, the same bar also accounts for already
+ * used minutes, locked conditional minutes, and truly unallocated minutes so
+ * all four states remain visually and accessibly distinct.
  */
 export function TimeAllocation({
   items,
   totalMinutes,
   availableMinutes,
+  breakdown,
 }: {
   items: QueueItem[];
   totalMinutes: number;
   availableMinutes: number;
+  breakdown?: TimeAllocationBreakdown;
 }) {
   const segments = items
     .map((item, index) => ({
@@ -60,10 +76,35 @@ export function TimeAllocation({
     0,
     Number.isFinite(availableMinutes) ? availableMinutes : 0,
   );
-  const scale = Math.max(plannedTotal, available, 1);
-  const activePct = Math.max(0, Math.min(100, (segmentTotal / scale) * 100));
-  const overBudget = plannedTotal > available;
-  const thresholdPct = Math.max(0, Math.min(100, (available / scale) * 100));
+  const breakdownActive = breakdown !== undefined;
+  const usedMinutes = breakdownActive
+    ? allocationMinutes(breakdown.usedMinutes)
+    : 0;
+  const lockedMinutes = breakdownActive
+    ? allocationMinutes(breakdown.lockedMinutes)
+    : 0;
+  const unallocatedMinutes = breakdownActive
+    ? allocationMinutes(breakdown.unallocatedMinutes)
+    : 0;
+  const scale = Math.max(
+    plannedTotal,
+    available,
+    breakdownActive
+      ? usedMinutes + plannedTotal + lockedMinutes + unallocatedMinutes
+      : 0,
+    1,
+  );
+  const pctOfScale = (value: number) =>
+    Math.max(0, Math.min(100, (value / scale) * 100));
+  const activePct = pctOfScale(segmentTotal);
+  const usedPct = pctOfScale(usedMinutes);
+  const lockedPct = pctOfScale(lockedMinutes);
+  const unallocatedPct = pctOfScale(unallocatedMinutes);
+  const committedTotal = usedMinutes + plannedTotal;
+  const overBudget = breakdownActive
+    ? committedTotal > available
+    : plannedTotal > available;
+  const thresholdPct = pctOfScale(available);
   const visibleSegments = segments.slice(0, MAX_VISIBLE_LEGEND);
   const hiddenSegments = segments.slice(MAX_VISIBLE_LEGEND);
   const legendItem = (segment: (typeof segments)[number]) => (
@@ -92,17 +133,37 @@ export function TimeAllocation({
       <div className="relative">
         <div
           role="group"
-          aria-label="Planned minutes by agenda item against available time"
+          aria-label={
+            breakdownActive
+              ? "Daily time allocation: used, ready, locked, and unallocated minutes"
+              : "Planned minutes by agenda item against available time"
+          }
           data-testid="today-budget-track"
           data-available-minutes={available}
+          data-used-minutes={breakdownActive ? usedMinutes : undefined}
+          data-locked-minutes={breakdownActive ? lockedMinutes : undefined}
+          data-unallocated-minutes={
+            breakdownActive ? unallocatedMinutes : undefined
+          }
           className="flex h-2.5 w-full items-stretch overflow-hidden rounded-control bg-surface-hover p-0.5"
         >
+          {breakdownActive && usedMinutes > 0 && (
+            <span
+              role="img"
+              aria-label={`Used: ${usedMinutes} minutes already spent`}
+              title={`Used: ${usedMinutes} min already spent`}
+              data-testid="today-budget-used-segment"
+              data-minutes={usedMinutes}
+              className="h-full shrink-0 rounded-control bg-ink-secondary"
+              style={{ width: `${usedPct.toFixed(4)}%` }}
+            />
+          )}
           {segments.length > 0 && (
             <div
               data-testid="today-budget-active"
               data-active-minutes={segmentTotal}
               data-scale-minutes={scale}
-              className="flex h-full min-w-0 items-stretch gap-0.5"
+              className="flex h-full min-w-0 shrink-0 items-stretch gap-0.5"
               style={{ width: `${activePct.toFixed(4)}%` }}
             >
               {segments.map((segment) => {
@@ -128,16 +189,39 @@ export function TimeAllocation({
               })}
             </div>
           )}
+          {breakdownActive && lockedMinutes > 0 && (
+            <span
+              role="img"
+              aria-label={`Locked: ${lockedMinutes} conditional minutes, not ready now or spent`}
+              title={`Locked: ${lockedMinutes} conditional min (not ready now or spent)`}
+              data-testid="today-budget-locked-segment"
+              data-minutes={lockedMinutes}
+              className="h-full shrink-0 rounded-control border border-dashed border-ink-tertiary bg-surface-elevated"
+              style={{ width: `${lockedPct.toFixed(4)}%` }}
+            />
+          )}
+          {breakdownActive && unallocatedMinutes > 0 && (
+            <span
+              role="img"
+              aria-label={`Unallocated: ${unallocatedMinutes} minutes still open`}
+              title={`Unallocated: ${unallocatedMinutes} min still open`}
+              data-testid="today-budget-unallocated-segment"
+              data-minutes={unallocatedMinutes}
+              className="h-full shrink-0 rounded-control border border-border-subtle bg-surface-subtle"
+              style={{ width: `${unallocatedPct.toFixed(4)}%` }}
+            />
+          )}
         </div>
-        {overBudget && segments.length > 0 && (
-          <span
-            data-testid="today-budget-threshold"
-            aria-hidden="true"
-            title={`Available time: ${available} min`}
-            className="pointer-events-none absolute top-0 h-full w-px bg-ink-primary"
-            style={{ left: `${thresholdPct.toFixed(4)}%` }}
-          />
-        )}
+        {overBudget &&
+          (segments.length > 0 || (breakdownActive && committedTotal > 0)) && (
+            <span
+              data-testid="today-budget-threshold"
+              aria-hidden="true"
+              title={`Available time: ${available} min`}
+              className="pointer-events-none absolute top-0 h-full w-px bg-ink-primary"
+              style={{ left: `${thresholdPct.toFixed(4)}%` }}
+            />
+          )}
       </div>
       {segments.length > 0 && (
         <>

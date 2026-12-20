@@ -15,7 +15,9 @@ import {
 	isAutoProbeActivityItemId,
 	isChapterLectureCovered,
 	isChapterLectureFollowed,
+	isIndependentPassEvent,
 	isMasteryEvidenceEvent,
+	isStateGrounded,
 	learningDateIso,
 	projectEffectiveEpistemicEvents,
 	previewSchedulePatch,
@@ -176,6 +178,13 @@ export interface LectureChoice {
 	mode: LectureChoiceMode;
 }
 
+export interface LessonGap {
+	courseId: string;
+	nodeId: string;
+	chatId: string;
+	title: string;
+}
+
 export interface ExternalSyncPrompt {
 	pendingChapters: Array<{
 		chapterId: string;
@@ -255,6 +264,8 @@ export interface TodayQueueResponse {
 	progress?: TodayProgress;
 	/** Locked, conditional follow-up preview for spare time after today's plan. */
 	continuation?: QueueContinuation;
+	/** Completed same-day lessons whose failed teach check is still ungrounded. */
+	lessonGaps?: LessonGap[];
 }
 
 export interface ConfirmExternalChapterInput {
@@ -1077,6 +1088,81 @@ function buildTeachingGapNodeIdsByCourse(
 	return gapByCourse;
 }
 
+function buildTodayLessonGaps(
+	activityChats: ReadonlyArray<TodayActivityChat>,
+	events: ReadonlyArray<EpistemicEvent>,
+	courseStatesByCourse: Readonly<Record<string, Map<string, DerivedNodeState>>>,
+	tombstones: ReadonlyArray<TombstoneEntry>,
+): LessonGap[] {
+	const chronological = events
+		.map((event, index) => {
+			const parsed = Date.parse(event.timestamp);
+			return {
+				event,
+				index,
+				tsMs: Number.isFinite(parsed) ? parsed : 0,
+				nodeId: resolveTombstoneChain(event.nodeId, tombstones),
+			};
+		})
+		.sort((a, b) => a.tsMs - b.tsMs || a.index - b.index);
+	const gaps: Array<{ gap: LessonGap; completedAt: string }> = [];
+	for (const source of activityChats) {
+		if (!source.chat.completedAt) continue;
+		const newEncodeItemId = source.allItemIds.find(
+			(id) => id.startsWith("q:new_encode:") || id.startsWith("new_encode:"),
+		);
+		if (!newEncodeItemId) continue;
+		const rawNodeId = newEncodeItemId.slice(
+			newEncodeItemId.indexOf("new_encode:") + "new_encode:".length,
+		);
+		if (!rawNodeId) continue;
+		const nodeId = resolveTombstoneChain(rawNodeId, tombstones);
+		const courseId = source.courseId?.trim();
+		if (!courseId) continue;
+		const state = courseStatesByCourse[courseId]?.get(nodeId);
+		if (isStateGrounded(state)) continue;
+		const scopedEvents = chronological.filter(
+			(entry) =>
+				entry.nodeId === nodeId && entry.event.courseId === courseId,
+		);
+		const chatPrefix = `${source.chat.id}:`;
+		let lastFailureIndex = -1;
+		for (const [index, entry] of scopedEvents.entries()) {
+			const event = entry.event;
+			if (event.sourceKind !== "teach_check") continue;
+			if (!event.eventId.startsWith(chatPrefix)) continue;
+			if (event.status !== "failed") continue;
+			if (
+				event.errorKind === "careless" ||
+				event.errorKind === "execution_slip"
+			) {
+				continue;
+			}
+			lastFailureIndex = index;
+		}
+		if (lastFailureIndex < 0) continue;
+		const passedLater = scopedEvents
+			.slice(lastFailureIndex + 1)
+			.some(
+				(entry) =>
+					isMasteryEvidenceEvent(entry.event) &&
+					isIndependentPassEvent(entry.event),
+			);
+		if (passedLater) continue;
+		const title = source.chat.title.trim() || nodeId;
+		gaps.push({
+			gap: { courseId, nodeId, chatId: source.chat.id, title },
+			completedAt: source.chat.completedAt,
+		});
+	}
+	gaps.sort(
+		(a, b) =>
+			b.completedAt.localeCompare(a.completedAt) ||
+			a.gap.chatId.localeCompare(b.gap.chatId),
+	);
+	return gaps.map((entry) => entry.gap);
+}
+
 function resolveProbeChatTargets(
 	source: TodayActivityChat,
 	chapters: ReadonlyArray<NaturalChapter>,
@@ -1339,6 +1425,12 @@ export async function getTodayQueue(
 		input: queueInput,
 		result: queueResult,
 	});
+	const lessonGaps = buildTodayLessonGaps(
+		todayActivityChats,
+		events,
+		courseStatesByCourse,
+		tombstones,
+	);
 
 	const activeCourseIds = new Set(
 		state.courses.filter((c) => c.lifecycle === "active").map((c) => c.courseId),
@@ -1457,6 +1549,7 @@ export async function getTodayQueue(
 		milestoneForecasts: simulation.milestoneForecasts,
 		nextChapters: queueResult.nextChapters ?? [],
 		continuation,
+		lessonGaps,
 		progress,
 		courseTitles: Object.fromEntries(
 			state.courses.flatMap((course) =>
