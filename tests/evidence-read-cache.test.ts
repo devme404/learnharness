@@ -1,0 +1,391 @@
+/**
+ * Phase 3 evidence-read cache: fallback, cold/warm hits, bounded memory,
+ * invalidation on rewrites/permissions/symlinks/corruption/directory switches,
+ * clone isolation, and synthetic performance.
+ *
+ * Runs entirely on synthetic chats under an isolated LH_DATA_DIR set before
+ * any config-loading import. Never reads the repository's data directory.
+ */
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { performance } from "node:perf_hooks";
+import { after, beforeEach, test } from "node:test";
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "lh-evidence-read-cache-"));
+process.env.LH_DATA_DIR = TMP;
+delete process.env.LH_CONTEXT_EVIDENCE_CACHE;
+
+const { readSavedChatsForEvidence, evidenceReadStats } = await import("../src/store/chats.ts");
+const { PATHS } = await import("../config.ts");
+
+const chatsDir = PATHS.chats;
+const LIMIT = 32 * 1024 * 1024;
+const signal = new AbortController().signal;
+
+after(() => fs.rmSync(TMP, { recursive: true, force: true }));
+
+async function collect(maxBytes = LIMIT, options?: { sessionId?: string; ordered?: boolean; newestFirst?: boolean }) {
+	const records = [];
+	for await (const record of readSavedChatsForEvidence(maxBytes, signal, options)) records.push(record);
+	return records;
+}
+
+function tick(ms = 20): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function resetDir(): void {
+	fs.rmSync(chatsDir, { recursive: true, force: true });
+	fs.mkdirSync(chatsDir, { recursive: true });
+}
+
+async function clearCache(): Promise<void> {
+	process.env.LH_CONTEXT_EVIDENCE_CACHE = "0";
+	await collect(LIMIT, { newestFirst: true });
+	delete process.env.LH_CONTEXT_EVIDENCE_CACHE;
+}
+
+beforeEach(async () => {
+	resetDir();
+	await clearCache();
+});
+
+function makeRecord(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+	return {
+		id,
+		title: `Synthetic ${id}`,
+		createdAt: "2026-01-01T00:00:00.000Z",
+		updatedAt: "2026-01-02T03:04:05.000Z",
+		messages: [{ id: `${id}_m1`, role: "user", content: "Synthetic question", timestamp: 1 }],
+		kind: "teach",
+		version: 3,
+		...overrides,
+	};
+}
+
+function writeRecord(id: string, record: Record<string, unknown>, dir = chatsDir): string {
+	const file = path.join(dir, `${id}.json`);
+	fs.writeFileSync(file, JSON.stringify(record, null, "\t"));
+	return file;
+}
+
+function largeRecord(id: string, messageCount: number, fillerRepeat: number): Record<string, unknown> {
+	const filler = "Synthetic long learner transcript material with formulas and reasoning. ".repeat(fillerRepeat);
+	const messages = Array.from({ length: messageCount }, (_, index) => ({
+		id: `${id}_m_${index}`,
+		role: index % 2 === 0 ? "user" : "assistant",
+		content: index % 2 === 0
+			? `${filler} question ${index}`
+			: [{ type: "text", text: `${filler} answer ${index}` }],
+		timestamp: index + 1,
+	}));
+	return makeRecord(id, {
+		title: `Large session ${id}`,
+		learningContext: { courseId: "course_synthetic", chapterId: "chapter_1", source: "course" },
+		messages,
+	});
+}
+
+function delta(before: ReturnType<typeof evidenceReadStats>, after: ReturnType<typeof evidenceReadStats>) {
+	return Object.fromEntries(
+		Object.entries(after).map(([key, value]) => [
+			key,
+			typeof value === "number" && typeof before[key as keyof typeof before] === "number"
+				? value - (before[key as keyof typeof before] as number)
+				: value,
+		]),
+	) as ReturnType<typeof evidenceReadStats>;
+}
+
+test("cache switch defaults off and falls back to full bounded reads", async () => {
+	const ids = ["chat_fallback_a", "chat_fallback_b"];
+	for (const id of ids) writeRecord(id, largeRecord(id, 20, 2));
+
+	const before = evidenceReadStats();
+	const first = await collect(LIMIT, { newestFirst: true });
+	const second = await collect(LIMIT, { newestFirst: true });
+	const used = delta(before, evidenceReadStats());
+
+	assert.deepEqual(first.map((record) => record?.id), [...ids].sort().reverse());
+	assert.deepEqual(second.map((record) => record?.id), [...ids].sort().reverse());
+	assert.equal(used.directoryScans, 2);
+	assert.equal(used.fileReads, 4, "both fallback passes read both files");
+	assert.equal(used.jsonParses, 4);
+	assert.equal(used.cacheHits, 0);
+	assert.equal(used.cacheMisses, 0);
+	assert.equal(used.cacheBypasses, 4);
+	assert.equal(used.cacheEntries, 0);
+	assert.ok(used.bytesRead > 0);
+});
+
+test("cold reads populate cache and warm newest-first reads avoid file reads and parses", async () => {
+	process.env.LH_CONTEXT_EVIDENCE_CACHE = "1";
+	const writers = [
+		{ id: "chat_warm_a", mtime: "2026-01-01T00:00:00.000Z" },
+		{ id: "chat_warm_b", mtime: "2026-01-03T00:00:00.000Z" },
+		{ id: "chat_warm_c", mtime: "2026-01-02T00:00:00.000Z" },
+	];
+	for (const { id, mtime } of writers) {
+		const file = writeRecord(id, largeRecord(id, 30, 2));
+		fs.utimesSync(file, new Date(mtime), new Date(mtime));
+	}
+	// Two files share the same mtime: tie-break must stay newest id first.
+	const tieA = writeRecord("chat_warm_tie_a", largeRecord("chat_warm_tie_a", 10, 1));
+	const tieB = writeRecord("chat_warm_tie_b", largeRecord("chat_warm_tie_b", 10, 1));
+	const tieTime = new Date("2026-01-04T00:00:00.000Z");
+	fs.utimesSync(tieA, tieTime, tieTime);
+	fs.utimesSync(tieB, tieTime, tieTime);
+	const expectedOrder = ["chat_warm_tie_b", "chat_warm_tie_a", "chat_warm_b", "chat_warm_c", "chat_warm_a"];
+
+	const coldBefore = evidenceReadStats();
+	const cold = await collect(LIMIT, { newestFirst: true });
+	const coldUsed = delta(coldBefore, evidenceReadStats());
+	assert.deepEqual(cold.map((record) => record?.id), expectedOrder);
+	assert.equal(cold.every((record) => record !== null), true);
+	assert.equal(coldUsed.fileReads, 5);
+	assert.equal(coldUsed.jsonParses, 5);
+	assert.equal(coldUsed.cacheHits, 0);
+	assert.equal(coldUsed.cacheMisses, 5);
+	assert.equal(coldUsed.cacheEntries, 5);
+	assert.ok(coldUsed.bytesRead > 0);
+
+	const warmBefore = evidenceReadStats();
+	const warm = await collect(LIMIT, { newestFirst: true });
+	const warmAfter = evidenceReadStats();
+	const warmUsed = delta(warmBefore, warmAfter);
+	assert.deepEqual(warm, cold, "warm records match cold records exactly");
+	assert.equal(warmUsed.fileReads, 0, "warm reads do not open/read chat bodies");
+	assert.equal(warmUsed.jsonParses, 0, "warm reads do not reparse JSON");
+	assert.equal(warmUsed.bytesRead, 0);
+	assert.equal(warmUsed.cacheHits, 5);
+	assert.equal(warmUsed.cacheMisses, 0);
+	assert.equal(warmAfter.cacheEntries, 5);
+});
+
+test("mutating returned records cannot poison cached records", async () => {
+	process.env.LH_CONTEXT_EVIDENCE_CACHE = "1";
+	const id = "chat_mutation_guard";
+	writeRecord(id, makeRecord(id, {
+		title: "Original title",
+		learningContext: { courseId: "course_original", targetNodeIds: ["n1", "n2"] },
+		messages: [
+			{ id: "m1", role: "user", content: "Original question", timestamp: 1 },
+			{ id: "m2", role: "assistant", content: [{ type: "text", text: "Original answer" }], timestamp: 2 },
+		],
+	}));
+
+	const cold = (await collect(LIMIT, { newestFirst: true }))[0]!;
+	cold.title = "MUTATED_COLD";
+	cold.messages[0] = { ...cold.messages[0], content: "MUTATED_COLD_MESSAGE" } as typeof cold.messages[0];
+	(cold.learningContext!.targetNodeIds as string[]).push("MUTATED_NODE");
+
+	const warm = (await collect(LIMIT, { newestFirst: true }))[0]!;
+	assert.equal(warm.title, "Original title");
+	assert.equal(warm.messages[0]?.role === "user" ? warm.messages[0].content : "", "Original question");
+	assert.deepEqual(warm.learningContext?.targetNodeIds, ["n1", "n2"]);
+
+	warm.title = "MUTATED_WARM";
+	warm.messages.length = 0;
+	const secondWarm = (await collect(LIMIT, { newestFirst: true }))[0]!;
+	assert.equal(secondWarm.title, "Original title");
+	assert.equal(secondWarm.messages.length, 2);
+});
+
+test("same-size/mtime rewrites, course changes, and atomic replacements invalidate by identity", async () => {
+	process.env.LH_CONTEXT_EVIDENCE_CACHE = "1";
+	const id = "chat_invalidate_rewrite";
+	const fixedTime = new Date("2026-01-01T00:00:00.000Z");
+	const first = writeRecord(id, makeRecord(id, {
+		title: "Original session",
+		learningContext: { courseId: "course_alpha", source: "course" },
+	}));
+	fs.utimesSync(first, fixedTime, fixedTime);
+	const originalSize = fs.statSync(first).size;
+
+	const cold = (await collect(LIMIT, { newestFirst: true }))[0]!;
+	assert.equal(cold.learningContext?.courseId, "course_alpha");
+
+	await tick();
+	const rewritten = writeRecord(id, makeRecord(id, {
+		title: "In-place session",
+		learningContext: { courseId: "course_bravo", source: "course" },
+	}));
+	fs.utimesSync(rewritten, fixedTime, fixedTime);
+	assert.equal(fs.statSync(rewritten).size, originalSize, "synthetic rewrite keeps byte size");
+	assert.equal(fs.statSync(rewritten).mtimeMs, fixedTime.getTime());
+
+	const beforeRewrite = evidenceReadStats();
+	const afterRewrite = await collect(LIMIT, { newestFirst: true });
+	const rewriteUsed = delta(beforeRewrite, evidenceReadStats());
+	assert.equal(afterRewrite[0]?.title, "In-place session");
+	assert.equal(afterRewrite[0]?.learningContext?.courseId, "course_bravo");
+	assert.equal(rewriteUsed.fileReads, 1, "same-size/mtime rewrite forces a fresh read");
+	assert.equal(rewriteUsed.jsonParses, 1);
+	assert.equal(rewriteUsed.cacheMisses, 1);
+	assert.equal(rewriteUsed.cacheHits, 0);
+
+	await tick();
+	const replacedBase = makeRecord(id, {
+		title: "Replaced session",
+		learningContext: { courseId: "course_charl", source: "course" },
+	});
+	const bytes = JSON.stringify(replacedBase, null, "\t");
+	assert.equal(Buffer.byteLength(bytes), originalSize, "atomic replacement keeps byte size");
+	const temp = `${rewritten}.tmp-atomic`;
+	fs.writeFileSync(temp, bytes);
+	fs.utimesSync(temp, fixedTime, fixedTime);
+	fs.renameSync(temp, rewritten);
+
+	const beforeReplace = evidenceReadStats();
+	const afterReplace = await collect(LIMIT, { newestFirst: true });
+	const replaceUsed = delta(beforeReplace, evidenceReadStats());
+	assert.equal(afterReplace[0]?.title, "Replaced session");
+	assert.equal(replaceUsed.fileReads, 1, "new inode identity invalidates despite equal size/mtime");
+	assert.equal(replaceUsed.cacheHits, 0);
+});
+
+test("deletion, symlinks, corruption, and permissions never reuse stale cached records", async (t) => {
+	process.env.LH_CONTEXT_EVIDENCE_CACHE = "1";
+	const id = "chat_invalidate_safety";
+	const record = makeRecord(id, { title: "Cached before damage" });
+	const file = writeRecord(id, record);
+	assert.equal((await collect(LIMIT, { newestFirst: true }))[0]?.title, "Cached before damage");
+
+	// Corruption: invalid JSON must yield null and evict the old record.
+	await tick();
+	fs.writeFileSync(file, "{ not valid json");
+	const corrupt = await collect(LIMIT, { newestFirst: true });
+	assert.deepEqual(corrupt, [null]);
+	const afterCorrupt = evidenceReadStats();
+	assert.equal(afterCorrupt.cacheEntries, 0, "corrupt replacement evicts cached record");
+
+	// Future schema versions are also rejected rather than served from cache.
+	writeRecord(id, { ...record, version: 999 });
+	const future = await collect(LIMIT, { newestFirst: true });
+	assert.deepEqual(future, [null]);
+	writeRecord(id, record);
+	assert.equal((await collect(LIMIT, { newestFirst: true }))[0]?.title, "Cached before damage");
+
+	// Deletion prunes the entry; recreating the same id reads fresh content.
+	fs.unlinkSync(file);
+	assert.deepEqual(await collect(LIMIT, { newestFirst: true }), []);
+	assert.equal(evidenceReadStats().cacheEntries, 0);
+	writeRecord(id, makeRecord(id, { title: "Recreated after deletion" }));
+	assert.equal((await collect(LIMIT, { newestFirst: true }))[0]?.title, "Recreated after deletion");
+
+	if (process.platform !== "win32") {
+		// Symlink replacement must not follow outside the chat directory.
+		const outsideFile = path.join(TMP, "outside.json");
+		fs.writeFileSync(outsideFile, JSON.stringify(makeRecord(id, { title: "Outside secret title" }), null, "\t"));
+		fs.unlinkSync(file);
+		fs.symlinkSync(outsideFile, file);
+		const linked = await collect(LIMIT, { newestFirst: true });
+		assert.deepEqual(linked, [], "symlinked chat is not served from cache or disk");
+		assert.equal(evidenceReadStats().cacheEntries, 0, "symlink replacement prunes cached entry");
+		fs.unlinkSync(file);
+		writeRecord(id, makeRecord(id, { title: "Restored regular file" }));
+		assert.equal((await collect(LIMIT, { newestFirst: true }))[0]?.title, "Restored regular file");
+
+		// Permission removal invalidates and fails closed when not running as root.
+		if (typeof process.getuid === "function" && process.getuid() !== 0) {
+			await tick();
+			fs.chmodSync(file, 0o000);
+			const denied = await collect(LIMIT, { newestFirst: true });
+			assert.deepEqual(denied, [null], "unreadable file yields a coverage gap");
+			fs.chmodSync(file, 0o644);
+			const restored = await collect(LIMIT, { newestFirst: true });
+			assert.equal(restored[0]?.title, "Restored regular file");
+		}
+	} else {
+		t.diagnostic("symlink/permission checks skipped on win32");
+	}
+});
+
+test("directory switch clears cached records and reads the new directory", async () => {
+	process.env.LH_CONTEXT_EVIDENCE_CACHE = "1";
+	const id = "chat_dir_switch";
+	writeRecord(id, makeRecord(id, { title: "From directory one" }));
+	assert.equal((await collect(LIMIT, { newestFirst: true }))[0]?.title, "From directory one");
+	assert.equal(evidenceReadStats().cacheEntries, 1);
+
+	const secondDir = path.join(TMP, "chats-two");
+	fs.mkdirSync(secondDir, { recursive: true });
+	writeRecord(id, makeRecord(id, { title: "From directory two" }), secondDir);
+	const mutablePaths = PATHS as unknown as { chats: string };
+	const original = mutablePaths.chats;
+	try {
+		mutablePaths.chats = secondDir;
+		const before = evidenceReadStats();
+		const records = await collect(LIMIT, { newestFirst: true });
+		const after = evidenceReadStats();
+		const used = delta(before, after);
+		assert.equal(records[0]?.title, "From directory two");
+		assert.equal(used.fileReads, 1, "new directory is not served from old directory cache");
+		assert.equal(used.cacheHits, 0);
+		assert.equal(after.cacheEntries, 1);
+	} finally {
+		mutablePaths.chats = original;
+	}
+	const originalAgain = await collect(LIMIT, { newestFirst: true });
+	assert.equal(originalAgain[0]?.title, "From directory one", "switching back also misses old cached data");
+});
+
+test("cache is bounded by entry count", async () => {
+	process.env.LH_CONTEXT_EVIDENCE_CACHE = "1";
+	const ids = Array.from({ length: 70 }, (_, index) => `chat_bound_${String(index).padStart(2, "0")}`);
+	for (const id of ids) writeRecord(id, makeRecord(id));
+	await collect(LIMIT, { newestFirst: true });
+	const bounded = evidenceReadStats();
+	assert.ok(bounded.cacheEntries <= 64, `entries bounded, got ${bounded.cacheEntries}`);
+	assert.equal(bounded.cacheEntries, 64);
+});
+
+test("oversized or unreadable records are never cached", async () => {
+	process.env.LH_CONTEXT_EVIDENCE_CACHE = "1";
+	const id = "chat_too_large";
+	writeRecord(id, largeRecord(id, 30, 2));
+	const records = await collect(500, { newestFirst: true, sessionId: id });
+	assert.deepEqual(records, [null]);
+	assert.equal(evidenceReadStats().cacheEntries, 0, "oversized record is not cached");
+	writeRecord("chat_small_ok", makeRecord("chat_small_ok"));
+	const all = await collect(500, { newestFirst: true });
+	assert.equal(all.filter((record) => record !== null).length, 1, "only the small sibling reads");
+	assert.equal(evidenceReadStats().cacheEntries, 1, "only the small sibling caches");
+});
+
+test("synthetic cold/warm performance and counters", async (t) => {
+	process.env.LH_CONTEXT_EVIDENCE_CACHE = "1";
+	const ids = ["chat_perf_a", "chat_perf_b", "chat_perf_c", "chat_perf_d"];
+	for (const id of ids) writeRecord(id, largeRecord(id, 350, 120));
+	const totalBytes = ids.reduce((sum, id) => sum + fs.statSync(path.join(chatsDir, `${id}.json`)).size, 0);
+	assert.ok(totalBytes > 4 * 1024 * 1024, `fixture should be multi-megabyte, got ${totalBytes}`);
+
+	const coldBefore = evidenceReadStats();
+	const coldStart = performance.now();
+	const cold = await collect(LIMIT, { newestFirst: true });
+	const coldMs = performance.now() - coldStart;
+	const coldStats = delta(coldBefore, evidenceReadStats());
+
+	const warmBefore = evidenceReadStats();
+	const warmStart = performance.now();
+	const warm = await collect(LIMIT, { newestFirst: true });
+	const warmMs = performance.now() - warmStart;
+	const warmStats = delta(warmBefore, evidenceReadStats());
+
+	assert.equal(cold.length, ids.length);
+	assert.deepEqual(warm, cold);
+	assert.equal(coldStats.fileReads, ids.length);
+	assert.equal(coldStats.jsonParses, ids.length);
+	assert.equal(warmStats.fileReads, 0);
+	assert.equal(warmStats.jsonParses, 0);
+	assert.equal(warmStats.bytesRead, 0);
+	assert.equal(warmStats.cacheHits, ids.length);
+	assert.ok(warmMs < coldMs, `warm ${warmMs.toFixed(1)}ms should beat cold ${coldMs.toFixed(1)}ms`);
+	t.diagnostic(
+		`fixture=${totalBytes}B cold=${coldMs.toFixed(1)}ms reads=${coldStats.fileReads} parses=${coldStats.jsonParses} bytes=${coldStats.bytesRead} ` +
+		`warm=${warmMs.toFixed(1)}ms hits=${warmStats.cacheHits} reads=${warmStats.fileReads} parses=${warmStats.jsonParses}`,
+	);
+});

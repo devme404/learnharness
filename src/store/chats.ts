@@ -212,6 +212,138 @@ function getChat(id: string): StoredChatRecord | null {
 	return record && publicChat(record);
 }
 
+/** Phase 3 evidence-read acceleration (docs/context-optimization-plan.md §8).
+ *  Opt-in: LH_CONTEXT_EVIDENCE_CACHE=1. Only newestFirst reads use the bounded
+ *  process-local cache of fully validated records; every other read, and the
+ *  disabled path, stays byte-for-byte on the old bounded file path. Entries
+ *  never hold graph projections and are keyed by file identity/version so
+ *  rewrites, deletion, directory switches, permissions and corrupt files fail
+ *  closed. Returned records are clones; callers cannot poison cached data. */
+export const EVIDENCE_CACHE_ENV = "LH_CONTEXT_EVIDENCE_CACHE";
+
+export function evidenceReadCacheEnabled(): boolean {
+	return process.env[EVIDENCE_CACHE_ENV] === "1";
+}
+
+export interface EvidenceReadStats {
+	enabled: boolean;
+	directoryScans: number;
+	fileStats: number;
+	fileReads: number;
+	bytesRead: number;
+	jsonParses: number;
+	cacheHits: number;
+	cacheMisses: number;
+	cacheBypasses: number;
+	cacheEntries: number;
+	cacheBytes: number;
+	cacheEvictions: number;
+}
+
+const evidenceStats = {
+	directoryScans: 0,
+	fileStats: 0,
+	fileReads: 0,
+	bytesRead: 0,
+	jsonParses: 0,
+	cacheHits: 0,
+	cacheMisses: 0,
+	cacheBypasses: 0,
+	cacheEvictions: 0,
+};
+
+export function evidenceReadStats(): EvidenceReadStats {
+	return {
+		enabled: evidenceReadCacheEnabled(),
+		...evidenceStats,
+		cacheEntries: evidenceCache.size,
+		cacheBytes: evidenceCacheBytes,
+	};
+}
+
+const EVIDENCE_CACHE_MAX_ENTRIES = 64;
+const EVIDENCE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+interface CachedEvidence {
+	path: string;
+	version: string;
+	size: number;
+	record: ChatRecord;
+}
+const evidenceCache = new Map<string, CachedEvidence>();
+let evidenceCacheBytes = 0;
+let evidenceCacheDirectory = "";
+
+function evidenceFileVersion(stat: fs.BigIntStats): string {
+	return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.birthtimeNs}`;
+}
+
+function removeCachedEvidence(id: string): void {
+	const entry = evidenceCache.get(id);
+	if (!entry) return;
+	evidenceCache.delete(id);
+	evidenceCacheBytes -= entry.size;
+	evidenceStats.cacheEvictions++;
+}
+
+function clearEvidenceCache(): void {
+	evidenceCache.clear();
+	evidenceCacheBytes = 0;
+	evidenceCacheDirectory = "";
+}
+
+function ensureEvidenceCacheDirectory(): void {
+	if (evidenceCacheDirectory !== PATHS.chats) clearEvidenceCache();
+	evidenceCacheDirectory = PATHS.chats;
+}
+
+function cacheEvidenceRecord(id: string, file: string, version: string, size: number, record: ChatRecord): void {
+	if (size > EVIDENCE_CACHE_MAX_BYTES) return;
+	const previous = evidenceCache.get(id);
+	if (previous) {
+		evidenceCache.delete(id);
+		evidenceCacheBytes -= previous.size;
+	}
+	while (evidenceCache.size >= EVIDENCE_CACHE_MAX_ENTRIES || evidenceCacheBytes + size > EVIDENCE_CACHE_MAX_BYTES) {
+		const oldest = evidenceCache.keys().next().value;
+		if (oldest === undefined) break;
+		removeCachedEvidence(oldest);
+	}
+	// Clone before storing so a caller mutating the cold-read result cannot
+	// alter what later readers observe.
+	evidenceCache.set(id, { path: file, version, size, record: structuredClone(record) });
+	evidenceCacheBytes += size;
+}
+
+async function readEvidenceFileCached(id: string, maxFileBytes: number, signal: AbortSignal): Promise<ChatRecord | null> {
+	const file = chatFile(id);
+	let version: string;
+	let size: number;
+	try {
+		evidenceStats.fileStats++;
+		const stat = await fs.promises.lstat(/* turbopackIgnore: true */ file, { bigint: true });
+		size = Number(stat.size);
+		if (!stat.isFile() || size > maxFileBytes) {
+			removeCachedEvidence(id);
+			return null;
+		}
+		version = evidenceFileVersion(stat);
+	} catch {
+		removeCachedEvidence(id);
+		signal.throwIfAborted();
+		return null;
+	}
+	const cached = evidenceCache.get(id);
+	if (cached && cached.path === file && cached.version === version && cached.size === size) {
+		evidenceCache.delete(id);
+		evidenceCache.set(id, cached); // LRU touch
+		evidenceStats.cacheHits++;
+		return structuredClone(cached.record);
+	}
+	if (cached) removeCachedEvidence(id);
+	evidenceStats.cacheMisses++;
+	return readEvidenceFile(id, maxFileBytes, signal, true);
+}
+
 /** Read canonical saved records for session evidence, without the list view's
  * mkdir, UI folds, or second read. Null is a coverage gap, not an empty chat.
  * Do not follow links to other files or read anything named in a record. */
@@ -221,8 +353,14 @@ export async function* readSavedChatsForEvidence(
 	options?: { sessionId?: string; ordered?: boolean; newestFirst?: boolean },
 ): AsyncGenerator<ChatRecord | null> {
 	signal.throwIfAborted();
+	const cacheEnabled = evidenceReadCacheEnabled();
+	if (!cacheEnabled && evidenceCache.size > 0) clearEvidenceCache();
+	const useCache = cacheEnabled && options?.newestFirst === true;
+	if (useCache) ensureEvidenceCacheDirectory();
 	let directory: fs.Dir;
 	try {
+		evidenceStats.directoryScans++;
+		evidenceStats.fileStats++;
 		const info = await fs.promises.lstat(/* turbopackIgnore: true */ PATHS.chats);
 		if (!info.isDirectory()) throw new Error("Saved sessions path is not a directory");
 		directory = await fs.promises.opendir(/* turbopackIgnore: true */ PATHS.chats);
@@ -246,8 +384,13 @@ export async function* readSavedChatsForEvidence(
 		const files = [];
 		for await (const entry of candidates()) {
 			if (!entry.isFile || !/^[A-Za-z0-9_-]+$/.test(entry.id)) continue;
-			const stat = await fs.promises.lstat(/* turbopackIgnore: true */ chatFile(entry.id)).catch(() => null);
-			if (stat?.isFile()) files.push({ ...entry, modified: stat.mtimeMs });
+			evidenceStats.fileStats++;
+			const stat = await fs.promises.lstat(/* turbopackIgnore: true */ chatFile(entry.id), { bigint: true }).catch(() => null);
+			if (stat?.isFile()) files.push({ ...entry, modified: Number(stat.mtimeMs) });
+		}
+		if (useCache && options?.sessionId === undefined) {
+			const seen = new Set(files.map((file) => file.id));
+			for (const id of [...evidenceCache.keys()]) if (!seen.has(id)) removeCachedEvidence(id);
 		}
 		return files.sort((a, b) => b.modified - a.modified || b.id.localeCompare(a.id));
 	}
@@ -256,38 +399,65 @@ export async function* readSavedChatsForEvidence(
 		: candidates();
 	for await (const { id, isFile } of entries) {
 		signal.throwIfAborted();
-		yield isFile && /^[A-Za-z0-9_-]+$/.test(id) ? await readEvidenceFile(id, maxFileBytes, signal) : null;
+		if (!isFile || !/^[A-Za-z0-9_-]+$/.test(id)) {
+			yield null;
+			continue;
+		}
+		if (useCache) {
+			yield await readEvidenceFileCached(id, maxFileBytes, signal);
+		} else {
+			evidenceStats.cacheBypasses++;
+			yield await readEvidenceFile(id, maxFileBytes, signal, false);
+		}
 	}
 }
 
-async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortSignal): Promise<ChatRecord | null> {
+async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortSignal, storeCache = false): Promise<ChatRecord | null> {
+	const file = chatFile(id);
 	try {
-		const file = await fs.promises.open(/* turbopackIgnore: true */ chatFile(id), fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+		evidenceStats.fileReads++;
+		const handle = await fs.promises.open(/* turbopackIgnore: true */ file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
 		try {
-			const stat = await file.stat();
-			if (!stat.isFile() || stat.size > maxFileBytes) return null;
-			const bytes = Buffer.allocUnsafe(stat.size + 1);
+			evidenceStats.fileStats++;
+			const stat = await handle.stat({ bigint: true });
+			const size = Number(stat.size);
+			if (!stat.isFile() || size > maxFileBytes) {
+				if (storeCache) removeCachedEvidence(id);
+				return null;
+			}
+			const version = storeCache ? evidenceFileVersion(stat) : "";
+			const bytes = Buffer.allocUnsafe(size + 1);
 			let length = 0;
 			while (length < bytes.length) {
 				signal.throwIfAborted();
-				const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+				const { bytesRead } = await handle.read(bytes, length, bytes.length - length, length);
 				if (!bytesRead) break;
 				length += bytesRead;
 			}
+			evidenceStats.bytesRead += length;
 			// Store writes normally rename. An in-place change in length is not
 			// a complete observation and must not grow an unbounded allocation.
-			if (length !== stat.size) return null;
+			if (length !== size) {
+				if (storeCache) removeCachedEvidence(id);
+				return null;
+			}
 			signal.throwIfAborted();
+			evidenceStats.jsonParses++;
 			const record = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length))) as ChatRecord | null;
 			if (!record || record.id !== id || typeof record.title !== "string" || typeof record.createdAt !== "string" ||
 				typeof record.updatedAt !== "string" || !Array.isArray(record.messages) ||
-				(record.version !== undefined && (!Number.isInteger(record.version) || record.version < 1 || record.version > CURRENT_CHAT_VERSION))) return null;
+				(record.version !== undefined && (!Number.isInteger(record.version) || record.version < 1 || record.version > CURRENT_CHAT_VERSION))) {
+				if (storeCache) removeCachedEvidence(id);
+				return null;
+			}
+			if (storeCache) cacheEvidenceRecord(id, file, version, size, record);
 			return record;
 		} finally {
-			await file.close();
+			await handle.close();
 		}
 	} catch {
 		signal.throwIfAborted();
+		if (storeCache) removeCachedEvidence(id);
 		return null;
 	}
 }
