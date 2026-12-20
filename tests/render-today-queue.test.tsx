@@ -451,6 +451,8 @@ describe("TodayQueueHome — SSR & interactive actions", () => {
 		assert.ok(html.includes("Not yet encoded"), "unseen memory is labelled honestly");
 		assert.ok(!html.includes('aria-label="Memory strength"'), "unseen work renders no fake 4% memory bar");
 		assert.ok(html.includes("Confirming a lecture records coverage; it does not mark the chapter done"));
+		assert.ok(html.includes("Not covered only hides this prompt for today"));
+		assert.ok(html.includes("keeps the lesson"));
 		assert.ok(html.includes("Confirm covered"));
 		assert.ok(html.includes("Keep for later"));
 		assert.ok(html.includes("Not covered"));
@@ -704,6 +706,51 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 			{ id: "ch_fourier", action: "defer" },
 			{ id: "ch_fourier", action: "skip" },
 		]);
+	});
+
+	it("returns a skipped lecture-coverage prompt after the next Shanghai learning day refresh in a mounted view", async () => {
+		const originalNow = Date.now;
+		let now = Date.parse("2030-04-10T15:30:00.000Z"); // Apr 10 23:30 Shanghai
+		Date.now = () => now;
+		try {
+			installTodayFetch((url, init) => {
+				if (url === "/api/queue/external-confirm") {
+					const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+					return Response.json({
+						ok: true,
+						chapterId: "ch_fourier",
+						courseId: "ee201",
+						action: body.action,
+						updatedNodeIds: [],
+						appendedEvents: 0,
+					});
+				}
+				return null;
+			});
+			let publishQueue: ((next: TodayQueueData) => void) | null = null;
+			function Harness() {
+				const [queue, setQueue] = React.useState<TodayQueueData>(() => sampleQueue());
+				publishQueue = setQueue;
+				return <TodayQueueHome queue={queue} onRefreshQueue={() => {}} />;
+			}
+			await mountNode(<Harness />);
+			assert.ok(document.querySelector('[data-testid="external-chapter-ch_fourier"]'));
+			await clickEl('[data-testid="external-skip-ch_fourier"]');
+			await flush();
+			assert.equal(document.querySelector('[data-testid="external-chapter-ch_fourier"]'), null);
+
+			now = Date.parse("2030-04-10T16:30:00.000Z"); // Apr 11 00:30 Shanghai
+			await act(async () => {
+				publishQueue?.(sampleQueue());
+			});
+			await flush();
+			assert.ok(
+				document.querySelector('[data-testid="external-chapter-ch_fourier"]'),
+				"next day's refreshed queue shows the prompt even in the mounted view",
+			);
+		} finally {
+			Date.now = originalNow;
+		}
 	});
 
 	it("renders review items distinctly with real reasons while preserving solver order", () => {

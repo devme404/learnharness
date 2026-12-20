@@ -91,6 +91,10 @@ import {
 } from "./daily-extension.ts";
 export { readDailyExtension, clearDailyExtension, writeDailyExtension };
 export type { DailyQueueExtension, QueueExtensionPreference };
+import {
+	dismissExternalCoverageChapter,
+	readDismissedExternalCoverageChapterIds,
+} from "./external-coverage-dismissals.ts";
 import { readPracticeTiming } from "./practice-timing.ts";
 import { readPsPlannerInput } from "./personal-system.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
@@ -1307,10 +1311,13 @@ export async function getTodayQueue(
 		state.courses.filter((c) => c.lifecycle === "active").map((c) => c.courseId),
 	);
 	const syncCutoffMs = nowMs + 14 * 86_400_000;
+	const dismissedCoverageChapterIds =
+		readDismissedExternalCoverageChapterIds(nowMs);
 	const pendingChapters: ExternalSyncPrompt["pendingChapters"] = [];
 	for (const ch of state.chapters) {
 		if (!activeCourseIds.has(ch.courseId)) continue;
 		if (ch.materializationStatus === "skipped") continue;
+		if (dismissedCoverageChapterIds.has(ch.chapterId)) continue;
 		// An undated chapter is not scheduled, so it is never "ready" for external
 		// coverage confirmation; only dated chapters enter the prompt.
 		const targetMs = ch.targetDate ? Date.parse(ch.targetDate) : Number.NaN;
@@ -1487,8 +1494,10 @@ export async function extendTodayQueue(
 /**
  * Records that a lecture covered a natural chapter: persists the chapter's first
  * coverage moment and appends the missing `external_sync` events for its
- * resolved nodes. `skip` retires the prompt without claiming coverage and
- * `defer` records nothing, so neither is ever counted as learned.
+ * resolved nodes. `skip` hides only this chapter's pending prompt for the
+ * current Asia/Shanghai learning day (never claiming coverage or changing the
+ * curriculum), and `defer` records nothing while keeping the prompt open, so
+ * neither is ever counted as learned.
  */
 export async function confirmExternalChapter(
 	input: ConfirmExternalChapterInput,
@@ -1527,19 +1536,12 @@ export async function confirmExternalChapter(
 	}
 
 	if (action === "skip") {
-		// Skipping retires the prompt without claiming the learner studied it.
+		// Legacy POST action name: suppress only today's prompt, never the chapter.
+		const parsedNow = input.nowIso ? Date.parse(input.nowIso) : Number.NaN;
+		const nowMs = Number.isFinite(parsedNow) ? parsedNow : Date.now();
 		await writeLock(() => {
-			const fresh = curriculumStore.readCourses();
-			curriculumStore.writeCourses({
-				...fresh,
-				chapters: fresh.chapters.map((ch) =>
-					ch.chapterId === chapter.chapterId
-						? { ...ch, materializationStatus: "skipped" }
-						: ch,
-				),
-			});
+			dismissExternalCoverageChapter(chapter.chapterId, nowMs);
 		});
-		emit("curriculum-changed", { courseId: chapter.courseId });
 		emit("queue-changed", { courseId: chapter.courseId });
 		return {
 			ok: true,

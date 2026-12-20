@@ -226,9 +226,9 @@ export function TodayQueueHome({
   const [energyChoice, setEnergyChoice] = useState<EnergyLevel>("normal");
   const [loading, setLoading] = useState(controlledQueue === undefined);
   const [busyChapterId, setBusyChapterId] = useState<string | null>(null);
-  const [resolvedChapterIds, setResolvedChapterIds] = useState<Set<string>>(
-    () => new Set(),
-  );
+  const [resolvedChapterDays, setResolvedChapterDays] = useState<
+    Map<string, string>
+  >(() => new Map());
   const [deferredChapterIds, setDeferredChapterIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -313,20 +313,31 @@ export function TodayQueueHome({
     () => activeQueue?.externalSyncPrompt?.pendingChapters ?? [],
     [activeQueue?.externalSyncPrompt],
   );
+  const currentLearningDate = learningDateIso();
   useEffect(() => {
-    if (resolvedChapterIds.size === 0) return;
+    if (resolvedChapterDays.size === 0) return;
     const stillPending = new Set(pendingQueueChapters.map((ch) => ch.chapterId));
-    setResolvedChapterIds((prev) => {
+    setResolvedChapterDays((prev) => {
       if (prev.size === 0) return prev;
       let changed = false;
-      const next = new Set<string>();
-      for (const id of prev) {
-        if (stillPending.has(id)) next.add(id);
-        else changed = true;
+      const next = new Map<string, string>();
+      for (const [id, day] of prev) {
+        if (day === currentLearningDate && stillPending.has(id)) {
+          next.set(id, day);
+        } else {
+          changed = true;
+        }
       }
       return changed ? next : prev;
     });
-  }, [pendingQueueChapters, resolvedChapterIds.size]);
+  }, [pendingQueueChapters, resolvedChapterDays, currentLearningDate]);
+  const resolvedTodayChapterIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [id, day] of resolvedChapterDays) {
+      if (day === currentLearningDate) ids.add(id);
+    }
+    return ids;
+  }, [resolvedChapterDays, currentLearningDate]);
 
   const refreshAfterAction = useCallback(async () => {
     try {
@@ -432,7 +443,12 @@ export function TodayQueueHome({
         // Defer keeps the prompt open and records nothing; only confirm/skip resolve it.
         setDeferredChapterIds((prev) => new Set(prev).add(chapterId));
       } else {
-        setResolvedChapterIds((prev) => new Set(prev).add(chapterId));
+        const resolvedDay = learningDateIso();
+        setResolvedChapterDays((prev) => {
+          const next = new Map(prev);
+          next.set(chapterId, resolvedDay);
+          return next;
+        });
         setDeferredChapterIds((prev) => {
           if (!prev.has(chapterId)) return prev;
           const next = new Set(prev);
@@ -524,7 +540,7 @@ export function TodayQueueHome({
   const hero = items[0] ?? null;
   const rest = items.slice(1);
   const pendingChapters = pendingQueueChapters.filter(
-    (ch) => !resolvedChapterIds.has(ch.chapterId),
+    (ch) => !resolvedTodayChapterIds.has(ch.chapterId),
   );
   const triage =
     activeQueue?.triageProposal &&

@@ -42,7 +42,8 @@ export function ExternalCheckIn({
       </div>
       <p className="text-sm leading-relaxed text-ink-secondary">
         Confirming a lecture records coverage; it does not mark the chapter done
-        or demonstrate mastery.
+        or demonstrate mastery. Not covered only hides this prompt for today
+        and keeps the lesson.
       </p>
       {message && (
         <p className="mt-1 text-xs text-ink-tertiary">{message}</p>
