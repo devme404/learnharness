@@ -260,6 +260,12 @@ curriculum, but a corrupt or unreadable one is an error: no writer replaces it.
 Three facts never collapse into one another. **Personal progress** is the
 chapters carrying `completedAt`. **Lecture coverage** is `externallyCoveredAt`,
 written the first time the learner confirms a lecture covered a chapter.
+Following a lecture (`lectureFollowAt`) records classroom attendance while the
+chapter is still studied normally: it writes no `external_sync` events and
+never grounds nodes. Changing a confirmed chapter to follow or not-covered
+clears the stored coverage choice and projects that chapter's old
+`external_sync` events out of effective planning without deleting raw ledger
+history; other chapters, courses and shared-node evidence stay valid.
 **Mastery** stays in the epistemic ledger, and `materializationStatus` only says
 whether concepts were extracted. A course keeps one `currentChapterId` pointer,
 which must name an uncompleted chapter of that same course. Chapters may carry

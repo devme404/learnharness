@@ -112,6 +112,8 @@ export interface ChapterState {
   label: string;
   completed: boolean;
   lectureCovered: boolean;
+  /** Lecture was followed/attended, but the chapter is still studied normally. */
+  lectureFollowed: boolean;
   materialized: boolean;
   skipped: boolean;
   /** Separate schedule flag: dated, before today, and not personally done. */
@@ -126,6 +128,7 @@ export type ChapterStateInput = Pick<
   | "chapterId"
   | "completedAt"
   | "externallyCoveredAt"
+  | "lectureFollowAt"
   | "materializationStatus"
   | "targetDate"
 >;
@@ -141,7 +144,8 @@ export function deriveChapterState(
   todayIso: string = learningDateIso(),
 ): ChapterState {
   const completed = hasTimestamp(chapter.completedAt);
-  const lectureCovered = hasTimestamp(chapter.externallyCoveredAt);
+  const lectureFollowed = hasTimestamp(chapter.lectureFollowAt);
+  const lectureCovered = !lectureFollowed && hasTimestamp(chapter.externallyCoveredAt);
   const materialized = chapter.materializationStatus === "materialized";
   const skipped = chapter.materializationStatus === "skipped";
 
@@ -165,6 +169,7 @@ export function deriveChapterState(
     label: CHAPTER_STATE_LABELS[state],
     completed,
     lectureCovered,
+    lectureFollowed,
     materialized,
     skipped,
     overdue,

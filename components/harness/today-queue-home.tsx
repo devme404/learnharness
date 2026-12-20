@@ -21,6 +21,7 @@ import { ContinueCard } from "@/components/harness/today/ContinueCard";
 import { TodayHero } from "@/components/harness/today/TodayHero";
 import { FirstRunChecklist } from "@/components/harness/today/FirstRunChecklist";
 import { AgendaList } from "@/components/harness/today/AgendaList";
+import { ContinuationPreview } from "@/components/harness/today/ContinuationPreview";
 import { ExternalCheckIn } from "@/components/harness/today/ExternalCheckIn";
 import { NextChapters } from "@/components/harness/today/NextChapters";
 import { TriageBanner } from "@/components/harness/today/TriageBanner";
@@ -51,6 +52,7 @@ import {
 } from "@/components/harness/today/format";
 import type {
   CodeDefenseSummary,
+  ExternalChapterAction,
   ExternalSyncPrompt,
   QueuePreference,
   TodayProgress,
@@ -61,6 +63,7 @@ import type {
 export { humanizeCourseId, dueState };
 export type {
   CodeDefenseSummary,
+  ExternalChapterAction,
   ExternalSyncPrompt,
   QueuePreference,
   TodayProgress,
@@ -154,7 +157,7 @@ export interface TodayQueueHomeProps {
   onConfirmTriage?: (proposal: TriageProposal) => Promise<void> | void;
   onExternalConfirmed?: (
     chapterId: string,
-    action: "confirm" | "skip" | "defer",
+    action: ExternalChapterAction,
   ) => void;
   onQueueUpdated?: (next: TodayQueueData) => void;
   /** Controlled mode: ask the parent to refresh the queue after an action. */
@@ -417,7 +420,7 @@ export function TodayQueueHome({
 
   const handleExternalAction = async (
     chapterId: string,
-    action: "confirm" | "skip" | "defer",
+    action: ExternalChapterAction,
   ) => {
     if (busyChapterId) return;
     setBusyChapterId(chapterId);
@@ -732,7 +735,7 @@ export function TodayQueueHome({
         ? `Over available time by ${accountedMinutes - availableBudget} min`
         : accountedMinutes === availableBudget
           ? "All available time is used or planned"
-          : `${Math.max(0, availableBudget - accountedMinutes)} min left after plans`;
+          : `${Math.max(0, availableBudget - accountedMinutes)} min left after used and ready plans`;
     budgetLimitNote = clippedAvailabilityReason(
       rawBudget,
       availableBudget,
@@ -744,7 +747,7 @@ export function TodayQueueHome({
         ? `Over available time by ${plannedMinutes - availableBudget} min`
         : plannedMinutes === availableBudget
           ? "All available time is planned"
-          : `${availableBudget - plannedMinutes} min left in plan`;
+          : `${availableBudget - plannedMinutes} min left after ready plans`;
     budgetLimitNote = clippedAvailabilityReason(
       rawBudget,
       availableBudget,
@@ -955,14 +958,14 @@ export function TodayQueueHome({
               className="min-w-0 border-b border-border-subtle pb-5"
             >
               <h2 className="text-base font-semibold text-ink-primary">
-                No pending work right now
+                No ready work right now
               </h2>
               <p className="mt-1 text-sm leading-relaxed text-ink-secondary">
                 {activeProgressRows.length > 0
                   ? "Resume an active session above, or extend today's plan for more eligible work."
                   : completedProgressRows.length > 0
                     ? "Everything planned so far is done. Extend today's plan if you want more eligible work."
-                    : "There is no eligible pending work for today's plan. Extend today's plan to authorize more time."}
+                    : "There is no ready work for today's plan. Extend today's plan to authorize more time."}
               </p>
             </section>
           ) : continueChat ? null : (
@@ -984,6 +987,13 @@ export function TodayQueueHome({
             />
           )}
 
+          {!loading && (
+            <ContinuationPreview
+              continuation={activeQueue?.continuation}
+              courseName={courseName}
+            />
+          )}
+
           {!loading && progress && (
             <CompletedSessions
               completed={completedProgressRows}
@@ -1001,6 +1011,7 @@ export function TodayQueueHome({
           {!loading && (
             <ExternalCheckIn
               pendingChapters={pendingChapters}
+              lectureChoices={activeQueue?.lectureChoices}
               message={activeQueue?.externalSyncPrompt?.message}
               courseName={courseName}
               busyChapterId={busyChapterId}
@@ -1053,7 +1064,7 @@ export function TodayQueueHome({
                   </h2>
                   <span
                     data-testid="today-budget-ratio"
-                    aria-label={`${plannedMinutes} minutes planned of ${availableBudget} minutes available`}
+                    aria-label={`${plannedMinutes} minutes planned as ready work of ${availableBudget} minutes available`}
                     className="text-sm tabular-nums text-ink-secondary"
                   >
                     {plannedMinutes} / {availableBudget} min

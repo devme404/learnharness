@@ -4,7 +4,7 @@ import type {
   QueueActionKind,
   QueueItem,
 } from "@/src/core";
-import { isChapterCompleted, learningDateIso } from "@/src/core";
+import { isChapterCompleted, isChapterLectureCovered, learningDateIso } from "@/src/core";
 
 /** A readable course label. The queue carries ids; the page never shows a
  *  raw slug — a missing catalog entry falls back to the humanized id. */
@@ -243,10 +243,19 @@ export interface ChapterPersonalState {
 
 /** Personal chapter state (Today's week rail vocabulary; completion stays manual). */
 export function chapterPersonalState(
-  chapter: Pick<NaturalChapter, "completedAt" | "externallyCoveredAt" | "materializationStatus">,
+  chapter: Pick<
+    NaturalChapter,
+    | "completedAt"
+    | "externallyCoveredAt"
+    | "lectureFollowAt"
+    | "lectureCoverageRevertedAt"
+    | "materializationStatus"
+  >,
 ): ChapterPersonalState {
   if (isChapterCompleted(chapter)) return { label: "Done", tone: "success" };
-  if (chapter.externallyCoveredAt) return { label: "Lecture covered", tone: "info" };
+  if (isChapterLectureCovered(chapter)) {
+    return { label: "Lecture covered", tone: "info" };
+  }
   if (chapter.materializationStatus === "materialized") return { label: "Concepts ready", tone: "neutral" };
   if (chapter.materializationStatus === "skipped") return { label: "Skipped", tone: "neutral" };
   return { label: "Outline", tone: "neutral" };

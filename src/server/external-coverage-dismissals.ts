@@ -112,6 +112,32 @@ export function dismissExternalCoverageChapter(
   return record;
 }
 
+/** Removes one chapter from today's dismissals while preserving the rest. */
+export function restoreExternalCoverageChapter(
+  chapterId: string,
+  nowMs: number = Date.now(),
+): boolean {
+  const trimmed = chapterId.trim();
+  if (!trimmed) return false;
+  const existing = readDailyExternalCoverageDismissals(nowMs);
+  if (!existing || !existing.chapterIds.includes(trimmed)) return false;
+  const chapterIds = existing.chapterIds.filter((id) => id !== trimmed);
+  if (chapterIds.length === 0) {
+    fs.rmSync(DISMISSALS_FILE, { force: true });
+    return true;
+  }
+  const record: DailyExternalCoverageDismissals = {
+    date: existing.date,
+    chapterIds,
+  };
+  fs.mkdirSync(path.dirname(DISMISSALS_FILE), { recursive: true });
+  writeFileAtomicSync(
+    DISMISSALS_FILE,
+    `${JSON.stringify(record, null, "\t")}\n`,
+  );
+  return true;
+}
+
 export function clearDailyExternalCoverageDismissals(): void {
   fs.rmSync(DISMISSALS_FILE, { force: true });
 }

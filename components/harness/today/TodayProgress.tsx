@@ -217,7 +217,7 @@ export function ProgressAccounting({
           </dd>
         </div>
         <div className="col-span-2 min-w-0">
-          <dt className="text-ink-tertiary">Remaining after plans</dt>
+          <dt className="text-ink-tertiary">Left after used and ready plans</dt>
           <dd
             data-testid="today-progress-remaining"
             className="tabular-nums text-ink-secondary"
@@ -231,7 +231,8 @@ export function ProgressAccounting({
         className="mt-1.5 text-xs leading-4 text-ink-tertiary"
       >
         Measured and estimated are disjoint session buckets; used counts each
-        session once, so nothing is double-counted.
+        session once, so nothing is double-counted. Ready-now plan minutes are
+        separate estimates.
       </p>
     </section>
   );

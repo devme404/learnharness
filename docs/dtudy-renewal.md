@@ -107,8 +107,15 @@ Chapter state comes from separate stored facts. Sessions do not set it.
   **Undo** reverses chapter completion and restores the chapter to the outline.
 - **Lecture covered** means a lecture check-in was confirmed. **Confirm covered**
   records coverage and prompts a coverage probe without marking the chapter done
-  or proving mastery. **Not covered** retires the prompt. **Keep for later**
-  records nothing and leaves the prompt pending.
+  or proving mastery. **Follow lecture** records classroom attendance only and
+  keeps the chapter scheduled and studied normally (no external grounding or
+  `external_sync`, including on later materialization). **Not covered** hides
+  the prompt for today only and clears an earlier coverage/follow choice.
+  **Keep for later** records nothing and leaves the prompt pending. Prior
+  confirm/follow choices and today's dismissals remain editable through
+  `lectureChoices`, and changing a confirmed chapter to follow or not-covered
+  neutralizes its old `external_sync` in effective planning while keeping raw
+  history, true answers and personal completion intact.
 - **Concepts ready**, **Outline**, and **Skipped** reflect concept materialization
   and outline state. Course filters use these states without changing completion.
 - Each materialized chapter row also shows derived evidence progress

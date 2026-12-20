@@ -1149,7 +1149,13 @@ export function assertValidCurriculumState(state: CurriculumState): void {
 		}
 		orders.add(chapter.order);
 		ordersByCourse.set(chapter.courseId, orders);
-		for (const key of ["targetDate", "completedAt", "externallyCoveredAt"] as const) {
+		for (const key of [
+			"targetDate",
+			"completedAt",
+			"externallyCoveredAt",
+			"lectureFollowAt",
+			"lectureCoverageRevertedAt",
+		] as const) {
 			const value = chapter[key];
 			if (value !== undefined && !Number.isFinite(Date.parse(value))) {
 				fail(`Chapter ${chapter.chapterId} has an invalid ${key}`);

@@ -60,6 +60,10 @@ export interface NaturalChapter {
 	completedAt?: string;
 	/** The lecture covered it (UTC ISO). Distinct from personal completion. */
 	externallyCoveredAt?: string;
+	/** Lecture attended/followed while the chapter is still studied normally (UTC ISO). */
+	lectureFollowAt?: string;
+	/** Explicit revert of a prior lecture-coverage choice, used to project old external_sync events out of planning (UTC ISO). */
+	lectureCoverageRevertedAt?: string;
 	estimatedMinutes?: number;
 	pinned?: boolean;
 	materializationStatus: MaterializationStatus;

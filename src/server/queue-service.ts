@@ -13,13 +13,17 @@ import {
 	DEFAULT_DAILY_BUDGET_MINUTES,
 	decodeActivityReference,
 	isAutoProbeActivityItemId,
+	isChapterLectureCovered,
+	isChapterLectureFollowed,
 	isMasteryEvidenceEvent,
 	learningDateIso,
+	projectEffectiveEpistemicEvents,
 	previewSchedulePatch,
 	queueItemActivityRef,
 	replayEpistemicState,
 	resolveBudgetTerm,
 	resolveDayBudget,
+	resolveStoredLectureChoice,
 	resolveTermBudget,
 	resolveTombstoneChain,
 	simulateHorizonFeasibility,
@@ -28,6 +32,7 @@ import {
 	type ChatSummary,
 	type CrossScopeEdge,
 	type CurriculumState,
+	type DailyQueueInput,
 	type DailyQueueResult,
 	type DayBudgetPlan,
 	type DayBudgetResolution,
@@ -94,6 +99,7 @@ export type { DailyQueueExtension, QueueExtensionPreference };
 import {
 	dismissExternalCoverageChapter,
 	readDismissedExternalCoverageChapterIds,
+	restoreExternalCoverageChapter,
 } from "./external-coverage-dismissals.ts";
 import { readPracticeTiming } from "./practice-timing.ts";
 import { readPsPlannerInput } from "./personal-system.ts";
@@ -103,6 +109,10 @@ import {
 	buildCourseScopedStates,
 	readHypergraphData,
 } from "./course-scoped-state.ts";
+import {
+	buildQueueContinuation,
+	type QueueContinuation,
+} from "./queue-continuation.ts";
 
 export interface CodeDefenseSummary {
 	pendingHotspots: number;
@@ -153,6 +163,17 @@ export interface GetTodayQueueOptions {
 	nowMs?: number;
 	horizonDays?: number;
 	onBeforeQueueRead?: OnBeforeQueueReadHook;
+}
+
+export type LectureCoverageMode = "follow" | "confirm" | "skip";
+export type LectureChoiceMode = LectureCoverageMode;
+export type ExternalChapterAction = "confirm" | "follow" | "skip" | "defer";
+
+export interface LectureChoice {
+	courseId: string;
+	chapterId: string;
+	title: string;
+	mode: LectureChoiceMode;
 }
 
 export interface ExternalSyncPrompt {
@@ -209,6 +230,8 @@ export interface TodayQueueResponse {
 	skippedNodeIds: string[];
 	triageProposal: TriageProposal | null;
 	externalSyncPrompt: ExternalSyncPrompt | null;
+	/** Editable lecture choices, including today's skipped chapters. */
+	lectureChoices?: LectureChoice[];
 	codeDefenseSummary: CodeDefenseSummary;
 	horizonFeasible: boolean;
 	budgetAssumption: BudgetAssumption;
@@ -230,11 +253,13 @@ export interface TodayQueueResponse {
 	courseTitles: Record<string, string>;
 	/** Today's activity progress and learner-authorized extension. */
 	progress?: TodayProgress;
+	/** Locked, conditional follow-up preview for spare time after today's plan. */
+	continuation?: QueueContinuation;
 }
 
 export interface ConfirmExternalChapterInput {
 	chapterId: string;
-	action?: "confirm" | "skip" | "defer";
+	action?: ExternalChapterAction;
 	exceptionNote?: string;
 	nowIso?: string;
 }
@@ -243,7 +268,7 @@ export interface ConfirmExternalChapterResult {
 	ok: true;
 	chapterId: string;
 	courseId: string;
-	action: "confirm" | "skip" | "defer";
+	action: ExternalChapterAction;
 	updatedNodeIds: string[];
 	appendedEvents: number;
 	exceptionNote?: string;
@@ -1169,9 +1194,12 @@ export async function getTodayQueue(
 
 	const nowMs = options.nowMs ?? Date.now();
 	const { nodes, chains, crossEdges, tombstones } = readHypergraphData(resolved.graphStore);
-	const events = resolved.epistemicStore.readEvents();
-	const states = replayEpistemicState(events, tombstones, crossEdges, nowMs);
 	const state = resolved.curriculumStore.readState();
+	const events = projectEffectiveEpistemicEvents(
+		resolved.epistemicStore.readEvents(),
+		state.chapters,
+	);
+	const states = replayEpistemicState(events, tombstones, crossEdges, nowMs);
 	const courseStatesByCourse = buildCourseScopedStates(
 		nodes,
 		state.chapters,
@@ -1270,7 +1298,7 @@ export async function getTodayQueue(
 		nowMs,
 	});
 
-	const queueResult: DailyQueueResult = solveDailyQueue({
+	const queueInput: DailyQueueInput = {
 		...(simulation.strictRepairCap ? { deadlineRisk: true } : {}),
 		nodes,
 		chains,
@@ -1305,6 +1333,11 @@ export async function getTodayQueue(
 		...(followInput.active ? { slots: followInput.todaySlots ?? [] } : {}),
 		energyLevel: options.energyLevel,
 		nowMs,
+	};
+	const queueResult: DailyQueueResult = solveDailyQueue(queueInput);
+	const continuation = buildQueueContinuation({
+		input: queueInput,
+		result: queueResult,
 	});
 
 	const activeCourseIds = new Set(
@@ -1318,6 +1351,12 @@ export async function getTodayQueue(
 		if (!activeCourseIds.has(ch.courseId)) continue;
 		if (ch.materializationStatus === "skipped") continue;
 		if (dismissedCoverageChapterIds.has(ch.chapterId)) continue;
+		if (
+			isChapterLectureFollowed(ch) ||
+			isChapterLectureCovered(ch)
+		) {
+			continue;
+		}
 		// An undated chapter is not scheduled, so it is never "ready" for external
 		// coverage confirmation; only dated chapters enter the prompt.
 		const targetMs = ch.targetDate ? Date.parse(ch.targetDate) : Number.NaN;
@@ -1351,6 +1390,23 @@ export async function getTodayQueue(
 					message: `${pendingChapters.length} scheduled chapter(s) have uncovered nodes ready for external coverage confirmation.`,
 				}
 			: null;
+
+	const lectureChoices: LectureChoice[] = [];
+	for (const ch of state.chapters) {
+		if (!activeCourseIds.has(ch.courseId)) continue;
+		if (ch.materializationStatus === "skipped") continue;
+		const stored = resolveStoredLectureChoice(ch);
+		const mode =
+			stored ??
+			(dismissedCoverageChapterIds.has(ch.chapterId) ? "skip" : null);
+		if (!mode) continue;
+		lectureChoices.push({
+			courseId: ch.courseId,
+			chapterId: ch.chapterId,
+			title: ch.title,
+			mode,
+		});
+	}
 
 	const codeDefenseSummary: CodeDefenseSummary = hookResult?.codeDefenseSummary ?? {
 		pendingHotspots: 0,
@@ -1387,6 +1443,7 @@ export async function getTodayQueue(
 		skippedNodeIds: queueResult.skippedNodeIds,
 		triageProposal: simulation.triageProposal,
 		externalSyncPrompt,
+		lectureChoices,
 		codeDefenseSummary,
 		horizonFeasible: simulation.feasible,
 		budgetAssumption: todayBudget.assumption,
@@ -1399,6 +1456,7 @@ export async function getTodayQueue(
 		dayBudgets: simulation.dayBudgets,
 		milestoneForecasts: simulation.milestoneForecasts,
 		nextChapters: queueResult.nextChapters ?? [],
+		continuation,
 		progress,
 		courseTitles: Object.fromEntries(
 			state.courses.flatMap((course) =>
@@ -1492,12 +1550,17 @@ export async function extendTodayQueue(
 }
 
 /**
- * Records that a lecture covered a natural chapter: persists the chapter's first
- * coverage moment and appends the missing `external_sync` events for its
- * resolved nodes. `skip` hides only this chapter's pending prompt for the
- * current Asia/Shanghai learning day (never claiming coverage or changing the
- * curriculum), and `defer` records nothing while keeping the prompt open, so
- * neither is ever counted as learned.
+ * Records a learner's lecture decision for a natural chapter.
+ *
+ * `confirm` persists the chapter's first coverage moment and appends the
+ * missing `external_sync` events for its resolved nodes. `follow` records
+ * classroom attendance (`lectureFollowAt`) only: the chapter is still studied
+ * normally, with no external grounding and no `external_sync` events. `skip`
+ * hides only this chapter's pending prompt for the current Asia/Shanghai
+ * learning day and clears an earlier coverage/follow choice; `defer` records
+ * nothing while keeping the prompt open. Raw ledger history is never deleted:
+ * old `external_sync` events of a reverted chapter are projected out of
+ * effective planning instead.
  */
 export async function confirmExternalChapter(
 	input: ConfirmExternalChapterInput,
@@ -1521,6 +1584,18 @@ export async function confirmExternalChapter(
 	}
 
 	const trimmedNote = input.exceptionNote?.trim() || undefined;
+	const parsedNow = input.nowIso ? Date.parse(input.nowIso) : Number.NaN;
+	const actionNowMs = Number.isFinite(parsedNow) ? parsedNow : Date.now();
+	const actionNowIso =
+		input.nowIso && Number.isFinite(parsedNow)
+			? input.nowIso
+			: new Date(actionNowMs).toISOString();
+	const hasTimestamp = (value: string | undefined): boolean =>
+		typeof value === "string" && value.trim().length > 0;
+	const readTombstones = () =>
+		"readTombstones" in graphStore && typeof graphStore.readTombstones === "function"
+			? graphStore.readTombstones()
+			: [];
 
 	if (action === "defer") {
 		// Defer keeps the prompt open and records nothing: it is not coverage.
@@ -1537,11 +1612,44 @@ export async function confirmExternalChapter(
 
 	if (action === "skip") {
 		// Legacy POST action name: suppress only today's prompt, never the chapter.
-		const parsedNow = input.nowIso ? Date.parse(input.nowIso) : Number.NaN;
-		const nowMs = Number.isFinite(parsedNow) ? parsedNow : Date.now();
+		// Clearing an earlier choice is an explicit revert; its raw external_sync
+		// events stay in history and are ignored by the effective projection.
+		let curriculumChanged = false;
+		let revertedNodeIds: string[] = [];
 		await writeLock(() => {
-			dismissExternalCoverageChapter(chapter.chapterId, nowMs);
+			dismissExternalCoverageChapter(chapter.chapterId, actionNowMs);
+			const fresh = curriculumStore.readCourses();
+			const freshChapter = fresh.chapters.find(
+				(ch) => ch.chapterId === chapter.chapterId,
+			);
+			if (!freshChapter) return;
+			const hadCovered = hasTimestamp(freshChapter.externallyCoveredAt);
+			const hadFollow = hasTimestamp(freshChapter.lectureFollowAt);
+			if (!hadCovered && !hadFollow) return;
+			const nextChapter: NaturalChapter = { ...freshChapter };
+			delete nextChapter.externallyCoveredAt;
+			delete nextChapter.lectureFollowAt;
+			nextChapter.lectureCoverageRevertedAt =
+				freshChapter.lectureCoverageRevertedAt ?? actionNowIso;
+			curriculumStore.writeCourses({
+				...fresh,
+				chapters: fresh.chapters.map((ch) =>
+					ch.chapterId === freshChapter.chapterId ? nextChapter : ch,
+				),
+			});
+			curriculumChanged = true;
+			revertedNodeIds = [...freshChapter.nodeIds];
 		});
+		if (curriculumChanged) {
+			const tombstones = readTombstones();
+			const resolvedNodeIds = [
+				...new Set(
+					revertedNodeIds.map((nid) => resolveTombstoneChain(nid, tombstones)),
+				),
+			];
+			emit("curriculum-changed", { courseId: chapter.courseId });
+			emit("epistemic-changed", { nodeIds: resolvedNodeIds });
+		}
 		emit("queue-changed", { courseId: chapter.courseId });
 		return {
 			ok: true,
@@ -1554,13 +1662,79 @@ export async function confirmExternalChapter(
 		};
 	}
 
-	const tombstones =
-		"readTombstones" in graphStore && typeof graphStore.readTombstones === "function"
-			? graphStore.readTombstones()
-			: [];
+	if (action === "follow") {
+		// Lecture taught, but the chapter is studied normally: record classroom
+		// progress only, clear any earlier coverage claim, and never write
+		// external mastery events or dismiss/skip the chapter.
+		let curriculumChanged = false;
+		let hadCoverage = false;
+		let followNodeIds: string[] = [];
+		await writeLock(() => {
+			restoreExternalCoverageChapter(chapter.chapterId, actionNowMs);
+			const fresh = curriculumStore.readCourses();
+			const freshChapter = fresh.chapters.find(
+				(ch) => ch.chapterId === chapter.chapterId,
+			);
+			if (!freshChapter) {
+				throw new QueueServiceError(
+					`Chapter not found: ${input.chapterId}`,
+					404,
+					"chapter_not_found",
+				);
+			}
+			const covered = hasTimestamp(freshChapter.externallyCoveredAt);
+			const followed = hasTimestamp(freshChapter.lectureFollowAt);
+			const reverted = hasTimestamp(freshChapter.lectureCoverageRevertedAt);
+			const followAtIso =
+				followed && freshChapter.lectureFollowAt
+					? freshChapter.lectureFollowAt
+					: actionNowIso;
+			if (!followed || covered || reverted) {
+				const nextChapter: NaturalChapter = {
+					...freshChapter,
+					lectureFollowAt: followAtIso,
+				};
+				delete nextChapter.externallyCoveredAt;
+				delete nextChapter.lectureCoverageRevertedAt;
+				curriculumStore.writeCourses({
+					...fresh,
+					chapters: fresh.chapters.map((ch) =>
+						ch.chapterId === freshChapter.chapterId ? nextChapter : ch,
+					),
+				});
+				curriculumChanged = true;
+				hadCoverage = covered;
+				followNodeIds = [...freshChapter.nodeIds];
+			}
+		});
+		if (curriculumChanged) {
+			emit("curriculum-changed", { courseId: chapter.courseId });
+			if (hadCoverage) {
+				const tombstones = readTombstones();
+				const resolvedNodeIds = [
+					...new Set(
+						followNodeIds.map((nid) => resolveTombstoneChain(nid, tombstones)),
+					),
+				];
+				emit("epistemic-changed", { nodeIds: resolvedNodeIds });
+			}
+		}
+		emit("queue-changed", { courseId: chapter.courseId });
+		return {
+			ok: true,
+			chapterId: chapter.chapterId,
+			courseId: chapter.courseId,
+			action,
+			updatedNodeIds: [],
+			appendedEvents: 0,
+			...(trimmedNote ? { exceptionNote: trimmedNote } : {}),
+		};
+	}
 
+	const tombstones = readTombstones();
 	let coveredAtIso = "";
 	const appendedEvents = await writeLock(() => {
+		restoreExternalCoverageChapter(chapter.chapterId, actionNowMs);
 		const fresh = curriculumStore.readCourses();
 		const freshChapter = fresh.chapters.find((ch) => ch.chapterId === chapter.chapterId);
 		if (!freshChapter) {
@@ -1570,16 +1744,29 @@ export async function confirmExternalChapter(
 				"chapter_not_found",
 			);
 		}
+		const hadFollow = hasTimestamp(freshChapter.lectureFollowAt);
+		const hadRevert = hasTimestamp(freshChapter.lectureCoverageRevertedAt);
 		// The first confirmation owns the chapter's coverage moment; retries and
 		// later materialization reuse it so the event identities stay stable.
-		coveredAtIso = freshChapter.externallyCoveredAt ?? input.nowIso ?? new Date().toISOString();
-		if (freshChapter.externallyCoveredAt !== coveredAtIso) {
+		coveredAtIso =
+			hasTimestamp(freshChapter.externallyCoveredAt) && !hadFollow
+				? freshChapter.externallyCoveredAt!
+				: actionNowIso;
+		if (
+			freshChapter.externallyCoveredAt !== coveredAtIso ||
+			hadFollow ||
+			hadRevert
+		) {
+			const nextChapter: NaturalChapter = {
+				...freshChapter,
+				externallyCoveredAt: coveredAtIso,
+			};
+			delete nextChapter.lectureFollowAt;
+			delete nextChapter.lectureCoverageRevertedAt;
 			curriculumStore.writeCourses({
 				...fresh,
 				chapters: fresh.chapters.map((ch) =>
-					ch.chapterId === freshChapter.chapterId
-						? { ...ch, externallyCoveredAt: coveredAtIso }
-						: ch,
+					ch.chapterId === freshChapter.chapterId ? nextChapter : ch,
 				),
 			});
 		}
@@ -1746,7 +1933,10 @@ export async function negotiateSchedule(
 	}
 
 	const { nodes, chains, crossEdges, tombstones } = readHypergraphData(resolved.graphStore);
-	const events = resolved.epistemicStore.readEvents();
+	const events = projectEffectiveEpistemicEvents(
+		resolved.epistemicStore.readEvents(),
+		state.chapters,
+	);
 	const epistemicStates = replayEpistemicState(events, tombstones, crossEdges, nowMs);
 	const courseStatesByCourse = buildCourseScopedStates(
 		nodes,

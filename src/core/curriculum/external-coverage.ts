@@ -70,3 +70,101 @@ export function buildExternalCoverageEvents(
 	}
 	return events;
 }
+
+function hasLectureTimestamp(value: string | undefined): boolean {
+	return typeof value === "string" && value.trim().length > 0;
+}
+
+export type LectureCoverageChoiceMode = "follow" | "confirm" | "skip";
+
+/** Lecture followed without claiming coverage or external mastery. */
+export function isChapterLectureFollowed(
+	chapter: Pick<NaturalChapter, "lectureFollowAt">,
+): boolean {
+	return hasLectureTimestamp(chapter.lectureFollowAt);
+}
+
+/**
+ * True only while an explicit lecture-coverage confirmation is the active
+ * choice. A follow choice or an explicit revert suppresses a stale stored
+ * timestamp so the chapter is planned and displayed as studied normally.
+ */
+export function isChapterLectureCovered(
+	chapter: Pick<
+		NaturalChapter,
+		"externallyCoveredAt" | "lectureFollowAt" | "lectureCoverageRevertedAt"
+	>,
+): boolean {
+	if (isChapterLectureFollowed(chapter)) return false;
+	if (hasLectureTimestamp(chapter.lectureCoverageRevertedAt)) return false;
+	return hasLectureTimestamp(chapter.externallyCoveredAt);
+}
+
+/** The editable lecture choice stored on a chapter, ignoring same-day skips. */
+export function resolveStoredLectureChoice(
+	chapter: Pick<
+		NaturalChapter,
+		"externallyCoveredAt" | "lectureFollowAt" | "lectureCoverageRevertedAt"
+	>,
+): "follow" | "confirm" | null {
+	if (isChapterLectureFollowed(chapter)) return "follow";
+	if (isChapterLectureCovered(chapter)) return "confirm";
+	return null;
+}
+
+function resolveExternalSyncChapterId(
+	event: EpistemicEvent,
+	sortedChapterIds: ReadonlyArray<string>,
+): string | null {
+	for (const chapterId of sortedChapterIds) {
+		if (event.eventId.startsWith(`external_sync:${chapterId}:`)) return chapterId;
+	}
+	return null;
+}
+
+/**
+ * Effective planning projection of the append-only ledger.
+ *
+ * Raw history is never modified. When a chapter's coverage choice was explicitly
+ * reverted (followed lecture, or confirm cleared by skip/follow), only that
+ * chapter's own `external_sync` events are ignored for replay/planning. Events
+ * for other chapters or courses sharing the same node remain valid, and true
+ * mastery evidence is never filtered.
+ */
+export function projectEffectiveEpistemicEvents(
+	events: ReadonlyArray<EpistemicEvent>,
+	chapters: ReadonlyArray<
+		Pick<
+			NaturalChapter,
+			| "chapterId"
+			| "courseId"
+			| "externallyCoveredAt"
+			| "lectureFollowAt"
+			| "lectureCoverageRevertedAt"
+		>
+	>,
+): ReadonlyArray<EpistemicEvent> {
+	const revertedChapterIds = new Set<string>();
+	for (const chapter of chapters) {
+		const follow = isChapterLectureFollowed(chapter);
+		const reverted =
+			!follow &&
+			!isChapterLectureCovered(chapter) &&
+			hasLectureTimestamp(chapter.lectureCoverageRevertedAt);
+		if (follow || reverted) revertedChapterIds.add(chapter.chapterId);
+	}
+	if (revertedChapterIds.size === 0) return events;
+	const chaptersById = new Map(chapters.map((chapter) => [chapter.chapterId, chapter]));
+	const sortedChapterIds = [...chaptersById.keys()].sort(
+		(a, b) => b.length - a.length || a.localeCompare(b),
+	);
+	return events.filter((event) => {
+		if (event.sourceKind !== "external_sync") return true;
+		const chapterId = resolveExternalSyncChapterId(event, sortedChapterIds);
+		if (!chapterId || !revertedChapterIds.has(chapterId)) return true;
+		const chapter = chaptersById.get(chapterId)!;
+		// Do not touch a legacy event attributed to another course.
+		if (event.courseId && event.courseId !== chapter.courseId) return true;
+		return false;
+	});
+}

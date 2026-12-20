@@ -17,6 +17,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { PATHS } from "../../config.ts";
 import {
+  isChapterLectureCovered,
   isCourseSchedulable,
   isStateGrounded,
   learningDateIso,
@@ -419,10 +420,7 @@ function isChapterCoveredForProgression(
   ) {
     return true;
   }
-  if (
-    typeof chapter.externallyCoveredAt === "string" &&
-    chapter.externallyCoveredAt.trim().length > 0
-  ) {
+  if (isChapterLectureCovered(chapter)) {
     return true;
   }
   const rawNodeIds = [
@@ -662,10 +660,7 @@ export function getChapterPreparationStatus(
       ) {
         return false;
       }
-      if (
-        typeof chapter.externallyCoveredAt === "string" &&
-        chapter.externallyCoveredAt.trim().length > 0
-      ) {
+      if (isChapterLectureCovered(chapter)) {
         return false;
       }
       return (

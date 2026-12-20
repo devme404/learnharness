@@ -57,6 +57,37 @@ export interface TodayProgress {
   courseId?: string;
 }
 
+export type LectureCoverageMode = "follow" | "confirm" | "skip";
+
+export type ExternalChapterAction =
+  | "confirm"
+  | "skip"
+  | "defer"
+  | "follow";
+
+export interface LectureChoice {
+  courseId: string;
+  chapterId: string;
+  title: string;
+  mode: LectureCoverageMode;
+}
+
+export interface ContinuationItem {
+  courseId: string;
+  chapterId: string;
+  nodeId: string;
+  title: string;
+  estimatedMinutes: number;
+  unlockAfter: string;
+}
+
+export interface TodayContinuation {
+  items: ContinuationItem[];
+  totalMinutes: number;
+  unallocatedMinutes: number;
+  blockers: string[];
+}
+
 export interface TodayQueueData {
   items: QueueItem[];
   totalMinutes: number;
@@ -83,6 +114,10 @@ export interface TodayQueueData {
   skippedNodeIds: string[];
   triageProposal: TriageProposal | null;
   externalSyncPrompt: ExternalSyncPrompt | null;
+  /** Today's lecture-coverage choices, including today's dismissed prompt. */
+  lectureChoices?: LectureChoice[];
+  /** Locked, conditional follow-up work previewed below the ready agenda. */
+  continuation?: TodayContinuation;
   codeDefenseSummary: CodeDefenseSummary;
   horizonFeasible: boolean;
   milestoneForecasts: MilestoneForecast[];

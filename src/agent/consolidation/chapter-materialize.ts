@@ -32,7 +32,10 @@ import {
   type GraphCiViolation,
 } from "../../core/hypergraph/graph-ci.ts";
 import { resolveTombstoneChain } from "../../core/hypergraph/tombstones.ts";
-import { buildExternalCoverageEvents } from "../../core/curriculum/external-coverage.ts";
+import {
+  buildExternalCoverageEvents,
+  isChapterLectureCovered,
+} from "../../core/curriculum/external-coverage.ts";
 import type {
   CurriculumStore,
   DerivedIndexPort,
@@ -648,8 +651,15 @@ export async function materializeNaturalChapter(
     });
 
     // A chapter already confirmed as lectured keeps its coverage moment; nodes
-    // extracted now get the missing `external_sync` events.
-    if (deps.epistemicStore && freshChapter.externallyCoveredAt) {
+    // extracted now get the missing `external_sync` events. A followed lecture
+    // is studied normally and never writes external coverage on materialization.
+    const coveredAtIso = freshChapter.externallyCoveredAt;
+    if (
+      deps.epistemicStore &&
+      isChapterLectureCovered(freshChapter) &&
+      typeof coveredAtIso === "string" &&
+      coveredAtIso.trim().length > 0
+    ) {
       const existingEventIds = new Set(
         deps.epistemicStore.readEvents().map((event) => event.eventId),
       );
@@ -659,7 +669,7 @@ export async function materializeNaturalChapter(
           courseId: freshChapter.courseId,
           nodeIds: chapterNodeIds,
         },
-        coveredAtIso: freshChapter.externallyCoveredAt,
+        coveredAtIso,
         existingEventIds,
         tombstones,
       });

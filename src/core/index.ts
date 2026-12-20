@@ -219,7 +219,12 @@ export {
 export {
 	externalCoverageEventId,
 	buildExternalCoverageEvents,
+	isChapterLectureCovered,
+	isChapterLectureFollowed,
+	projectEffectiveEpistemicEvents,
+	resolveStoredLectureChoice,
 	type ExternalCoverageEventInput,
+	type LectureCoverageChoiceMode,
 } from "./curriculum/index.ts";
 export {
 	parseSyllabusOutline,

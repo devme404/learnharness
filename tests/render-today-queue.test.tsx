@@ -450,10 +450,13 @@ describe("TodayQueueHome — SSR & interactive actions", () => {
 		assert.ok(html.includes('data-testid="today-queue-adjust-schedule"'));
 		assert.ok(html.includes("Not yet encoded"), "unseen memory is labelled honestly");
 		assert.ok(!html.includes('aria-label="Memory strength"'), "unseen work renders no fake 4% memory bar");
-		assert.ok(html.includes("Confirming a lecture records coverage; it does not mark the chapter done"));
-		assert.ok(html.includes("Not covered only hides this prompt for today"));
-		assert.ok(html.includes("keeps the lesson"));
-		assert.ok(html.includes("Confirm covered"));
+		assert.ok(html.includes("Coverage choices never mark the chapter done or demonstrate mastery."));
+		assert.ok(html.includes("Study with Dtudy still teaches and practices it normally."));
+		assert.ok(html.includes("Test first checks what you already know."));
+		assert.ok(html.includes("Not covered hides this prompt for today only and keeps the lesson."));
+		assert.ok(html.includes("Keep for later leaves it pending."));
+		assert.ok(html.includes("Covered · study with Dtudy"));
+		assert.ok(html.includes("Covered · test first"));
 		assert.ok(html.includes("Keep for later"));
 		assert.ok(html.includes("Not covered"));
 		assert.ok(html.includes("No review items in today"));
@@ -1042,7 +1045,7 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		const rail = document.querySelector('[data-testid="today-rail-budget"]');
 		assert.ok(rail?.textContent?.includes("30 / 60 min"));
 		assert.ok(rail?.textContent?.includes("Budget 60 min · Available 60 min"));
-		assert.ok(rail?.textContent?.includes("30 min left in plan"));
+		assert.ok(rail?.textContent?.includes("30 min left after ready plans"));
 		assert.ok(rail?.textContent?.includes("Planned estimate — not measured."));
 		assert.equal(rail?.getAttribute("data-budget-raw"), "60");
 		assert.equal(rail?.getAttribute("data-budget-available"), "60");
@@ -1223,7 +1226,7 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		assert.ok(html.includes('data-testid="today-rail-budget"'));
 		assert.ok(html.includes("30 / 40 min"));
 		assert.ok(html.includes("Budget 60 min · Available 40 min"));
-		assert.ok(html.includes("10 min left in plan"));
+		assert.ok(html.includes("10 min left after ready plans"));
 		assert.ok(html.includes("Limited to 40 min of confirmed study time"));
 		assert.ok(!html.includes("Budget fully planned"));
 		const track = html.match(/data-testid="today-budget-track"[^>]*data-available-minutes="(\d+)"/);

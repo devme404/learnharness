@@ -772,11 +772,6 @@ describe("external coverage", () => {
 			"2030-01-01T10:00:00.000Z",
 		);
 
-		const skip = await confirmExternalChapter({ chapterId, action: "skip" });
-		assert.equal(skip.appendedEvents, 0);
-		const defer = await confirmExternalChapter({ chapterId, action: "defer" });
-		assert.equal(defer.appendedEvents, 0);
-
 		// Materialization of an already-confirmed chapter covers the new node with
 		// the original coverage moment.
 		const result = await materializeNaturalChapter(
@@ -811,6 +806,17 @@ describe("external coverage", () => {
 		assert.ok(
 			events.every((event) => event.timestamp === "2030-01-01T10:00:00.000Z"),
 		);
+
+		const defer = await confirmExternalChapter({ chapterId, action: "defer" });
+		assert.equal(defer.appendedEvents, 0);
+		const skip = await confirmExternalChapter({ chapterId, action: "skip" });
+		assert.equal(skip.appendedEvents, 0);
+		// Skip clears the stored coverage choice but leaves raw event history intact.
+		const skippedChapter = stores.curriculumStore
+			.readCourses()
+			.chapters.find((ch) => ch.chapterId === chapterId)!;
+		assert.equal(skippedChapter.externallyCoveredAt, undefined);
+		assert.ok(skippedChapter.lectureCoverageRevertedAt);
 	});
 
 	it("writes zero events for a chapter without nodes", async () => {

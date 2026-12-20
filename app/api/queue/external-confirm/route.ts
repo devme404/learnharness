@@ -18,12 +18,15 @@ export async function POST(req: Request) {
 	}
 
 	const action =
-		body.action === "confirm" || body.action === "skip" || body.action === "defer"
+		body.action === "confirm" ||
+		body.action === "follow" ||
+		body.action === "skip" ||
+		body.action === "defer"
 			? body.action
 			: undefined;
 	if (body.action !== undefined && action === undefined) {
 		return Response.json(
-			{ error: "action must be one of 'confirm', 'skip', or 'defer'" },
+			{ error: "action must be one of 'confirm', 'follow', 'skip', or 'defer'" },
 			{ status: 400 },
 		);
 	}
