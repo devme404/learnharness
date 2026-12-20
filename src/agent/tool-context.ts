@@ -27,6 +27,7 @@ import {
 	keptIndexFor,
 } from "../core/compaction.ts";
 import type { LhMessage } from "../core/native-messages.ts";
+import { observationChannel } from "./usage-observation.ts";
 
 export const TOOL_SCHEMA_ENV = "LH_CONTEXT_TOOL_SCHEMA";
 export const TOOL_OUTPUT_ENV = "LH_CONTEXT_TOOL_OUTPUT";
@@ -312,6 +313,10 @@ export interface ToolContextManifest {
 
 export interface RecycleToolOutputsOptions {
 	pressure: ToolOutputPressure;
+	/** Omit only at direct pure-call sites: an unknown/non-API channel stays original. */
+	provider?: string;
+	/** Specific raw built-in names safely registered for this request. */
+	allowedToolNames?: readonly string[];
 }
 
 export interface RecycleToolOutputsResult {
@@ -349,16 +354,47 @@ function singleTextPayload(content: unknown): { text: string; block: Record<stri
 
 function visibilityStart(messages: readonly AgentMessage[]): { start: number; uncertain: boolean } {
 	const lh = messages as unknown as LhMessage[];
+	const hasCompactionMarker = messages.some((message) => {
+		const record = message as unknown as { role?: unknown; customType?: unknown };
+		return record.role === "custom" && record.customType === "compaction";
+	});
 	let marker: ReturnType<typeof activeCompactionOf>;
 	try {
 		marker = activeCompactionOf(lh);
 	} catch {
 		return { start: 0, uncertain: true };
 	}
-	if (!marker) return { start: 0, uncertain: false };
+	if (!marker) return { start: 0, uncertain: hasCompactionMarker };
 	const kept = keptIndexFor(lh, marker);
 	if (kept < 0) return { start: 0, uncertain: true };
 	return { start: kept, uncertain: false };
+}
+
+/** Duplicate app message ids or tool-call ids make a recovery handle ambiguous. */
+function hasDuplicateIdentifiers(messages: readonly AgentMessage[]): boolean {
+	const messageIds = new Set<string>();
+	const callIds = new Set<string>();
+	const resultIds = new Set<string>();
+	for (const message of messages) {
+		const record = message as unknown as Record<string, unknown>;
+		if (typeof record.id === "string" && record.id.length > 0) {
+			if (messageIds.has(record.id)) return true;
+			messageIds.add(record.id);
+		}
+		if (record.role === "assistant" && Array.isArray(record.content)) {
+			for (const block of record.content) {
+				if (!block || typeof block !== "object") continue;
+				const call = block as { type?: unknown; id?: unknown };
+				if (call.type !== "toolCall" || typeof call.id !== "string" || call.id.length === 0) continue;
+				if (callIds.has(call.id)) return true;
+				callIds.add(call.id);
+			}
+		} else if (record.role === "toolResult" && typeof record.toolCallId === "string" && record.toolCallId.length > 0) {
+			if (resultIds.has(record.toolCallId)) return true;
+			resultIds.add(record.toolCallId);
+		}
+	}
+	return false;
 }
 
 function referenceText(source: {
@@ -414,6 +450,22 @@ export function recycleToolOutputs(
 	const pressure = options?.pressure ?? { kind: "unknown" as const, reason: "window_unknown" as const };
 	if (pressure.kind === "unknown") return fallbackResult(messages, pressure, "fallback", pressure.reason);
 	if (pressure.kind !== "tight") return fallbackResult(messages, pressure, "unchanged", "capacity_not_tight");
+	if (options.provider !== undefined) {
+		const provider = options.provider;
+		if (typeof provider !== "string" || provider.trim().length === 0) {
+			return fallbackResult(messages, pressure, "fallback", "provider_unknown");
+		}
+		const channel = observationChannel(provider);
+		if (channel !== "api" && channel !== "custom") {
+			return fallbackResult(messages, pressure, "fallback", "channel_unverified");
+		}
+	}
+	if (hasDuplicateIdentifiers(messages)) {
+		return fallbackResult(messages, pressure, "fallback", "duplicate_identifier");
+	}
+	const allowedRawTools = options.allowedToolNames === undefined
+		? RECYCLABLE_RAW_TOOLS
+		: new Set(options.allowedToolNames.filter((name) => RECYCLABLE_RAW_TOOLS.has(name)));
 
 	const visibility = visibilityStart(messages);
 	if (visibility.uncertain) return fallbackResult(messages, pressure, "fallback", "visibility_uncertain");
@@ -439,14 +491,15 @@ export function recycleToolOutputs(
 	for (let index = 0; index < messages.length; index++) {
 		if (index < visibility.start) continue;
 		const result = asToolResult(messages[index]!);
-		if (!result || result.isError === true) continue;
+		if (!result || result.isError !== false) continue;
 		const toolName = typeof result.toolName === "string" ? result.toolName : "";
-		if (!RECYCLABLE_RAW_TOOLS.has(toolName)) continue;
+		if (!allowedRawTools.has(toolName)) continue;
 		const payload = singleTextPayload(result.content);
 		if (!payload) continue;
 		const toolCallId = typeof result.toolCallId === "string" ? result.toolCallId : "";
 		if (!toolCallId) continue;
-		const messageId = typeof result.id === "string" ? result.id : null;
+		const messageId = typeof result.id === "string" && result.id.length > 0 ? result.id : null;
+		if (messageId === null) continue;
 
 		const first = firstByPayload.get(payload.text);
 		if (!first) {

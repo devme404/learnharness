@@ -51,13 +51,20 @@ import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
 import type { PluginAgentKind, PluginToolContext } from "../core/plugins.ts";
-import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
+import { activeProblemOf, toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL, type LhMessage } from "../core/native-messages.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
 import { measureRequestFootprint } from "../core/request-footprint.ts";
 import { estimateContextTokens } from "../core/compaction.ts";
 import { createRequestObserver, type BeginObservation, type ObservationToken } from "./usage-observation.ts";
+import {
+	composeInstructionsWithRules,
+	promptRulesEnabled,
+	type PracticeGateContext,
+	type PromptRuleManifest,
+} from "./prompt-rules.ts";
+import { isChapterProbeGoal, isStudyBlockGoal, isValidBudgetMinutes } from "../core/learning-activity.ts";
 
 /**
  * The two teaching-side agents (the probe→teach split): the PROBER and the
@@ -249,6 +256,9 @@ export interface AgentBuildOptions {
 	 * recycling decisions). Contains fixed enums/numbers and recovery handles,
 	 * never learner content. Independent of the default-off env switches. */
 	onToolContextManifest?: (manifest: ToolContextManifest) => void;
+	/** Phase 5 rule-ledger composition manifest (only when LH_CONTEXT_RULES=1).
+	 * Fixed enums/counts/ids only; never source prose or override text. */
+	onPromptRuleManifest?: (manifest: PromptRuleManifest) => void;
 }
 
 /**
@@ -402,8 +412,78 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 	};
 }
 
+/** Derive Practice capability gates from the real ctx/record/messages.
+ * Unknown stays undefined so the rule ledger conservatively preserves rules. */
+function practicePromptGates(
+	ctx: PracticeToolContext,
+	messages?: readonly AgentMessage[],
+): PracticeGateContext {
+	type PracticeRecord = {
+		messages?: LhMessage[];
+		learningContext?: { goal?: unknown; budgetMinutes?: unknown };
+	};
+	let record: PracticeRecord | null = null;
+	try {
+		record = ctx.chatStore.getChat(ctx.chatId) as PracticeRecord | null;
+	} catch {
+		record = null;
+	}
+	const gates: PracticeGateContext = {};
+	const ctxBudgetValid = isValidBudgetMinutes(ctx.budgetMinutes);
+	const recordBudget = record?.learningContext?.budgetMinutes;
+	const recordBudgetValid = isValidBudgetMinutes(recordBudget);
+	if (ctxBudgetValid || recordBudgetValid) {
+		gates.timedBudget = true;
+	} else if (
+		record &&
+		ctx.budgetMinutes === undefined &&
+		recordBudget === undefined
+	) {
+		gates.timedBudget = false;
+	}
+	const goal = record?.learningContext?.goal;
+	if (typeof goal === "string") {
+		gates.chapterProbe = isChapterProbeGoal(goal);
+		gates.groupedBlock = isStudyBlockGoal(goal);
+	}
+	const effectiveMessages = messages && messages.length > 0 ? messages : record?.messages;
+	if (effectiveMessages) {
+		const lh = effectiveMessages as unknown as LhMessage[];
+		const active = activeProblemOf(lh) !== null;
+		const hadPose = effectiveMessages.some((message) => {
+			const entry = message as unknown as { role?: unknown; content?: unknown };
+			if (entry.role !== "assistant" || !Array.isArray(entry.content)) return false;
+			return entry.content.some((block) => {
+				if (!block || typeof block !== "object") return false;
+				const item = block as { type?: unknown; name?: unknown };
+				return item.type === "toolCall" && item.name === "problem";
+			});
+		});
+		gates.phase = active || hadPose ? "execution" : "planning";
+	}
+	return gates;
+}
+
+/** Strip record/private identifiers before writing Phase 6 manifest to debug logs. */
+function toolContextManifestForLog(manifest: ToolContextManifest): Record<string, unknown> {
+	if (!manifest.output) return manifest as unknown as Record<string, unknown>;
+	return {
+		...manifest,
+		output: {
+			...manifest.output,
+			entries: manifest.output.entries.map((entry) => ({
+				toolName: entry.toolName,
+				reason: entry.reason,
+				originalChars: entry.originalChars,
+				sourceIndex: entry.recoveryHandle.sourceIndex,
+				verification: entry.verification,
+			})),
+		},
+	};
+}
+
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
-	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"]; budgetMinutes?: number }) {
+	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"]; budgetMinutes?: number; promptGates?: PracticeGateContext }) {
 	// Practice never reaches the role fallback (the handler ALWAYS injects
 	// the session's conversation engine — practice rides the same
 	// conversation-spec resolution as teaching); the cast keeps AgentKind
@@ -427,11 +507,42 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		...(memory ? [createQuerySessionsTool(memory.query), createGrepSessionsTool(memory.grep)] : []),
 	];
 	const builtinToolNames = builtinTools.map((tool) => tool.name);
-	const composedPrompt = toolGuidanceEnabled()
-		? composeInstructions(kind, opts.promptSwitches, !!memory, builtinToolNames)
-		: opts.promptSwitches || memory
-			? composeInstructions(kind, opts.promptSwitches, !!memory)
-			: composedInstructions[kind]!;
+	let composedPrompt: string;
+	if (promptRulesEnabled()) {
+		const roleText =
+			kind === "code_defense"
+				? CODE_DEFENSE_ROLE_INSTRUCTIONS
+				: kind === "free_explore"
+					? FREE_EXPLORE_ROLE_INSTRUCTIONS
+					: undefined;
+		const result = composeInstructionsWithRules({
+			agent: kind === "prober" ? "prober" : kind === "practice" ? "practice" : "teacher",
+			switches: opts.promptSwitches,
+			hasSessionMemory: !!memory,
+			registeredTools: builtinToolNames,
+			...(practice?.promptGates ? { practice: practice.promptGates } : {}),
+			...(roleText
+				? {
+						segments: effectivePromptSegments("teacher", opts.promptSwitches ?? {}, {
+							readDisabledOverrides: false,
+						}).filter((segment) => SIDECAR_BASE_SEGMENT_PATHS.has(segment.path)),
+					}
+				: {}),
+		});
+		composedPrompt = roleText
+			? [result.text, roleText].filter(Boolean).join("\n\n---\n\n")
+			: result.text;
+		try { opts.onPromptRuleManifest?.(result.manifest); } catch { /* observation only */ }
+		if (opts.chatId) {
+			providerEventNote(opts.chatId, kind, `prompt-rule-manifest ${JSON.stringify(result.manifest)}`);
+		}
+	} else {
+		composedPrompt = toolGuidanceEnabled()
+			? composeInstructions(kind, opts.promptSwitches, !!memory, builtinToolNames)
+			: opts.promptSwitches || memory
+				? composeInstructions(kind, opts.promptSwitches, !!memory)
+				: composedInstructions[kind]!;
+	}
 	const dynamicNote = opts.dynamicContextNote?.trim();
 	const promptWithDynamicNote = dynamicNote
 		? `${composedPrompt}\n\n---\n\n${dynamicNote}`
@@ -473,15 +584,38 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const reportToolContextManifest = (output: ToolOutputRecycleManifest | null) => {
 		const manifest: ToolContextManifest = { version: 1, schema: schemaManifest, output };
 		try { opts.onToolContextManifest?.(manifest); } catch { /* observation only */ }
-		if (opts.chatId) providerEventNote(opts.chatId, kind, `tool-context-manifest ${JSON.stringify(manifest)}`);
+		if (opts.chatId) {
+			providerEventNote(
+				opts.chatId,
+				kind,
+				`tool-context-manifest ${JSON.stringify(toolContextManifestForLog(manifest))}`,
+			);
+		}
 	};
 	if (schemaManifest) reportToolContextManifest(null);
+	const contributionToolNames = new Set<string>([
+		...(contributions?.tools ?? []).map((tool) => tool.name),
+		...(questionLedger?.tools ?? []).map((tool) => tool.name),
+		...problemTools.map((tool) => tool.name),
+	]);
+	const rawToolCounts = new Map<string, number>();
+	for (const tool of rawTools) rawToolCounts.set(tool.name, (rawToolCounts.get(tool.name) ?? 0) + 1);
+	const recyclableToolNames = opts.tools !== undefined
+		? []
+		: ["read", "ls", "find", "grep"].filter((name) =>
+			rawToolCounts.get(name) === 1 &&
+			!contributionToolNames.has(name) &&
+			builtinTools.some((tool) => tool.name === name));
 	const transformContext = toolOutputRecyclingEnabled()
 		? async (messages: AgentMessage[]): Promise<AgentMessage[]> => {
 			try {
 				const estimate = estimateContextTokens(messages, engine.model);
 				const pressure = assessToolOutputPressure(engine.model, estimate.tokens);
-				const result = recycleToolOutputs(messages, { pressure });
+				const result = recycleToolOutputs(messages, {
+					pressure,
+					provider: engine.model.provider,
+					allowedToolNames: recyclableToolNames,
+				});
 				reportToolContextManifest(result.manifest);
 				return result.messages;
 			} catch {
@@ -770,7 +904,12 @@ export function createPracticeAgent(ctx: PracticeToolContext, opts: AgentBuildOp
 	// Explicit test registries bypass all builtin construction and contributions.
 	if (opts.tools !== undefined) return baseAgentOptions("practice", opts, Object.values(opts.tools));
 	const gate = createPracticeGate(ctx);
-	return baseAgentOptions("practice", opts, Object.values(practiceTools(ctx, gate)), undefined, { gate, graphNodes: ctx.graphNodes, budgetMinutes: ctx.budgetMinutes });
+	return baseAgentOptions("practice", opts, Object.values(practiceTools(ctx, gate)), undefined, {
+		gate,
+		graphNodes: ctx.graphNodes,
+		budgetMinutes: ctx.budgetMinutes,
+		...(promptRulesEnabled() ? { promptGates: practicePromptGates(ctx, opts.messages) } : {}),
+	});
 }
 
 /**
