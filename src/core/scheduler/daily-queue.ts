@@ -576,10 +576,26 @@ interface ProbeOrder {
 	chapterOrder: number;
 	chapterId: string;
 	nodeId: string;
+	explicitlyExternallyCovered: boolean;
+}
+
+interface CourseEncodeUnit {
+	priority: number;
+	items: QueueItem[];
+	chapterOrder?: number;
+	chapterId?: string;
+	targetedTeaching?: boolean;
 }
 
 function orderQueueItemsIntoCourseBlocks(params: {
-	encodeUnits: Array<{ courseKey: string; priority: number; items: QueueItem[] }>;
+	encodeUnits: Array<{
+		courseKey: string;
+		priority: number;
+		items: QueueItem[];
+		chapterOrder?: number;
+		chapterId?: string;
+		targetedTeaching?: boolean;
+	}>;
 	practiceItems: QueueItem[];
 	probeOrderByItemId: ReadonlyMap<string, ProbeOrder>;
 	isLowEnergy: boolean;
@@ -587,7 +603,7 @@ function orderQueueItemsIntoCourseBlocks(params: {
 	interface CourseBlock {
 		courseKey: string;
 		maxPriority: number;
-		encode: Array<{ priority: number; items: QueueItem[] }>;
+		encode: CourseEncodeUnit[];
 		practice: QueueItem[];
 	}
 	const blocks = new Map<string, CourseBlock>();
@@ -607,7 +623,15 @@ function orderQueueItemsIntoCourseBlocks(params: {
 	for (const unit of params.encodeUnits) {
 		const block = getBlock(unit.courseKey);
 		block.maxPriority = Math.max(block.maxPriority, unit.priority);
-		block.encode.push({ priority: unit.priority, items: [...unit.items] });
+		block.encode.push({
+			priority: unit.priority,
+			items: [...unit.items],
+			...(unit.chapterOrder !== undefined
+				? { chapterOrder: unit.chapterOrder }
+				: {}),
+			...(unit.chapterId !== undefined ? { chapterId: unit.chapterId } : {}),
+			...(unit.targetedTeaching ? { targetedTeaching: true } : {}),
+		});
 	}
 	for (const item of params.practiceItems) {
 		const block = getBlock(item.courseId ?? "__general__");
@@ -653,9 +677,54 @@ function orderQueueItemsIntoCourseBlocks(params: {
 		);
 		const practiceSegment = [...probes, ...otherPractice];
 		const encodeSegment = block.encode.flatMap((unit) => unit.items);
-		return params.isLowEnergy
-			? [...practiceSegment, ...encodeSegment]
-			: [...encodeSegment, ...practiceSegment];
+		if (params.isLowEnergy) {
+			return [...practiceSegment, ...encodeSegment];
+		}
+
+		const targetedEncode = block.encode.filter((unit) => unit.targetedTeaching);
+		const regularEncode = block.encode.filter((unit) => !unit.targetedTeaching);
+		const targetedSegment = targetedEncode.flatMap((unit) => unit.items);
+		if (regularEncode.length === 0) {
+			return [...encodeSegment, ...practiceSegment];
+		}
+
+		const probeOrder = (item: QueueItem): ProbeOrder | undefined =>
+			params.probeOrderByItemId.get(item.itemId);
+		const isHoistedProbe = (item: QueueItem): boolean => {
+			const order = probeOrder(item);
+			if (!order?.explicitlyExternallyCovered) return false;
+			return regularEncode.some(
+				(unit) =>
+					(unit.chapterOrder ?? Number.POSITIVE_INFINITY) >
+					order.chapterOrder,
+			);
+		};
+		const hoistedProbes = probes.filter(isHoistedProbe);
+		const remainingProbes = probes.filter((item) => !isHoistedProbe(item));
+		const teachingAndEarlyProbes: QueueItem[] = [];
+		let hoistedIndex = 0;
+		for (const unit of regularEncode) {
+			const unitOrder = unit.chapterOrder ?? Number.POSITIVE_INFINITY;
+			while (hoistedIndex < hoistedProbes.length) {
+				const probe = hoistedProbes[hoistedIndex]!;
+				const probeOrderValue =
+					probeOrder(probe)?.chapterOrder ?? Number.POSITIVE_INFINITY;
+				if (probeOrderValue >= unitOrder) break;
+				teachingAndEarlyProbes.push(probe);
+				hoistedIndex += 1;
+			}
+			teachingAndEarlyProbes.push(...unit.items);
+		}
+		while (hoistedIndex < hoistedProbes.length) {
+			teachingAndEarlyProbes.push(hoistedProbes[hoistedIndex]!);
+			hoistedIndex += 1;
+		}
+		return [
+			...targetedSegment,
+			...teachingAndEarlyProbes,
+			...remainingProbes,
+			...otherPractice,
+		];
 	});
 }
 
@@ -842,6 +911,15 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 		}
 	}
 	for (const list of chaptersByCourseId.values()) list.sort(sortChapters);
+	const explicitlyExternallyCoveredChapterKeys = new Set<string>();
+	for (const ch of chapters) {
+		if (
+			typeof ch.externallyCoveredAt === "string" &&
+			ch.externallyCoveredAt.trim().length > 0
+		) {
+			explicitlyExternallyCoveredChapterKeys.add(`${ch.courseId}::${ch.chapterId}`);
+		}
+	}
 
 	const blockedCourseIds = new Set<string>();
 	const frozenNewCourseIds = new Set<string>();
@@ -1905,15 +1983,28 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 	const probeOrderByItemId = new Map<string, ProbeOrder>();
 	for (const bundle of orderedBundles) {
 		if (bundle.primary.actionKind !== "l2_probe") continue;
+		const chapterId = bundle.chapterId ?? "";
 		probeOrderByItemId.set(bundle.primary.itemId, {
 			chapterOrder: bundle.chapterOrder ?? Number.POSITIVE_INFINITY,
-			chapterId: bundle.chapterId ?? "",
+			chapterId,
 			nodeId: bundle.primary.nodeId,
+			explicitlyExternallyCovered:
+				chapterId.length > 0 &&
+				explicitlyExternallyCoveredChapterKeys.has(
+					`${bundle.courseKey}::${chapterId}`,
+				),
 		});
 	}
 	const courseUsedMinutes = new Map<string, number>();
 	const scheduledNodeIds = new Set<string>();
-	const encodeUnits: Array<{ courseKey: string; priority: number; items: QueueItem[] }> = [];
+	const encodeUnits: Array<{
+		courseKey: string;
+		priority: number;
+		items: QueueItem[];
+		chapterOrder?: number;
+		chapterId?: string;
+		targetedTeaching?: boolean;
+	}> = [];
 	const practiceItems: QueueItem[] = [];
 	const slotCursors = slotWindows.map((slot) => ({
 		start: slot.start,
@@ -2179,6 +2270,15 @@ export function solveDailyQueue(input: DailyQueueInput): DailyQueueResult {
 				courseKey: bundle.courseKey,
 				priority: bundle.bundleScore,
 				items: [...neededWarmups, bundle.primary],
+				...(bundle.chapterOrder !== undefined
+					? { chapterOrder: bundle.chapterOrder }
+					: {}),
+				...(bundle.chapterId !== undefined
+					? { chapterId: bundle.chapterId }
+					: {}),
+				...(bundle.primary.reasons.includes("targeted_teaching")
+					? { targetedTeaching: true }
+					: {}),
 			});
 		} else {
 			scheduledNodeIds.add(bundle.primary.nodeId);
