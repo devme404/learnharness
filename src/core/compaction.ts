@@ -284,6 +284,26 @@ export function compactionCutIndex(messages: readonly LhMessage[], keepRecentTok
 
 /** The compaction marker's details (UI payload — never model-visible;
  * the model sees content, the header + summary). */
+export interface CompactionCapacityProvenance {
+	status: string;
+	configuredThresholdTokens: number;
+	triggerThresholdTokens: number;
+	modelWindowTokens: number | null;
+	reserveTokens: number;
+	hardCapacityTokens: number | null;
+	estimatedTokensBefore: number;
+	estimatedTokensAfter: number;
+	protectedTokens: number;
+	tailTokens: number;
+	summaryReserveTokens: number;
+	recoverableBudgetTokens: number;
+	windowKnown: boolean;
+	usageAnchored: boolean;
+	unknownMarkers: string[];
+	unresolvedReasons: string[];
+	cutAdvanced: boolean;
+}
+
 export interface CompactionDetails {
 	/** Record id of the first KEPT message: the projection renders the
 	 * summary, then everything from this message onward. */
@@ -296,6 +316,8 @@ export interface CompactionDetails {
 	model?: string;
 	/** ISO timestamp of the compaction moment. */
 	at: string;
+	/** Opt-in Phase 9 dynamic-capacity provenance (numbers/enums only). */
+	capacity?: CompactionCapacityProvenance;
 }
 
 /** Build the compaction marker. Content is the FULL model-facing text
@@ -443,6 +465,9 @@ export function buildCompactionPrompt(input: {
 	/** Fixed session scope (goal/allowed material/nodes/return rules) that
 	 *  must survive the cut even if recent messages do not mention it. */
 	scopeNote?: string;
+	/** Opt-in Phase 9 instruction (only supplied under dynamic capacity):
+	 * avoid duplicating already-resident/protected facts and citations. */
+	capacityNote?: string;
 }): string {
 	const planSection =
 		input.planTreeText ?? "No plan tree exists in this session (nothing was persisted).";
@@ -454,7 +479,15 @@ ${input.scopeNote.trim()}
 
 Do not widen or replace this scope; keep its goal, material selection boundary and allowed target nodes exact in the summary and the current moment.`
 		: "";
-	return `You are compacting the earlier part of a tutoring session — writing the summary your future self will read INSTEAD of that transcript. Everything before the cut is replaced by what you write; everything after stays verbatim. The learner's transcript below labels the learner as [LEARNER], the tutoring agent as [TUTOR], tool traffic as [RESULT …]/[SYSTEM NOTE].${scopeSection}
+	const capacitySection = input.capacityNote?.trim()
+		? `
+
+## Dynamic capacity note (Phase 9)
+${input.capacityNote.trim()}
+
+Do not restate facts already carried verbatim by the plan tree, immutable scope, or retained tail messages. Do not repeat the prior summary's unchanged conclusions or citations; update only what changed and keep source identifiers exact.`
+		: "";
+	return `You are compacting the earlier part of a tutoring session — writing the summary your future self will read INSTEAD of that transcript. Everything before the cut is replaced by what you write; everything after stays verbatim. The learner's transcript below labels the learner as [LEARNER], the tutoring agent as [TUTOR], tool traffic as [RESULT …]/[SYSTEM NOTE].${scopeSection}${capacitySection}
 
 Write the summary with EXACTLY these sections, in this order:
 

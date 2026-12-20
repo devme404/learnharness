@@ -86,8 +86,17 @@ import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPlugin
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { practiceBudgetPromptNote, practiceMemberBudgetMinutes } from "../core/learning-activity.ts";
-import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
+import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight, getCapacityReport } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
+import {
+	capacityOverloadMessage,
+	capacityReportFromPlan,
+	contextCapacityEnabled,
+	estimateCapacityTokens,
+	planContextCapacity,
+	resolveCapacityLimits,
+	type CapacityReport,
+} from "../core/context-capacity.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
 import { settledTurnResponse } from "./turn-runs.ts";
@@ -160,6 +169,14 @@ function compactionPromptKind(kind: ChatRecord["kind"], messages: readonly LhMes
 	if (kind === "practice") return "practice";
 	if (kind === "code_defense" || kind === "free_explore") return "teach";
 	return hasProbeDone(messages) ? "teach" : "probe";
+}
+
+function capacityOverloadEnvelope(report: CapacityReport): Record<string, unknown> {
+	return {
+		code: "context-capacity-overload",
+		error: capacityOverloadMessage(report),
+		capacity: report,
+	};
 }
 
 function readTombstonesSafe(): TombstoneEntry[] {
@@ -922,7 +939,20 @@ export async function handleChatInput(
 	}
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
-	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
+	const capacityOn = contextCapacityEnabled();
+	const engineMaxTokens = conversationEngine.model.maxTokens;
+	const engineReserveTokens = Math.min(
+		COMPACTION_RESERVE_TOKENS,
+		typeof engineMaxTokens === "number" && Number.isFinite(engineMaxTokens) && engineMaxTokens > 0
+			? engineMaxTokens
+			: COMPACTION_RESERVE_TOKENS,
+	);
+	const capacityContextWindow = capacityOn && conversation.provider === CLAUDE_CODE_PROVIDER
+		? sideContextWindow(record.messages, conversationEngine.model, contextWindow, input.type === "retry")
+		: contextWindow;
+	const thresholdTokens = capacityOn
+		? effectiveThresholdTokens(effective.compaction?.thresholdTokens, capacityContextWindow, engineReserveTokens)
+		: effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
 	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher",
 		undefined, effective.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
@@ -940,8 +970,7 @@ export async function handleChatInput(
 		const proved = verifyAcpResumePrefix({ owner: chatId, reference, messages: live.slice(0, reference.messageCount), modelId, thinkingLevel: conversationEngine.level ?? "off" });
 		return nativeSideBudget(live, modelId, proved ? reference.messageCount : 0, false);
 	};
-	const fitsSideContext = (messages: readonly LhMessage[]) => {
-		if (nativeConversation) return nativeBudget(messages) === "fits";
+	const requestWindowFor = (messages: readonly LhMessage[]) => {
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
 		// Hard admission is not the compaction trigger. CLI capacity comes from
 		// this request's latest matching session report, never catalog placeholders.
@@ -952,9 +981,45 @@ export async function handleChatInput(
 		const saved = (conversation.provider === CLAUDE_CODE_PROVIDER || conversation.provider === ANTIGRAVITY_PROVIDER) ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
 		const savedIds = new Set(saved.map((message) => message.id));
 		const reportHistory = saved.length ? [...saved, ...live.filter((message) => !savedIds.has(message.id))] : live;
-		const window = sideContextWindow(reportHistory, conversationEngine.model, contextWindow, input.type === "retry");
-		const budget = window === undefined ? thresholdTokens : Math.max(1, window - Math.min(COMPACTION_RESERVE_TOKENS, conversationEngine.model.maxTokens));
+		return sideContextWindow(reportHistory, conversationEngine.model, contextWindow, input.type === "retry");
+	};
+	const sideReserveTokens = capacityOn
+		? engineReserveTokens
+		: Math.min(COMPACTION_RESERVE_TOKENS, conversationEngine.model.maxTokens);
+	const fitsSideContext = (messages: readonly LhMessage[]) => {
+		if (nativeConversation) return nativeBudget(messages) === "fits";
+		const live = messages.filter((message) => (message as { role: string }).role !== "system");
+		const window = requestWindowFor(messages);
+		const budget = window === undefined ? thresholdTokens : Math.max(1, window - sideReserveTokens);
 		return projectedContextTokens(live, systemPromptTokens, estimateModel) <= budget;
+	};
+	const capacitySendFailure = (messages: readonly LhMessage[]): CapacityReport | undefined => {
+		if (!capacityOn || nativeConversation) return undefined;
+		const live = messages.filter((message) => (message as { role: string }).role !== "system");
+		const window = requestWindowFor(messages);
+		const limits = resolveCapacityLimits({
+			configuredThresholdTokens: effective.compaction?.thresholdTokens,
+			contextWindowTokens: window,
+			reserveTokens: engineReserveTokens,
+			modelMaxTokens: conversationEngine.model.maxTokens,
+		});
+		if (limits.hardCapacityTokens === null) return undefined;
+		const estimate = estimateCapacityTokens(live, systemPromptTokens, estimateModel);
+		if (estimate.totalTokens <= limits.hardCapacityTokens) return undefined;
+		const plan = planContextCapacity({
+			messages: live,
+			projectedMessages: live,
+			systemPromptTokens,
+			configuredThresholdTokens: effective.compaction?.thresholdTokens,
+			contextWindowTokens: window,
+			reserveTokens: engineReserveTokens,
+			modelMaxTokens: conversationEngine.model.maxTokens,
+			model: estimateModel,
+		});
+		return capacityReportFromPlan(plan, {
+			status: "overload",
+			unresolvedReasons: ["actual-send-exceeds-hard-capacity"],
+		});
 	};
 	const sideBudgetError = () => new Error(nativeConversation ? ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR : SIDE_CONTEXT_BUDGET_ERROR);
 	const beforeCompaction = record.messages;
@@ -968,6 +1033,10 @@ export async function handleChatInput(
 			includeReasoning: effective.compaction.includeReasoning,
 			thresholdTokens,
 			systemPromptTokens,
+			enableCapacity: capacityOn,
+			configuredThresholdTokens: effective.compaction?.thresholdTokens,
+			contextWindowTokens: capacityContextWindow,
+			reserveTokens: engineReserveTokens,
 			scopeNote: buildDynamicScopeNote(record, resolveChatScope(record), { includeHelper: false }),
 			projectMessages: (current) => {
 				try {
@@ -1003,6 +1072,13 @@ export async function handleChatInput(
 		},
 		chatId,
 	);
+	if (capacityOn) {
+		const capacityReport = getCapacityReport(chatId);
+		if (capacityReport?.status === "overload") {
+			providerEventNote(chatId, "turn", `capacity-report ${JSON.stringify(capacityReport)}`);
+			return Response.json(capacityOverloadEnvelope(capacityReport), { status: 413 });
+		}
+	}
 	const compactedRecord = stores.chatStore.getChat(chatId);
 	if (!compactedRecord) return Response.json({ error: "Unknown chat" }, { status: 404 });
 	record = compactedRecord;
@@ -1309,8 +1385,12 @@ export async function handleChatInput(
 			// and already-drained steering have joined it. A pre-queue estimate
 			// cannot authorize this combined payload.
 			preparedSideIds = new Set(messages.map((message) => (message as LhMessage).id).filter((id) => tentativeSideIds.has(id)));
-			if (pendingSideBudgetError || (preparedSideIds.size > 0 && !fitsSideContext(messages as readonly LhMessage[]))) {
-				pendingSideBudgetError = sideBudgetError();
+			const capacityFailure = capacityOn && !nativeAcp ? capacitySendFailure(messages as readonly LhMessage[]) : undefined;
+			if (capacityFailure) providerEventNote(chatId, "turn", `capacity-report ${JSON.stringify(capacityFailure)}`);
+			if (pendingSideBudgetError || capacityFailure || (preparedSideIds.size > 0 && !fitsSideContext(messages as readonly LhMessage[]))) {
+				pendingSideBudgetError = capacityFailure
+					? new Error(capacityOverloadMessage(capacityFailure))
+					: pendingSideBudgetError ?? sideBudgetError();
 				const rejected = new Set([...tentativeSideIds].filter((id) => !admittedSideIds.has(id)));
 				// Only unadmitted reference entries are withdrawn from transient
 				// loop state. No saved prefix, learner steer or completed tool is removed.
@@ -1721,6 +1801,18 @@ export async function handleChatInput(
 						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
 						const freshRecord = stores.chatStore.getChat(chatId);
 						if (!freshRecord) return null;
+						const kickCapacityOn = contextCapacityEnabled();
+						const kickMaxTokens = kickEngine.model.maxTokens;
+						const kickReserve = Math.min(
+							COMPACTION_RESERVE_TOKENS,
+							typeof kickMaxTokens === "number" && Number.isFinite(kickMaxTokens) && kickMaxTokens > 0
+								? kickMaxTokens
+								: COMPACTION_RESERVE_TOKENS,
+						);
+						const kickCatalogWindow = catalogContextLimits().get(kickModelId);
+						const kickWindow = kickCapacityOn && spec.provider === CLAUDE_CODE_PROVIDER
+							? sideContextWindow(freshRecord.messages, kickEngine.model, kickCatalogWindow, false)
+							: kickCatalogWindow;
 						return {
 							chatStore: stores.chatStore,
 							engine: kickEngine,
@@ -1728,10 +1820,13 @@ export async function handleChatInput(
 							modelId: kickModelId,
 							kind: compactionPromptKind(freshRecord.kind, freshRecord.messages),
 							includeReasoning: fresh.compaction.includeReasoning,
-							thresholdTokens: effectiveThresholdTokens(
-								fresh.compaction?.thresholdTokens,
-								catalogContextLimits().get(kickModelId),
-							),
+							enableCapacity: kickCapacityOn,
+							configuredThresholdTokens: fresh.compaction?.thresholdTokens,
+							contextWindowTokens: kickWindow,
+							reserveTokens: kickReserve,
+							thresholdTokens: kickCapacityOn
+								? effectiveThresholdTokens(fresh.compaction?.thresholdTokens, kickWindow, kickReserve)
+								: effectiveThresholdTokens(fresh.compaction?.thresholdTokens, kickCatalogWindow),
 							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher",
 								undefined, fresh.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4),
 						};
