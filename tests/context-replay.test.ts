@@ -282,7 +282,7 @@ describe("as-of-message deterministic replay", () => {
 			"MUTATED_SIDE_FUTURE";
 		mutatedFuture.updatedAt = iso(T0 + 999 * SECOND);
 		mutatedFuture.title = "MUTATED_FUTURE_TITLE";
-		mutatedFuture.settings = { teachingPace: "intense" };
+		mutatedFuture.settings = { teachingPace: "deep" };
 		mutatedFuture.sideChats![0]!.open = true;
 		mutatedFuture.sideChats!.push({
 			id: "side_future_thread",
@@ -377,7 +377,7 @@ describe("as-of-message deterministic replay", () => {
 	it("omits undated final metadata and rejects missing thread timestamps and out-of-range indices", () => {
 		const record = sideChatRecord();
 		record.title = "SECRET_FINAL_TITLE";
-		record.settings = { teachingPace: "intense" };
+		record.settings = { teachingPace: "deep" };
 		const projection = projectReplaySnapshot(record, 1);
 		assert.equal(projection.snapshotRecord.title, "");
 		assert.equal("settings" in projection.snapshotRecord, false);
@@ -385,7 +385,7 @@ describe("as-of-message deterministic replay", () => {
 		assert.ok(projection.missing.includes("title-undated"));
 		assert.ok(projection.missing.includes("settings-undated"));
 		assert.ok(projection.missing.includes("side-thread-open-undated"));
-		assert.doesNotMatch(JSON.stringify(projection.snapshotRecord), /SECRET_FINAL_TITLE|intense/);
+		assert.doesNotMatch(JSON.stringify(projection.snapshotRecord), /SECRET_FINAL_TITLE|deep/);
 
 		const mutated = structuredClone(record);
 		mutated.title = "SECRET_MUTATED_TITLE";

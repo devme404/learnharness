@@ -381,6 +381,7 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 	let jobUsageMissing = 0;
 	let extractionUsageMissing = 0;
 	let turnUsageMissing = 0;
+	let turnRoleUnresolved = 0;
 
 	const calibrationSamples: Array<{ role: CostRole; error: number }> = [];
 	const calibrationMissing: Record<string, number> = {};
@@ -474,9 +475,15 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 		// Build assistant role map and identity sets without emitting raw ids.
 		const compactionIds = new Set<string>();
 		const sideAssistantIds = new Set<string>();
-		const assistantIds = new Set<string>();
 		const roleByMessageId = new Map<string, CostRole>();
-		const probeDoneIds = probeDoneResultIds(messages);
+		const probeRoleMessages = (messages as unknown[]).filter(
+			(raw): raw is LhMessage =>
+				isRecord(raw) &&
+				typeof raw.role === "string" &&
+				typeof raw.id === "string" &&
+				(raw.role !== "assistant" || Array.isArray(raw.content)),
+		);
+		const probeDoneIds = probeDoneResultIds(probeRoleMessages);
 		let probeDoneSeen = false;
 		let teacherSignal = false;
 
@@ -497,8 +504,9 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 			}
 		}
 
-		for (const message of messages) {
-			if (!isRecord(message)) continue;
+		for (const rawMessage of messages as unknown[]) {
+			if (!isRecord(rawMessage)) continue;
+			const message = rawMessage as unknown as LhMessage;
 			if (message.role === "custom" && message.customType === "compaction") {
 				const id = nonEmptyString(message.id);
 				if (id) compactionIds.add(id);
@@ -510,7 +518,6 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 			}
 			if (message.role !== "assistant") continue;
 			const id = nonEmptyString(message.id);
-			if (id) assistantIds.add(id);
 			const blocks = Array.isArray(message.content) ? message.content : [];
 			for (const block of blocks) {
 				if (!isRecord(block) || block.type !== "toolCall") continue;
@@ -536,7 +543,7 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 			if (id) roleByMessageId.set(id, role);
 		}
 
-		// Turns: idempotent by (chat, turn id); each step counted once by index.
+		// Turns: idempotent by (chat, turn id); each entry step is one billed call.
 		if (Array.isArray(record.turns)) {
 			for (const turn of record.turns) {
 				if (!isRecord(turn)) {
@@ -557,16 +564,7 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 				turnsCount++;
 				const messageId = nonEmptyString(turn.messageId);
 				let category: CostCategory = "conversation";
-				let role: CostRole =
-					messageId && roleByMessageId.has(messageId)
-						? roleByMessageId.get(messageId)!
-						: kind === "practice"
-							? "practice"
-							: kind === "code_defense"
-								? "code_defense"
-								: kind === "free_explore"
-									? "free_explore"
-									: "teacher";
+				let role: CostRole;
 				if (messageId && sideAssistantIds.has(messageId)) {
 					category = "side_chat";
 					role = "side_question";
@@ -578,6 +576,17 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 				} else if (messageId && compactionIds.has(messageId)) {
 					category = "summary";
 					role = "summarizer";
+				} else if (messageId && roleByMessageId.has(messageId)) {
+					role = roleByMessageId.get(messageId)!;
+				} else if (kind === "practice") {
+					role = "practice";
+				} else if (kind === "code_defense") {
+					role = "code_defense";
+				} else if (kind === "free_explore") {
+					role = "free_explore";
+				} else {
+					role = "unknown";
+					turnRoleUnresolved++;
 				}
 				const modelId = nonEmptyString(turn.model) ?? "unknown";
 				const group = getGroup(modelId, role, category);
@@ -587,10 +596,9 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 				if (steps.length === 0) {
 					turnUsageMissing++;
 				}
-				for (const [stepIndex, step] of steps.entries()) {
-					// Step identity is (turn id, step index); duplicates of the
-					// turn itself were already removed above.
-					void stepIndex;
+				for (const step of steps) {
+					// Each step in a turn log entry is one billed model call;
+					// duplicate turn identities were already removed above.
 					addCall(group, modelId, step);
 				}
 
@@ -609,7 +617,12 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 							finiteNonNegative(step.outputTokens) !== null &&
 							finiteNonNegative(step.cacheReadTokens) !== null &&
 							finiteNonNegative(step.cacheWriteTokens) !== null;
-						if (!complete) {
+						if (group.channel === "acp") {
+							// ACP prompt usage accumulates across internal tool steps;
+							// keep it for spend accounting but never treat it as one
+							// request's prompt window for calibration.
+							bumpMissing("acp-cumulative-usage-not-window");
+						} else if (!complete) {
 							bumpMissing("incomplete-usage");
 						} else {
 							const input = finiteNonNegative(step!.inputTokens)!;
@@ -644,15 +657,19 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 
 		// Extraction runs: idempotent by (chat, startedAt); stage steps by index.
 		if (Array.isArray(record.extractions)) {
-			for (const [runIndex, run] of record.extractions.entries()) {
+			for (const run of record.extractions) {
 				if (!isRecord(run)) {
 					invalidEntries++;
 					continue;
 				}
-				const startedAt =
-					typeof run.startedAt === "number" && Number.isFinite(run.startedAt)
-						? String(run.startedAt)
-						: `missing:${runIndex}`;
+				if (
+					typeof run.startedAt !== "number" ||
+					!Number.isFinite(run.startedAt)
+				) {
+					invalidEntries++;
+					continue;
+				}
+				const startedAt = String(run.startedAt);
 				const key = `${recordId}\u0000${startedAt}`;
 				if (seenExtractions.has(key)) {
 					duplicatesSkipped++;
@@ -660,10 +677,14 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 				}
 				seenExtractions.add(key);
 				extractionRuns++;
-				const stages = isRecord(run.stages) ? run.stages : {};
+				const stages: Record<string, unknown> = isRecord(run.stages)
+					? (run.stages as Record<string, unknown>)
+					: {};
+				let sawExtractionStage = false;
 				for (const stageName of ["extractor", "auditor"] as const) {
 					const stage = stages[stageName];
 					if (!isRecord(stage)) continue;
+					sawExtractionStage = true;
 					const modelId = nonEmptyString(stage.model) ?? "unknown";
 					const role: CostRole = stageName;
 					const group = getGroup(modelId, role, "extraction");
@@ -672,11 +693,11 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 						? stage.steps.filter(isRecord)
 						: [];
 					if (steps.length === 0) extractionUsageMissing++;
-					for (const [stepIndex, step] of steps.entries()) {
-						void stepIndex;
+					for (const step of steps) {
 						addCall(group, modelId, step as Partial<CallUsage>);
 					}
 				}
+				if (!sawExtractionStage) extractionUsageMissing++;
 			}
 		}
 	}
@@ -725,8 +746,7 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 			continue;
 		}
 		if (calls.length > 0 && calls.length === steps) {
-			for (const [callIndex, call] of calls.entries()) {
-				void callIndex;
+			for (const call of calls) {
 				addCall(group, modelId, call as Partial<CallUsage>);
 			}
 		} else {
@@ -818,6 +838,7 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 	}
 	if (chats > 0 && turnsCount === 0) missing.add("conversation-usage-log-missing");
 	if (turnUsageMissing > 0) missing.add("some-turn-usage-missing");
+	if (turnRoleUnresolved > 0) missing.add("some-turn-role-unresolved");
 	if (extractionRuns > 0 && extractionUsageMissing > 0) {
 		missing.add("some-extraction-usage-missing");
 	}
@@ -916,6 +937,7 @@ export function buildContextCostReport(input: ContextCostInput): ContextCostRepo
 			"Reasoning tokens are a subset of output tokens; cache-write 1h tokens are a subset of cache-write tokens; neither is added twice.",
 			"CPU, I/O, storage and latency runtime costs are not observed by this offline command and are reported as missing.",
 			"Historical system prompts and tool schemas are not stored in chat records, so transcript-only calibration marks them missing and publishes no single coefficient.",
+			"ACP/Antigravity prompt usage accumulates across internal tool steps; it is retained for spend accounting but excluded from single-step prompt-window calibration.",
 			"Provider/model identities are emitted only as anonymous ordinals; raw content, paths, identifiers and model names are never reported.",
 		],
 		missing: [...missing].sort(),

@@ -361,6 +361,10 @@ describe("Phase 1 offline cost aggregation", () => {
 					model: priced,
 					inputTokens: 999,
 					outputTokens: 999,
+					cacheReadTokens: 0,
+					cacheWriteTokens: 0,
+					cacheWrite1hTokens: 0,
+					reasoningTokens: 0,
 					steps: 1,
 					calls: [usage({ inputTokens: 999, outputTokens: 999 })],
 				},
@@ -447,7 +451,7 @@ describe("Phase 1 offline cost aggregation", () => {
 		assert.ok(report.totals.cost.knownUsd > 0);
 		assert.ok(report.totals.cost.unknownCalls >= 1);
 		assert.ok(report.totals.cost.subscriptionCalls >= 1);
-		assert.ok(report.totals.unknownCostReasons["missing-input-or-output"] >= 1);
+		assert.ok((report.totals.unknownCostReasons["missing-input-or-output"] ?? 0) >= 1);
 		// Reasoning is a subset of output, never added into output sum.
 		assert.equal(report.totals.tokens.reasoningTokens.sum, 7 + 2);
 		assert.ok(report.totals.tokens.outputTokens.sum !== null);
@@ -564,6 +568,130 @@ describe("Phase 1 offline cost aggregation", () => {
 		assert.equal(report.calibration.missing["multi-step-turn-unmapped"], 1);
 		assert.ok(report.missing.includes("calibration-some-turns-unmapped"));
 		assert.equal(report.calibration.singleCalibrationCoefficientPublished, false);
+	});
+
+	it("keeps ACP cumulative usage out of single-step calibration and resolves opening/last turn roles explicitly", () => {
+		const priced = pricedModelId();
+		const chat = baseChat({
+			id: "chat_roles_alpha",
+			messages: [
+				userMessage("m_user", T0, "x".repeat(200)),
+				assistantMessage("m_open", T0 + 1_000, [
+					{ type: "text", text: "opening reply" },
+				]),
+				assistantMessage("m_probe_call", T0 + 2_000, [
+					{
+						type: "toolCall",
+						id: "call_probe_done",
+						name: "probe_done",
+						arguments: {},
+					},
+				]),
+				{
+					id: "r_probe_done",
+					role: "toolResult",
+					toolCallId: "call_probe_done",
+					toolName: "probe_done",
+					content: [],
+					details: { ok: true },
+					isError: false,
+					timestamp: T0 + 3_000,
+				} as unknown as LhMessage,
+				assistantMessage("m_teacher", T0 + 4_000, [
+					{ type: "text", text: "teaching reply" },
+				]),
+				{
+					id: "m_summary",
+					role: "custom",
+					customType: "compaction",
+					content: "summary text",
+					display: false,
+					details: {
+						firstKeptMessageId: "m_teacher",
+						tokensBefore: 100,
+						model: priced,
+						at: iso(T0 + 5_000),
+					},
+					timestamp: T0 + 5_000,
+				} as unknown as LhMessage,
+			],
+			turns: [
+				{
+					id: "turn_open",
+					messageId: "m_open",
+					at: iso(T0 + 1_000),
+					model: priced,
+					steps: [usage({ inputTokens: 100, outputTokens: 10 })],
+				},
+				{
+					id: "turn_probe",
+					messageId: "m_probe_call",
+					at: iso(T0 + 2_000),
+					model: priced,
+					steps: [usage({ inputTokens: 110, outputTokens: 10 })],
+				},
+				{
+					id: "turn_teacher",
+					messageId: "m_teacher",
+					at: iso(T0 + 4_000),
+					model: priced,
+					steps: [usage({ inputTokens: 120, outputTokens: 10 })],
+				},
+				{
+					id: "turn_summary",
+					messageId: "m_summary",
+					at: iso(T0 + 5_000),
+					model: priced,
+					steps: [usage({ inputTokens: 50, outputTokens: 5 })],
+				},
+				{
+					id: "turn_acp",
+					messageId: "m_teacher",
+					at: iso(T0 + 6_000),
+					model: "antigravity:secret_acp_model",
+					steps: [
+						usage({
+							inputTokens: 900,
+							outputTokens: 30,
+							cacheReadTokens: 0,
+							cacheWriteTokens: 0,
+						}),
+					],
+				},
+				{
+					id: "turn_unmatched",
+					messageId: "m_missing_response",
+					at: iso(T0 + 7_000),
+					model: priced,
+					steps: [usage({ inputTokens: 40, outputTokens: 4 })],
+				},
+			],
+		});
+		const report = buildContextCostReport({
+			records: [chat],
+			price: PRICER,
+			jobsProvided: false,
+		});
+
+		const group = (role: string, channel: string) =>
+			report.groups.find((entry) => entry.role === role && entry.channel === channel);
+		assert.equal(group("prober", "api")?.turns, 2, "opening and probe_done turns stay prober");
+		assert.equal(group("teacher", "api")?.turns, 1, "post-seam turn is teacher");
+		assert.equal(group("summarizer", "api")?.turns, 1);
+		assert.equal(group("unknown", "api")?.turns, 1, "unmatched turn is explicit unknown");
+		const acp = group("teacher", "acp");
+		assert.equal(acp?.turns, 1);
+		assert.equal(acp?.calls, 1);
+		assert.equal(acp?.tokens.inputTokens.sum, 900, "ACP cumulative usage stays in spend totals");
+		assert.equal(report.calibration.missing["acp-cumulative-usage-not-window"], 1);
+		assert.equal(report.calibration.missing["response-message-not-found"], 1);
+		assert.ok(report.missing.includes("some-turn-role-unresolved"));
+		assert.equal(report.calibration.sampleCount, 3);
+		assert.ok(
+			report.calibration.byRole.every((entry) =>
+				entry.role === "prober" || entry.role === "teacher",
+			),
+		);
 	});
 });
 

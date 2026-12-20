@@ -55,6 +55,65 @@ Mixed sessions sum known API estimates and retain subscription/CLI labels. Unpri
 
 Saved input counts are Pi-normalized **fresh input**, disjoint from cache buckets; do not subtract cached reads again. Old records missing a cache-write retention split, or tier-priced multi-call jobs missing per-call detail, stay unpriced where that detail could change the result. They are not reconstructed from aggregates. Flat-rate historical jobs can remain priceable with sufficient counts.
 
+## Phase 0/1 offline replay, cost accounting, and follow-up
+
+The Phase 0/1 baseline tools are read-only local commands. They print one
+sanitized aggregate JSON object (fixed categories/channels/roles, anonymous
+provider/model ordinals, fixed error codes) and never emit raw messages, paths,
+chat/job/event identifiers, provider/model names, or hashes. They make no
+network requests, call no model, and write no learning state.
+
+```bash
+# Synthetic regression suite (only synthetic fixtures/records)
+NODE_ENV=test node --import tsx --import ./tests/setup/isolated-data.ts --test \
+  tests/context-replay.test.ts tests/context-cost.test.ts \
+  tests/context-followup.test.ts tests/context-blind-review.test.ts
+
+# Frozen 62-scenario registry summary (synthetic fixture only)
+node --import tsx scripts/context-replay.ts scenarios
+
+# Deterministic read-only replay of saved chats at every message boundary
+node --import tsx scripts/context-replay.ts replay --source <read-only-chats-dir> \
+  [--scenarios <scenarios.json>] [--max-files <n>] [--max-bytes <n>]
+
+# Sanitized cost/token/calibration aggregates; jobs are optional and explicit
+node --import tsx scripts/context-cost.ts --source <read-only-chats-dir> \
+  [--jobs <read-only-jobs-dir>] [--max-files <n>] [--max-bytes <n>]
+
+# Post-hoc 24h/7d observational follow-up from an explicit events ledger
+node --import tsx scripts/context-followup.ts --source <read-only-chats-dir> \
+  --events <read-only-events.jsonl> [--max-files <n>] [--max-bytes <n>] \
+  [--max-event-bytes <n>]
+```
+
+**Synthetic vs real.** The 62-scenario fixture and all unit tests use
+synthetic, content-free fixtures; they validate structure, isolation,
+determinism, and sanitization only. Real historical chats/events must be passed
+explicitly as read-only paths, are never committed or printed, and only
+sanitized aggregates may leave the local machine. Phase 0 historical fixed
+replay and the separate counterfactual blind-review protocol are never mixed or
+summed. A baseline report establishes no real teaching-quality conclusion.
+
+**Historical projection limits.** Saved chats do not retain the historical
+system prompt, tool schemas, scopes, evidence, or image payloads, so
+transcript-only calibration expects systematic error and publishes no single
+coefficient; low-sample roles omit percentiles. Missing usage fields stay
+`null`/missing, never zero; known USD is an explicit lower bound whenever calls
+are unpriced, subscription-billed, or incomplete. ACP/Antigravity prompt usage
+accumulates across internal tool steps: it remains in spend/token totals but is
+excluded from single-step prompt-window calibration. CPU, I/O, storage, and
+latency costs are not observed and are reported as missing. Human
+judgement/follow-up metrics are observational and cannot establish real model
+quality by themselves.
+
+**Rollback.** Phase 0/1 CLI/report code does not change the online request,
+prompt, compaction, or persistence path and has no schema migration or stored
+state. To roll back, stop running the offline commands and revert the relevant
+offline commit(s) (or restore the previous report version); original chat,
+job, and event files remain untouched. If source reading or isolation looks
+anomalous, stop the run, preserve the read-only raw data, fix the reader, and
+re-run from a fresh read-only snapshot instead of using incomplete aggregates.
+
 ## Compaction and maintainer references
 
 Compaction summarizes older context for future requests; original messages remain stored. The next-request estimate is separate from the displayed last-call measurement: it anchors on reported usage, estimates later messages, and falls back to active-transcript/system-prompt heuristics. Antigravity anchors on context occupancy rather than cumulative tool-turn usage; without occupancy the estimator falls back to an earlier valid anchor or the existing transcript heuristic. The trigger is the smaller of the configured threshold and catalog window minus reserve. Unknown catalog windows use the configured threshold alone; CLI display metadata does not change that trigger.
