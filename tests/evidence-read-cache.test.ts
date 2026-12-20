@@ -356,6 +356,105 @@ test("oversized or unreadable records are never cached", async () => {
 	assert.equal(evidenceReadStats().cacheEntries, 1, "only the small sibling caches");
 });
 
+
+test("newest-first ordering preserves sub-millisecond precision with cache on and off", async () => {
+	const olderId = "chat_precision_z_old";
+	const newerId = "chat_precision_a_new";
+	const older = writeRecord(olderId, makeRecord(olderId));
+	const newer = writeRecord(newerId, makeRecord(newerId));
+	const base = Date.UTC(2026, 1, 1, 0, 0, 0) / 1000;
+	fs.utimesSync(older, base, base);
+	fs.utimesSync(newer, base + 0.0004, base + 0.0004);
+	const expected = [newerId, olderId];
+
+	delete process.env.LH_CONTEXT_EVIDENCE_CACHE;
+	assert.deepEqual((await collect(LIMIT, { newestFirst: true })).map((record) => record?.id), expected);
+	assert.deepEqual((await collect(LIMIT, { newestFirst: true })).map((record) => record?.id), expected);
+
+	process.env.LH_CONTEXT_EVIDENCE_CACHE = "1";
+	assert.deepEqual((await collect(LIMIT, { newestFirst: true })).map((record) => record?.id), expected);
+	assert.deepEqual((await collect(LIMIT, { newestFirst: true })).map((record) => record?.id), expected);
+});
+
+test("cold cached reads avoid a second per-file lstat; warm reads recheck without reopening", async () => {
+	process.env.LH_CONTEXT_EVIDENCE_CACHE = "1";
+	const ids = ["chat_lstat_a", "chat_lstat_b", "chat_lstat_c"];
+	for (const id of ids) writeRecord(id, makeRecord(id));
+
+	const coldBefore = evidenceReadStats();
+	const cold = await collect(LIMIT, { newestFirst: true });
+	const coldUsed = delta(coldBefore, evidenceReadStats());
+	assert.equal(cold.filter((record) => record !== null).length, ids.length);
+	assert.equal(coldUsed.directoryScans, 1);
+	assert.equal(coldUsed.fileStats, 1 + ids.length * 2, "directory lstat + one ordering lstat + one fstat per file");
+	assert.equal(coldUsed.fileReads, ids.length);
+	assert.equal(coldUsed.jsonParses, ids.length);
+	assert.equal(coldUsed.cacheHits, 0);
+	assert.equal(coldUsed.cacheMisses, ids.length);
+
+	const warmBefore = evidenceReadStats();
+	const warm = await collect(LIMIT, { newestFirst: true });
+	const warmUsed = delta(warmBefore, evidenceReadStats());
+	assert.deepEqual(warm, cold);
+	assert.equal(warmUsed.fileStats, 1 + ids.length, "warm reads recheck identity/permissions once per file");
+	assert.equal(warmUsed.fileReads, 0);
+	assert.equal(warmUsed.jsonParses, 0);
+	assert.equal(warmUsed.bytesRead, 0);
+	assert.equal(warmUsed.cacheHits, ids.length);
+});
+
+test("sequential scan over more than 100 candidates does not thrash the bounded cache", async () => {
+	process.env.LH_CONTEXT_EVIDENCE_CACHE = "1";
+	const ids = Array.from({ length: 120 }, (_, index) => `chat_scan_${String(index).padStart(3, "0")}`);
+	for (const id of ids) writeRecord(id, makeRecord(id));
+
+	const firstBefore = evidenceReadStats();
+	const first = await collect(LIMIT, { newestFirst: true });
+	const firstUsed = delta(firstBefore, evidenceReadStats());
+	assert.equal(first.length, ids.length);
+	assert.equal(first.every((record) => record !== null), true);
+	assert.equal(firstUsed.fileReads, ids.length);
+	assert.equal(firstUsed.jsonParses, ids.length);
+	assert.equal(firstUsed.cacheMisses, ids.length);
+	assert.equal(firstUsed.cacheHits, 0);
+	assert.equal(firstUsed.cacheEntries, 64);
+	assert.equal(firstUsed.cacheEvictions, 0);
+
+	const secondBefore = evidenceReadStats();
+	const second = await collect(LIMIT, { newestFirst: true });
+	const secondUsed = delta(secondBefore, evidenceReadStats());
+	assert.deepEqual(second, first);
+	assert.equal(secondUsed.fileReads, ids.length - 64, "only the uncached remainder is read again");
+	assert.equal(secondUsed.jsonParses, ids.length - 64);
+	assert.equal(secondUsed.cacheHits, 64);
+	assert.equal(secondUsed.cacheMisses, ids.length - 64);
+	assert.equal(secondUsed.cacheEvictions, 0, "cold misses do not evict warm entries");
+	const stats = evidenceReadStats();
+	assert.ok(stats.cacheEntries <= 64);
+	assert.ok(stats.cacheBytes > 0 && stats.cacheBytes <= 64 * 1024 * 1024);
+});
+
+test("malformed payloads fall back to rejection and never poison the cache", async () => {
+	process.env.LH_CONTEXT_EVIDENCE_CACHE = "1";
+	const id = "chat_malformed_fallback";
+	const file = writeRecord(id, makeRecord(id, { title: "Before malformed" }));
+	assert.equal((await collect(LIMIT, { newestFirst: true }))[0]?.title, "Before malformed");
+
+	await tick();
+	writeRecord(id, makeRecord(id, { id: "wrong_record_id" }));
+	assert.deepEqual(await collect(LIMIT, { newestFirst: true }), [null]);
+	assert.equal(evidenceReadStats().cacheEntries, 0, "id mismatch is rejected and evicts old entry");
+
+	await tick();
+	fs.writeFileSync(file, Buffer.from([0xff, 0xfe, 0xfd]));
+	assert.deepEqual(await collect(LIMIT, { newestFirst: true }), [null]);
+	assert.equal(evidenceReadStats().cacheEntries, 0, "invalid UTF-8 is rejected without caching");
+
+	await tick();
+	writeRecord(id, makeRecord(id, { title: "Restored after malformed" }));
+	assert.equal((await collect(LIMIT, { newestFirst: true }))[0]?.title, "Restored after malformed");
+});
+
 test("synthetic cold/warm performance and counters", async (t) => {
 	process.env.LH_CONTEXT_EVIDENCE_CACHE = "1";
 	const ids = ["chat_perf_a", "chat_perf_b", "chat_perf_c", "chat_perf_d"];

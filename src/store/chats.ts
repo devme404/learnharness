@@ -274,7 +274,7 @@ let evidenceCacheBytes = 0;
 let evidenceCacheDirectory = "";
 
 function evidenceFileVersion(stat: fs.BigIntStats): string {
-	return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.birthtimeNs}`;
+	return `${stat.dev}:${stat.ino}:${stat.mode}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.birthtimeNs}`;
 }
 
 function removeCachedEvidence(id: string): void {
@@ -299,41 +299,34 @@ function ensureEvidenceCacheDirectory(): void {
 function cacheEvidenceRecord(id: string, file: string, version: string, size: number, record: ChatRecord): void {
 	if (size > EVIDENCE_CACHE_MAX_BYTES) return;
 	const previous = evidenceCache.get(id);
+	// Do not evict warm entries for a cold miss in a large sequential scan:
+	// that thrashes the whole cache every pass. Skip admission instead; stale
+	// or deleted entries are removed on invalidation/pruning, freeing slots.
+	if (!previous && (evidenceCache.size >= EVIDENCE_CACHE_MAX_ENTRIES || evidenceCacheBytes + size > EVIDENCE_CACHE_MAX_BYTES)) return;
 	if (previous) {
 		evidenceCache.delete(id);
 		evidenceCacheBytes -= previous.size;
 	}
-	while (evidenceCache.size >= EVIDENCE_CACHE_MAX_ENTRIES || evidenceCacheBytes + size > EVIDENCE_CACHE_MAX_BYTES) {
-		const oldest = evidenceCache.keys().next().value;
-		if (oldest === undefined) break;
-		removeCachedEvidence(oldest);
-	}
+	if (evidenceCacheBytes + size > EVIDENCE_CACHE_MAX_BYTES) return;
 	// Clone before storing so a caller mutating the cold-read result cannot
 	// alter what later readers observe.
 	evidenceCache.set(id, { path: file, version, size, record: structuredClone(record) });
 	evidenceCacheBytes += size;
 }
 
-async function readEvidenceFileCached(id: string, maxFileBytes: number, signal: AbortSignal): Promise<ChatRecord | null> {
+async function readEvidenceFileCached(
+	id: string,
+	maxFileBytes: number,
+	signal: AbortSignal,
+	current: { version: string; size: number },
+): Promise<ChatRecord | null> {
 	const file = chatFile(id);
-	let version: string;
-	let size: number;
-	try {
-		evidenceStats.fileStats++;
-		const stat = await fs.promises.lstat(/* turbopackIgnore: true */ file, { bigint: true });
-		size = Number(stat.size);
-		if (!stat.isFile() || size > maxFileBytes) {
-			removeCachedEvidence(id);
-			return null;
-		}
-		version = evidenceFileVersion(stat);
-	} catch {
+	const cached = evidenceCache.get(id);
+	if (current.size > maxFileBytes) {
 		removeCachedEvidence(id);
-		signal.throwIfAborted();
 		return null;
 	}
-	const cached = evidenceCache.get(id);
-	if (cached && cached.path === file && cached.version === version && cached.size === size) {
+	if (cached && cached.path === file && cached.version === current.version && cached.size === current.size) {
 		evidenceCache.delete(id);
 		evidenceCache.set(id, cached); // LRU touch
 		evidenceStats.cacheHits++;
@@ -341,6 +334,8 @@ async function readEvidenceFileCached(id: string, maxFileBytes: number, signal: 
 	}
 	if (cached) removeCachedEvidence(id);
 	evidenceStats.cacheMisses++;
+	// Cold miss: the directory-order lstat already established identity and
+	// permissions; go straight to the O_NOFOLLOW open/read validation.
 	return readEvidenceFile(id, maxFileBytes, signal, true);
 }
 
@@ -368,7 +363,7 @@ export async function* readSavedChatsForEvidence(
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
 		throw error;
 	}
-	async function* candidates() {
+	async function* candidates(): AsyncGenerator<{ id: string; isFile: boolean; version?: string; size?: number }> {
 		for await (const entry of directory) {
 			signal.throwIfAborted();
 			if (!entry.name.endsWith(".json")) continue;
@@ -386,25 +381,35 @@ export async function* readSavedChatsForEvidence(
 			if (!entry.isFile || !/^[A-Za-z0-9_-]+$/.test(entry.id)) continue;
 			evidenceStats.fileStats++;
 			const stat = await fs.promises.lstat(/* turbopackIgnore: true */ chatFile(entry.id), { bigint: true }).catch(() => null);
-			if (stat?.isFile()) files.push({ ...entry, modified: Number(stat.mtimeMs) });
+			if (stat?.isFile()) files.push({
+				...entry,
+				modifiedNs: stat.mtimeNs,
+				version: evidenceFileVersion(stat),
+				size: Number(stat.size),
+			});
 		}
 		if (useCache && options?.sessionId === undefined) {
 			const seen = new Set(files.map((file) => file.id));
 			for (const id of [...evidenceCache.keys()]) if (!seen.has(id)) removeCachedEvidence(id);
 		}
-		return files.sort((a, b) => b.modified - a.modified || b.id.localeCompare(a.id));
+		return files.sort((a, b) => a.modifiedNs === b.modifiedNs
+			? b.id.localeCompare(a.id)
+			: a.modifiedNs > b.modifiedNs ? -1 : 1);
 	}
 	const entries = options?.newestFirst ? await newestFirst() : options?.ordered
 		? (await Array.fromAsync(candidates())).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 		: candidates();
-	for await (const { id, isFile } of entries) {
+	for await (const { id, isFile, version, size } of entries) {
 		signal.throwIfAborted();
 		if (!isFile || !/^[A-Za-z0-9_-]+$/.test(id)) {
 			yield null;
 			continue;
 		}
 		if (useCache) {
-			yield await readEvidenceFileCached(id, maxFileBytes, signal);
+			yield await readEvidenceFileCached(id, maxFileBytes, signal, {
+				version: version ?? "",
+				size: size ?? 0,
+			});
 		} else {
 			evidenceStats.cacheBypasses++;
 			yield await readEvidenceFile(id, maxFileBytes, signal, false);
