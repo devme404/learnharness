@@ -231,7 +231,7 @@ describe("recent evidence phase 3 optimized projection", () => {
 			details: { firstKeptMessageId: "msg_conclude", tokensBefore: 10_000, at: new Date().toISOString() },
 			timestamp: BASE,
 		});
-		const compactedEvidence = buildRecentEvidence({ current: compacted, optimized: true });
+		const compactedEvidence = buildRecentEvidence({ current: compacted, optimized: true, visibleMessages: compacted.messages });
 		const compactedItem = compactedEvidence.items[0]!;
 		assert.equal(compactedItem.dedupedFields, undefined);
 		const compactedNote = formatRecentEvidenceNote(compactedEvidence) ?? "";
@@ -244,7 +244,7 @@ describe("recent evidence phase 3 optimized projection", () => {
 				(message as unknown as Record<string, unknown>).provider = ANTIGRAVITY_PROVIDER;
 			}
 		}
-		const cliEvidence = buildRecentEvidence({ current: cli, optimized: true });
+		const cliEvidence = buildRecentEvidence({ current: cli, optimized: true, visibleMessages: cli.messages });
 		const cliItem = cliEvidence.items[0]!;
 		assert.ok(cliItem.dedupedFields?.includes("reasoning"));
 		assert.ok(!cliItem.dedupedFields?.includes("hints"), "CLI-uncertain source stays explicit");
@@ -257,7 +257,7 @@ describe("recent evidence phase 3 optimized projection", () => {
 				(message as unknown as { stopReason?: string }).stopReason = "error";
 			}
 		}
-		const errorEvidence = buildRecentEvidence({ current: errored, optimized: true });
+		const errorEvidence = buildRecentEvidence({ current: errored, optimized: true, visibleMessages: errored.messages });
 		assert.ok(!errorEvidence.items[0]!.dedupedFields?.includes("hints"), "failed source stays explicit");
 
 		const saved = makePractice("chat_visible_saved", ["compose-rates"], BASE);
@@ -462,6 +462,54 @@ describe("recent evidence phase 3 optimized projection", () => {
 		assert.ok(!duplicateEvidence.items[0]!.dedupedFields?.includes("reasoning"), "duplicate message ids cannot be attributed safely");
 	});
 
+	it("does not dedup without explicit visibleMessages and retains a same-course single bound miss with a local slug without a pseudo-repair", () => {
+		const implicit = buildRecentEvidence({ current: assistedPractice, optimized: true });
+		const implicitItem = implicit.items[0]!;
+		assert.equal(implicitItem.dedupedFields, undefined, "unknown visibility defaults to empty and never dedups");
+		const implicitNote = formatRecentEvidenceNote(implicit) ?? "";
+		assert.doesNotMatch(implicitNote, /\[visible\]/);
+		assert.match(implicitNote, /I get 10 from squaring/);
+
+		const miss = makeMiss("chat_bound_slug_miss", BASE, "I am sure rates add.");
+		miss.learningContext = { ...miss.learningContext!, targetNodeIds: ["graph-rates"] };
+		for (const message of miss.messages) {
+			if (message.role !== "assistant") continue;
+			for (const block of message.content) {
+				if (block.type === "toolCall" && block.name === "quiz") {
+					(block.arguments as Record<string, unknown>).nodeId = "local-rates-slug";
+				}
+			}
+		}
+		miss.tree = { version: 1, nodes: [{ id: "local-rates-slug", title: "Local classroom step" }], edges: [] };
+		const slugRepair = makeIndependentRepair("chat_bound_slug_repair", ["local-rates-slug"], BASE + 3_600_000);
+		const boundTargetRepair = makeIndependentRepair("chat_bound_target_repair", ["graph-rates"], BASE + 7_200_000);
+		const evidence = buildRecentEvidence({
+			current: courseRecord(newSession, "course-a", "chat_bound_slug_current"),
+			saved: [miss, slugRepair, boundTargetRepair],
+			courseId: "course-a",
+			optimized: true,
+			allowedNodeIds: new Set(["graph-rates"]),
+		});
+		const missItem = evidence.items.find(item => item.sessionId === miss.id);
+		assert.ok(missItem, "single bound graph target keeps the high-confidence miss in scope");
+		assert.equal(missItem.highConfidenceMiss, true);
+		assert.deepEqual(missItem.nodeIds, ["graph-rates"], "the single graph binding wins over the local slug for scope");
+		assert.equal(missItem.repair, undefined, "a local classroom slug or binding alone cannot forge a repair");
+		const boundRepairItem = evidence.items.find(item => item.sessionId === boundTargetRepair.id);
+		assert.equal(boundRepairItem?.repair, undefined, "the later practice stays unpaired because binding is scope-only");
+
+		const unauthorized = makeMiss("chat_bound_unauthorized_miss", BASE + 60_000, "Unauthorized topic.");
+		unauthorized.learningContext = { ...unauthorized.learningContext!, targetNodeIds: ["secret-graph-node"] };
+		const unauthorizedEvidence = buildRecentEvidence({
+			current: courseRecord(newSession, "course-a", "chat_bound_unauthorized_current"),
+			saved: [unauthorized],
+			courseId: "course-a",
+			optimized: true,
+			allowedNodeIds: new Set(["graph-rates"]),
+		});
+		assert.equal(unauthorizedEvidence.items.length, 0, "an actually unauthorized bound graph target is still rejected");
+	});
+
 	it("keeps protected key items and structured visibility under the 7000-char budget", () => {
 		const longPractice = (id: string, at: number): ChatRecord => {
 			const record = makePractice(id, ["target-a", "target-b", "target-c", "target-d", "target-e"], at);
@@ -499,8 +547,10 @@ describe("recent evidence phase 3 optimized projection", () => {
 			optimized: true,
 			maxItems: 10,
 		});
+		const itemsBeforeNote = evidence.items.length;
 		const note = formatRecentEvidenceNote(evidence) ?? "";
 		assert.ok(note.length <= 7000);
+		assert.equal(evidence.items.length, itemsBeforeNote, "formatting never rewrites structured evidence.items");
 		assert.doesNotMatch(note, /lh-evidence:\/\/v1\//);
 		assert.ok(evidence.items.length > 0);
 		for (const [index, item] of evidence.items.entries()) {
@@ -515,6 +565,7 @@ describe("recent evidence phase 3 optimized projection", () => {
 		assert.ok(missItem.original?.reasoning?.includes("Long reasoning"), "full original reasoning remains structured");
 		assert.match(note, /HIGH-CONFIDENCE MISS/);
 		assert.match(note, /independent solution/);
+		assert.match(note, /Long reasoning/, "key reasoning survives budget pressure");
 		assert.doesNotMatch(note, /older evidence omitted/);
 	});
 });
