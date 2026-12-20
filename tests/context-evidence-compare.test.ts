@@ -383,17 +383,81 @@ describe("context-evidence-compare aggregation", () => {
 		const report = buildEvidenceCompareReport([current], undefined, {
 			buildBaseline: () => ({ items: [miss, repair] }),
 			buildOptimized: () => ({ items: [miss, repair] }),
-			formatBaseline: () => "- [teach] baseline both\n- [teach] baseline both 2",
+			formatBaseline: () =>
+				"- [teach] x — HIGH-CONFIDENCE MISS\n- [teach] x · independent solution",
 			formatOptimized: (evidence) =>
-				`- [teach] ${evidence.items[0]?.citation ?? ""}\n- (older evidence omitted for brevity)`,
+				`- [E1] [teach] ${evidence.items[0]?.citation ?? ""} · HIGH-CONFIDENCE MISS\n- (older evidence omitted for brevity)`,
 		});
 		assert.equal(report.keyItems.lost, 0);
 		assert.equal(report.render.optimizedItemsSelected, 2);
 		assert.equal(report.render.optimizedItemsRendered, 1);
 		assert.equal(report.render.optimizedKeyItemsRendered, 1);
 		assert.equal(report.render.optimizedRenderLostKeyItems, 1);
+		assert.equal(report.render.baselineKeyItemsRendered, 2);
 		assert.equal(report.noteBudget.optimizedOmittedMarkers, 1);
 		assert.equal(report.noteBudget.baselineOmittedMarkers, 0);
+	});
+
+	it("requires the rendered line marker and key status for optimized render accounting", () => {
+		const current: ChatRecord = {
+			id: "status_current",
+			title: "SECRET",
+			createdAt: iso(T0 - 1_000),
+			updatedAt: iso(T0 + 1_000),
+			version: 3,
+			kind: "teach",
+			learningContext: { courseId: "course-status", source: "course", targetNodeIds: ["node-a"] },
+			messages: [
+				userMessage("u0", T0, "SECRET"),
+				assistantMessage("a0", T0 + 1_000, "SECRET"),
+			],
+		};
+		const miss = item("status_current", 1_000, "miss");
+		const report = buildEvidenceCompareReport([current], undefined, {
+			buildBaseline: () => ({ items: [miss] }),
+			buildOptimized: () => ({ items: [miss] }),
+			formatBaseline: () => "- [teach] x — HIGH-CONFIDENCE MISS",
+			formatOptimized: () => "- [E1] [teach] status omitted",
+		});
+		assert.equal(report.render.optimizedKeyItemsRendered, 0);
+		assert.equal(report.render.optimizedRenderLostKeyItems, 1);
+	});
+
+	it("counts unresolved item identities conservatively as loss with type breakdown", () => {
+		const current: ChatRecord = {
+			id: "identity_current",
+			title: "SECRET",
+			createdAt: iso(T0 - 1_000),
+			updatedAt: iso(T0 + 1_000),
+			version: 3,
+			kind: "teach",
+			learningContext: { courseId: "course-identity", source: "course", targetNodeIds: ["node-a"] },
+			messages: [
+				userMessage("u0", T0, "SECRET"),
+				assistantMessage("a0", T0 + 1_000, "SECRET"),
+			],
+		};
+		const { evidenceId: _evidenceId, source: _source, citation: _citation, ...bare } =
+			item("identity_current", 1_000, "miss");
+		const report = buildEvidenceCompareReport([current], undefined, {
+			buildBaseline: () => ({ items: [bare] }),
+			buildOptimized: () => ({ items: [bare] }),
+			formatBaseline: () => "- [teach] x — HIGH-CONFIDENCE MISS",
+			formatOptimized: () => "- [E1] [teach] x · HIGH-CONFIDENCE MISS",
+		});
+		assert.deepEqual(report.identityResolution, {
+			baselineResolvedBySource: 0,
+			baselineResolvedByCatalog: 0,
+			baselineUnresolved: 1,
+			baselineKeyUnresolved: 1,
+			optimizedResolvedBySource: 0,
+			optimizedResolvedByCatalog: 0,
+			optimizedUnresolved: 1,
+			optimizedKeyUnresolved: 1,
+		});
+		assert.equal(report.keyItems.lost, 1);
+		assert.equal(report.keyItems.lostHighConfidenceMiss, 1);
+		assert.ok(report.missing.includes("item-identity-unresolved"));
 	});
 
 	it("does not pair a local plan slug or unknown-time success as a repair", () => {
@@ -481,6 +545,104 @@ describe("context-evidence-compare real API integration", () => {
 		);
 	});
 
+	it("renders optimized key items by - [E#] line markers without embedding source URIs", () => {
+		const current = withAnswerDetails(structuredClone(cuedCheck), (details) => {
+			if ("confidence" in details) {
+				details.correct = false;
+				details.confidence = 95;
+			}
+		});
+		current.id = "chat_render_real";
+		current.title = "SECRET_TITLE_TEXT";
+		current.learningContext = { courseId: "course_render", source: "course", targetNodeIds: ["compose-rates"] };
+		const answerIndex = current.messages.findIndex((message) => message.id === "msg_teach_answer");
+		assert.ok(answerIndex >= 0);
+		const after = assistantMessage(
+			"msg_after_render_answer",
+			(current.messages[answerIndex]!.timestamp ?? T0) + 500,
+			"SECRET_AFTER",
+		);
+		current.messages.splice(answerIndex + 1, 0, after);
+		const report = buildEvidenceCompareReport([current]);
+		assert.ok(report.keyItems.optimized > 0);
+		assert.ok(report.render.optimizedItemsSelected > 0);
+		assert.ok(report.render.optimizedKeyItemsRendered > 0);
+		assert.equal(report.render.optimizedRenderLostKeyItems, 0);
+		assert.equal(report.keyItems.lost, 0);
+		assert.equal(report.missing.includes("item-identity-unresolved"), false);
+	});
+
+	it("recovers baseline identity through an unfiltered catalog when optimized scope or local slugs differ", () => {
+		const current = withAnswerDetails(structuredClone(cuedCheck), (details) => {
+			if ("confidence" in details) {
+				details.correct = false;
+				details.confidence = 95;
+			}
+		});
+		current.id = "chat_bound_slug";
+		current.title = "SECRET_BOUND";
+		current.learningContext = {
+			courseId: "course_bound",
+			source: "course",
+			targetNodeIds: ["local-bound-slug"],
+		};
+		current.tree = { version: 1, nodes: [{ id: "local-bound-slug", title: "Local" }], edges: [] };
+		const answerIndex = current.messages.findIndex((message) => message.id === "msg_teach_answer");
+		assert.ok(answerIndex >= 0);
+		const after = assistantMessage(
+			"msg_after_bound_answer",
+			(current.messages[answerIndex]!.timestamp ?? T0) + 500,
+			"SECRET_AFTER",
+		);
+		current.messages.splice(answerIndex + 1, 0, after);
+		const report = buildEvidenceCompareReport([current]);
+		assert.ok(report.keyItems.baseline >= 1);
+		assert.ok(report.identityResolution.baselineResolvedByCatalog > 0);
+		assert.equal(report.identityResolution.baselineUnresolved, 0);
+		assert.equal(report.identityResolution.baselineKeyUnresolved, 0);
+		assert.equal(report.missing.includes("item-identity-unresolved"), false);
+	});
+
+	it("does not pair a single course-bound plan slug as if it were an explicit graph target", () => {
+		const current = withAnswerDetails(structuredClone(cuedCheck), (details) => {
+			if ("confidence" in details) {
+				details.correct = false;
+				details.confidence = 95;
+			}
+		});
+		current.id = "chat_bound_pair";
+		current.title = "SECRET_BOUND_PAIR";
+		current.learningContext = { courseId: "course_bound_pair", source: "course", targetNodeIds: ["node-bound"] };
+		for (const message of current.messages) {
+			if (message.role !== "assistant") continue;
+			for (const block of message.content) {
+				if (block.type === "toolCall" && block.name === "quiz") {
+					delete (block.arguments as Record<string, unknown>).nodeId;
+				}
+			}
+		}
+		current.messages = current.messages.filter(
+			(message) => !(message.role === "custom" && message.customType === "compaction"),
+		);
+		const practice = makeIndependentPractice(assistedPractice, ["node-bound"]);
+		const lastTs = Math.max(...current.messages.map((message) => message.timestamp ?? 0));
+		current.messages.push(
+			...practice.messages.map((message) => ({
+				...message,
+				timestamp: (message.timestamp ?? 0) - (Date.parse(practice.updatedAt) - lastTs) + 1_000,
+			})),
+		);
+		const finalTs = Math.max(...current.messages.map((message) => message.timestamp ?? 0));
+		current.messages.push(assistantMessage("msg_after_bound_pair", finalTs + 1_000, "SECRET_AFTER"));
+		current.updatedAt = iso(finalTs + 1_000);
+		const report = buildEvidenceCompareReport([current]);
+		assert.ok(report.hits.highConfidenceMissRequests.baseline >= 1);
+		assert.ok(report.hits.independentSolutionRequests.baseline >= 1);
+		assert.equal(report.pairedErrors.baseline, 0);
+		assert.ok(report.pairDiagnostics.missingExplicitTarget >= 1);
+		assert.ok(report.missing.includes("pair-target-missing"));
+	});
+
 	it("pairs a cross-session high-confidence miss with a later independent same-target practice success", () => {
 		const miss = withAnswerDetails(structuredClone(cuedCheck), (details) => {
 			details.correct = false;
@@ -490,6 +652,14 @@ describe("context-evidence-compare real API integration", () => {
 		miss.id = "chat_miss_saved";
 		miss.title = "SECRET_MISS";
 		miss.learningContext = { courseId: "course_pair", source: "course", targetNodeIds: ["node_pair"] };
+		for (const message of miss.messages) {
+			if (message.role !== "assistant") continue;
+			for (const block of message.content) {
+				if (block.type === "toolCall" && block.name === "quiz") {
+					(block.arguments as Record<string, unknown>).nodeId = "node_pair";
+				}
+			}
+		}
 		const maxMissTimestamp = Math.max(...miss.messages.map((message) => message.timestamp ?? 0));
 		miss.completedAt = iso(maxMissTimestamp + 1_000);
 		miss.updatedAt = iso(maxMissTimestamp + 1_000);

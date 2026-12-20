@@ -24,8 +24,11 @@
  *     slugs and suspicious timestamps are excluded and marked in `missing`.
  *   - Items are matched across on/off runs by real source occurrence position
  *     (message occurrence key), never by raw or truncated text. For the
- *     non-optimized API, which omits source fields, a same-snapshot optimized
- *     catalog is used only to recover those positions.
+ *     non-optimized API, which omits source fields, an unfiltered same-snapshot
+ *     optimized catalog is used only to recover those positions; unresolved
+ *     identities are counted conservatively as loss and broken down in report.
+ *   - Render checks use the actual per-item markers (`- [E#]` for optimized)
+ *     and key status flags, never source URIs that are not rendered.
  *   - Output is aggregate-only: no raw text, ids, paths, hashes or credentials.
  *     Samples without verifiable scope are explicitly not a complete coverage
  *     claim. CLI errors use fixed codes only.
@@ -37,6 +40,7 @@ import { pathToFileURL } from "node:url";
 import type { ChatRecord } from "../src/core/contracts.ts";
 import type { ContextSourceStats } from "../src/core/context-replay.ts";
 import { projectReplaySnapshot } from "../src/core/context-replay.ts";
+import { projectSessionEvidence } from "../src/core/session-evidence.ts";
 import {
 	buildRecentEvidence,
 	formatRecentEvidenceNote,
@@ -229,6 +233,16 @@ export interface EvidenceCompareReport {
 		crossCourseIgnored: number;
 		notLater: number;
 	};
+	identityResolution: {
+		baselineResolvedBySource: number;
+		baselineResolvedByCatalog: number;
+		baselineUnresolved: number;
+		baselineKeyUnresolved: number;
+		optimizedResolvedBySource: number;
+		optimizedResolvedByCatalog: number;
+		optimizedUnresolved: number;
+		optimizedKeyUnresolved: number;
+	};
 	missing: string[];
 	checks: {
 		readOnly: true;
@@ -338,7 +352,11 @@ function sameStringArray(a: readonly string[] | undefined, b: readonly string[] 
 	return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
-function matchesBaselineItem(base: RecentEvidenceItem, opt: RecentEvidenceItem): boolean {
+function matchesBaselineItem(
+	base: RecentEvidenceItem,
+	opt: RecentEvidenceItem,
+	boundNodeIds: readonly string[],
+): boolean {
 	if (base.sessionId !== opt.sessionId || base.sessionKind !== opt.sessionKind || base.atMs !== opt.atMs) return false;
 	if (!sameOptional(base.question, excerptText(opt.question))) return false;
 	if (!sameOptional(base.answer, excerptText(opt.answer))) return false;
@@ -357,7 +375,12 @@ function matchesBaselineItem(base: RecentEvidenceItem, opt: RecentEvidenceItem):
 	const baseHints = base.hints ?? [];
 	const optHints = (opt.hints ?? []).map(excerptText);
 	if (!sameStringArray(baseHints, optHints as string[])) return false;
-	if (!sameStringArray(base.nodeIds, opt.nodeIds)) return false;
+	// Baseline question items prefer the single course-bound node, while the
+	// optimized run prefers the event's own node. Both are valid identities for
+	// this same occurrence; never accept arbitrary different node sets.
+	const sameNodes = sameStringArray(base.nodeIds, opt.nodeIds) ||
+		(boundNodeIds.length > 0 && sameStringArray(base.nodeIds, boundNodeIds));
+	if (!sameNodes) return false;
 	if (!sameStringArray(base.targets, opt.targets)) return false;
 	return true;
 }
@@ -407,9 +430,23 @@ interface CatalogEntry {
 	usedForBaseline: boolean;
 }
 
+function baselineBoundNodeIds(record: ChatRecord): string[] {
+	const raw = record.learningContext?.targetNodeIds;
+	if (!Array.isArray(raw) || raw.length !== 1) return [];
+	const only = raw[0];
+	if (typeof only !== "string") return [];
+	const clean = only.trim();
+	return clean ? [clean] : [];
+}
+
 function buildOccurrenceCatalog(sharedInput: RecentEvidenceInput): CatalogEntry[] {
+	// No allowed-node filter here: this catalog only recovers source positions
+	// for the baseline run, whose permission rule and node preference differ
+	// from optimized mode. Each comparison still runs both APIs with the same
+	// explicit allowed scope.
 	const catalog = buildRecentEvidence({
 		...sharedInput,
+		allowedNodeIds: undefined,
 		optimized: true,
 		maxItems: Number.MAX_SAFE_INTEGER,
 		visibleMessages: [],
@@ -432,20 +469,28 @@ function resolveOccurrenceKey(
 	item: RecentEvidenceItem,
 	path: "baseline" | "optimized",
 	catalog: readonly CatalogEntry[],
-): { key: string; unresolved: boolean } {
-	if (item.evidenceId) return { key: item.evidenceId, unresolved: false };
-	if (item.source) return { key: keyFromSource(item.source), unresolved: false };
+	boundBySession: ReadonlyMap<string, readonly string[]>,
+): { key: string; unresolved: boolean; origin: "source" | "catalog" | "unresolved" } {
+	if (item.evidenceId) return { key: item.evidenceId, unresolved: false, origin: "source" };
+	if (item.source) return { key: keyFromSource(item.source), unresolved: false, origin: "source" };
 	const mutable = catalog as CatalogEntry[];
+	const boundNodeIds = boundBySession.get(item.sessionId) ?? [];
 	for (const entry of mutable) {
 		if (path === "baseline" && entry.usedForBaseline) continue;
 		const matches = path === "baseline"
-			? matchesBaselineItem(item, entry.item)
+			? matchesBaselineItem(item, entry.item, boundNodeIds)
 			: matchesOptimizedItem(item, entry.item);
 		if (!matches) continue;
 		if (path === "baseline") entry.usedForBaseline = true;
-		return { key: entry.key, unresolved: false };
+		return { key: entry.key, unresolved: false, origin: "catalog" };
 	}
-	return { key: fallbackOccurrenceKey(item), unresolved: true };
+	// Unresolved identities are path-namespaced so they can never pair with an
+	// item from the other run; callers count them conservatively as lost.
+	return {
+		key: `unresolved:${path}:${fallbackOccurrenceKey(item)}`,
+		unresolved: true,
+		origin: "unresolved",
+	};
 }
 
 // ─── graph-target / course scope diagnostics ────────────────────────────────
@@ -454,6 +499,50 @@ interface SessionGraphMeta {
 	courseId?: string;
 	canonicalTargets: Set<string>;
 	localSlugs: Set<string>;
+	explicitTargetsByKey: Map<string, string[]>;
+}
+
+function cleanUniqueIds(values: readonly unknown[] | undefined): string[] {
+	const out: string[] = [];
+	for (const raw of values ?? []) {
+		if (typeof raw !== "string") continue;
+		const clean = raw.trim();
+		if (clean && !out.includes(clean)) out.push(clean);
+	}
+	return out;
+}
+
+function explicitEventTargets(record: ChatRecord): Map<string, string[]> {
+	const out = new Map<string, string[]>();
+	const projected = projectSessionEvidence(record);
+	if (!projected) return out;
+	const posKey = (position: { messageId: string; partIndex: number }) =>
+		`${position.messageId}:${position.partIndex}`;
+	const questionNodes = new Map<string, string>();
+	const problemTargets = new Map<string, string[]>();
+	for (const event of projected.events) {
+		if (event.kind === "question" && typeof event.nodeId === "string" && event.nodeId.trim()) {
+			questionNodes.set(posKey(event), event.nodeId.trim());
+		} else if (event.kind === "problem") {
+			problemTargets.set(posKey(event), cleanUniqueIds(event.targets));
+		}
+	}
+	for (const event of projected.events) {
+		if (event.kind === "answer") {
+			const node = event.pose ? questionNodes.get(posKey(event.pose)) : undefined;
+			out.set(
+				`ev:${record.id}:${event.messageId}:${event.partIndex}:answer`,
+				node ? [node] : [],
+			);
+		} else if (event.kind === "outcome") {
+			const targets = event.pose ? problemTargets.get(posKey(event.pose)) ?? [] : [];
+			out.set(
+				`ev:${record.id}:${event.messageId}:${event.partIndex}:outcome`,
+				targets,
+			);
+		}
+	}
+	return out;
 }
 
 function graphMeta(record: ChatRecord, treeOverride?: ChatRecord["tree"]): SessionGraphMeta {
@@ -473,16 +562,23 @@ function graphMeta(record: ChatRecord, treeOverride?: ChatRecord["tree"]): Sessi
 		...(context?.courseId ? { courseId: context.courseId } : {}),
 		canonicalTargets,
 		localSlugs,
+		explicitTargetsByKey: explicitEventTargets(record),
 	};
 }
 
 function explicitGraphTargets(
 	item: RecentEvidenceItem,
+	key: string,
 	meta: SessionGraphMeta | undefined,
 ): { targets: Set<string>; localSlugExcluded: boolean } {
 	const targets = new Set<string>();
 	let localSlugExcluded = false;
-	for (const raw of [...item.nodeIds, ...(item.targets ?? [])]) {
+	// Prefer targets stated by the actual source event. A single course-bound
+	// plan slug on the record is not an explicit graph target for the event.
+	const rawTargets = meta?.explicitTargetsByKey.has(key)
+		? meta.explicitTargetsByKey.get(key)!
+		: [...item.nodeIds, ...(item.targets ?? [])];
+	for (const raw of rawTargets) {
 		if (typeof raw !== "string") continue;
 		const id = raw.trim();
 		if (!id) continue;
@@ -578,6 +674,29 @@ function noteRenderStats(note: string | undefined) {
 	};
 }
 
+function noteItemLines(note: string | undefined): string[] {
+	if (!note) return [];
+	return note.split("\n").filter((line) => line.startsWith("- ["));
+}
+
+function optimizedLinesByIndex(note: string | undefined): Map<number, string> {
+	const out = new Map<number, string>();
+	if (!note) return out;
+	for (const line of note.split("\n")) {
+		const match = /^- \[E([1-9][0-9]*)\]/.exec(line);
+		if (!match) continue;
+		const index = Number(match[1]) - 1;
+		if (!out.has(index)) out.set(index, line);
+	}
+	return out;
+}
+
+function lineHasKeyStatus(line: string, item: RecentEvidenceItem): boolean {
+	if (item.highConfidenceMiss && !line.includes("HIGH-CONFIDENCE MISS")) return false;
+	if (item.independent && !line.includes("independent solution")) return false;
+	return true;
+}
+
 /** Pure aggregate comparison over already-read records. No output field
  * contains raw text, ids, paths or hashes. */
 export function buildEvidenceCompareReport(
@@ -661,6 +780,16 @@ export function buildEvidenceCompareReport(
 		timeUnknown: 0,
 		crossCourseIgnored: 0,
 		notLater: 0,
+	};
+	const identityResolution = {
+		baselineResolvedBySource: 0,
+		baselineResolvedByCatalog: 0,
+		baselineUnresolved: 0,
+		baselineKeyUnresolved: 0,
+		optimizedResolvedBySource: 0,
+		optimizedResolvedByCatalog: 0,
+		optimizedUnresolved: 0,
+		optimizedKeyUnresolved: 0,
 	};
 	const renderTotals = {
 		baselineItemsSelected: 0,
@@ -829,17 +958,36 @@ export function buildEvidenceCompareReport(
 			const catalog = needsCatalog ? buildOccurrenceCatalog(sharedInput) : [];
 			const catalogTime = new Map<string, number | null>();
 			for (const entry of catalog) catalogTime.set(entry.key, entry.atMs);
+			const boundBySession = new Map<string, string[]>();
+			boundBySession.set(sharedInput.current.id, baselineBoundNodeIds(sharedInput.current));
+			for (const saved of sharedInput.saved ?? []) {
+				boundBySession.set(saved.id, baselineBoundNodeIds(saved));
+			}
 
 			const baselineKeys: string[] = [];
 			const optimizedKeys: string[] = [];
 			for (const item of baselineEvidence.items) {
-				const resolved = resolveOccurrenceKey(item, "baseline", catalog);
-				if (resolved.unresolved) missing.add("item-identity-unresolved");
+				const resolved = resolveOccurrenceKey(item, "baseline", catalog, boundBySession);
+				const keyItem = Boolean(item.highConfidenceMiss || item.independent);
+				if (resolved.origin === "source") identityResolution.baselineResolvedBySource++;
+				else if (resolved.origin === "catalog") identityResolution.baselineResolvedByCatalog++;
+				else {
+					missing.add("item-identity-unresolved");
+					identityResolution.baselineUnresolved++;
+					if (keyItem) identityResolution.baselineKeyUnresolved++;
+				}
 				baselineKeys.push(resolved.key);
 			}
 			for (const item of optimizedEvidence.items) {
-				const resolved = resolveOccurrenceKey(item, "optimized", catalog);
-				if (resolved.unresolved) missing.add("item-identity-unresolved");
+				const resolved = resolveOccurrenceKey(item, "optimized", catalog, boundBySession);
+				const keyItem = Boolean(item.highConfidenceMiss || item.independent);
+				if (resolved.origin === "source") identityResolution.optimizedResolvedBySource++;
+				else if (resolved.origin === "catalog") identityResolution.optimizedResolvedByCatalog++;
+				else {
+					missing.add("item-identity-unresolved");
+					identityResolution.optimizedUnresolved++;
+					if (keyItem) identityResolution.optimizedKeyUnresolved++;
+				}
 				optimizedKeys.push(resolved.key);
 			}
 
@@ -892,6 +1040,8 @@ export function buildEvidenceCompareReport(
 
 			const baselineRender = noteRenderStats(baselineNote);
 			const optimizedRender = noteRenderStats(optimizedNote);
+			const baselineLines = noteItemLines(baselineNote);
+			const optimizedLines = optimizedLinesByIndex(optimizedNote);
 			renderTotals.baselineItemsSelected += baselineEvidence.items.length;
 			renderTotals.optimizedItemsSelected += optimizedEvidence.items.length;
 			renderTotals.baselineItemsRendered += baselineRender.itemLines;
@@ -908,16 +1058,15 @@ export function buildEvidenceCompareReport(
 			for (let i = 0; i < baselineEvidence.items.length; i++) {
 				const item = baselineEvidence.items[i]!;
 				if (!item.highConfidenceMiss && !item.independent) continue;
-				const rendered = i < baselineRender.itemLines;
+				const line = baselineLines[i];
+				const rendered = line !== undefined && lineHasKeyStatus(line, item);
 				if (rendered) renderTotals.baselineKeyItemsRendered++;
 				else renderTotals.baselineRenderLostKeyItems++;
 			}
 			for (const [i, item] of optimizedEvidence.items.entries()) {
 				if (!item.highConfidenceMiss && !item.independent) continue;
-				const citation = item.citation ?? item.source?.citation;
-				const rendered = citation
-					? Boolean(optimizedNote?.includes(citation))
-					: i < optimizedRender.itemLines;
+				const line = optimizedLines.get(i);
+				const rendered = line !== undefined && lineHasKeyStatus(line, item);
 				if (rendered) renderTotals.optimizedKeyItemsRendered++;
 				else renderTotals.optimizedRenderLostKeyItems++;
 			}
@@ -958,7 +1107,7 @@ export function buildEvidenceCompareReport(
 				if (!miss.highConfidenceMiss) continue;
 				const missKey = baselineKeys[i]!;
 				const missMeta = sessionMeta.get(miss.sessionId);
-				const missTargetInfo = explicitGraphTargets(miss, missMeta);
+				const missTargetInfo = explicitGraphTargets(miss, missKey, missMeta);
 				if (missTargetInfo.targets.size === 0) {
 					if (missTargetInfo.localSlugExcluded) {
 						pairDiagnostics.localSlugTargetsExcluded++;
@@ -987,7 +1136,7 @@ export function buildEvidenceCompareReport(
 						missing.add("pair-cross-course-ignored");
 						continue;
 					}
-					const answerTargetInfo = explicitGraphTargets(answer, answerMeta);
+					const answerTargetInfo = explicitGraphTargets(answer, answerKey, answerMeta);
 					if (answerTargetInfo.targets.size === 0) {
 						if (answerTargetInfo.localSlugExcluded) {
 							pairDiagnostics.localSlugTargetsExcluded++;
@@ -1123,6 +1272,7 @@ export function buildEvidenceCompareReport(
 			optimizedLinkedPairs,
 			...pairDiagnostics,
 		},
+		identityResolution,
 		missing: [...missing].sort(),
 		checks: {
 			readOnly: true,
