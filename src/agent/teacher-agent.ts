@@ -59,6 +59,14 @@ import { measureRequestFootprint } from "../core/request-footprint.ts";
 import { estimateContextTokens } from "../core/compaction.ts";
 import { createRequestObserver, type BeginObservation, type ObservationToken } from "./usage-observation.ts";
 import {
+	buildContextPrefix,
+	contextPrefixEnabled,
+	contextPrefixManifest,
+	type ContextPrefixManifest,
+	type ContextPrefixPart,
+	type ContextPrefixResult,
+} from "./context-prefix.ts";
+import {
 	composeInstructionsWithRules,
 	promptRulesEnabled,
 	type PracticeGateContext,
@@ -259,6 +267,9 @@ export interface AgentBuildOptions {
 	/** Phase 5 rule-ledger composition manifest (only when LH_CONTEXT_RULES=1).
 	 * Fixed enums/counts/ids only; never source prose or override text. */
 	onPromptRuleManifest?: (manifest: PromptRuleManifest) => void;
+	/** Phase 8 stable-prefix manifest (only when LH_CONTEXT_PREFIX=1).
+	 * Fixed enums/counts/hash/usage only; never prompt text or identifiers. */
+	onContextPrefixManifest?: (manifest: ContextPrefixManifest) => void;
 }
 
 /**
@@ -558,9 +569,41 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const problemTools = kind === "practice" && practice && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes, practice.budgetMinutes) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
-	const systemPrompt = contributions?.instructions.length
-		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
+	const pluginInstructions = contributions?.instructions ?? [];
+	const baselineSystemPrompt = pluginInstructions.length
+		? [builtinPrompt, ...pluginInstructions].join("\n\n---\n\n")
 		: builtinPrompt;
+	let systemPrompt = baselineSystemPrompt;
+	let contextPrefix: ContextPrefixResult | undefined;
+	const reportContextPrefix = (stage: "assembly" | "usage", usage?: unknown) => {
+		if (!contextPrefix) return;
+		try {
+			const manifest = contextPrefixManifest(contextPrefix, { stage, usage });
+			opts.onContextPrefixManifest?.(manifest);
+			if (opts.chatId) {
+				providerEventNote(opts.chatId, kind, `context-prefix-${stage} ${JSON.stringify(manifest)}`);
+			}
+		} catch { /* observation only */ }
+	};
+	if (contextPrefixEnabled()) {
+		try {
+			const parts: ContextPrefixPart[] = [];
+			if (composedPrompt) parts.push({ kind: "rules", text: composedPrompt });
+			if (dynamicNote) parts.push({ kind: "evidence", text: dynamicNote });
+			if (narrationGuard) parts.push({ kind: "runtime", text: SEND_TO_USER_DELIVERY_RULE });
+			for (const instruction of pluginInstructions) {
+				if (instruction) parts.push({ kind: "plugin", text: instruction });
+			}
+			const result = buildContextPrefix({ provider: engine.model.provider, parts });
+			// Conservative: only adopt the layout when it is byte-identical to
+			// the existing composed system prompt. Never rewrite prompt text.
+			if (result.text === baselineSystemPrompt) {
+				contextPrefix = result;
+				systemPrompt = result.text;
+				reportContextPrefix("assembly");
+			}
+		} catch { /* keep the original system prompt */ }
+	}
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).
@@ -780,7 +823,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	questionLedger?.bind(agent);
 	// ACP reports aggregate prompt usage after streamed tool-call snapshots
 	// have settled; its dedicated callback, not each snapshot, owns billing.
-	if ((opts.onUsage || observer) && !nativeAcp) {
+	if ((opts.onUsage || observer || contextPrefix) && !nativeAcp) {
 		agent.subscribe((event: AgentEvent) => {
 			if (event.type !== "message_end" || event.message.role !== "assistant") return;
 			const message = event.message as AssistantMessage;
@@ -799,6 +842,10 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 				} catch {
 					// Shadow observation must never block onUsage below.
 				}
+			}
+			if (contextPrefix) {
+				const measured = admitted && "usage" in message && (message.stopReason === "stop" || message.stopReason === "length" || message.stopReason === "toolUse");
+				reportContextPrefix("usage", measured ? (message as { usage?: unknown }).usage : undefined);
 			}
 			// A cancelled call is not a billed step (partial/estimated
 			// usage on an aborted message is not money spent).
