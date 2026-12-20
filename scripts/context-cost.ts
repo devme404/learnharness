@@ -20,7 +20,6 @@
  *     local Pi catalog (no credentials or network).
  */
 
-import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { JobRecord } from "../src/core/contracts.ts";
@@ -28,19 +27,16 @@ import {
 	buildContextCostReport,
 	type ContextCostReport,
 } from "../src/core/context-cost.ts";
-import {
-	emptyContextSourceStats,
-	type ContextSourceStats,
-} from "../src/core/context-replay.ts";
+import type { ContextSourceStats } from "../src/core/context-replay.ts";
 import { callCost, jobCost } from "../src/server/pricing.ts";
 import {
 	ContextReplayCliError,
 	readChatSource,
+	scanJsonSource,
 } from "./context-replay.ts";
 
 const DEFAULT_MAX_FILES = 500;
 const DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
-const JOB_FILENAME = /^[A-Za-z0-9_-]+\.json$/;
 
 export const HELP_TEXT = `Usage:
   tsx scripts/context-cost.ts --source <chats-dir> [--jobs <jobs-dir>] [--max-files <n>] [--max-bytes <n>]
@@ -155,42 +151,6 @@ function isSupportedJobRecord(value: unknown): value is JobRecord {
 	);
 }
 
-function readRegularFileNoFollow(filePath: string, maxBytes: number): string {
-	const constants = fs.constants;
-	const flags =
-		constants.O_RDONLY |
-		(constants.O_NOFOLLOW ?? 0) |
-		(constants.O_NONBLOCK ?? 0);
-	let fd: number;
-	try {
-		fd = fs.openSync(filePath, flags);
-	} catch {
-		throw new Error("file-open-failed");
-	}
-	try {
-		const stat = fs.fstatSync(fd);
-		if (!stat.isFile()) throw new Error("file-not-regular");
-		if (stat.size > maxBytes) throw new Error("file-too-large");
-		const buffer = Buffer.allocUnsafe(stat.size);
-		let offset = 0;
-		while (offset < stat.size) {
-			const bytesRead = fs.readSync(
-				fd,
-				buffer,
-				offset,
-				stat.size - offset,
-				offset,
-			);
-			if (bytesRead <= 0) break;
-			offset += bytesRead;
-		}
-		if (offset !== stat.size) throw new Error("file-short-read");
-		return buffer.toString("utf8");
-	} finally {
-		fs.closeSync(fd);
-	}
-}
-
 export interface JobSourceReadResult {
 	jobs: JobRecord[];
 	stats: ContextSourceStats;
@@ -202,81 +162,23 @@ export function readJobSource(
 	jobsDir: string,
 	options: { maxFiles?: number; maxBytes?: number } = {},
 ): JobSourceReadResult {
-	const maxFiles = options.maxFiles ?? DEFAULT_MAX_FILES;
-	const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-	const stats = emptyContextSourceStats();
-	let dirInfo: fs.Stats;
-	try {
-		dirInfo = fs.lstatSync(jobsDir);
-	} catch {
-		throw new ContextCostCliError("jobs-unavailable");
-	}
-	if (dirInfo.isSymbolicLink()) throw new ContextCostCliError("jobs-symlink");
-	if (!dirInfo.isDirectory()) throw new ContextCostCliError("jobs-not-directory");
-	let names: string[];
-	try {
-		names = fs.readdirSync(jobsDir);
-	} catch {
-		throw new ContextCostCliError("jobs-unreadable");
-	}
-	names.sort();
-	const jobs: JobRecord[] = [];
-	for (const name of names) {
-		stats.entries++;
-		const filePath = path.join(jobsDir, name);
-		let entryInfo: fs.Stats;
-		try {
-			entryInfo = fs.lstatSync(filePath);
-		} catch {
-			stats.skipped.readError++;
-			continue;
-		}
-		if (entryInfo.isSymbolicLink()) {
-			stats.skipped.symlink++;
-			continue;
-		}
-		if (!entryInfo.isFile()) {
-			stats.skipped.notRegular++;
-			continue;
-		}
-		if (!name.endsWith(".json")) {
-			stats.ignoredNonJson++;
-			continue;
-		}
-		stats.jsonCandidates++;
-		if (!JOB_FILENAME.test(name)) {
-			stats.skipped.invalidName++;
-			continue;
-		}
-		if (jobs.length >= maxFiles) {
-			stats.skipped.truncated++;
-			continue;
-		}
-		let text: string;
-		try {
-			text = readRegularFileNoFollow(filePath, maxBytes);
-		} catch (error) {
-			if (error instanceof Error && error.message === "file-too-large") {
-				stats.skipped.tooLarge++;
-			} else {
-				stats.skipped.readError++;
-			}
-			continue;
-		}
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(text) as unknown;
-		} catch {
-			stats.skipped.malformedJson++;
-			continue;
-		}
-		if (!isSupportedJobRecord(parsed)) {
-			stats.skipped.malformedRecord++;
-			continue;
-		}
-		jobs.push(parsed);
-	}
-	stats.filesRead = jobs.length;
+	const { records: jobs, stats } = scanJsonSource<
+		JobRecord,
+		ContextCostCliErrorCode
+	>(jobsDir, {
+		...options,
+		directoryErrors: {
+			unavailable: "jobs-unavailable",
+			symlink: "jobs-symlink",
+			notDirectory: "jobs-not-directory",
+			unreadable: "jobs-unreadable",
+		},
+		createError: (code) => new ContextCostCliError(code),
+		validate: (parsed) =>
+			isSupportedJobRecord(parsed)
+				? { accept: true, value: parsed }
+				: { accept: false, reason: "malformedRecord" },
+	});
 	return { jobs, stats };
 }
 

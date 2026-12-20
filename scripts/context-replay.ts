@@ -44,7 +44,7 @@ const DEFAULT_SCENARIOS_PATH = path.resolve(
 const DEFAULT_MAX_FILES = 500;
 const DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
 const SCENARIO_MAX_BYTES = 8 * 1024 * 1024;
-const CHAT_FILENAME = /^[A-Za-z0-9_-]+\.json$/;
+const JSON_FILENAME = /^[A-Za-z0-9_-]+\.json$/;
 
 export const HELP_TEXT = `Usage:
   tsx scripts/context-replay.ts scenarios [--scenarios <json>]
@@ -170,7 +170,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
 	return { mode, source, scenariosPath, maxFiles, maxBytes };
 }
 
-function readRegularFileNoFollow(filePath: string, maxBytes: number): string {
+export function readRegularFileNoFollow(
+	filePath: string,
+	maxBytes: number,
+): string {
 	const constants = fs.constants;
 	const flags =
 		constants.O_RDONLY |
@@ -209,6 +212,116 @@ function readRegularFileNoFollow(filePath: string, maxBytes: number): string {
 	} finally {
 		fs.closeSync(fd);
 	}
+}
+
+export type JsonSourceValidation<T> =
+	| { accept: true; value: T }
+	| { accept: false; reason: "unsupportedVersion" | "malformedRecord" };
+
+export interface JsonSourceScanOptions<T, C extends string> {
+	maxFiles?: number;
+	maxBytes?: number;
+	directoryErrors: {
+		unavailable: C;
+		symlink: C;
+		notDirectory: C;
+		unreadable: C;
+	};
+	createError: (code: C) => Error;
+	validate: (parsed: unknown) => JsonSourceValidation<T>;
+}
+
+/** Shared read-only bounded `*.json` directory scan. Never follows symlinks,
+ * never recurses and never writes; invalid entries are counted in stats. */
+export function scanJsonSource<T, C extends string>(
+	directory: string,
+	options: JsonSourceScanOptions<T, C>,
+): { records: T[]; stats: ContextSourceStats } {
+	const maxFiles = options.maxFiles ?? DEFAULT_MAX_FILES;
+	const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+	const stats = emptyContextSourceStats();
+	let dirInfo: fs.Stats;
+	try {
+		dirInfo = fs.lstatSync(directory);
+	} catch {
+		throw options.createError(options.directoryErrors.unavailable);
+	}
+	if (dirInfo.isSymbolicLink()) {
+		throw options.createError(options.directoryErrors.symlink);
+	}
+	if (!dirInfo.isDirectory()) {
+		throw options.createError(options.directoryErrors.notDirectory);
+	}
+	let names: string[];
+	try {
+		names = fs.readdirSync(directory);
+	} catch {
+		throw options.createError(options.directoryErrors.unreadable);
+	}
+	names.sort();
+
+	const records: T[] = [];
+	for (const name of names) {
+		stats.entries++;
+		const filePath = path.join(directory, name);
+		let entryInfo: fs.Stats;
+		try {
+			entryInfo = fs.lstatSync(filePath);
+		} catch {
+			stats.skipped.readError++;
+			continue;
+		}
+		if (entryInfo.isSymbolicLink()) {
+			stats.skipped.symlink++;
+			continue;
+		}
+		if (!entryInfo.isFile()) {
+			stats.skipped.notRegular++;
+			continue;
+		}
+		if (!name.endsWith(".json")) {
+			stats.ignoredNonJson++;
+			continue;
+		}
+		stats.jsonCandidates++;
+		if (!JSON_FILENAME.test(name)) {
+			stats.skipped.invalidName++;
+			continue;
+		}
+		if (records.length >= maxFiles) {
+			stats.skipped.truncated++;
+			continue;
+		}
+		let text: string;
+		try {
+			text = readRegularFileNoFollow(filePath, maxBytes);
+		} catch (error) {
+			if (
+				error instanceof ContextReplayCliError &&
+				error.code === "file-too-large"
+			) {
+				stats.skipped.tooLarge++;
+			} else {
+				stats.skipped.readError++;
+			}
+			continue;
+		}
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(text) as unknown;
+		} catch {
+			stats.skipped.malformedJson++;
+			continue;
+		}
+		const validation = options.validate(parsed);
+		if (!validation.accept) {
+			stats.skipped[validation.reason]++;
+			continue;
+		}
+		records.push(validation.value);
+	}
+	stats.filesRead = records.length;
+	return { records, stats };
 }
 
 export function readScenarioFixture(scenariosPath: string): unknown {
@@ -251,95 +364,35 @@ export function readChatSource(
 	sourceDir: string,
 	options: { maxFiles?: number; maxBytes?: number } = {},
 ): ReadChatSourceResult {
-	const maxFiles = options.maxFiles ?? DEFAULT_MAX_FILES;
-	const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-	const stats = emptyContextSourceStats();
-	let dirInfo: fs.Stats;
-	try {
-		dirInfo = fs.lstatSync(sourceDir);
-	} catch {
-		throw new ContextReplayCliError("source-unavailable");
-	}
-	if (dirInfo.isSymbolicLink()) throw new ContextReplayCliError("source-symlink");
-	if (!dirInfo.isDirectory()) throw new ContextReplayCliError("source-not-directory");
-
-	let names: string[];
-	try {
-		names = fs.readdirSync(sourceDir);
-	} catch {
-		throw new ContextReplayCliError("source-unreadable");
-	}
-	names.sort();
-
-	const records: ChatRecord[] = [];
-	for (const name of names) {
-		stats.entries++;
-		const filePath = path.join(sourceDir, name);
-		let entryInfo: fs.Stats;
-		try {
-			entryInfo = fs.lstatSync(filePath);
-		} catch {
-			stats.skipped.readError++;
-			continue;
-		}
-		if (entryInfo.isSymbolicLink()) {
-			stats.skipped.symlink++;
-			continue;
-		}
-		if (!entryInfo.isFile()) {
-			stats.skipped.notRegular++;
-			continue;
-		}
-		if (!name.endsWith(".json")) {
-			stats.ignoredNonJson++;
-			continue;
-		}
-		stats.jsonCandidates++;
-		if (!CHAT_FILENAME.test(name)) {
-			stats.skipped.invalidName++;
-			continue;
-		}
-		if (records.length >= maxFiles) {
-			stats.skipped.truncated++;
-			continue;
-		}
-		let text: string;
-		try {
-			text = readRegularFileNoFollow(filePath, maxBytes);
-		} catch (error) {
-			if (error instanceof ContextReplayCliError && error.code === "file-too-large") {
-				stats.skipped.tooLarge++;
-			} else {
-				stats.skipped.readError++;
-			}
-			continue;
-		}
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(text) as unknown;
-		} catch {
-			stats.skipped.malformedJson++;
-			continue;
-		}
-		if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-			const version = (parsed as { version?: unknown }).version;
+	return scanJsonSource<ChatRecord, ContextReplayCliErrorCode>(sourceDir, {
+		...options,
+		directoryErrors: {
+			unavailable: "source-unavailable",
+			symlink: "source-symlink",
+			notDirectory: "source-not-directory",
+			unreadable: "source-unreadable",
+		},
+		createError: (code) => new ContextReplayCliError(code),
+		validate: (parsed) => {
 			if (
-				typeof version === "number" &&
-				Number.isFinite(version) &&
-				version > CURRENT_CHAT_VERSION
+				typeof parsed === "object" &&
+				parsed !== null &&
+				!Array.isArray(parsed)
 			) {
-				stats.skipped.unsupportedVersion++;
-				continue;
+				const version = (parsed as { version?: unknown }).version;
+				if (
+					typeof version === "number" &&
+					Number.isFinite(version) &&
+					version > CURRENT_CHAT_VERSION
+				) {
+					return { accept: false, reason: "unsupportedVersion" };
+				}
 			}
-		}
-		if (!isSupportedChatRecord(parsed)) {
-			stats.skipped.malformedRecord++;
-			continue;
-		}
-		records.push(parsed);
-	}
-	stats.filesRead = records.length;
-	return { records, stats };
+			return isSupportedChatRecord(parsed)
+				? { accept: true, value: parsed }
+				: { accept: false, reason: "malformedRecord" };
+		},
+	});
 }
 
 export function main(argv: readonly string[]): number {

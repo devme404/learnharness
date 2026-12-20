@@ -36,6 +36,7 @@ import {
 	ContextReplayCliError,
 	parseArgs,
 	readChatSource,
+	readRegularFileNoFollow,
 } from "../scripts/context-replay.ts";
 
 const T0 = Date.parse("2026-03-01T10:00:00.000Z");
@@ -989,6 +990,78 @@ describe("Phase 0 baseline assembly and CLI", () => {
 			assert.equal(run.stderr.trim(), "context-replay: source-symlink");
 			assert.equal(run.stderr.includes(realSource), false);
 			assert.equal(run.stderr.includes(linkSource), false);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("counts every skipped source entry without following symlinks or exceeding bounds", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "context-replay-scan-"));
+		try {
+			const sourceDir = path.join(root, "source");
+			fs.mkdirSync(sourceDir);
+			fs.mkdirSync(path.join(sourceDir, "subdir.json"));
+			fs.writeFileSync(
+				path.join(sourceDir, "chat_good.json"),
+				JSON.stringify(simpleChat({ id: "chat_good" })),
+			);
+			fs.writeFileSync(path.join(sourceDir, "bad name.json"), "{}");
+			fs.writeFileSync(path.join(sourceDir, "notes.txt"), "{}");
+			fs.writeFileSync(path.join(sourceDir, "chat_broken.json"), "{");
+			fs.writeFileSync(
+				path.join(sourceDir, "chat_future.json"),
+				JSON.stringify(
+					simpleChat({ id: "chat_future", version: CURRENT_CHAT_VERSION + 1 }),
+				),
+			);
+			fs.writeFileSync(path.join(sourceDir, "chat_record.json"), "{}");
+			fs.symlinkSync(
+				path.join(sourceDir, "chat_good.json"),
+				path.join(sourceDir, "chat_link.json"),
+			);
+
+			const scanned = readChatSource(sourceDir);
+			assert.equal(scanned.records.length, 1);
+			assert.equal(scanned.stats.entries, 8);
+			assert.equal(scanned.stats.jsonCandidates, 5);
+			assert.equal(scanned.stats.ignoredNonJson, 1);
+			assert.equal(scanned.stats.filesRead, 1);
+			assert.equal(scanned.stats.skipped.notRegular, 1);
+			assert.equal(scanned.stats.skipped.invalidName, 1);
+			assert.equal(scanned.stats.skipped.malformedJson, 1);
+			assert.equal(scanned.stats.skipped.unsupportedVersion, 1);
+			assert.equal(scanned.stats.skipped.malformedRecord, 1);
+			assert.equal(scanned.stats.skipped.symlink, 1);
+
+			const truncated = readChatSource(sourceDir, { maxFiles: 1 });
+			assert.equal(truncated.records.length, 1);
+			assert.equal(truncated.stats.skipped.truncated, 1);
+
+			const sizeDir = path.join(root, "size");
+			fs.mkdirSync(sizeDir);
+			fs.writeFileSync(path.join(sizeDir, "chat_big.json"), "{\"id\":1}");
+			const sized = readChatSource(sizeDir, { maxBytes: 4 });
+			assert.equal(sized.records.length, 0);
+			assert.equal(sized.stats.skipped.tooLarge, 1);
+
+			assert.throws(
+				() => readRegularFileNoFollow(
+					path.join(sourceDir, "chat_link.json"),
+					1024,
+				),
+				(error: unknown) =>
+					error instanceof ContextReplayCliError &&
+					error.code === "file-open-failed",
+			);
+			assert.throws(
+				() => readRegularFileNoFollow(
+					path.join(sizeDir, "chat_big.json"),
+					4,
+				),
+				(error: unknown) =>
+					error instanceof ContextReplayCliError &&
+					error.code === "file-too-large",
+			);
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}

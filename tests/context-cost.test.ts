@@ -730,6 +730,47 @@ describe("Phase 1 offline cost CLI", () => {
 		);
 	});
 
+	it("counts job source skips and bounds with the shared read-only scanner", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-context-jobs-scan-"));
+		try {
+			fs.writeFileSync(path.join(root, "job_good.json"), JSON.stringify({ id: "job_good", kind: "demo" }));
+			fs.mkdirSync(path.join(root, "subdir.json"));
+			fs.writeFileSync(path.join(root, "bad name.json"), "{}");
+			fs.writeFileSync(path.join(root, "notes.txt"), "{}");
+			fs.writeFileSync(path.join(root, "job_broken.json"), "{");
+			fs.writeFileSync(path.join(root, "job_record.json"), "{}");
+			fs.symlinkSync(
+				path.join(root, "job_good.json"),
+				path.join(root, "job_link.json"),
+			);
+
+			const scanned = readJobSource(root);
+			assert.equal(scanned.jobs.length, 1);
+			assert.equal(scanned.stats.entries, 7);
+			assert.equal(scanned.stats.jsonCandidates, 4);
+			assert.equal(scanned.stats.ignoredNonJson, 1);
+			assert.equal(scanned.stats.filesRead, 1);
+			assert.equal(scanned.stats.skipped.notRegular, 1);
+			assert.equal(scanned.stats.skipped.invalidName, 1);
+			assert.equal(scanned.stats.skipped.malformedJson, 1);
+			assert.equal(scanned.stats.skipped.malformedRecord, 1);
+			assert.equal(scanned.stats.skipped.symlink, 1);
+
+			const truncated = readJobSource(root, { maxFiles: 1 });
+			assert.equal(truncated.jobs.length, 1);
+			assert.equal(truncated.stats.skipped.truncated, 1);
+
+			const sizeDir = path.join(root, "size");
+			fs.mkdirSync(sizeDir);
+			fs.writeFileSync(path.join(sizeDir, "job_big.json"), "{\"id\":1}");
+			const sized = readJobSource(sizeDir, { maxBytes: 4 });
+			assert.equal(sized.jobs.length, 0);
+			assert.equal(sized.stats.skipped.tooLarge, 1);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	it("reads explicit chats/jobs read-only, sanitizes output and reports fixed errors", () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-context-cost-"));
 		try {
