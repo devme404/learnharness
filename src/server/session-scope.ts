@@ -9,6 +9,7 @@
 
 import type {
   ChatRecord,
+  CrossScopeEdge,
   DerivedNodeState,
   GraphChain,
   ScopedGraphNode,
@@ -150,105 +151,225 @@ export function currentTeachingStep(record: Pick<ChatRecord, "messages" | "tree"
   return "teaching the session goal";
 }
 
+interface ScopedGraphReadCache {
+	tombstones(): TombstoneEntry[];
+	nodes(): ScopedGraphNode[];
+	chapters(): NaturalChapter[];
+	chains(): GraphChain[];
+	crossEdges(): CrossScopeEdge[];
+	reads(): number;
+}
+
+function createScopedGraphReadCache(deps?: ChatScopeDeps): ScopedGraphReadCache {
+	const graphStore = deps?.graphStore ?? stores.graphStore;
+	const curriculumStore = deps?.curriculumStore ?? stores.curriculumStore;
+	let cachedTombstones: TombstoneEntry[] | undefined;
+	let cachedNodes: ScopedGraphNode[] | undefined;
+	let cachedChapters: NaturalChapter[] | undefined;
+	let cachedChains: GraphChain[] | undefined;
+	let cachedCrossEdges: CrossScopeEdge[] | undefined;
+	let readCount = 0;
+	return {
+		tombstones() {
+			if (cachedTombstones === undefined) {
+				const hasReader = typeof (graphStore as { readTombstones?: unknown }).readTombstones === "function";
+				if (hasReader) readCount++;
+				cachedTombstones = readTombstones(graphStore);
+			}
+			return cachedTombstones;
+		},
+		nodes() {
+			if (cachedNodes === undefined) {
+				readCount++;
+				cachedNodes = readScopedNodes(graphStore);
+			}
+			return cachedNodes;
+		},
+		chapters() {
+			if (cachedChapters === undefined) {
+				try {
+					cachedChapters = curriculumStore.readCourses().chapters;
+				} catch {
+					// An unreadable curriculum leaves node.courseIds as the only evidence.
+					cachedChapters = [];
+				}
+			}
+			return cachedChapters;
+		},
+		chains() {
+			if (cachedChains === undefined) {
+				readCount++;
+				cachedChains = graphStore.readChains();
+			}
+			return cachedChains;
+		},
+		crossEdges() {
+			if (cachedCrossEdges === undefined) {
+				const store = graphStore as { readCrossEdges?: () => CrossScopeEdge[] };
+				if (typeof store.readCrossEdges === "function") {
+					readCount++;
+					cachedCrossEdges = store.readCrossEdges();
+				} else cachedCrossEdges = [];
+			}
+			return cachedCrossEdges;
+		},
+		reads: () => readCount,
+	};
+}
+
+function deriveDirectPrerequisite(
+	scope: ResolvedSessionScope,
+	record: Pick<ChatRecord, "messages">,
+	cache: ScopedGraphReadCache,
+	deps?: ChatScopeDeps,
+): { id: string; name: string; statement: string } | undefined {
+	if (scope.status !== "active" || !scope.graphReadable || scope.source === "material" || !scope.courseId) return undefined;
+	if (!scope.allowedNodeIds || scope.allowedNodeIds.size === 0) return undefined;
+	const tombstones = cache.tombstones();
+	const nodes = cache.nodes();
+	const chapters = cache.chapters();
+	// Replay this course's own ledger slice. Shared nodes never inherit another
+	// course's mastery, and a missing per-course state is "unseen" here rather
+	// than a reason to fall back to the global map.
+	const allowedNodeIds = courseNodeIdSet(
+		scope.courseId,
+		{ nodes, chapters },
+		tombstones,
+	);
+	const byId = new Map<string, ScopedGraphNode>();
+	for (const node of nodes) {
+		const id = resolveTombstoneChain(node.id, tombstones);
+		if (!allowedNodeIds.has(id)) continue;
+		if (!byId.has(id)) byId.set(id, node.id === id ? node : { ...node, id });
+	}
+	const currentTargetId =
+		scope.targetNodes.length === 1
+			? scope.targetNodes[0]!.id
+			: (() => {
+					for (let i = record.messages.length - 1; i >= 0; i--) {
+						const msg = record.messages[i]!;
+						if (msg.role !== "assistant") continue;
+						for (let j = msg.content.length - 1; j >= 0; j--) {
+							const block = msg.content[j]!;
+							if (block.type !== "toolCall" || (block.name !== "quiz" && block.name !== "explain")) continue;
+							const raw = (block.arguments as { nodeId?: unknown } | null | undefined)?.nodeId;
+							if (typeof raw === "string") {
+								const id = resolveTombstoneChain(raw, tombstones);
+								if (allowedNodeIds.has(id) && scope.targetNodes.some((n) => n.id === id)) {
+									return id;
+								}
+							}
+						}
+					}
+					return scope.targetNodes[0]?.id;
+				})();
+	if (!currentTargetId || !allowedNodeIds.has(currentTargetId)) return undefined;
+	const chains = cache.chains();
+	const incoming: string[] = [];
+	for (const chain of chains) {
+		const conclusion = resolveTombstoneChain(chain.conclusion, tombstones);
+		if (conclusion !== currentTargetId || !allowedNodeIds.has(conclusion)) continue;
+		// The whole reasoning line must stay inside this course. A mixed-course
+		// chain is not a legal one-hop prerequisite.
+		const premises = chain.premises.map((premise) =>
+			resolveTombstoneChain(premise, tombstones),
+		);
+		if (premises.some((id) => !allowedNodeIds.has(id))) continue;
+		for (const id of premises) {
+			if (id === currentTargetId || incoming.includes(id)) continue;
+			incoming.push(id);
+		}
+	}
+	if (incoming.length === 0) return undefined;
+	const events = deps?.epistemicStore?.readEvents() ?? stores.epistemicStore.readEvents();
+	const crossEdges = courseScopedCrossEdges(
+		cache.crossEdges(),
+		allowedNodeIds,
+		tombstones,
+	);
+	const states = replayEpistemicState(
+		events,
+		tombstones,
+		crossEdges,
+		Date.now(),
+		{ courseId: scope.courseId, allowedNodeIds },
+	);
+	for (const id of incoming) {
+		if (scope.targetNodes.some((target) => target.id === id)) continue;
+		const node = byId.get(id);
+		if (!node) continue;
+		if (node.nodeRole === "supporting") continue;
+		const state: DerivedNodeState | undefined = states.get(id);
+		if (state && (state.grounding === "multiply_grounded" || (state.tier >= 2 && state.fsrs.stability >= 3))) continue;
+		return { id, name: node.name, statement: node.statement };
+	}
+	return undefined;
+}
+
 /**
  * Select at most one direct, same-course, unmastered, non-supporting
  * prerequisite for the current target. Material/restricted scopes get none.
  */
 export function selectDirectPrerequisite(
-  scope: ResolvedSessionScope,
-  record: Pick<ChatRecord, "messages">,
-  deps?: ChatScopeDeps,
+	scope: ResolvedSessionScope,
+	record: Pick<ChatRecord, "messages">,
+	deps?: ChatScopeDeps,
 ): { id: string; name: string; statement: string } | undefined {
-  if (scope.status !== "active" || scope.source === "material" || !scope.courseId) return undefined;
-  if (!scope.allowedNodeIds || scope.allowedNodeIds.size === 0) return undefined;
-  const graphStore = deps?.graphStore ?? stores.graphStore;
-  const curriculumStore = deps?.curriculumStore ?? stores.curriculumStore;
-  const tombstones = readTombstones(graphStore);
-  const nodes = readScopedNodes(graphStore);
-  const chapters = (() => {
-    try {
-      return curriculumStore.readCourses().chapters;
-    } catch {
-      // An unreadable curriculum leaves node.courseIds as the only evidence.
-      return [];
-    }
-  })();
-  // Replay this course's own ledger slice. Shared nodes never inherit another
-  // course's mastery, and a missing per-course state is "unseen" here rather
-  // than a reason to fall back to the global map.
-  const allowedNodeIds = courseNodeIdSet(
-    scope.courseId,
-    { nodes, chapters },
-    tombstones,
-  );
-  const byId = new Map<string, ScopedGraphNode>();
-  for (const node of nodes) {
-    const id = resolveTombstoneChain(node.id, tombstones);
-    if (!allowedNodeIds.has(id)) continue;
-    if (!byId.has(id)) byId.set(id, node.id === id ? node : { ...node, id });
-  }
-  const currentTargetId =
-    scope.targetNodes.length === 1
-      ? scope.targetNodes[0]!.id
-      : (() => {
-          for (let i = record.messages.length - 1; i >= 0; i--) {
-            const msg = record.messages[i]!;
-            if (msg.role !== "assistant") continue;
-            for (let j = msg.content.length - 1; j >= 0; j--) {
-              const block = msg.content[j]!;
-              if (block.type !== "toolCall" || (block.name !== "quiz" && block.name !== "explain")) continue;
-              const raw = (block.arguments as { nodeId?: unknown } | null | undefined)?.nodeId;
-              if (typeof raw === "string") {
-                const id = resolveTombstoneChain(raw, tombstones);
-                if (allowedNodeIds.has(id) && scope.targetNodes.some((n) => n.id === id)) {
-                  return id;
-                }
-              }
-            }
-          }
-          return scope.targetNodes[0]?.id;
-        })();
-  if (!currentTargetId || !allowedNodeIds.has(currentTargetId)) return undefined;
-  const chains = graphStore.readChains();
-  const incoming: string[] = [];
-  for (const chain of chains) {
-    const conclusion = resolveTombstoneChain(chain.conclusion, tombstones);
-    if (conclusion !== currentTargetId || !allowedNodeIds.has(conclusion)) continue;
-    // The whole reasoning line must stay inside this course. A mixed-course
-    // chain is not a legal one-hop prerequisite.
-    const premises = chain.premises.map((premise) =>
-      resolveTombstoneChain(premise, tombstones),
-    );
-    if (premises.some((id) => !allowedNodeIds.has(id))) continue;
-    for (const id of premises) {
-      if (id === currentTargetId || incoming.includes(id)) continue;
-      incoming.push(id);
-    }
-  }
-  if (incoming.length === 0) return undefined;
-  const events = deps?.epistemicStore?.readEvents() ?? stores.epistemicStore.readEvents();
-  const crossEdges = courseScopedCrossEdges(
-    graphStore.readCrossEdges?.() ?? [],
-    allowedNodeIds,
-    tombstones,
-  );
-  const states = replayEpistemicState(
-    events,
-    tombstones,
-    crossEdges,
-    Date.now(),
-    { courseId: scope.courseId, allowedNodeIds },
-  );
-  for (const id of incoming) {
-    if (scope.targetNodes.some((target) => target.id === id)) continue;
-    const node = byId.get(id);
-    if (!node) continue;
-    if (node.nodeRole === "supporting") continue;
-    const state: DerivedNodeState | undefined = states.get(id);
-    if (state && (state.grounding === "multiply_grounded" || (state.tier >= 2 && state.fsrs.stability >= 3))) continue;
-    return { id, name: node.name, statement: node.statement };
-  }
-  return undefined;
+	return deriveDirectPrerequisite(scope, record, createScopedGraphReadCache(deps), deps);
+}
+
+/** Reuse one cached authorized graph read for both the optional helper and
+ * the Phase 4 projection inputs. Tombstones resolve every endpoint; mixed or
+ * out-of-scope chains/edges are filtered before the pure projector sees them. */
+export interface ScopedTurnGraphSession {
+	directPrerequisite?: { id: string; name: string; statement: string };
+	resolveNodeId(id: string): string;
+	projectionGraph(): {
+		chains: GraphChain[];
+		crossEdges: CrossScopeEdge[];
+	};
+	extraReads(): number;
+}
+
+export function openScopedTurnGraph(
+	record: Pick<ChatRecord, "messages">,
+	scope: ResolvedSessionScope,
+	options: { includeHelper?: boolean; deps?: ChatScopeDeps } = {},
+): ScopedTurnGraphSession {
+	const cache = createScopedGraphReadCache(options.deps);
+	const helper = options.includeHelper === false
+		? undefined
+		: deriveDirectPrerequisite(scope, record, cache, options.deps);
+	const readsAfterHelper = cache.reads();
+	const resolveNodeId = (id: string): string => resolveTombstoneChain(id, cache.tombstones());
+	return {
+		...(helper ? { directPrerequisite: helper } : {}),
+		resolveNodeId,
+		projectionGraph() {
+			const tombstones = cache.tombstones();
+			const allowed = scope.allowedNodeIds;
+			const chains: GraphChain[] = [];
+			for (const chain of cache.chains()) {
+				const conclusion = resolveTombstoneChain(chain.conclusion, tombstones);
+				const premises = chain.premises.map((premise) => resolveTombstoneChain(premise, tombstones));
+				// Keep chains whose conclusion is authorized even when a premise
+				// is not: the pure projector observes the mixed-authorization
+				// chain and conservatively falls back instead of silently
+				// dropping an authorized prerequisite.
+				if (allowed !== null && !allowed.has(conclusion)) continue;
+				chains.push({ ...chain, premises, conclusion });
+			}
+			const crossEdges: CrossScopeEdge[] = [];
+			for (const edge of cache.crossEdges()) {
+				const fromNodeId = resolveTombstoneChain(edge.fromNodeId, tombstones);
+				const toNodeId = resolveTombstoneChain(edge.toNodeId, tombstones);
+				if (allowed !== null && (!allowed.has(fromNodeId) || !allowed.has(toNodeId))) continue;
+				crossEdges.push({ ...edge, fromNodeId, toNodeId });
+			}
+			return { chains, crossEdges };
+		},
+		extraReads: () => cache.reads() - readsAfterHelper,
+	};
 }
 
 /** Complete scope note for one turn (scope + optional helper + current step). */

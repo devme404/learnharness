@@ -914,9 +914,17 @@ export function explicitNodeSessionContext(
 
 // ─── Prompt block & tool scope ───────────────────────────────────────────────
 
+export interface SessionScopePromptProjection {
+	target: { id: string; name: string };
+	prerequisites: ReadonlyArray<{ id: string; name: string }>;
+	confusions: ReadonlyArray<{ id: string; name: string }>;
+	omittedNodeCount: number;
+}
+
 export interface SessionScopePromptOptions {
 	helper?: { id: string; name: string; statement: string };
 	currentStep?: string;
+	projection?: SessionScopePromptProjection;
 }
 
 /** Short, fixed per-turn scope block appended to the agent prompt. The model
@@ -952,12 +960,29 @@ export function buildSessionScopePrompt(
 			"Use only the quoted selected passage already in the session context and ordinary basic definitions. Do not read the rest of the PDF/file/directory or bring in adjacent pages, other selections or other sources.",
 		);
 	} else if (scope.source === "course") {
-		lines.push(
-			"Allowed nodes: only nodes bound to this course (listed below). Do not select a chapter automatically or expand the entire course into a teaching plan.",
-			...(scope.targetNodes.length
-				? [`Course nodes: ${scope.targetNodes.map((n) => `${n.name} (${n.id})`).join("; ")}`]
-				: []),
-		);
+		if (options.projection) {
+			const projection = options.projection;
+			lines.push(
+				"Allowed nodes: only nodes bound to this course (the full authorized course scope is unchanged). Do not select a chapter automatically or expand the entire course into a teaching plan.",
+				`Verified current target: ${projection.target.name} (${projection.target.id})`,
+				...(projection.prerequisites.length
+					? [`Authorized direct prerequisites: ${projection.prerequisites.map((n) => `${n.name} (${n.id})`).join("; ")}`]
+					: []),
+				...(projection.confusions.length
+					? [`Confirmed confusions / homonym distinctions: ${projection.confusions.map((n) => `${n.name} (${n.id})`).join("; ")}`]
+					: []),
+				...(projection.omittedNodeCount > 0
+					? [`Other authorized course nodes not listed in this execution view: ${projection.omittedNodeCount}. Use available session lookup tools only if needed; never read outside this course.`]
+					: []),
+			);
+		} else {
+			lines.push(
+				"Allowed nodes: only nodes bound to this course (listed below). Do not select a chapter automatically or expand the entire course into a teaching plan.",
+				...(scope.targetNodes.length
+					? [`Course nodes: ${scope.targetNodes.map((n) => `${n.name} (${n.id})`).join("; ")}`]
+					: []),
+			);
+		}
 	} else if (scope.targetNodes.length > 0) {
 		lines.push(
 			`Allowed target nodes: ${scope.targetNodes.map((n) => `${n.name} (${n.id})`).join("; ")}`,

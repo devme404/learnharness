@@ -1373,7 +1373,20 @@ export async function handleChatInput(
 		: record.learningContext?.budgetMinutes;
 	const dynamicNotes: string[] = [];
 	const evidenceOptimized = recentEvidenceOptimizationEnabled();
-	const scopeContext = buildTurnScopeContext(record, resolvedScope, { optimized: evidenceOptimized });
+	const scopeContext = buildTurnScopeContext(record, resolvedScope, {
+		optimized: evidenceOptimized,
+		messages: agentMessages,
+		provider: engine.model.provider || conversation.provider,
+		// Conservative lookup check: only the built-in agent path can confirm
+		// the map readers (injected buildAgent factories and graph/narrow-scope
+		// gates cannot), so anything unconfirmed falls back to full scope.
+		canLookup: !buildAgent && graphToolsEnabled(effective) && !narrowScope,
+	});
+	if (scopeContext.manifest) {
+		// Reuse the existing provider-event debug output (LH_PROVIDER_EVENTS=1);
+		// the manifest contains only enums/numbers and no user content.
+		providerEventNote(chatId, "turn", `scope-manifest ${JSON.stringify(scopeContext.manifest)}`);
+	}
 	const directPrerequisite = scopeContext.directPrerequisite;
 	if (scopeContext.note) dynamicNotes.push(scopeContext.note);
 	if (isTeachSession && !teaching) {
