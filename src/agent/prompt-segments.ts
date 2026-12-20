@@ -50,6 +50,23 @@ function overrideFileFor(segmentPath: string): string {
 	return path.join(PROMPTS_OVERRIDE_DIR, ...segmentPath.split("/"));
 }
 
+/** Static source cache keyed by file identity+mtime+size. Source edits still
+ *  take effect on the next composition instead of staying stale forever. */
+const sourceCache = new Map<string, { stamp: string; text: string }>();
+function readSourceText(file: string): string {
+	try {
+		const stat = fs.statSync(file);
+		const stamp = `${stat.mtimeMs}:${stat.size}`;
+		const cached = sourceCache.get(file);
+		if (cached && cached.stamp === stamp) return cached.text;
+		const text = fs.readFileSync(file, "utf-8");
+		sourceCache.set(file, { stamp, text });
+		return text;
+	} catch {
+		return ""; // source unreadable — the agent loader would crash anyway
+	}
+}
+
 /** Read one override file, or null when absent/invalid — the composition
  *  side's reader (the store's readOverride is the same mirror layout,
  *  kept separate because the layers may not import each other). */
@@ -104,24 +121,26 @@ export function listSourceSegments(agent: PromptAgent): Array<{ path: string; sh
  * text, override text, and effective switch state. `switches` is the
  * settings record's agent.prompts map (absent key = off); enabled =
  * switch on AND the override file exists.
+ *
+ * Composition can pass `readDisabledOverrides: false` so disabled override
+ * files are not read on every turn (Settings/UI reads keep the default true
+ * because it mirrors the on-disk override text).
  */
 export function effectivePromptSegments(
 	agent: PromptAgent,
 	switches: Record<string, boolean>,
+	options: { readDisabledOverrides?: boolean } = {},
 ): PromptSegmentInfo[] {
+	const readDisabledOverrides = options.readDisabledOverrides !== false;
 	return listSourceSegments(agent).map((segment) => {
-		let sourceText: string;
-		try {
-			sourceText = fs.readFileSync(segment.file, "utf-8");
-		} catch {
-			sourceText = ""; // source unreadable — the agent loader would crash anyway
-		}
-		const overrideText = readPromptOverride(segment.path);
+		const sourceText = readSourceText(segment.file);
+		const switchOn = switches[segment.path] === true;
+		const overrideText = switchOn || readDisabledOverrides ? readPromptOverride(segment.path) : null;
 		return {
 			path: segment.path,
 			sourceText,
 			overrideText,
-			enabled: switches[segment.path] === true && overrideText !== null,
+			enabled: switchOn && overrideText !== null,
 			shared: segment.shared,
 		};
 	});

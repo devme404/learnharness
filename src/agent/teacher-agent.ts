@@ -16,6 +16,8 @@ import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
 import { effectivePromptSegments, SAVED_SESSION_EVIDENCE_SEGMENT } from "./prompt-segments.ts";
+import type { PromptSegmentInfo } from "../core/prompt-segments.ts";
+import { applyToolGuidance, toolGuidanceEnabled } from "./tool-guidance.ts";
 import {
 	askUserQuestionTool,
 	createCodeDefenseTools,
@@ -115,23 +117,41 @@ const FREE_EXPLORE_ROLE_INSTRUCTIONS =
 // the static-file seam; the local fragment discovery helpers are retired.
 
 /** Compose source/override segments in discovery order. Tool-gated doctrine
- * follows actual registration, including any override at that segment key. */
-export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>, hasSessionMemory = false): string {
+ * follows actual registration, including any override at that segment key.
+ * Phase 2 source gating is opt-in via LH_CONTEXT_TOOL_GUIDANCE=1 and only
+ * applies to source fragments (enabled overrides stay verbatim). */
+export function composeInstructions(
+	kind: AgentKind,
+	switches?: Record<string, boolean>,
+	hasSessionMemory = false,
+	registeredTools?: readonly string[],
+): string {
+	const guidance = registeredTools && toolGuidanceEnabled()
+		? {
+				agent: kind === "prober" ? ("prober" as const) : kind === "practice" ? ("practice" as const) : ("teacher" as const),
+				tools: new Set(registeredTools),
+			}
+		: undefined;
+	const effectiveText = (segment: PromptSegmentInfo): string => {
+		if (segment.enabled) return segment.overrideText!;
+		return guidance ? applyToolGuidance(segment.path, segment.sourceText, guidance) : segment.sourceText;
+	};
+	const composeOptions = { readDisabledOverrides: false };
 	if (kind === "code_defense" || kind === "free_explore") {
-		const baseSegments = effectivePromptSegments("teacher", switches ?? {}).filter((s) =>
+		const baseSegments = effectivePromptSegments("teacher", switches ?? {}, composeOptions).filter((s) =>
 			SIDECAR_BASE_SEGMENT_PATHS.has(s.path),
 		);
 		const roleText =
 			kind === "code_defense" ? CODE_DEFENSE_ROLE_INSTRUCTIONS : FREE_EXPLORE_ROLE_INSTRUCTIONS;
 		return [
-			...baseSegments.map((s) => (s.enabled ? s.overrideText! : s.sourceText).trim()).filter(Boolean),
+			...baseSegments.map((s) => effectiveText(s).trim()).filter(Boolean),
 			roleText,
 		].join("\n\n---\n\n");
 	}
-	const segments = effectivePromptSegments(kind, switches ?? {});
+	const segments = effectivePromptSegments(kind, switches ?? {}, composeOptions);
 	return segments
 		.filter(segment => hasSessionMemory || segment.path !== SAVED_SESSION_EVIDENCE_SEGMENT)
-		.map((s) => (s.enabled ? s.overrideText! : s.sourceText))
+		.map(effectiveText)
 		.map((t) => t.trim())
 		.filter(Boolean)
 		.join("\n\n---\n\n");
@@ -392,9 +412,12 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			: []),
 		...(memory ? [createQuerySessionsTool(memory.query), createGrepSessionsTool(memory.grep)] : []),
 	];
-	const composedPrompt = opts.promptSwitches || memory
-		? composeInstructions(kind, opts.promptSwitches, !!memory)
-		: composedInstructions[kind]!;
+	const builtinToolNames = builtinTools.map((tool) => tool.name);
+	const composedPrompt = toolGuidanceEnabled()
+		? composeInstructions(kind, opts.promptSwitches, !!memory, builtinToolNames)
+		: opts.promptSwitches || memory
+			? composeInstructions(kind, opts.promptSwitches, !!memory)
+			: composedInstructions[kind]!;
 	const dynamicNote = opts.dynamicContextNote?.trim();
 	const promptWithDynamicNote = dynamicNote
 		? `${composedPrompt}\n\n---\n\n${dynamicNote}`
