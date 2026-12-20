@@ -102,6 +102,21 @@ export const CONTEXT_BLIND_REVIEW_PROTOCOL = {
 	realModelQualityConclusion: "not-established",
 } as const;
 
+/** Reproducible, content-free version manifest for the frozen Phase 0 base. */
+export const CONTEXT_BASELINE_VERSION_MANIFEST = {
+	baselineLock: "f9b695d9",
+	baselineVersion: CONTEXT_BASELINE_VERSION,
+	chatSchemaVersion: CURRENT_CHAT_VERSION,
+	scenarioCount: CONTEXT_EXPECTED_SCENARIO_COUNT,
+	qualityDimensionCount: CONTEXT_QUALITY_DIMENSIONS.length,
+	categoryCount: CONTEXT_QUALITY_CATEGORY_EXPECTATIONS.length,
+	blindReviewProtocolVersion: CONTEXT_BLIND_REVIEW_PROTOCOL.version,
+	followUpWindowMs: {
+		h24: MODEL_EFFECTIVENESS_FOLLOW_UP_24H_MS,
+		d7: MODEL_EFFECTIVENESS_FOLLOW_UP_7D_MS,
+	},
+} as const;
+
 const SCENARIO_SOURCES = ["synthetic", "real_history", "other", "missing"] as const;
 const EVIDENCE_KINDS = [
 	"learner_text",
@@ -384,8 +399,20 @@ export function projectReplaySnapshot(
 ): ReplaySnapshotProjection {
 	const missing = new Set<string>();
 	const rawMessages = Array.isArray(record.messages) ? record.messages : [];
-	const end = Math.max(0, Math.min(endIndex, rawMessages.length - 1));
-	const messages = rawMessages.slice(0, end + 1);
+	const validEnd =
+		Number.isInteger(endIndex) &&
+		endIndex >= 0 &&
+		endIndex < rawMessages.length;
+	let end: number;
+	if (validEnd) {
+		end = endIndex;
+	} else {
+		missing.add("message-index-out-of-range");
+		end = Number.isInteger(endIndex)
+			? Math.max(-1, Math.min(endIndex, rawMessages.length - 1))
+			: -1;
+	}
+	const messages = end >= 0 ? rawMessages.slice(0, end + 1) : [];
 	const currentMessage = messages[messages.length - 1] as
 		| { timestamp?: unknown }
 		| undefined;
@@ -426,27 +453,41 @@ export function projectReplaySnapshot(
 
 	let futureSideMessagesDropped = 0;
 	let sideMessagesMissingTimestamp = 0;
-	let sideChatsInvalid = false;
 	let filteredSideChats: SideChatThread[] | undefined;
 	if (record.sideChats !== undefined) {
 		if (!Array.isArray(record.sideChats)) {
-			sideChatsInvalid = true;
 			missing.add("side-chats-invalid");
+			filteredSideChats = [];
 		} else {
 			const keptThreads: SideChatThread[] = [];
 			for (const thread of record.sideChats) {
 				if (!isRecord(thread) || !Array.isArray(thread.messages)) {
-					sideChatsInvalid = true;
 					missing.add("side-chats-invalid");
+					continue;
+				}
+				const threadCreatedAtMs = parseTimestampMs(thread.createdAt);
+				if (threadCreatedAtMs === null) {
+					missing.add("side-thread-timestamp");
+					continue;
+				}
+				if (cutoffMs === null || threadCreatedAtMs > cutoffMs) {
+					futureSideMessagesDropped += thread.messages.length;
 					continue;
 				}
 				const anchorMessageId = isRecord(thread.anchor)
 					? thread.anchor.messageId
 					: undefined;
+				if (
+					typeof anchorMessageId === "string" &&
+					anchorMessageId.length > 0 &&
+					!includedIds.has(anchorMessageId)
+				) {
+					futureSideMessagesDropped += thread.messages.length;
+					continue;
+				}
 				const keptMessages: SideChatThread["messages"] = [];
 				for (const sideMessage of thread.messages) {
 					if (!isRecord(sideMessage)) {
-						sideChatsInvalid = true;
 						missing.add("side-chats-invalid");
 						continue;
 					}
@@ -460,21 +501,19 @@ export function projectReplaySnapshot(
 						futureSideMessagesDropped++;
 						continue;
 					}
-					if (
-						typeof anchorMessageId === "string" &&
-						anchorMessageId.length > 0 &&
-						!includedIds.has(anchorMessageId)
-					) {
-						futureSideMessagesDropped++;
-						continue;
-					}
 					keptMessages.push(sideMessage);
 				}
 				if (keptMessages.length > 0) {
-					const { contextSnapshot: _legacySnapshot, ...threadWithoutLegacy } =
-						thread;
+					const {
+						contextSnapshot: _legacySnapshot,
+						open: _undatedOpen,
+						...threadMetadata
+					} = thread;
+					if (typeof thread.open === "boolean") {
+						missing.add("side-thread-open-undated");
+					}
 					keptThreads.push({
-						...threadWithoutLegacy,
+						...threadMetadata,
 						messages: keptMessages,
 					} as SideChatThread);
 				}
@@ -483,27 +522,25 @@ export function projectReplaySnapshot(
 		}
 	}
 
+	if (record.title) missing.add("title-undated");
+	if (record.settings !== undefined) missing.add("settings-undated");
 	const cutoffIso =
 		cutoffMs !== null
 			? new Date(cutoffMs).toISOString()
 			: (record.createdAt ?? "");
 	const snapshotRecord: ChatRecord = {
 		id: record.id,
-		title: record.title,
+		// Final title/settings have no historical timestamp; keep them missing.
+		title: "",
 		createdAt: record.createdAt,
 		updatedAt: cutoffIso,
 		messages: includedMessages,
 		...(record.kind !== undefined ? { kind: record.kind } : {}),
-		...(record.settings !== undefined ? { settings: record.settings } : {}),
 		...(record.learningContext !== undefined
 			? { learningContext: record.learningContext }
 			: {}),
 		...(record.sideChats !== undefined
-			? {
-					sideChats: sideChatsInvalid
-						? (record.sideChats as unknown as SideChatThread[])
-						: (filteredSideChats ?? []),
-				}
+			? { sideChats: filteredSideChats ?? [] }
 			: {}),
 	};
 
@@ -1176,6 +1213,7 @@ export function emptyContextSourceStats(): ContextSourceStats {
 export interface Phase0BaselineReport {
 	kind: typeof CONTEXT_BASELINE_KIND;
 	baselineVersion: typeof CONTEXT_BASELINE_VERSION;
+	versionManifest: typeof CONTEXT_BASELINE_VERSION_MANIFEST;
 	scenarios: ContextQualityScenarioReport;
 	replay: {
 		source: ContextSourceStats;
@@ -1254,6 +1292,7 @@ export function buildPhase0BaselineReport(
 	return {
 		kind: CONTEXT_BASELINE_KIND,
 		baselineVersion: CONTEXT_BASELINE_VERSION,
+		versionManifest: CONTEXT_BASELINE_VERSION_MANIFEST,
 		scenarios,
 		replay: {
 			source: input.source,
@@ -1286,9 +1325,17 @@ export function isSupportedChatRecord(
 	if (!isRecord(value)) return false;
 	if (!isNonEmptyString(value.id)) return false;
 	if (!Array.isArray(value.messages)) return false;
-	if (typeof value.version === "number") {
-		if (!Number.isFinite(value.version)) return false;
-		if (value.version > CURRENT_CHAT_VERSION) return false;
+	if (value.version !== undefined) {
+		if (typeof value.version !== "number" || !Number.isFinite(value.version)) {
+			return false;
+		}
+		if (
+			!Number.isSafeInteger(value.version) ||
+			value.version < 1 ||
+			value.version > CURRENT_CHAT_VERSION
+		) {
+			return false;
+		}
 	}
 	return true;
 }

@@ -12,17 +12,21 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { CURRENT_CHAT_VERSION } from "../src/core/contracts.ts";
 import type {
 	CallUsage,
 	ChatRecord,
 	EpistemicEvent,
+	SideChatThread,
 } from "../src/core/contracts.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import {
 	buildPhase0BaselineReport,
+	CONTEXT_BASELINE_VERSION_MANIFEST,
 	CONTEXT_QUALITY_CATEGORY_EXPECTATIONS,
 	CONTEXT_QUALITY_DIMENSIONS,
 	emptyContextSourceStats,
+	projectReplaySnapshot,
 	replayChatRecord,
 	summarizeActualUsage,
 	summarizeContextScenarios,
@@ -277,6 +281,28 @@ describe("as-of-message deterministic replay", () => {
 		mutatedFuture.sideChats![0]!.messages[1]!.text =
 			"MUTATED_SIDE_FUTURE";
 		mutatedFuture.updatedAt = iso(T0 + 999 * SECOND);
+		mutatedFuture.title = "MUTATED_FUTURE_TITLE";
+		mutatedFuture.settings = { teachingPace: "intense" };
+		mutatedFuture.sideChats![0]!.open = true;
+		mutatedFuture.sideChats!.push({
+			id: "side_future_thread",
+			open: true,
+			createdAt: iso(T0 + 5 * SECOND),
+			anchor: {
+				messageId: "m2",
+				partId: "m2-t1",
+				blockIndex: 0,
+				blockText: "SECRET_REPLY",
+			},
+			messages: [
+				{
+					id: "sm_future",
+					role: "user",
+					text: "SECRET_LATE_THREAD",
+					at: iso(T0 + 5 * SECOND),
+				},
+			],
+		});
 		const afterFutureMutation = replayChatRecord(mutatedFuture);
 		assert.equal(
 			before.snapshots[0]?.digest,
@@ -299,6 +325,100 @@ describe("as-of-message deterministic replay", () => {
 			before.snapshots[0]?.digest,
 			afterPastMutation.snapshots[0]?.digest,
 		);
+	});
+
+	it("filters malformed side chats instead of backfilling raw record threads", () => {
+		const record = sideChatRecord();
+		record.sideChats!.unshift({
+			id: "SECRET_MALFORMED_THREAD",
+			messages: "SECRET_MALFORMED_MESSAGES",
+		} as unknown as SideChatThread);
+		record.sideChats!.push({
+			id: "SECRET_LATE_THREAD_ID",
+			open: true,
+			createdAt: iso(T0 + 9 * SECOND),
+			anchor: {
+				messageId: "m2",
+				partId: "m2-t1",
+				blockIndex: 0,
+				blockText: "SECRET_REPLY",
+			},
+			messages: [
+				{
+					id: "late",
+					role: "user",
+					text: "SECRET_LATE_THREAD_TEXT",
+					at: iso(T0 + 9 * SECOND),
+				},
+			],
+		});
+		const projection = projectReplaySnapshot(record, 1);
+		assert.ok(projection.missing.includes("side-chats-invalid"));
+		assert.equal(projection.snapshotRecord.sideChats?.length, 1);
+		const serialized = JSON.stringify(projection.snapshotRecord);
+		assert.doesNotMatch(
+			serialized,
+			/SECRET_MALFORMED_THREAD|SECRET_MALFORMED_MESSAGES|SECRET_LATE_THREAD/,
+		);
+
+		const nonArray = structuredClone(record) as unknown as Record<string, unknown>;
+		nonArray.sideChats = {
+			SECRET_RAW_SIDE: "SECRET_RAW_SIDE_TEXT",
+		};
+		const empty = projectReplaySnapshot(nonArray as unknown as ChatRecord, 1);
+		assert.ok(empty.missing.includes("side-chats-invalid"));
+		assert.deepEqual(empty.snapshotRecord.sideChats, []);
+		assert.doesNotMatch(
+			JSON.stringify(empty.snapshotRecord),
+			/SECRET_RAW_SIDE/,
+		);
+	});
+
+	it("omits undated final metadata and rejects missing thread timestamps and out-of-range indices", () => {
+		const record = sideChatRecord();
+		record.title = "SECRET_FINAL_TITLE";
+		record.settings = { teachingPace: "intense" };
+		const projection = projectReplaySnapshot(record, 1);
+		assert.equal(projection.snapshotRecord.title, "");
+		assert.equal("settings" in projection.snapshotRecord, false);
+		assert.equal("open" in projection.snapshotRecord.sideChats![0]!, false);
+		assert.ok(projection.missing.includes("title-undated"));
+		assert.ok(projection.missing.includes("settings-undated"));
+		assert.ok(projection.missing.includes("side-thread-open-undated"));
+		assert.doesNotMatch(JSON.stringify(projection.snapshotRecord), /SECRET_FINAL_TITLE|intense/);
+
+		const mutated = structuredClone(record);
+		mutated.title = "SECRET_MUTATED_TITLE";
+		mutated.settings = { thinkingLevel: "high" };
+		mutated.sideChats![0]!.open = true;
+		mutated.sideChats![0]!.contextSnapshot = [
+			{
+				id: "legacy",
+				role: "user",
+				text: "SECRET_LEGACY_SNAPSHOT",
+				at: iso(T0),
+			},
+		];
+		assert.equal(
+			JSON.stringify(projectReplaySnapshot(record, 1).snapshotRecord),
+			JSON.stringify(projectReplaySnapshot(mutated, 1).snapshotRecord),
+		);
+
+		const missingThreadTimestamp = sideChatRecord();
+		delete (missingThreadTimestamp.sideChats![0] as unknown as { createdAt?: string }).createdAt;
+		const noTimestamp = projectReplaySnapshot(missingThreadTimestamp, 1);
+		assert.ok(noTimestamp.missing.includes("side-thread-timestamp"));
+		assert.equal(noTimestamp.snapshotRecord.sideChats?.length, 0);
+
+		const negative = projectReplaySnapshot(record, -1);
+		assert.equal(negative.snapshotRecord.messages.length, 0);
+		assert.ok(negative.missing.includes("message-index-out-of-range"));
+		const high = projectReplaySnapshot(record, 99);
+		assert.equal(high.snapshotRecord.messages.length, 3);
+		assert.ok(high.missing.includes("message-index-out-of-range"));
+		const notInteger = projectReplaySnapshot(record, Number.NaN);
+		assert.equal(notInteger.snapshotRecord.messages.length, 0);
+		assert.ok(notInteger.missing.includes("message-index-out-of-range"));
 	});
 
 	it("marks missing timestamps, excludes unsafe side entries and rejects malformed projections", () => {
@@ -395,6 +515,12 @@ describe("actual usage baseline", () => {
 			sum: 3,
 		});
 		assert.equal(summary.conversation.fields.cacheWriteTokens.sum, 5);
+		assert.deepEqual(summary.conversation.fields.cacheWrite1hTokens, {
+			state: "observed",
+			reported: 2,
+			missing: 0,
+			sum: 1,
+		});
 		assert.equal(summary.conversation.fields.reasoningTokens.sum, 7);
 		assert.equal(summary.conversation.fields.reasoningTokens.missing, 1);
 		assert.equal(summary.conversation.callsMissingInputOrOutput, 0);
@@ -415,6 +541,24 @@ describe("actual usage baseline", () => {
 		assert.equal(noTurns.conversation.fields.inputTokens.state, "no-denominator");
 		assert.equal(noTurns.conversation.fields.inputTokens.sum, null);
 		assert.ok(noTurns.missing.includes("conversation-usage-log"));
+
+		const invalidNumbers = summarizeActualUsage([
+			simpleChat({
+				turns: [
+					{
+						id: "turn_invalid",
+						messageId: "m_assistant",
+						at: iso(T0),
+						model: "fixture-provider:fixture-model",
+						steps: [usage({ inputTokens: -1, outputTokens: Number.NaN })],
+					},
+				],
+			}),
+		]);
+		assert.equal(invalidNumbers.conversation.fields.inputTokens.state, "missing");
+		assert.equal(invalidNumbers.conversation.fields.inputTokens.sum, null);
+		assert.equal(invalidNumbers.conversation.fields.outputTokens.state, "missing");
+		assert.equal(invalidNumbers.conversation.callsMissingInputOrOutput, 1);
 	});
 });
 
@@ -565,6 +709,12 @@ describe("Phase 0 baseline assembly and CLI", () => {
 		});
 		assert.equal(report.kind, "phase0-context-baseline");
 		assert.equal(report.baselineVersion, "phase0-v1");
+		assert.equal(report.versionManifest.baselineLock, "f9b695d9");
+		assert.equal(report.versionManifest.chatSchemaVersion, CURRENT_CHAT_VERSION);
+		assert.equal(
+			report.versionManifest.blindReviewProtocolVersion,
+			CONTEXT_BASELINE_VERSION_MANIFEST.blindReviewProtocolVersion,
+		);
 		assert.equal(report.replay.summary.chats, 1);
 		assert.equal(report.replay.summary.snapshots, 2);
 		assert.equal(report.actualUsage.conversation.fields.inputTokens.sum, 321);
@@ -708,6 +858,111 @@ describe("Phase 0 baseline assembly and CLI", () => {
 				assert.equal(first.stderr.includes(value), false, value);
 			}
 			assert.doesNotMatch(first.stdout, /[a-f0-9]{32,}/i);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("loads CURRENT_CHAT_VERSION and reports source skips plus real usage deterministically", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "context-replay-version-"));
+		try {
+			const sourceDir = path.join(root, "source");
+			const cwdDir = path.join(root, "cwd");
+			const isolated = path.join(root, "isolated");
+			fs.mkdirSync(sourceDir);
+			fs.mkdirSync(cwdDir);
+			fs.mkdirSync(isolated);
+			const current = simpleChat({
+				id: "chat_current_version",
+				version: CURRENT_CHAT_VERSION,
+				turns: [
+					{
+						id: "turn_current",
+						messageId: "m_assistant",
+						at: iso(T0 + SECOND),
+						model: "provider:model",
+						steps: [
+							usage({
+								inputTokens: 88,
+								outputTokens: 9,
+								cacheReadTokens: undefined,
+							}),
+						],
+					},
+				],
+			});
+			const future = simpleChat({
+				id: "chat_future_version",
+				version: CURRENT_CHAT_VERSION + 1,
+			});
+			const badVersion = simpleChat({ id: "chat_bad_version" }) as unknown as Record<
+				string,
+				unknown
+			>;
+			badVersion.version = "3";
+			fs.writeFileSync(
+				path.join(sourceDir, "chat_current_version.json"),
+				JSON.stringify(current),
+			);
+			fs.writeFileSync(
+				path.join(sourceDir, "chat_future_version.json"),
+				JSON.stringify(future),
+			);
+			fs.writeFileSync(
+				path.join(sourceDir, "chat_bad_version.json"),
+				JSON.stringify(badVersion),
+			);
+			const run = runCli(
+				["replay", "--source", sourceDir],
+				cwdDir,
+				isolated,
+			);
+			assert.equal(run.status, 0, run.stderr);
+			const report = JSON.parse(run.stdout) as {
+				versionManifest: {
+					baselineLock: string;
+					chatSchemaVersion: number;
+				};
+				replay: {
+					source: {
+						entries: number;
+						jsonCandidates: number;
+						filesRead: number;
+						skipped: { unsupportedVersion: number; malformedRecord: number };
+					};
+				};
+				actualUsage: {
+					conversation: {
+						fields: {
+							inputTokens: { sum: number };
+							cacheReadTokens: { state: string; missing: number };
+						};
+					};
+				};
+				missing: string[];
+			};
+			assert.equal(report.versionManifest.baselineLock, "f9b695d9");
+			assert.equal(
+				report.versionManifest.chatSchemaVersion,
+				CURRENT_CHAT_VERSION,
+			);
+			assert.equal(report.replay.source.entries, 3);
+			assert.equal(report.replay.source.jsonCandidates, 3);
+			assert.equal(report.replay.source.filesRead, 1);
+			assert.equal(report.replay.source.skipped.unsupportedVersion, 1);
+			assert.equal(report.replay.source.skipped.malformedRecord, 1);
+			assert.equal(report.actualUsage.conversation.fields.inputTokens.sum, 88);
+			assert.deepEqual(
+				report.actualUsage.conversation.fields.cacheReadTokens,
+				{ state: "missing", reported: 0, missing: 1, sum: null },
+			);
+			assert.ok(report.missing.includes("unsupported-chat-versions"));
+			assert.ok(report.missing.includes("malformed-chat-records"));
+			assert.doesNotMatch(
+				run.stdout,
+				/chat_current_version|chat_future_version|chat_bad_version|provider:model/,
+			);
+			assert.doesNotMatch(run.stdout, /[a-f0-9]{32,}/i);
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
