@@ -41,7 +41,7 @@ function isString(v: unknown): v is string {
 	return typeof v === "string";
 }
 
-function isEpistemicEvent(v: unknown): v is EpistemicEvent {
+export function isEpistemicEvent(v: unknown): v is EpistemicEvent {
 	if (!isRecord(v)) return false;
 	if (!isString(v.eventId) || v.eventId.length === 0) return false;
 	if (!isString(v.timestamp) || !isString(v.nodeId)) return false;
@@ -75,6 +75,34 @@ function isRecurringErrorEntry(v: unknown): v is RecurringErrorEntry {
 	);
 }
 
+export interface JsonlParseResult<T> {
+	items: T[];
+	corruptLines: number;
+	invalidLines: number;
+}
+
+export function parseJsonlValid<T>(
+	raw: string,
+	isValid: (v: unknown) => v is T,
+): JsonlParseResult<T> {
+	const items: T[] = [];
+	let corruptLines = 0;
+	let invalidLines = 0;
+	for (const line of raw.split("\n")) {
+		const trimmed = line.trim();
+		if (trimmed.length === 0) continue;
+		try {
+			const parsed: unknown = JSON.parse(trimmed);
+			if (isValid(parsed)) items.push(parsed);
+			else invalidLines++;
+		} catch {
+			// Skip corrupt/truncated lines so one torn append never blocks replay.
+			corruptLines++;
+		}
+	}
+	return { items, corruptLines, invalidLines };
+}
+
 function readJsonlValid<T>(file: string, isValid: (v: unknown) => v is T): T[] {
 	let raw: string;
 	try {
@@ -82,18 +110,7 @@ function readJsonlValid<T>(file: string, isValid: (v: unknown) => v is T): T[] {
 	} catch {
 		return [];
 	}
-	const out: T[] = [];
-	for (const line of raw.split("\n")) {
-		const trimmed = line.trim();
-		if (trimmed.length === 0) continue;
-		try {
-			const parsed: unknown = JSON.parse(trimmed);
-			if (isValid(parsed)) out.push(parsed);
-		} catch {
-			// Skip corrupt/truncated lines so one torn append never blocks replay.
-		}
-	}
-	return out;
+	return parseJsonlValid(raw, isValid).items;
 }
 
 function listArchiveFiles(paths: EpistemicStorePaths): string[] {

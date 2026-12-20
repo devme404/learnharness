@@ -11,8 +11,10 @@
  *     no data-dir/env store, network, model call or write path is used;
  *   - source loading reuses readChatSource (read-only, symlinks rejected or
  *     skipped, bounded size); the events file is read-only with O_NOFOLLOW,
- *     symlink rejection and bounded size, then validated by the existing
- *     EpistemicStore JSONL validation;
+ *     symlink rejection and bounded size, read only through the same validated
+ *     file descriptor, and parsed by the existing EpistemicStore JSONL parser;
+ *     corrupt/invalid line counts are reported and skipped lines never count as
+ *     a complete ledger;
  *   - stdout is one small sanitized aggregate JSON object with only 24h/7d
  *     independent follow-up and high-confidence recurrence numerator/
  *     denominator/missing states; raw text, paths, chat/course/model/node ids,
@@ -26,7 +28,10 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ChatRecord, EpistemicEvent } from "../src/core/contracts.ts";
 import { summarizeModelEffectivenessBaseline } from "../src/core/context-replay.ts";
-import { createEpistemicStore } from "../src/store/epistemic.ts";
+import {
+	isEpistemicEvent,
+	parseJsonlValid,
+} from "../src/store/epistemic.ts";
 import {
 	ContextReplayCliError,
 	readChatSource,
@@ -136,14 +141,21 @@ export function parseArgs(
 	return { mode: "followup", source, events, maxFiles, maxBytes, maxEventBytes };
 }
 
-/** Read and validate an explicit local events.jsonl read-only. The file must
- * be a regular non-symlink file within maxBytes; JSONL line validation reuses
- * the project EpistemicStore reader so corrupt/invalid lines follow existing
- * ledger semantics. */
+export interface EventLedgerReadResult {
+	events: EpistemicEvent[];
+	corruptLines: number;
+	invalidLines: number;
+	complete: boolean;
+}
+
+/** Read and parse an explicit local events.jsonl read-only through the same
+ * validated non-symlink file descriptor and byte bound. JSONL parsing and line
+ * validation reuse the project EpistemicStore parser; corrupt/invalid line
+ * counts are returned explicitly instead of being silently dropped. */
 export function readEventLedger(
 	eventsPath: string,
 	options: { maxBytes?: number } = {},
-): EpistemicEvent[] {
+): EventLedgerReadResult {
 	const maxBytes = options.maxBytes ?? DEFAULT_MAX_EVENT_BYTES;
 	let info: fs.Stats;
 	try {
@@ -176,17 +188,40 @@ export function readEventLedger(
 		if (stat.size > maxBytes) {
 			throw new ContextFollowupCliError("events-too-large");
 		}
+
+		const chunks: Buffer[] = [];
+		const chunkSize = 64 * 1024;
+		let total = 0;
+		while (true) {
+			const remaining = maxBytes - total;
+			const toRead = Math.min(chunkSize, remaining + 1);
+			const buffer = Buffer.allocUnsafe(toRead);
+			let bytes: number;
+			try {
+				bytes = fs.readSync(fd, buffer, 0, toRead, null);
+			} catch {
+				throw new ContextFollowupCliError("events-read-failed");
+			}
+			if (bytes === 0) break;
+			total += bytes;
+			if (total > maxBytes) {
+				throw new ContextFollowupCliError("events-too-large");
+			}
+			chunks.push(bytes === buffer.length ? buffer : buffer.subarray(0, bytes));
+		}
+		const parsed = parseJsonlValid(
+			Buffer.concat(chunks, total).toString("utf8"),
+			isEpistemicEvent,
+		);
+		return {
+			events: parsed.items,
+			corruptLines: parsed.corruptLines,
+			invalidLines: parsed.invalidLines,
+			complete: parsed.corruptLines === 0 && parsed.invalidLines === 0,
+		};
 	} finally {
 		fs.closeSync(fd);
 	}
-
-	const store = createEpistemicStore({
-		events: eventsPath,
-		errorLog: "",
-		archiveDir: "",
-		archivePrefix: "events-archive-",
-	});
-	return store.readEvents(false);
 }
 
 export interface FollowupMetricSummary {
@@ -202,6 +237,11 @@ export interface ContextFollowupReport {
 	realModelQualityConclusion: "not-established";
 	observationOnly: true;
 	eventsUsedAsHistoricalInput: false;
+	eventLedger: {
+		corruptLines: number;
+		invalidLines: number;
+		complete: boolean;
+	};
 	followUpWindowMs: { h24: number; d7: number };
 	roles: Record<
 		"teacher" | "examiner",
@@ -244,6 +284,11 @@ function metricSummary(metric: {
 export interface ContextFollowupInput {
 	records: ReadonlyArray<ChatRecord>;
 	events: ReadonlyArray<EpistemicEvent>;
+	eventLedger?: {
+		corruptLines: number;
+		invalidLines: number;
+		complete: boolean;
+	};
 	missingInputs?: ReadonlyArray<string>;
 	skippedChats?: number;
 }
@@ -264,6 +309,14 @@ export function buildContextFollowupReport(
 	});
 	const missing = new Set(baseline.missing);
 	if (input.events.length === 0) missing.add("epistemic-events-empty");
+	const eventLedger = input.eventLedger ?? {
+		corruptLines: 0,
+		invalidLines: 0,
+		complete: true,
+	};
+	if (eventLedger.corruptLines > 0) missing.add("epistemic-events-corrupt-lines");
+	if (eventLedger.invalidLines > 0) missing.add("epistemic-events-invalid-lines");
+	if (!eventLedger.complete) missing.add("epistemic-events-incomplete");
 	const roleSummary = (role: "teacher" | "examiner") => {
 		const source = baseline.roles[role];
 		return {
@@ -282,6 +335,7 @@ export function buildContextFollowupReport(
 		realModelQualityConclusion: "not-established",
 		observationOnly: true,
 		eventsUsedAsHistoricalInput: false,
+		eventLedger,
 		followUpWindowMs: baseline.followUpWindowMs,
 		roles: {
 			teacher: roleSummary("teacher"),
@@ -313,12 +367,17 @@ export function main(argv: readonly string[]): number {
 			maxFiles: parsed.maxFiles,
 			maxBytes: parsed.maxBytes,
 		});
-		const events = readEventLedger(parsed.events, {
+		const ledger = readEventLedger(parsed.events, {
 			maxBytes: parsed.maxEventBytes,
 		});
 		const report = buildContextFollowupReport({
 			records: source.records,
-			events,
+			events: ledger.events,
+			eventLedger: {
+				corruptLines: ledger.corruptLines,
+				invalidLines: ledger.invalidLines,
+				complete: ledger.complete,
+			},
 		});
 		process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 		return 0;

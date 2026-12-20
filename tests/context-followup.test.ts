@@ -329,6 +329,12 @@ describe("context-followup CLI", () => {
 						};
 					};
 				};
+				eventLedger: {
+					corruptLines: number;
+					invalidLines: number;
+					complete: boolean;
+				};
+				missing: string[];
 				checks: {
 					writesPerformed: number;
 					symlinksFollowed: number;
@@ -336,6 +342,14 @@ describe("context-followup CLI", () => {
 				};
 			};
 			assert.equal(report.kind, "phase0-context-followup");
+			assert.deepEqual(report.eventLedger, {
+				corruptLines: 1,
+				invalidLines: 1,
+				complete: false,
+			});
+			assert.ok(report.missing.includes("epistemic-events-corrupt-lines"));
+			assert.ok(report.missing.includes("epistemic-events-invalid-lines"));
+			assert.ok(report.missing.includes("epistemic-events-incomplete"));
 			assert.equal(report.roles.teacher.followUp24h.numerator, 0);
 			assert.equal(report.roles.teacher.followUp24h.denominator, 1);
 			assert.equal(report.roles.teacher.followUp7d.numerator, 1);
@@ -425,6 +439,12 @@ describe("context-followup CLI", () => {
 			);
 			assert.equal(linkedSourceRun.stderr.includes(linkedSource), false);
 
+			assert.deepEqual(readEventLedger(realEvents), {
+				events: [followUpEvents()[0]],
+				corruptLines: 0,
+				invalidLines: 0,
+				complete: true,
+			});
 			assert.throws(
 				() => readEventLedger(realEvents, { maxBytes: 4 }),
 				(error: unknown) =>
