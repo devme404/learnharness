@@ -111,7 +111,7 @@ describe("usage observation normalization and channel mapping", () => {
 
 	it("flattens footprint numbers without text or labels", () => {
 		const numbers = footprintNumbers(sampleFootprint("SECRET_LABEL"));
-		assert.ok((numbers.totalChars ?? 0) > 0);
+		assert.ok(Number(numbers.totalChars ?? 0) > 0);
 		assert.equal(typeof numbers.historyChars, "number");
 		assert.doesNotMatch(JSON.stringify(numbers), /SECRET/);
 	});
