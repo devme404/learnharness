@@ -4,9 +4,11 @@
  * Source prompt fragments describe capabilities that may not be registered
  * on a given turn (user tool toggles, restricted/material scope, optional
  * graph/lab/memory wiring, quiz-vs-explain mechanics, practice's narrower
- * registry). This module removes or swaps only whole semantic blocks whose
- * required builtin capabilities are absent. It never rewrites overrides and
- * never changes the registered tool set or permissions.
+ * registry). This module filters missing-capability operations out of the
+ * source Markdown itself, preferring source paragraphs/lines/sentences over
+ * rewritten copies. Independent safety and teaching constraints stay intact.
+ * It never rewrites overrides and never changes the registered tool set or
+ * permissions.
  *
  * Opt-in first: LH_CONTEXT_TOOL_GUIDANCE=1. Absent/other values preserve the
  * original prompt byte-for-byte. Full default registration also returns each
@@ -59,7 +61,7 @@ export function applyToolGuidance(segmentPath: string, text: string, ctx: ToolGu
 
 	switch (segmentPath) {
 		case "shared/17-learning-evidence.md":
-			return hasMap ? text : filterParagraphs(text, (p) => !p.startsWith("The knowledge graph (`list_sessions`, `list_propositions`)"));
+			return hasMap ? text : replaceOnce(text, " (`list_sessions`, `list_propositions`)", "");
 		case "shared/18-saved-session-evidence.md":
 			return hasMemory ? text : "";
 		case "shared/30-learner-files.md":
@@ -75,7 +77,12 @@ export function applyToolGuidance(segmentPath: string, text: string, ctx: ToolGu
 		case "teacher/50-demos.md":
 			return gateTeacherDemos(text, { hasResearch, hasDemo, hasVisual });
 		case "teacher/55-images.md":
-			return gateTeacherImages(text, { hasShowImage, hasVisual, hasPdf, hasFiles, hasRead: has("read") });
+			return gateTeacherImages(text, {
+				hasShowImage,
+				hasVisual,
+				hasPdf,
+				hasRead: has("read"),
+			});
 		case "practice/00-base.md":
 			return gatePracticeBase(text, {
 				hasResearch,
@@ -98,18 +105,43 @@ export function applyToolGuidance(segmentPath: string, text: string, ctx: ToolGu
 	}
 }
 
-function filterParagraphs(text: string, keep: (paragraph: string) => boolean): string {
-	const parts = text.split(/\n{2,}/);
-	const kept = parts.filter((part) => keep(part.trim()));
-	return kept.join("\n\n");
+/** Conservative one-step source filtering: if the source no longer contains
+ *  the expected fragment, leave the text untouched rather than guessing. */
+function replaceOnce(text: string, search: string, replacement: string): string {
+	const index = text.indexOf(search);
+	if (index === -1) return text;
+	return text.slice(0, index) + replacement + text.slice(index + search.length);
+}
+
+function removeOnce(text: string, search: string): string {
+	return replaceOnce(text, search, "");
 }
 
 function filterLines(text: string, keep: (line: string) => boolean): string {
-	return text
-		.split("\n")
-		.filter(keep)
-		.join("\n")
-		.replace(/\n{3,}/g, "\n\n");
+	const lines = text.split("\n");
+	let changed = false;
+	const kept = lines.filter((line) => {
+		if (keep(line)) return true;
+		changed = true;
+		return false;
+	});
+	return changed ? kept.join("\n").replace(/\n{3,}/g, "\n\n") : text;
+}
+
+function mapLine(text: string, startsWith: string, transform: (line: string) => string | null): string {
+	const lines = text.split("\n");
+	let changed = false;
+	const next: string[] = [];
+	for (const line of lines) {
+		if (!line.startsWith(startsWith)) {
+			next.push(line);
+			continue;
+		}
+		changed = true;
+		const transformed = transform(line);
+		if (transformed !== null) next.push(transformed);
+	}
+	return changed ? next.join("\n").replace(/\n{3,}/g, "\n\n") : text;
 }
 
 function gateQuestionToolsFragment(text: string, hasQuestion: boolean, hasAsk: boolean): string {
@@ -123,52 +155,47 @@ function gateQuestionToolsFragment(text: string, hasQuestion: boolean, hasAsk: b
 }
 
 function gateTeacherPlanning(text: string, caps: { hasResearch: boolean; explainArmed: boolean }): string {
-	let changed = false;
-	const lines = text.split("\n").map((line) => {
-		if (!caps.hasResearch && line.startsWith("- Scope the field from your own knowledge:")) {
-			changed = true;
-			return "- Scope the field from your own knowledge: its core concepts, the real first principles, standard framings, common gotchas.";
-		}
-		if (caps.explainArmed && line.includes("the quizzing tool is one of `quiz` or `explain` depending on the mechanic the learner chose")) {
-			changed = true;
-			return line.replace(
-				"the quizzing tool is one of `quiz` or `explain` depending on the mechanic the learner chose",
-				"the quizzing tool is `explain`",
-			);
-		}
-		return line;
-	});
-	return changed ? lines.join("\n") : text;
+	let out = text;
+	if (!caps.hasResearch) {
+		out = removeOnce(
+			out,
+			" — and where your picture of the field is less than clear, dispatch research to check it: planning is the natural moment for verification, and a clear picture of the ideas is what the lesson stands on",
+		);
+	}
+	if (caps.explainArmed) {
+		out = replaceOnce(
+			out,
+			"the quizzing tool is one of `quiz` or `explain` depending on the mechanic the learner chose",
+			"the quizzing tool is `explain`",
+		);
+	}
+	return out;
 }
 
-function gateTeacherTeaching(text: string, caps: { explainArmed: boolean; hasDemo: boolean; hasGraphQueries: boolean }): string {
-	let changed = false;
-	const lines = text.split("\n").flatMap((line) => {
-		if (caps.explainArmed && line.startsWith("4. **Check that the step landed")) {
-			changed = true;
-			return [line.replace("with `quiz`", "with `explain`")];
-		}
-		if (caps.explainArmed && line.startsWith("A Socratic step is about *who* speaks first")) {
-			changed = true;
-			return [
-				"A Socratic step is about *who* speaks first, not about grading: a question with a definite right answer is still gradable — use `explain`, not `ask_user_question` — even when it's an open-ended prompt he answers freely. Reserve `ask_user_question` for genuine no-right-answer forks (preferences, direction, what he wants next). When unsure, lean Socratic for things he can clearly reason about; otherwise narrate.",
-			];
-		}
-		if (!caps.hasDemo && line.startsWith("- **Finish the thought before you fire.**")) {
-			changed = true;
-			return ["- **Finish the thought before you fire.** Never call a check mid-explanation. If a step needs three paragraphs, it gets all three before the check lands."];
-		}
-		if (!caps.hasGraphQueries && line.startsWith("- When `query_learner_anchors` and `query_misconception_history` are available")) {
-			changed = true;
-			return [];
-		}
-		if (caps.explainArmed && line.includes("do not fire another `quiz`")) {
-			changed = true;
-			return [line.replace("`quiz`", "`explain`")];
-		}
-		return [line];
-	});
-	return changed ? lines.join("\n").replace(/\n{3,}/g, "\n\n") : text;
+function gateTeacherTeaching(
+	text: string,
+	caps: { explainArmed: boolean; hasDemo: boolean; hasGraphQueries: boolean },
+): string {
+	let out = text;
+	if (caps.explainArmed) {
+		out = replaceOnce(out, "with `quiz`", "with `explain`");
+		out = replaceOnce(out, "use `quiz`, not `ask_user_question`", "use `explain`, not `ask_user_question`");
+		out = replaceOnce(out, "do not fire another `quiz`", "do not fire another `explain`");
+	}
+	if (!caps.hasDemo) {
+		out = replaceOnce(
+			out,
+			" If a step needs three paragraphs and a demo, it gets all three before the check lands.",
+			" If a step needs three paragraphs, it gets all three before the check lands.",
+		);
+	}
+	if (!caps.hasGraphQueries) {
+		out = filterLines(
+			out,
+			(line) => !line.startsWith("- When `query_learner_anchors` and `query_misconception_history` are available"),
+		);
+	}
+	return out;
 }
 
 function gateTeacherJobs(text: string, caps: { hasResearch: boolean; hasPdf: boolean; hasFiles: boolean }): string {
@@ -178,54 +205,50 @@ function gateTeacherJobs(text: string, caps: { hasResearch: boolean; hasPdf: boo
 	const researchStart = text.indexOf(researchMarker);
 	const filesStart = text.indexOf(filesMarker);
 	if (researchStart === -1 || filesStart === -1 || filesStart < researchStart) return text;
+
 	const researchSection = text.slice(researchStart, filesStart).trimEnd();
-	const parts: string[] = [];
-	if (caps.hasResearch) parts.push(researchSection);
-	const fileLines = [
-		"His files: find/ls/grep/read, home-anchored — the file doctrine.",
-	];
-	const pdfTail = caps.hasResearch ? ", the same fire-and-forget discipline as research" : "";
-	const pdfSentence =
-		"One addition is yours alone: for **PDFs**, dispatch a `pdf` job instead of `read` — a background reader (triage, targeted extraction, visual page reading) returns a **brief with page citations** as a new message" +
-		pdfTail +
-		". Give it the path plus the specific question you need answered.";
-	const pdfOnlySentence =
-		"For **PDFs**, dispatch a `pdf` job — a background reader (triage, targeted extraction, visual page reading) returns a **brief with page citations** as a new message" +
-		pdfTail +
-		". Give it the path plus the specific question you need answered.";
-	if (caps.hasFiles && caps.hasPdf) {
-		parts.push(`${filesMarker}\n\n${fileLines[0]} ${pdfSentence}`);
-	} else if (caps.hasFiles) {
-		parts.push(`${filesMarker}\n\n${fileLines[0]}`);
-	} else if (caps.hasPdf) {
-		parts.push(`${filesMarker}\n\n${pdfOnlySentence}`);
+	const filesBlock = text.slice(filesStart).trim();
+	const headingEnd = filesBlock.indexOf("\n");
+	if (headingEnd === -1) return text;
+	const filesHeading = filesBlock.slice(0, headingEnd).trim();
+	const filesBody = filesBlock.slice(headingEnd).trim();
+	const sentenceBreak = filesBody.indexOf(". ");
+	if (sentenceBreak === -1) return text;
+	const filesSentence = filesBody.slice(0, sentenceBreak + 1);
+	let pdfSentence = filesBody.slice(sentenceBreak + 2);
+	if (!caps.hasFiles) {
+		pdfSentence = removeOnce(pdfSentence, "One addition is yours alone: ");
+		pdfSentence = removeOnce(pdfSentence, " instead of `read`");
+		pdfSentence = pdfSentence.charAt(0).toUpperCase() + pdfSentence.slice(1);
 	}
-	return parts.join("\n\n");
+	if (!caps.hasResearch) {
+		pdfSentence = removeOnce(pdfSentence, ", the same fire-and-forget discipline as research");
+	}
+
+	const sections: string[] = [];
+	if (caps.hasResearch) sections.push(researchSection);
+	if (caps.hasFiles || caps.hasPdf) {
+		const body: string[] = [];
+		if (caps.hasFiles) body.push(filesSentence);
+		if (caps.hasPdf) body.push(pdfSentence);
+		if (body.length > 0) sections.push(`${filesHeading}\n\n${body.join(" ")}`);
+	}
+	return sections.join("\n\n");
 }
 
 function splitHeadingChunks(text: string): string[] {
 	return text.split(/(?=^#{2,3} )/m).filter((chunk) => chunk.length > 0);
 }
 
-function replaceLinePrefix(text: string, prefix: string, replacement: string | null): string {
-	let changed = false;
-	const lines = text.split("\n").flatMap((line) => {
-		if (!line.startsWith(prefix)) return [line];
-		changed = true;
-		return replacement === null ? [] : [replacement];
-	});
-	return changed ? lines.join("\n").replace(/\n{3,}/g, "\n\n") : text;
-}
-
 function gateTeacherDemos(text: string, caps: { hasResearch: boolean; hasDemo: boolean; hasVisual: boolean }): string {
 	if (caps.hasDemo && caps.hasVisual && caps.hasResearch) return text;
-	if (!caps.hasDemo && !caps.hasVisual) return "";
 	const chunks = splitHeadingChunks(text);
 	const introIndex = chunks.findIndex((chunk) => chunk.startsWith("## Interactive demos and precise figures"));
 	const demoIndex = chunks.findIndex((chunk) => chunk.startsWith("### `demo`"));
 	const visualIndex = chunks.findIndex((chunk) => chunk.startsWith("### `visual`"));
 	const asyncIndex = chunks.findIndex((chunk) => chunk.startsWith("### The async discipline"));
 	if (introIndex === -1 || demoIndex === -1 || visualIndex === -1 || asyncIndex === -1) return text;
+	if (!caps.hasDemo && !caps.hasVisual) return "";
 	const out: string[] = [];
 	for (let i = 0; i < chunks.length; i++) {
 		let chunk = chunks[i]!;
@@ -234,53 +257,36 @@ function gateTeacherDemos(text: string, caps: { hasResearch: boolean; hasDemo: b
 		} else if (i === visualIndex) {
 			if (!caps.hasVisual) continue;
 		} else if (i === introIndex) {
-			const newline = chunk.indexOf("\n");
-			const heading = newline === -1 ? chunk.trim() : chunk.slice(0, newline).trim();
-			const suffix = caps.hasResearch ? " (same async discipline as research)" : "";
-			let body: string;
-			if (caps.hasDemo && caps.hasVisual) {
-				body = "If the concept is DYNAMIC — a parameter to sweep, a process to animate, a distribution to sample, a system to simulate — build the learner the instrument rather than describing its behavior in prose. Ten seconds of dragging a slider teaches more than a paragraph about frequency response. Two artifact tools, both fire-and-forget" +
-					suffix + ".";
-			} else if (caps.hasDemo) {
-				body = "If the concept is DYNAMIC — a parameter to sweep, a process to animate, a distribution to sample, a system to simulate — build the learner the instrument rather than describing its behavior in prose. Ten seconds of dragging a slider teaches more than a paragraph about frequency response. One artifact tool, fire-and-forget" +
-					suffix + ".";
-			} else {
-				body = "Use a precise static figure when the concept needs one — coordinate geometry, number lines, vectors, function plots, physical layouts. One artifact tool, fire-and-forget" +
-					suffix + ".";
+			if (!(caps.hasDemo && caps.hasVisual)) {
+				chunk = replaceOnce(chunk, "Two artifact tools, both fire-and-forget", "One artifact tool, fire-and-forget");
 			}
-			chunk = `${heading}\n\n${body}\n\n`;
+			if (!caps.hasResearch) {
+				chunk = removeOnce(chunk, " (same async discipline as research)");
+			}
 		} else if (i === asyncIndex) {
-			const both = caps.hasDemo && caps.hasVisual;
-			let next = chunk;
-			const researchDiscipline = caps.hasResearch ? " — the research discipline above" : "";
-			const asyncIntro = both
-				? `Both calls resolve immediately with an ack and your turn continues${researchDiscipline} (announce what's coming, keep teaching, never wait or poll, never fabricate; failures and aborts arrive as messages). What's specific to artifacts:`
-				: `The call resolves immediately with an ack and your turn continues${researchDiscipline} (announce what's coming, keep teaching, never wait or poll, never fabricate; failures and aborts arrive as messages). What's specific to artifacts:`;
-			next = replaceLinePrefix(next, "Both calls resolve immediately", asyncIntro);
-			if (!caps.hasDemo && caps.hasVisual) {
-				next = replaceLinePrefix(
-					next,
-					"1. **A bare tool call with no surrounding text is a failed turn**",
-					'1. **A bare tool call with no surrounding text is a failed turn** — set up the concept first ("I\'m having a figure drawn for this — meanwhile, the idea itself…").',
-				);
-				next = replaceLinePrefix(
-					next,
-					"2. **Dispatch freely.**",
-					"2. **Dispatch freely.** Parallel jobs are encouraged when genuinely independent — several figures for a multi-step construction. Keep each brief self-contained.",
-				);
-				next = replaceLinePrefix(
-					next,
-					"4. **On failure**",
-					"4. **On failure** — say so plainly, fall back to explaining in prose, and if the brief was the problem, re-call with a tighter one. A re-call produces a new version of the artifact; use that to fix a figure that misbehaves in the field.",
-				);
-			} else if (caps.hasDemo && !caps.hasVisual) {
-				next = replaceLinePrefix(
-					next,
-					"2. **Dispatch freely.**",
-					"2. **Dispatch freely.** Parallel jobs are encouraged when genuinely independent — several demos for a multi-step construction. Keep each brief self-contained.",
+			if (!(caps.hasDemo && caps.hasVisual)) {
+				chunk = replaceOnce(chunk, "Both calls resolve immediately", "The call resolves immediately");
+			}
+			if (!caps.hasResearch) {
+				chunk = removeOnce(chunk, " — the research discipline above");
+			}
+			if (!caps.hasDemo) {
+				chunk = removeOnce(
+					chunk,
+					' ("I\'m having an interactive demo built for this — meanwhile, the idea itself…")',
 				);
 			}
-			chunk = next;
+			if (!caps.hasVisual) {
+				chunk = removeOnce(
+					chunk,
+					" — a demo and a figure for the same concept, several figures for a multi-step construction",
+				);
+			} else if (!caps.hasDemo) {
+				chunk = removeOnce(chunk, "a demo and a figure for the same concept, ");
+			}
+			if (!caps.hasDemo) {
+				chunk = replaceOnce(chunk, "fix a demo that misbehaves in the field", "fix a figure that misbehaves in the field");
+			}
 		}
 		out.push(chunk);
 	}
@@ -289,56 +295,60 @@ function gateTeacherDemos(text: string, caps: { hasResearch: boolean; hasDemo: b
 
 function gateTeacherImages(
 	text: string,
-	caps: { hasShowImage: boolean; hasVisual: boolean; hasPdf: boolean; hasFiles: boolean; hasRead: boolean },
+	caps: { hasShowImage: boolean; hasVisual: boolean; hasPdf: boolean; hasRead: boolean },
 ): string {
 	if (caps.hasShowImage && caps.hasVisual && caps.hasPdf && caps.hasRead) return text;
+	const blocks = text.split(/\n{2,}/);
+	const headingIndex = blocks.findIndex((block) => block.startsWith("## The learner's own images"));
+	const bulletsIndex = blocks.findIndex((block) => block.startsWith("- `show_image`"));
+	const resultsIndex = blocks.findIndex((block) => block.startsWith("Visual results"));
+	const groundingIndex = blocks.findIndex((block) => block.startsWith("Brief only marks"));
+	if (headingIndex === -1 || bulletsIndex === -1 || resultsIndex === -1 || groundingIndex === -1) return text;
 	if (!caps.hasShowImage && !caps.hasVisual) return "";
-	const parts: string[] = [];
-	parts.push(
-		caps.hasPdf
-			? "## The learner's own images and PDF figures — show them, mark them up"
-			: caps.hasVisual
-				? "## The learner's own images — show them, mark them up"
-				: "## The learner's own images — show them",
-	);
-	parts.push(
-		"When the lesson turns on something in one of the learner's pictures — a photo of their circuit, a textbook page, a screenshot, a whiteboard — put the picture in the lesson instead of describing it, and when the point is one part of it, mark that part.",
-	);
-	const bullets: string[] = [];
-	if (caps.hasShowImage) {
-		bullets.push(
-			caps.hasRead
-				? "- `show_image` puts a local image file into the lesson as-is, instantly, with an optional `caption`. Use it for the first useful display of a picture, or to bring an earlier picture alongside a later explanation when that genuinely helps. If it is already available in the current teaching context, reference it rather than duplicate it. Its result only confirms what was shown — to see the picture yourself, `read` it. It does not retrieve generated SVG figures."
-				: "- `show_image` puts a local image file into the lesson as-is, instantly, with an optional `caption`. Use it for the first useful display of a picture, or to bring an earlier picture alongside a later explanation when that genuinely helps. If it is already available in the current teaching context, reference it rather than duplicate it. Its result only confirms what was shown. It does not retrieve generated SVG figures.",
-		);
-	}
-	if (caps.hasVisual) {
-		bullets.push(
-			"- `visual` with `image` set to the file's path has its maker annotate the picture: arrows, outlines, and labels on the features you name. The `brief` says which features to mark and what each label reads; the maker sees the picture but nothing of the lesson. Same fire-and-forget discipline as any visual.",
-		);
-		if (caps.hasPdf) {
-			bullets.push(
-				"- `visual` with `pdf: { path, page }` does the same for a figure inside one of the learner's PDFs — a diagram on a lecture slide, a plot in a paper. The maker sees that one page, crops the figure out, and marks up the crop, so the learner never has to screenshot it. Give the exact page (from the learner, or from a `pdf` brief's page citations), and open the `brief` by saying which figure it is so the maker can tell it from everything else on the page. If the figure isn't on that page, the maker says so instead of drawing.",
-			);
+
+	const out: string[] = [];
+	for (let i = 0; i < blocks.length; i++) {
+		let block = blocks[i]!;
+		if (i === headingIndex) {
+			if (!caps.hasPdf) block = removeOnce(block, " and PDF figures");
+			if (!caps.hasVisual) block = removeOnce(block, ", mark them up");
+			out.push(block);
+		} else if (i === bulletsIndex) {
+			const bullets: string[] = [];
+			for (const line of block.split("\n")) {
+				if (line.startsWith("- `show_image`")) {
+					if (!caps.hasShowImage) continue;
+					let kept = line;
+					if (!caps.hasRead) kept = removeOnce(kept, " — to see the picture yourself, `read` it");
+					bullets.push(kept);
+				} else if (line.startsWith("- `visual` with `image`")) {
+					if (caps.hasVisual) bullets.push(line);
+				} else if (line.startsWith("- `visual` with `pdf:")) {
+					if (caps.hasVisual && caps.hasPdf) bullets.push(line);
+				} else {
+					bullets.push(line);
+				}
+			}
+			if (bullets.length > 0) out.push(bullets.join("\n"));
+		} else if (i === resultsIndex) {
+			if (!caps.hasVisual) continue;
+			if (!caps.hasShowImage) block = removeOnce(block, "do not call `show_image` to repeat it, and ");
+			out.push(block);
+		} else if (i === groundingIndex) {
+			if (!caps.hasVisual) continue;
+			if (!caps.hasRead && caps.hasPdf) {
+				block = removeOnce(block, "what you saw through `read`, ");
+			} else if (caps.hasRead && !caps.hasPdf) {
+				block = replaceOnce(block, ", what a `pdf` brief described, or ", " or ");
+			} else if (!caps.hasRead && !caps.hasPdf) {
+				block = removeOnce(block, "what you saw through `read`, what a `pdf` brief described, or ");
+			}
+			out.push(block);
+		} else {
+			out.push(block);
 		}
 	}
-	if (bullets.length > 0) parts.push(bullets.join("\n"));
-	if (caps.hasVisual) {
-		parts.push(
-			caps.hasShowImage
-				? "Visual results, including annotated images, display automatically when delivered. Teach from the delivered card; do not call `show_image` to repeat it, and do not regenerate a figure merely to reference it again."
-				: "Visual results, including annotated images, display automatically when delivered. Teach from the delivered card; do not regenerate a figure merely to reference it again.",
-		);
-		const grounds: string[] = [];
-		if (caps.hasRead) grounds.push("what you saw through `read`");
-		if (caps.hasPdf) grounds.push("what a `pdf` brief described");
-		grounds.push("what the learner told you is there");
-		const list = grounds.length === 1 ? grounds[0] : `${grounds.slice(0, -1).join(", ")}, or ${grounds[grounds.length - 1]}`;
-		parts.push(
-			`Brief only marks you can ground — in ${list}. A label on the wrong part teaches something false; if the maker can't find a feature, its notes say so.`,
-		);
-	}
-	return parts.join("\n\n");
+	return out.join("\n\n");
 }
 
 function gatePracticeBase(
@@ -346,47 +356,53 @@ function gatePracticeBase(
 	caps: { hasResearch: boolean; hasPdf: boolean; hasFiles: boolean; hasShowImage: boolean },
 ): string {
 	let out = text;
-	if (!caps.hasFiles || !caps.hasPdf) {
-		let freeForm: string;
-		if (caps.hasFiles && caps.hasPdf) {
-			freeForm = "";
-		} else if (caps.hasFiles) {
-			freeForm =
-				"- **Free-form** — a topic in the learner's own words, course material, files they reference. Read what they point at (the side tools below); a topic description is already material enough to pose against. Never balk at a free-form start — never refuse it, never ask the learner to restate it in some other form, never treat picked propositions as the only legitimate entry.";
-		} else if (caps.hasPdf) {
-			freeForm =
-				"- **Free-form** — a topic in the learner's own words, course material, PDFs they reference. Read what they point at (the side tools below); a topic description is already material enough to pose against. Never balk at a free-form start — never refuse it, never ask the learner to restate it in some other form, never treat picked propositions as the only legitimate entry.";
-		} else {
-			freeForm =
-				"- **Free-form** — a topic in the learner's own words, course material. A topic description is already material enough to pose against. Never balk at a free-form start — never refuse it, never ask the learner to restate it in some other form, never treat picked propositions as the only legitimate entry.";
+	out = mapLine(out, "- **Free-form** —", (line) => {
+		let kept = line;
+		if (!caps.hasFiles && !caps.hasPdf) {
+			kept = removeOnce(kept, ", files or PDFs they reference");
+			kept = replaceOnce(
+				kept,
+				" Read what they point at (the side tools below); a topic description",
+				" A topic description",
+			);
+		} else if (caps.hasFiles && !caps.hasPdf) {
+			kept = removeOnce(kept, " or PDFs");
+		} else if (!caps.hasFiles && caps.hasPdf) {
+			kept = removeOnce(kept, "files or ");
 		}
-		if (freeForm) out = replaceLinePrefix(out, "- **Free-form** —", freeForm);
-	}
+		return kept;
+	});
 	if (!caps.hasResearch) {
-		out = replaceLinePrefix(
-			out,
-			"**Fact checks.**",
-			"**Fact checks.** If a fact you're about to put into a problem, model solution, verdict, or hint feels even slightly unsure, verify it before posing. A wrong model solution grades the learner against a lie.",
+		out = mapLine(out, "**Fact checks.**", (line) =>
+			replaceOnce(
+				line,
+				" research it before posing. The check runs in the background and arrives as a message — pose the problem once it lands.",
+				" check it before posing.",
+			),
 		);
 	}
-	const clauses: string[] = [];
-	if (caps.hasFiles) {
-		clauses.push(
-			caps.hasPdf
-				? "Read learner-referenced material directly (`read`, `ls`, `find`, `grep`; PDFs through a PDF job)."
-				: "Read learner-referenced material directly (`read`, `ls`, `find`, `grep`).",
-		);
-	} else if (caps.hasPdf) {
-		clauses.push("Read learner-provided PDFs through a PDF job.");
-	}
-	if (caps.hasShowImage) clauses.push("Use `show_image` for allowed local images.");
-	const filesLine = clauses.length === 0
-		? null
-		: `${caps.hasFiles || caps.hasPdf ? "**Files and images.**" : "**Images.**"} ${clauses.join(" ")}`;
-	const before = out;
-	out = replaceLinePrefix(out, "**Files and images.**", filesLine);
-	if (before === out && filesLine === null) {
-		// Paragraph absent already — nothing to remove.
+	if (!(caps.hasFiles && caps.hasPdf && caps.hasShowImage)) {
+		out = mapLine(out, "**Files and images.**", (line) => {
+			let kept = line;
+			if (!caps.hasFiles && !caps.hasPdf) {
+				kept = removeOnce(
+					kept,
+					"Read learner-referenced material directly (`read`, `ls`, `find`, `grep`; PDFs through a PDF job). ",
+				);
+			} else if (!caps.hasFiles && caps.hasPdf) {
+				kept = replaceOnce(
+					kept,
+					"(`read`, `ls`, `find`, `grep`; PDFs through a PDF job)",
+					"(PDFs through a PDF job)",
+				);
+			} else if (caps.hasFiles && !caps.hasPdf) {
+				kept = removeOnce(kept, "; PDFs through a PDF job");
+			}
+			if (!caps.hasShowImage) {
+				kept = removeOnce(kept, " Use `show_image` for allowed local images.");
+			}
+			return kept.trim() === "**Files and images.**" ? null : kept;
+		});
 	}
 	return out;
 }
@@ -402,22 +418,24 @@ function gateProberDoctrine(
 	const next = text.indexOf("\n## ", start + marker.length);
 	const before = text.slice(0, start).trimEnd();
 	const after = next === -1 ? "" : text.slice(next + 1);
-	let clause: string;
-	if (caps.hasRead && caps.hasPdf) {
-		clause = "If the learner references a local file, the `read` tool can inspect it directly; PDFs go through the `pdf` tool (cited brief).";
-	} else if (caps.hasRead && caps.hasResearch) {
-		clause = "If the learner references a local file, the `read` tool can inspect it directly; use `research` sparingly — probing is measurement, not exploration.";
-	} else if (caps.hasPdf && caps.hasResearch) {
-		clause = "PDFs go through the `pdf` tool (cited brief); use `research` sparingly — probing is measurement, not exploration.";
-	} else if (caps.hasRead) {
-		clause = "If the learner references a local file, the `read` tool can inspect it directly.";
-	} else if (caps.hasPdf) {
-		clause = "PDFs go through the `pdf` tool (cited brief).";
-	} else if (caps.hasResearch) {
-		clause = "Use `research` sparingly — probing is measurement, not exploration.";
+	const sectionEnd = next === -1 ? text.length : next;
+	const body = text.slice(start + marker.length, sectionEnd).trim();
+	const clauses = body.replace(/\.$/, "").split("; ");
+	if (clauses.length !== 3) return text;
+	const kept: string[] = [];
+	if (caps.hasRead) kept.push(clauses[0]!);
+	if (caps.hasPdf) kept.push(clauses[1]!);
+	if (caps.hasResearch) {
+		kept.push(clauses[2]!);
 	} else {
-		clause = "";
+		const dash = clauses[2]!.indexOf(" — ");
+		if (dash === -1) return text;
+		kept.push(clauses[2]!.slice(dash + 3));
 	}
-	const section = clause ? `${marker}\n\n${clause}` : "";
+	let sentence = kept.join("; ") + ".";
+	if (kept.every((clause) => clause === clauses[2]!.slice(clauses[2]!.indexOf(" — ") + 3))) {
+		sentence = sentence.charAt(0).toUpperCase() + sentence.slice(1);
+	}
+	const section = `${marker}\n\n${sentence}`;
 	return [before, section, after].filter(Boolean).join("\n\n");
 }

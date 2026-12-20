@@ -23,7 +23,7 @@ const { composeInstructions, createPracticeAgent, createProberAgent, createTeach
 	"../src/agent/teacher-agent.ts"
 );
 const { promptOverrides } = await import("../src/store/prompt-overrides.ts");
-const { TOOL_GUIDANCE_ENV } = await import("../src/agent/tool-guidance.ts");
+const { TOOL_GUIDANCE_ENV, applyToolGuidance } = await import("../src/agent/tool-guidance.ts");
 
 after(() => {
 	fs.rmSync(TMP_DATA, { recursive: true, force: true });
@@ -245,10 +245,12 @@ describe("practice and prober capability gating", () => {
 		});
 	});
 
-	it("prober restricted drops grounding/file/map guidance and keeps probe_done and prohibitions", () => {
+	it("prober restricted drops grounding tools and keeps the principle, probe_done, and prohibitions", () => {
 		withGuidance(() => {
 			const gated = createProberAgent(proberCtx({ restricted: true }), { engine: engine() });
-			assert.doesNotMatch(gated.state.systemPrompt, /## Grounding|`read`|`pdf`|`research`|`list_sessions`|`list_propositions`/);
+			assert.doesNotMatch(gated.state.systemPrompt, /`read`|`pdf`|`research`|`list_sessions`|`list_propositions`/);
+			assert.match(gated.state.systemPrompt, /## Grounding — the learner's material, not their description of it/);
+			assert.match(gated.state.systemPrompt, /Probing is measurement, not exploration\./);
 			assert.match(gated.state.systemPrompt, /`probe_done`/);
 			assert.match(gated.state.systemPrompt, /Don't present an untested boundary as a finding/);
 			assert.match(gated.state.systemPrompt, /`ask_user_question`/);
@@ -311,7 +313,7 @@ describe("overrides, settings and plugins remain safe", () => {
 			label: name,
 			description: "plugin tool",
 			parameters: { type: "object", properties: {} } as never,
-			execute: async () => ({ content: [] }),
+			execute: async () => ({ content: [], details: {} }),
 		});
 		withGuidance(() => {
 			const teacher = createTeacherAgent(teacherCtx({ restricted: true }), {
@@ -330,5 +332,146 @@ describe("overrides, settings and plugins remain safe", () => {
 			);
 			assert.doesNotMatch(teacher.state.systemPrompt, /## Background research|`show_image` puts a local image/);
 		});
+	});
+});
+
+
+function promptSource(segmentPath: string): string {
+	return fs.readFileSync(path.join(process.cwd(), "src", "agent", "prompts", segmentPath), "utf-8");
+}
+
+function gatedSource(segmentPath: string, agent: "teacher" | "practice" | "prober", tools: string[]): string {
+	return applyToolGuidance(segmentPath, promptSource(segmentPath), { agent, tools: new Set(tools) });
+}
+
+describe("source-derived filtering keeps independent teaching and safety constraints", () => {
+	it("learning evidence without graph tools only drops the tool names, keeping its principle", () => {
+		const gated = gatedSource("shared/17-learning-evidence.md", "teacher", ["read"]);
+		assert.match(gated, /The knowledge graph is a compact map of what has been covered\./);
+		assert.match(gated, /A proposition in the graph says nothing by itself about whether or how the learner understands it\./);
+		assert.match(gated, /\*\*Diagnose first\.\*\*/);
+		assert.doesNotMatch(gated, /list_sessions|list_propositions/);
+	});
+
+	it("jobs keeps file doctrine or PDF constraints from source while dropping unavailable tools", () => {
+		const pdfOnly = gatedSource("teacher/40-jobs.md", "teacher", ["pdf"]);
+		assert.match(pdfOnly, /For \*\*PDFs\*\*, dispatch a `pdf` job/);
+		assert.match(pdfOnly, /brief with page citations/);
+		assert.match(pdfOnly, /Give it the path plus the specific question you need answered\./);
+		assert.doesNotMatch(pdfOnly, /research|`read`|find\/ls\/grep\/read/i);
+		const filesOnly = gatedSource("teacher/40-jobs.md", "teacher", ["read", "ls", "find", "grep"]);
+		assert.match(filesOnly, /His files: find\/ls\/grep\/read, home-anchored — the file doctrine\./);
+		assert.doesNotMatch(filesOnly, /PDFs|`pdf`/);
+		assert.equal(gatedSource("teacher/40-jobs.md", "teacher", []), "");
+	});
+
+	it("demos filtering keeps async discipline, setup, brief, and failure constraints", () => {
+		const visualOnly = gatedSource("teacher/50-demos.md", "teacher", ["visual"]);
+		assert.match(visualOnly, /build the learner the instrument rather than describing its behavior in prose/);
+		assert.match(visualOnly, /never wait or poll, never fabricate; failures and aborts arrive as messages/);
+		assert.match(visualOnly, /A bare tool call with no surrounding text is a failed turn/);
+		assert.match(visualOnly, /Keep each brief self-contained\./);
+		assert.match(visualOnly, /fall back to explaining in prose/);
+		assert.doesNotMatch(visualOnly, /### `demo`|`demo`|research/);
+		const demoOnly = gatedSource("teacher/50-demos.md", "teacher", ["demo"]);
+		assert.match(demoOnly, /### `demo`/);
+		assert.match(demoOnly, /interactive demo built for this/);
+		assert.match(demoOnly, /never wait or poll, never fabricate/);
+		assert.doesNotMatch(demoOnly, /### `visual`|`visual`/);
+	});
+
+	it("images filters original source items by capability and keeps grounding constraints", () => {
+		const showOnly = gatedSource("teacher/55-images.md", "teacher", ["show_image", "read"]);
+		assert.match(showOnly, /## The learner's own images — show them\n/);
+		assert.match(showOnly, /`show_image` puts a local image file into the lesson as-is/);
+		assert.match(showOnly, /to see the picture yourself, `read` it/);
+		assert.doesNotMatch(showOnly, /`visual`|`pdf`|Visual results|Brief only marks/);
+		const visualOnly = gatedSource("teacher/55-images.md", "teacher", ["visual"]);
+		assert.match(visualOnly, /`visual` with `image` set to the file's path/);
+		assert.match(visualOnly, /do not regenerate a figure merely to reference it again/);
+		assert.match(visualOnly, /in what the learner told you is there\. A label on the wrong part teaches something false/);
+		assert.doesNotMatch(visualOnly, /`show_image`|`pdf`|`read`/);
+		const visualReadPdf = gatedSource("teacher/55-images.md", "teacher", ["visual", "read", "pdf"]);
+		assert.match(visualReadPdf, /`visual` with `pdf: \{ path, page \}`/);
+		assert.match(visualReadPdf, /in what you saw through `read`, what a `pdf` brief described, or what the learner told you is there\./);
+		assert.doesNotMatch(visualReadPdf, /`show_image`/);
+	});
+
+	it("practice free-form only prunes tool clauses and keeps non-refusal and fact-check constraints", () => {
+		const restricted = gatedSource("practice/00-base.md", "practice", []);
+		assert.match(restricted, /- \*\*Free-form\*\* — a topic in the learner's own words, course material\. A topic description is already material enough to pose against\./);
+		assert.match(restricted, /Never balk at a free-form start — never refuse it, never ask the learner to restate it in some other form, never treat picked propositions as the only legitimate entry\./);
+		assert.doesNotMatch(restricted, /files or PDFs|side tools below|Read learner-referenced|Files and images|`research`|\bresearch it\b/);
+		assert.match(restricted, /check it before posing\. A wrong model solution grades the learner against a lie\./);
+		const pdfOnly = gatedSource("practice/00-base.md", "practice", ["pdf"]);
+		assert.match(pdfOnly, /course material, PDFs they reference\. Read what they point at \(the side tools below\);/);
+		assert.doesNotMatch(pdfOnly, /files or PDFs|`read`, `ls`/);
+		assert.match(pdfOnly, /\(PDFs through a PDF job\)/);
+		const filesOnly = gatedSource("practice/00-base.md", "practice", ["read", "ls", "find", "grep"]);
+		assert.match(filesOnly, /course material, files they reference\./);
+		assert.doesNotMatch(filesOnly, /PDFs|`pdf`/);
+	});
+
+	it("prober grounding drops unavailable clauses but keeps the measurement principle", () => {
+		const none = gatedSource("prober/10-probe-doctrine.md", "prober", []);
+		assert.match(none, /## Grounding — the learner's material, not their description of it/);
+		assert.match(none, /Probing is measurement, not exploration\./);
+		assert.doesNotMatch(none, /`read`|`pdf`|`research`/);
+		const readOnly = gatedSource("prober/10-probe-doctrine.md", "prober", ["read"]);
+		assert.match(readOnly, /the `read` tool can inspect it directly; probing is measurement, not exploration\./);
+		assert.doesNotMatch(readOnly, /`pdf`|`research`/);
+		const pdfOnly = gatedSource("prober/10-probe-doctrine.md", "prober", ["pdf"]);
+		assert.match(pdfOnly, /PDFs go through the `pdf` tool \(cited brief\); probing is measurement, not exploration\./);
+	});
+
+	it("unrecognized source layout is preserved conservatively", () => {
+		assert.equal(
+			applyToolGuidance("teacher/55-images.md", "custom unchanged text", { agent: "teacher", tools: new Set() }),
+			"custom unchanged text",
+		);
+		assert.equal(
+			applyToolGuidance("teacher/40-jobs.md", "custom unchanged text", { agent: "teacher", tools: new Set() }),
+			"custom unchanged text",
+		);
+		assert.equal(
+			applyToolGuidance("teacher/50-demos.md", "custom unchanged text", { agent: "teacher", tools: new Set(["visual"]) }),
+			"custom unchanged text",
+		);
+	});
+});
+
+describe("actual Agent prompt size before and after enabling guidance", () => {
+	it("restricted teacher, prober, and practice agents shrink while disabled prompts stay full", () => {
+		const teacherOff = withoutGuidance(() =>
+			createTeacherAgent(teacherCtx({ restricted: true }), { engine: engine() }),
+		);
+		const teacherOn = withGuidance(() =>
+			createTeacherAgent(teacherCtx({ restricted: true }), { engine: engine() }),
+		);
+		assert.ok(teacherOn.state.systemPrompt.length < teacherOff.state.systemPrompt.length);
+		assert.deepEqual(toolNames(teacherOn), toolNames(teacherOff));
+		assert.match(teacherOn.state.systemPrompt, /A proposition in the graph says nothing by itself/);
+		assert.match(teacherOn.state.systemPrompt, /Never build on a step he hasn't demonstrated/);
+
+		const proberOff = withoutGuidance(() =>
+			createProberAgent(proberCtx({ restricted: true }), { engine: engine() }),
+		);
+		const proberOn = withGuidance(() =>
+			createProberAgent(proberCtx({ restricted: true }), { engine: engine() }),
+		);
+		assert.ok(proberOn.state.systemPrompt.length < proberOff.state.systemPrompt.length);
+		assert.deepEqual(toolNames(proberOn), toolNames(proberOff));
+		assert.match(proberOn.state.systemPrompt, /Probing is measurement, not exploration\./);
+
+		const practiceOff = withoutGuidance(() =>
+			createPracticeAgent(practiceCtx({ restricted: true }), { engine: engine() }),
+		);
+		const practiceOn = withGuidance(() =>
+			createPracticeAgent(practiceCtx({ restricted: true }), { engine: engine() }),
+		);
+		assert.ok(practiceOn.state.systemPrompt.length < practiceOff.state.systemPrompt.length);
+		assert.deepEqual(toolNames(practiceOn), toolNames(practiceOff));
+		assert.match(practiceOn.state.systemPrompt, /Never balk at a free-form start — never refuse it/);
+		assert.match(practiceOn.state.systemPrompt, /A wrong model solution grades the learner against a lie\./);
 	});
 });

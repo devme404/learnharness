@@ -50,13 +50,14 @@ function overrideFileFor(segmentPath: string): string {
 	return path.join(PROMPTS_OVERRIDE_DIR, ...segmentPath.split("/"));
 }
 
-/** Static source cache keyed by file identity+mtime+size. Source edits still
- *  take effect on the next composition instead of staying stale forever. */
+/** Static source cache keyed by file identity+inode+ctime+mtime+size.
+ *  Source edits or same-mtime/same-size replacements still take effect on
+ *  the next composition instead of staying stale forever. */
 const sourceCache = new Map<string, { stamp: string; text: string }>();
 function readSourceText(file: string): string {
 	try {
 		const stat = fs.statSync(file);
-		const stamp = `${stat.mtimeMs}:${stat.size}`;
+		const stamp = `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`;
 		const cached = sourceCache.get(file);
 		if (cached && cached.stamp === stamp) return cached.text;
 		const text = fs.readFileSync(file, "utf-8");
