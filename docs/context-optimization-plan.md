@@ -1,6 +1,6 @@
 # Dtudy Context 优化方案 v1.0
 
-- 状态：已批准；第一批 Phase 0–2 工程实现已完成；第二批 Phase 3–4 以默认关的独立开关交付；第三批 Phase 5–7 与第四批 Phase 8–10 的工程实现、离线校验和严格门禁已落地，所有新行为均为独立开关默认关（Phase 9 相关模块仍在收尾，源码提交状态以分支历史为准，不计为已发布）。当前处于验证阶段（质量放行仍待多轮教学盲评、足量长期复测与真实压缩恢复样本；未宣称教学等价、默认启用或真实节省）
+- 状态：已批准；第一批 Phase 0–2 工程实现已完成；第二批 Phase 3–4 以默认关的独立开关交付；第三批 Phase 5–7 与第四批 Phase 8–10 的工程实现、离线校验和严格门禁已落地，所有新行为均为独立开关默认关；Phase 9 相关模块已提交 `fbf8e1fc` 与 `5d3f4adc`（仍默认关），Phase 10 未获放行。当前处于验证阶段（质量放行仍待多轮教学盲评、足量长期复测与真实压缩恢复样本；已完成的三项初版合成试跑不等同于完整盲评；未宣称教学等价、默认启用或真实节省）
 - 文档性质：独立完整的工程实施文档
 - 适用范围：Dtudy 上下文构建、工具门控、学习证据、课程范围、压缩预算、成本计量与长期评测
 - 标记约定：【基线】为前次实测或现有约束，【提案】为待实施方案，【估计】为尚未实测的预测或粗估
@@ -585,7 +585,7 @@ Practice 的阶段限制、限时、章节、实验门控按台账执行。提�
 
 ## 附录：第三批（Phase 5–7）与第四批（Phase 8–10）实施与回退索引
 
-第三批与第四批工程实现已按独立默认关开关落地，Phase 9 相关模块仍在收尾；未设置开关或非 `1` 均走原路径。未宣称教学等价、默认启用或真实节省；完整交付状态、结构检查、过渡路径与发布限制见 [context-optimization-results.md](./context-optimization-results.md)，压缩账目口径见 [compaction-accounting.md](./compaction-accounting.md)。
+第三批与第四批工程实现已按独立默认关开关落地，Phase 9 相关模块已提交 `fbf8e1fc` 与 `5d3f4adc`（仍默认关），Phase 10 未获放行；未设置开关或非 `1` 均走原路径。保守能力限制：不保证自然语言承诺均被识别；未证实可恢复或低相关的层保留原文；未证实可缩短的 Schema 保留原文；Phase 8 按字节不变并仅作观测，不主张缓存收益。未宣称教学等价、默认启用或真实节省；完整交付状态、结构检查、过渡路径、初版合成试跑与发布限制见 [context-optimization-results.md](./context-optimization-results.md)，压缩账目口径见 [compaction-accounting.md](./compaction-accounting.md)。
 
 ### 第三批 Phase 5：教学规则台账（默认关）
 
@@ -599,7 +599,7 @@ Practice 的阶段限制、限时、章节、实验门控按台账执行。提�
 
 ### 第三批 Phase 6：Schema 分组与工具输出回收（默认关）
 
-- 独立开关：`LH_CONTEXT_TOOL_SCHEMA=1` 仅按固定分组稳定排序并生成 manifest，保留全部工具对象、描述、约束与示例，不做动态发现或缩短说明；`LH_CONTEXT_TOOL_OUTPUT=1` 仅在纯请求视图上回收可恢复工具输出，不修改保存消息或代理状态。
+- 独立开关：`LH_CONTEXT_TOOL_SCHEMA=1` 仅按固定分组稳定排序并生成 manifest，保留全部工具对象、描述、约束与示例，不做动态发现或缩短说明，未证实可缩短的 Schema 保留原文；`LH_CONTEXT_TOOL_OUTPUT=1` 仅在纯请求视图上回收可恢复工具输出，不修改保存消息或代理状态。
 - 回收范围与条件：只有容量压力已确认为紧张、渠道为已确认的普通 API/自定义端点且 provider 已知、消息与调用 ID 无重复、活动压缩边界可确定、较早原文仍对模型可见、工具结果成功且属于原始载荷工具 `read`/`ls`/`find`/`grep`、单文本块完全重复且引用更短时，才把较晚重复替换为带来源和恢复句柄的引用；活动证明、引用、版本等其它字段保持原样。`quiz`/`conclude`、错误结果、图像、混合块、非完全相同文本、被扩展工具同名覆盖的内置工具及大输出均不改写，`read` 50KB 上限不静默截断。
 - 保守回退：未知窗口/未知估计、非紧张压力、渠道未验证、provider 未知、重复标识、压缩可见性不确定、无冗余载荷、恢复校验失败或内部错误时原样返回并记录固定原因。
 - 观测：工具上下文 manifest 仅含模式、计数、固定原因、恢复句柄与校验状态，经现有调试事件输出；不含正文或无关标识。
@@ -617,25 +617,25 @@ Practice 的阶段限制、限时、章节、实验门控按台账执行。提�
 
 ### 第四批 Phase 8：稳定前缀与缓存（默认关）
 
-- 开关：`LH_CONTEXT_PREFIX=1`。纯内存构建器只对已组合文本分段，仅当新布局与既有系统提示逐字节相同才采用；不改写原文、用户覆盖或插件指令。
+- 开关：`LH_CONTEXT_PREFIX=1`。纯内存构建器只对已组合文本分段，仅当新布局与既有系统提示逐字节相同才采用；不改写原文、用户覆盖或插件指令；仅作观测，不主张缓存收益。
 - 渠道策略：普通 API、自定义端点按稳定段（身份/工具/常驻规则）与后缀段（动态证据/临时覆盖/运行时规则）分开，临时覆盖仍为后缀并在当轮生效；订阅渠道标记 provider-managed 且可重排；Claude Code（cli-owned）与 ACP（session-owned）保持原顺序；未知 provider、插件指令或未知分段类型回退原顺序与原文。稳定前缀哈希对动态证据变化稳定，常驻规则或用户覆盖变化时立即改变。
 - 缓存账目：usage manifest 仅含渠道、断点策略、布局/原因、分段计数、稳定前缀哈希/字符数、前缀连续性以及 uncached input、cache read、cache write、cache write 1h 子集、output 等数值；缺失字段保持 `null` 并列入 missing，不当作 0、不假设命中或账单节省。观测经现有调试事件输出，不含提示正文、标识或凭据。
 - 对应测试：`tests/context-prefix.test.ts`、`tests/context-agent-integration.test.ts`。实现位于 [src/agent/context-prefix.ts](../src/agent/context-prefix.ts) 与 [src/agent/teacher-agent.ts](../src/agent/teacher-agent.ts)。
 - 回退方式：取消 `LH_CONTEXT_PREFIX` 即恢复上一版提示布局与断点；缓存统计仅作为观察数据。分渠道真实缓存命中/断点行为仍待验证，不把单元测试外推为渠道结论。
 
-### 第四批 Phase 9：动态容量与分级回收（默认关，收尾中）
+### 第四批 Phase 9：动态容量与分级回收（默认关）
 
-- 开关：`LH_CONTEXT_CAPACITY=1`。默认关走旧阈值与旧裁剪路径；相关模块仍在工作区收尾，未计入本索引所列已提交阶段记录，不视为已发布。
-- 容量公式：以模型已知窗口 W 与输出/安全预留 R（取 `min(16384, model.maxTokens)`）得硬输入容量 W−R，触发阈值与硬容量分离；小窗口触发阈值不超过硬容量，未知窗口保留配置阈值并标记 unknown，不臆造硬过载。有 usage 锚点时不再重复加提示估计，无锚点启发式恰好计一次提示估计并标记 usage unknown。
-- 保护与回收：按合法消息边界动态调整保留尾窗；结构化保护类别包括调用方指定、用户显式图谱选择、未返回的待答问题/工具调用、当前活动题目及思考提交、当前轮、最近错误/修复配对与最近来源引用。回收顺序在各层结果中显式记录：前序投影已计入、精确重复视图/可恢复工具投影/低相关证据/图谱背景在恢复或相关性未验证时保守保留、历史摘要仅在容量触发且可推进时选择、硬容量或保护项无法装入时报告过载。
+- 开关：`LH_CONTEXT_CAPACITY=1`。默认关走旧阈值与旧裁剪路径；相关模块已提交 `fbf8e1fc` 与 `5d3f4adc`，仍默认关，未获真实流量启用或质量放行。
+- 容量公式：以模型已知窗口 W 与输出/安全预留 R（取 `min(16384, model.maxTokens)`）得硬输入容量 W−R，触发阈值与硬容量分离；小窗口触发阈值不超过硬容量，未知窗口保留配置阈值并标记 unknown，不臆造硬过载。有 usage 锚点时不再重复加提示估计，无锚点启发式恰好计一次提示估计并标记 usage unknown。真实硬上限校验包含实际工具 Schema 与动态内容（当前轮输入、证据、覆盖层等），不以静态提示估算替代。
+- 保护与回收：按合法消息边界动态调整保留尾窗；结构化保护类别包括调用方指定、用户显式图谱选择、未返回的待答问题/工具调用、当前活动题目及思考提交、当前轮、最近错误/修复配对与最近来源引用；不保证自然语言承诺均被识别。回收顺序在各层结果中显式记录：前序投影已计入、精确重复视图/可恢复工具投影/低相关证据/图谱背景在恢复或相关性未验证时保守保留原文、历史摘要仅在容量触发且可推进时选择、硬容量或保护项无法装入时报告过载。
 - 过载与摘要：过载报告含触发阈值、模型窗口、预留、硬容量、保护项/尾窗/摘要预留/可回收预算、未知标记与未解决原因；预检过载在构造代理或发送前显式拒绝并保留历史。无法推进裁剪时禁止重复生成同一摘要，不替换既有标记；摘要后重新估算，若超硬容量、丢失保护项或摘要桥接失败则不提交。容量说明要求摘要不重复常驻/保护事实与既有结论引用。
-- 对应测试：`tests/context-capacity-phase9.test.ts`。实现（工作区收尾中）位于 [src/core/context-capacity.ts](../src/core/context-capacity.ts)、[src/core/compaction.ts](../src/core/compaction.ts)、[src/server/compaction.ts](../src/server/compaction.ts)、[src/server/chat-handler.ts](../src/server/chat-handler.ts)。
+- 对应测试：`tests/context-capacity-phase9.test.ts`、`tests/context-final-capacity.test.ts`（补充真实工具与动态内容的硬上限校验）。实现位于 [src/core/context-capacity.ts](../src/core/context-capacity.ts)、[src/core/compaction.ts](../src/core/compaction.ts)、[src/server/compaction.ts](../src/server/compaction.ts)、[src/server/chat-handler.ts](../src/server/chat-handler.ts)。
 - 回退方式：取消 `LH_CONTEXT_CAPACITY` 即恢复旧压缩阈值与旧回收顺序；新 manifest 与容量 provenance 只读保留，保护项和原始数据不删除。真实压缩恢复与保护项验收仍待样本。
 
-### 第四批 Phase 10：全面回归、长期归因与严格门禁（离线）
+### 第四批 Phase 10：全面回归、长期归因与严格门禁（离线，未获放行）
 
 - 离线脚本：`node --import tsx scripts/context-release.ts [--input <sanitized-release-input.json>] [--scenarios <json>]` 为严格 fail-closed 的脱敏聚合门禁；`node --import tsx scripts/context-tool-replay.ts --source <read-only-chats-dir>` 为本地只读工具使用回放。两者不读写学习状态、不联网、不调用模型，仅输出固定枚举/缺失码/聚合数字，不输出原文、标识、路径、哈希或模型/供应商名。
 - 门禁规则：62 个登记场景只算覆盖，不自动算通过；自动盲评仅作辅助，与人工复核、长期复测分别报告；质量、分渠道成本与 24 小时/7 天长期证据均要求配对基线与候选值、置信区间及非退化结构，单版本完整样本或不透明“已提供”标志不能放行；任何严重退化或保留率/复发/成本下降触发 stop/rollback，未知成本、缺失阶段证据、不足样本、全阶段禁用或缺失记录保留基线并 fail closed。
 - 结论边界：自动通过也不代表真实教学等价；门禁自身声明真实模型质量结论未建立。未进行真实候选计费、真实历史 7 天样本或真实压缩恢复验收；历史回放未必包含可回收工具输出，离线工具回收数字仅为模拟上界。
 - 对应测试：`tests/context-release.test.ts`、`tests/context-tool-replay.test.ts`。实现位于 [scripts/context-release.ts](../scripts/context-release.ts) 与 [scripts/context-tool-replay.ts](../scripts/context-tool-replay.ts)。
-- 发布与回退：Phase 0–10 共享同一回退原则，逐阶段取消各自独立开关即可回原路径，保留只读 manifest；门禁未满足时默认停止或保留基线，不新增人工口头例外。
+- 发布与回退：Phase 0–10 共享同一回退原则，逐阶段取消各自独立开关即可回原路径，保留只读 manifest；门禁未满足时默认停止或保留基线，不新增人工口头例外。Phase 10 未获放行；已完成的三项初版合成试跑不等同于完整盲评，通用目标与归因约束已在 `63dbe283` 中改为常驻，初版试跑不代表最终版。
