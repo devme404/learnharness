@@ -80,6 +80,10 @@ node --import tsx scripts/context-replay.ts replay --source <read-only-chats-dir
 node --import tsx scripts/context-cost.ts --source <read-only-chats-dir> \
   [--jobs <read-only-jobs-dir>] [--max-files <n>] [--max-bytes <n>]
 
+# Whole-request old/new estimate calibration from a local shadow requests.jsonl
+node --import tsx scripts/context-calibration.ts --source <read-only-requests.jsonl> \
+  [--max-bytes <n>]
+
 # Post-hoc 24h/7d observational follow-up from an explicit events ledger
 node --import tsx scripts/context-followup.ts --source <read-only-chats-dir> \
   --events <read-only-events.jsonl> [--max-files <n>] [--max-bytes <n>] \
@@ -94,10 +98,36 @@ sanitized aggregates may leave the local machine. Phase 0 historical fixed
 replay and the separate counterfactual blind-review protocol are never mixed or
 summed. A baseline report establishes no real teaching-quality conclusion.
 
-**Historical projection limits.** Saved chats do not retain the historical
-system prompt, tool schemas, scopes, evidence, or image payloads, so
-transcript-only calibration expects systematic error and publishes no single
-coefficient; low-sample roles omit percentiles. Missing usage fields stay
+**Shadow usage observation (Phase 1).** Local shadow observation is opt-in and
+off by default: set `LH_USAGE_OBSERVATION=1` only on the machine you intend to
+observe. When enabled, the real main-session/ACP request path appends
+numeric-only records to the local file
+`PATHS.debug/usage-observation/requests.jsonl` (under the local data
+directory's `debug/usage-observation/requests.jsonl`), stops at the configured
+local byte cap (20 MiB), ignores duplicate `requestId`s, and records no message
+text, tool arguments/results, ids, paths or credentials. Missing provider fields
+stay `null`. The switch makes no network call, changes no request or learning
+state, and the file is local diagnostic data: never commit it or paste it into
+issues/docs. Use the CLI above with an explicit read-only path to get one
+sanitized JSON report of numbers and fixed enums (no paths, ids, model/provider
+names, hashes or content). It rejects symlinked or oversized source files.
+
+The calibration CLI deduplicates by `requestId`, excludes failed, ACP,
+uncalibrated and incomplete-usage samples, and reports old/new whole-request
+estimate error per category (`chinese`, `english`, `formula`, `code`, `image`,
+`tools` schema). Groups may overlap: one request can contribute to several
+groups, while explicit unavailable/missing counts stay separate. It reports only
+whole-request total estimates against complete provider prompt usage; it cannot
+obtain or claim real per-category token usage (system/tools/history/content
+splits are estimates only), publishes no single calibration coefficient, and is
+not a provider invoice or billing guarantee.
+
+**Historical projection limits.** Saved chats do not retain the complete
+historical wire request: system prompts, tool schemas, scopes, evidence and
+image data may be absent or only partially preserved (some chats may contain
+partial scope text or image references/payloads, but not the full request
+wire), so transcript-only calibration expects systematic error and publishes no
+single coefficient; low-sample roles omit percentiles. Missing usage fields stay
 `null`/missing, never zero; known USD is an explicit lower bound whenever calls
 are unpriced, subscription-billed, or incomplete. ACP/Antigravity prompt usage
 accumulates across internal tool steps: it remains in spend/token totals but is
@@ -106,13 +136,15 @@ latency costs are not observed and are reported as missing. Human
 judgement/follow-up metrics are observational and cannot establish real model
 quality by themselves.
 
-**Rollback.** Phase 0/1 CLI/report code does not change the online request,
-prompt, compaction, or persistence path and has no schema migration or stored
-state. To roll back, stop running the offline commands and revert the relevant
-offline commit(s) (or restore the previous report version); original chat,
-job, and event files remain untouched. If source reading or isolation looks
-anomalous, stop the run, preserve the read-only raw data, fix the reader, and
-re-run from a fresh read-only snapshot instead of using incomplete aggregates.
+**Rollback.** Phase 0/1 CLI/report and shadow observation code do not change the
+online request, prompt, compaction, or persistence path and have no schema
+migration or stored state. Rollback is turning off the local observation switch
+(unset `LH_USAGE_OBSERVATION`, restoring the default-off state), stopping the
+offline commands, and reverting the relevant offline commit(s) (or restoring
+the previous report version); original chat, job, event and local observation
+files remain untouched. If source reading or isolation looks anomalous, stop
+the run, preserve the read-only raw data, fix the reader, and re-run from a
+fresh read-only snapshot instead of using incomplete aggregates.
 
 ## Compaction and maintainer references
 
