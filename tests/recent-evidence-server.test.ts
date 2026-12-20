@@ -123,6 +123,84 @@ describe("server recent-evidence runtime", () => {
 		assert.match(practiceNote, /outcome: solvedWithHints|hint R1|reasoning:/);
 	});
 
+	it("gates the Phase 3 projection behind LH_CONTEXT_EVIDENCE and forwards explicit focus lists", async () => {
+		const previous = process.env.LH_CONTEXT_EVIDENCE;
+		try {
+			delete process.env.LH_CONTEXT_EVIDENCE;
+			const current = qualify(cuedCheck, "course-a", "opt_current");
+			const legacy = await collectRecentEvidence(current, { courseId: "course-a", status: "active", allowedNodeIds: null });
+			assert.equal(legacy.optimized, undefined);
+			const legacyNote = await buildRecentEvidenceNote(current, { courseId: "course-a", status: "active", allowedNodeIds: null });
+			assert.doesNotMatch(legacyNote ?? "", /source: lh-evidence:\/\/v1\//);
+
+			process.env.LH_CONTEXT_EVIDENCE = "1";
+			const targetPractice = addPracticeTargets(qualify(assistedPractice, "course-a", "opt_target"));
+			const otherPractice = addPracticeTargets(qualify(assistedPractice, "course-a", "opt_other"));
+			for (const message of otherPractice.messages) {
+				if (message.role !== "assistant") continue;
+				for (const block of message.content) {
+					if (block.type === "toolCall" && block.name === "problem") {
+						(block.arguments as Record<string, unknown>).target = ["other-node"];
+					}
+				}
+			}
+			const evidence = await collectRecentEvidence(current, { courseId: "course-a", status: "active", allowedNodeIds: null }, {
+				optimized: undefined,
+				targetNodeIds: ["compose-rates"],
+				prerequisiteNodeIds: ["pre-node"],
+				confusableNodeIds: ["conf-node"],
+				readSaved: async function* () { yield otherPractice; yield targetPractice; },
+			});
+			assert.equal(evidence.optimized, true);
+			assert.deepEqual(evidence.targetNodeIds, ["compose-rates"]);
+			assert.deepEqual(evidence.prerequisiteNodeIds, ["pre-node"]);
+			assert.deepEqual(evidence.confusableNodeIds, ["conf-node"]);
+			const ids = evidence.items.map(item => item.sessionId);
+			assert.ok(ids.indexOf(targetPractice.id) < ids.indexOf(otherPractice.id), "target evidence precedes unrelated evidence");
+			const note = await buildRecentEvidenceNote(current, { courseId: "course-a", status: "active", allowedNodeIds: null }, {
+				optimized: undefined,
+				readSaved: async function* () { yield targetPractice; },
+			});
+			assert.match(note ?? "", /source: lh-evidence:\/\/v1\//);
+			assert.match(note ?? "", /source-linked excerpts/);
+		} finally {
+			if (previous === undefined) delete process.env.LH_CONTEXT_EVIDENCE;
+			else process.env.LH_CONTEXT_EVIDENCE = previous;
+		}
+	});
+
+	it("reaches the live chat handler dynamic note when the switch is enabled", async () => {
+		const previous = process.env.LH_CONTEXT_EVIDENCE;
+		try {
+			const saved = chatStore.createChat("Saved optimized practice", "practice", { courseId: "course-a", source: "course", goal: "Rates" });
+			const savedRecord = addPracticeTargets(qualify(assistedPractice, "course-a", saved.id));
+			chatStore.saveMessages(saved.id, savedRecord.messages);
+			const current = chatStore.createChat("Current optimized probing", undefined, { courseId: "course-a", source: "course", goal: "Rates" });
+			chatStore.saveSettings(current.id, { model });
+			chatStore.saveMessages(current.id, [
+				{ id: "msg_opt_open", role: "user", content: "Let us start", timestamp: Date.now() },
+			]);
+			process.env.LH_CONTEXT_EVIDENCE = "1";
+			const faux = createFauxCore({});
+			faux.setResponses([fauxAssistantMessage("What do you already know about rates?")]);
+			const engine = { model: faux.getModel(), streamFn: faux.streamSimple };
+			let capturedNote = "";
+			const response = await handleChatInput(current.id, { type: "text", text: "Let us start" }, (opts) => {
+				capturedNote = opts.dynamicContextNote ?? "";
+				return createProberAgent({ chatId: current.id, chatStore, jobStore, deliver: () => {}, spawn: () => {} }, { ...opts, engine });
+			});
+			assert.equal(response.status, 200);
+			const handle = runningTurn(current.id);
+			if (handle) await new Response(handle.subscribe()).text();
+			assert.match(capturedNote, /source-linked excerpts/);
+			assert.match(capturedNote, /source: lh-evidence:\/\/v1\//);
+			assert.match(capturedNote, /compose-rates/);
+		} finally {
+			if (previous === undefined) delete process.env.LH_CONTEXT_EVIDENCE;
+			else process.env.LH_CONTEXT_EVIDENCE = previous;
+		}
+	});
+
 	it("does not read other sessions when the course is restricted", async () => {
 		const current = qualify(cuedCheck, "course-a", "restricted");
 		let reads = 0;

@@ -6,6 +6,7 @@
  */
 
 import type { ChatRecord } from "../core/contracts/chat.ts";
+import type { LhMessage } from "../core/native-messages.ts";
 import type { ResolvedSessionScope } from "../core/session-scope.ts";
 import {
 	buildRecentEvidence,
@@ -25,6 +26,17 @@ export interface RecentEvidenceServerOptions {
 	signal?: AbortSignal;
 	readSaved?: typeof readSavedChatsForEvidence;
 	resolveNodeId?: (id: string) => string;
+	/** Explicit Phase 3 override; absent reads LH_CONTEXT_EVIDENCE=1. */
+	optimized?: boolean;
+	targetNodeIds?: readonly string[];
+	prerequisiteNodeIds?: readonly string[];
+	confusableNodeIds?: readonly string[];
+	/** Raw current record messages (not a pre-filtered visible list). */
+	visibleMessages?: readonly LhMessage[];
+}
+
+export function recentEvidenceOptimizationEnabled(): boolean {
+	return process.env.LH_CONTEXT_EVIDENCE === "1";
 }
 
 async function readCourseSessions(
@@ -73,12 +85,18 @@ export async function collectRecentEvidence(
 	const restricted = scope?.status === "restricted" || record.learningContext?.source === "material" ||
 		options.courseIdRestricted === true;
 	const saved = await readCourseSessions(record, courseId, { ...options, courseIdRestricted: restricted });
+	const optimized = options.optimized ?? recentEvidenceOptimizationEnabled();
 	return buildRecentEvidence({
 		current: record,
 		saved,
 		...(courseId ? { courseId } : {}),
 		...(scope?.allowedNodeIds ? { allowedNodeIds: scope.allowedNodeIds } : {}),
 		...(options.resolveNodeId ? { resolveNodeId: options.resolveNodeId } : {}),
+		optimized,
+		...(options.targetNodeIds ? { targetNodeIds: options.targetNodeIds } : {}),
+		...(options.prerequisiteNodeIds ? { prerequisiteNodeIds: options.prerequisiteNodeIds } : {}),
+		...(options.confusableNodeIds ? { confusableNodeIds: options.confusableNodeIds } : {}),
+		...(options.visibleMessages ? { visibleMessages: options.visibleMessages } : {}),
 	});
 }
 

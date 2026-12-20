@@ -41,12 +41,15 @@ import { activeLockRegistry, effectiveSettings, stores } from "./stores.ts";
 import {
 	buildDynamicScopeNote,
 	checkChatMaterial,
+	currentTeachingStep,
 	resolveActiveChatScope,
 	resolveChatScope,
 	scopedGraphChainsForSession,
 	scopedGraphNodesForSession,
+	selectDirectPrerequisite,
 } from "./session-scope.ts";
 import {
+	buildSessionScopePrompt,
 	filterNodesForToolScope,
 	toolScopeFromResolved,
 	type ResolvedSessionScope,
@@ -77,7 +80,7 @@ import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { savedSessionMemory } from "./session-query/evidence.ts";
-import { buildRecentEvidenceNote } from "./recent-evidence.ts";
+import { buildRecentEvidenceNote, recentEvidenceOptimizationEnabled } from "./recent-evidence.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
@@ -192,6 +195,66 @@ function extractGraphContextNodeIds(messages: readonly LhMessage[]): string[] {
 		}
 	}
 	return ids;
+}
+
+function extractCurrentEvidenceTargetIds(
+	messages: readonly LhMessage[],
+	scope: ResolvedSessionScope,
+	kind: ChatRecord["kind"],
+): string[] {
+	const tombstones = readTombstonesSafe();
+	const resolve = (id: string) => resolveTombstoneChain(id, tombstones);
+	const allowed = (id: string) => !scope.allowedNodeIds || scope.allowedNodeIds.has(resolve(id));
+	const add = (out: string[], id: unknown) => {
+		if (typeof id !== "string" || !id.trim()) return;
+		const resolved = resolve(id.trim());
+		if (allowed(id.trim()) && !out.includes(resolved)) out.push(resolved);
+	};
+	if (scope.status !== "active") return [];
+	if (kind === "practice") {
+		const practiceTargets: string[] = [];
+		for (const id of extractPracticeTargetNodeIds(messages)) add(practiceTargets, id);
+		if (practiceTargets.length > 0) return practiceTargets;
+	} else {
+		const targetIds = new Set(scope.targetNodes.map(node => node.id));
+		for (let i = messages.length - 1; i >= 0; i--) {
+			const message = messages[i]!;
+			if (message.role !== "assistant") continue;
+			for (let j = message.content.length - 1; j >= 0; j--) {
+				const block = message.content[j]!;
+				if (block.type !== "toolCall") continue;
+				if (!(QUESTION_TOOLS as readonly string[]).includes(block.name)) continue;
+				const args = block.arguments as { graphNodeId?: unknown; nodeId?: unknown } | null | undefined;
+				const graphNodeId = typeof args?.graphNodeId === "string" ? resolve(args.graphNodeId.trim()) : undefined;
+				if (graphNodeId && allowed(graphNodeId) && (targetIds.has(graphNodeId) || targetIds.size === 0)) return [graphNodeId];
+				const nodeId = typeof args?.nodeId === "string" ? resolve(args.nodeId.trim()) : undefined;
+				if (nodeId && targetIds.has(nodeId) && allowed(nodeId)) return [nodeId];
+			}
+		}
+		const picks: string[] = [];
+		for (const id of extractGraphContextNodeIds(messages)) add(picks, id);
+		if (picks.length > 0) return picks;
+	}
+	if (scope.targetNodes.length === 1) return [scope.targetNodes[0]!.id];
+	return [];
+}
+
+function confusableNodeIdsForTargets(targetIds: readonly string[], scope: ResolvedSessionScope): string[] {
+	if (targetIds.length === 0 || scope.status !== "active" || !scope.courseId) return [];
+	const tombstones = readTombstonesSafe();
+	const resolve = (id: string) => resolveTombstoneChain(id, tombstones);
+	const targets = new Set(targetIds.map(resolve));
+	const allowed = (id: string) => !scope.allowedNodeIds || scope.allowedNodeIds.has(resolve(id));
+	const out: string[] = [];
+	for (const edge of readCrossEdgesSafe()) {
+		if (edge.kind !== "confusable_with" && edge.kind !== "homonym_conflict") continue;
+		const from = resolve(edge.fromNodeId);
+		const to = resolve(edge.toNodeId);
+		const neighbor = targets.has(from) ? to : targets.has(to) ? from : undefined;
+		if (!neighbor || targets.has(neighbor) || !allowed(neighbor) || !allowed(from) || !allowed(to)) continue;
+		if (!out.includes(neighbor)) out.push(neighbor);
+	}
+	return out;
 }
 
 function extractPracticeTargetNodeIds(messages: readonly LhMessage[]): string[] {
@@ -1261,7 +1324,17 @@ export async function handleChatInput(
 			})
 		: record.learningContext?.budgetMinutes;
 	const dynamicNotes: string[] = [];
-	const scopeNote = buildDynamicScopeNote(record, resolvedScope);
+	const evidenceOptimized = recentEvidenceOptimizationEnabled();
+	const directPrerequisite = evidenceOptimized ? selectDirectPrerequisite(resolvedScope, record) : undefined;
+	const scopeNote = evidenceOptimized
+		? (() => {
+				const step = currentTeachingStep(record);
+				return buildSessionScopePrompt(resolvedScope, {
+					...(directPrerequisite ? { helper: directPrerequisite } : {}),
+					...(step ? { currentStep: step } : {}),
+				});
+			})()
+		: buildDynamicScopeNote(record, resolvedScope);
 	if (scopeNote) dynamicNotes.push(scopeNote);
 	if (isTeachSession && !teaching) {
 		const probeHint = buildProberDagCatHint(agentMessages, resolvedScope);
@@ -1282,10 +1355,21 @@ export async function handleChatInput(
 	// read failure never blocks the turn.
 	if (isTeachSession || record.kind === "practice") {
 		try {
+			const focusTargetIds = evidenceOptimized ? extractCurrentEvidenceTargetIds(agentMessages, resolvedScope, record.kind) : [];
+			const confusableNodeIds = evidenceOptimized ? confusableNodeIdsForTargets(focusTargetIds, resolvedScope) : [];
 			const recentEvidence = await buildRecentEvidenceNote(
 				{ ...record, messages: agentMessages },
 				resolvedScope,
-				{ courseIdRestricted: narrowScope || effective.agent.tools?.query_sessions === false },
+				{
+					courseIdRestricted: narrowScope || effective.agent.tools?.query_sessions === false,
+					...(evidenceOptimized ? {
+						optimized: true,
+						visibleMessages: agentMessages,
+						...(focusTargetIds.length ? { targetNodeIds: focusTargetIds } : {}),
+						...(directPrerequisite ? { prerequisiteNodeIds: [directPrerequisite.id] } : {}),
+						...(confusableNodeIds.length ? { confusableNodeIds } : {}),
+					} : {}),
+				},
 			);
 			if (recentEvidence) dynamicNotes.push(recentEvidence);
 		} catch {
