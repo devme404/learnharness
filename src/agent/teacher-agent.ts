@@ -3,7 +3,17 @@ import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import type { AcpFrontendOptions } from "./antigravity/acp-agent.ts";
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
-import { providerEventObserver } from "./provider-events.ts";
+import { providerEventNote, providerEventObserver } from "./provider-events.ts";
+import {
+	assessToolOutputPressure,
+	buildToolSchemaManifest,
+	groupToolsStable,
+	recycleToolOutputs,
+	toolOutputRecyclingEnabled,
+	toolSchemaGroupingEnabled,
+	type ToolContextManifest,
+	type ToolOutputRecycleManifest,
+} from "./tool-context.ts";
 import {
 	createAssistantMessageEventStream,
 	type Api,
@@ -235,6 +245,10 @@ export interface AgentBuildOptions {
 	legacySystemPromptTokens?: number;
 	/** Existing compaction gate's optional reasoning-aware model. */
 	legacyEstimateModel?: PiEngine["model"];
+	/** Phase 6 tool-context manifest sink (schema groups + per-request output
+	 * recycling decisions). Contains fixed enums/numbers and recovery handles,
+	 * never learner content. Independent of the default-off env switches. */
+	onToolContextManifest?: (manifest: ToolContextManifest) => void;
 }
 
 /**
@@ -447,6 +461,48 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
 	let pendingNonAcpObservation: ObservationToken | null = null;
 	let pendingAcpObservation: BeginObservation | null = null;
+	// Phase 6 (default off): stable schema grouping changes ORDER only — every
+	// tool object, description, constraint and example stays byte-identical.
+	// Output recycling is a pure per-request view, never a state mutation.
+	const rawTools = contributions
+		? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools]
+		: builtinTools;
+	const schemaGrouped = toolSchemaGroupingEnabled();
+	const finalTools = schemaGrouped ? groupToolsStable(rawTools) : rawTools;
+	const schemaManifest = schemaGrouped ? buildToolSchemaManifest(finalTools) : null;
+	const reportToolContextManifest = (output: ToolOutputRecycleManifest | null) => {
+		const manifest: ToolContextManifest = { version: 1, schema: schemaManifest, output };
+		try { opts.onToolContextManifest?.(manifest); } catch { /* observation only */ }
+		if (opts.chatId) providerEventNote(opts.chatId, kind, `tool-context-manifest ${JSON.stringify(manifest)}`);
+	};
+	if (schemaManifest) reportToolContextManifest(null);
+	const transformContext = toolOutputRecyclingEnabled()
+		? async (messages: AgentMessage[]): Promise<AgentMessage[]> => {
+			try {
+				const estimate = estimateContextTokens(messages, engine.model);
+				const pressure = assessToolOutputPressure(engine.model, estimate.tokens);
+				const result = recycleToolOutputs(messages, { pressure });
+				reportToolContextManifest(result.manifest);
+				return result.messages;
+			} catch {
+				try {
+					reportToolContextManifest({
+						version: 1,
+						status: "fallback",
+						reason: "internal_error",
+						pressure: "unknown",
+						inputMessages: messages.length,
+						outputMessages: messages.length,
+						recycledCount: 0,
+						originalChars: 0,
+						projectedChars: 0,
+						entries: [],
+					});
+				} catch { /* observation only */ }
+				return messages;
+			}
+		}
+		: undefined;
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
 		sessionId: opts.chatId,
@@ -454,10 +510,11 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			systemPrompt,
 			model: engine.model,
 			thinkingLevel: engine.level,
-			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
+			tools: finalTools,
 			messages: opts.messages ?? [],
 		},
 		streamFn: guardEmptyLengthStream(engine.streamFn),
+		...(transformContext ? { transformContext } : {}),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// Both policies share the SDK hook: preserve delivered-prose tracking
 		// and exact plugin occurrence binding rather than overwriting either.
