@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import type { ChatRecord } from "../src/core/contracts/chat.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { ANTIGRAVITY_PROVIDER } from "../src/core/contracts/antigravity.ts";
+import { serializeCitation } from "../src/core/citations.ts";
 import {
 	buildRecentEvidence,
 	formatRecentEvidenceNote,
@@ -105,11 +106,18 @@ describe("recent evidence phase 3 optimized projection", () => {
 		assert.equal(serializeEvidenceCitation(parsed), item.citation);
 		const note = formatRecentEvidenceNote(evidence);
 		assert.ok(note && note.length <= 7000);
-		assert.match(note, /source: lh-evidence:\/\/v1\//);
+		assert.match(note, /\[E1\]/);
+		assert.doesNotMatch(note, /lh-evidence:\/\/v1\//, "source URIs stay in structured results, not repeated in the model note");
 		assert.match(note, /UNIQUE_REASONING_START/);
-		const renderedCitation = note.match(/lh-evidence:\/\/v1\/[^\s]+/)?.[0];
+		assert.match(note, /exact originals and lh-evidence source URIs stay in structured items/);
+		assert.doesNotMatch(note, /query_sessions|grep_sessions/);
+		// The short [E1] reference resolves through structured items[0].
+		const resolved = evidence.items[0]!;
+		assert.equal(resolved, item);
+		const renderedCitation = resolved.citation;
 		assert.ok(renderedCitation);
 		assert.equal(parseEvidenceCitation(renderedCitation)?.messageId, "msg_teach_answer");
+		assert.ok(resolved.sources?.find(source => source.kind === "reasoning")?.citation);
 		assert.equal(parseEvidenceCitation("lh-evidence://v1/x/y/0?messageIndex=1&kind=answer&extra=1"), null);
 	});
 
@@ -165,9 +173,14 @@ describe("recent evidence phase 3 optimized projection", () => {
 		assert.equal(repairItem.repair?.partnerId, missItem.evidenceId);
 		const note = formatRecentEvidenceNote(evidence) ?? "";
 		assert.ok(note.length <= 7000);
-		assert.ok(note.includes(miss.id), "miss citation/source is present in the note");
-		assert.ok(note.includes(repair.id), "repair citation/source is present in the note");
+		const missIndex = evidence.items.indexOf(missItem);
+		const repairIndex = evidence.items.indexOf(repairItem);
+		assert.ok(note.includes(`[E${missIndex + 1}]`), "miss local reference is rendered");
+		assert.ok(note.includes(`[E${repairIndex + 1}]`), "repair local reference is rendered");
+		assert.ok(missItem.citation && repairItem.citation, "structured source locations remain verifiable");
 		assert.ok((note.match(/repair-pair:/g) ?? []).length >= 2, "neither half is dropped or truncated");
+		assert.match(note, /histori[cs]al, not current/i);
+		assert.match(note, /not proof of mastery/i);
 	});
 
 	it("does not speculate a repair from hint-assisted or teach-only correct work", () => {
@@ -202,9 +215,11 @@ describe("recent evidence phase 3 optimized projection", () => {
 		assert.equal(item.reasoning, "I get 10 from squaring. What do I do with the three? | The inner rate is 3, so the composite rate is 30.");
 		assert.equal(item.original?.work?.includes("I get 10 from squaring"), true);
 		const visibleNote = formatRecentEvidenceNote(visible) ?? "";
-		assert.match(visibleNote, /already visible in current context; ref ev:/);
+		assert.match(visibleNote, /reasoning:\[visible\]/);
+		assert.match(visibleNote, /hint:\[visible\]/);
 		assert.doesNotMatch(visibleNote, /I get 10 from squaring/);
-		assert.match(visibleNote, /source: lh-evidence:\/\/v1\//);
+		assert.doesNotMatch(visibleNote, /lh-evidence:\/\/v1\//);
+		assert.ok(visible.items[0]!.citation && parseEvidenceCitation(visible.items[0]!.citation!));
 
 		const compacted = structuredClone(assistedPractice);
 		(compacted.messages as LhMessage[]).push({
@@ -259,5 +274,247 @@ describe("recent evidence phase 3 optimized projection", () => {
 		const savedItem = savedEvidence.items.find(entry => entry.sessionId === saved.id)!;
 		assert.equal(savedItem.dedupedFields, undefined, "another session's text is never treated as visible current evidence");
 		assert.match(formatRecentEvidenceNote(savedEvidence) ?? "", /I get 10 from squaring/);
+	});
+
+	it("groups multiple misses to the same later independent repair atomically and keeps both baseline keys", () => {
+		const miss1 = makeMiss("chat_multi_miss1", BASE, "First confident error.");
+		const miss2 = makeMiss("chat_multi_miss2", BASE + 60_000, "Second confident error.");
+		const repair = makeIndependentRepair("chat_multi_repair", ["compose-rates"], BASE + 3_600_000);
+		const routine = Array.from({ length: 8 }, (_, index) =>
+			makePractice(`chat_multi_routine_${index}`, ["other-node"], BASE + 7_200_000 + index * 60_000));
+		const evidence = buildRecentEvidence({
+			current: courseRecord(newSession, "course-a", "chat_multi_current"),
+			saved: [repair, ...routine, miss2, miss1],
+			courseId: "course-a",
+			optimized: true,
+			maxItems: 4,
+		});
+		const missItems = evidence.items.filter(item => item.sessionId.startsWith("chat_multi_miss"));
+		const repairItem = evidence.items.find(item => item.sessionId === repair.id);
+		assert.equal(missItems.length, 2, "both high-confidence misses are retained");
+		assert.ok(repairItem, "the shared independent repair is retained with them");
+		assert.ok(missItems.every(item => item.repair?.role === "miss"));
+		assert.equal(repairItem.repair?.role, "repair");
+			const pairIds = new Set([...missItems, repairItem].map(item => item.repair?.pairId));
+		assert.equal(pairIds.size, 1, "all linked items form one atomic group");
+		assert.ok(evidence.items.length <= 4, "key group fits without splitting and routine fill respects maxItems");
+		const indices = [...missItems, repairItem].map(item => evidence.items.indexOf(item));
+		assert.ok(indices.indexOf(evidence.items.indexOf(repairItem)) > indices.indexOf(evidence.items.indexOf(missItems[0]!)));
+		const note = formatRecentEvidenceNote(evidence) ?? "";
+		for (const item of [missItems[0]!, missItems[1]!, repairItem]) {
+			assert.ok(note.includes(`[E${evidence.items.indexOf(item) + 1}]`));
+		}
+		assert.ok((note.match(/repair-pair:/g) ?? []).length >= 3);
+	});
+
+	it("does not assert repairs from fallback timestamps, local plan bindings, partial multi-target overlap or missing hint usage", () => {
+		// Fallback record time (event timestamp absent) is never repair authority.
+		const fallbackMiss = makeMiss("chat_bad_time_miss", BASE, "Sure but wrong.");
+		for (const message of fallbackMiss.messages) {
+			if (message.id === "msg_teach_answer") delete (message as { timestamp?: number }).timestamp;
+		}
+		const fallbackRepair = makeIndependentRepair("chat_bad_time_repair", ["compose-rates"], BASE + 3_600_000);
+		for (const message of fallbackRepair.messages) {
+			if (message.id === "msg_conclude_ack") delete (message as { timestamp?: number }).timestamp;
+		}
+		const fallbackEvidence = buildRecentEvidence({
+			current: courseRecord(newSession, "course-a", "chat_bad_time_current"),
+			saved: [fallbackMiss, fallbackRepair],
+			courseId: "course-a",
+			optimized: true,
+		});
+		assert.equal(fallbackEvidence.items.find(item => item.sessionId === fallbackMiss.id)?.repair, undefined);
+		assert.equal(fallbackEvidence.items.find(item => item.sessionId === fallbackRepair.id)?.repair, undefined);
+
+		// A local record-level plan slug / bound target cannot establish a repair.
+		const slugMiss = makeMiss("chat_slug_miss", BASE, "Sure but wrong.");
+		for (const message of slugMiss.messages) {
+			if (message.role !== "assistant") continue;
+			for (const block of message.content) {
+				if (block.type === "toolCall" && block.name === "quiz") {
+					delete (block.arguments as Record<string, unknown>).nodeId;
+				}
+			}
+		}
+		slugMiss.learningContext = { ...slugMiss.learningContext!, targetNodeIds: ["compose-rates"] };
+		slugMiss.tree = { version: 1, nodes: [{ id: "compose-rates", title: "Local plan step" }], edges: [] };
+		const slugRepair = makeIndependentRepair("chat_slug_repair", ["compose-rates"], BASE + 3_600_000);
+		const slugEvidence = buildRecentEvidence({
+			current: courseRecord(newSession, "course-a", "chat_slug_current"),
+			saved: [slugMiss, slugRepair],
+			courseId: "course-a",
+			optimized: true,
+		});
+		const slugItem = slugEvidence.items.find(item => item.sessionId === slugMiss.id);
+		assert.deepEqual(slugItem?.nodeIds, ["compose-rates"], "bound node remains visible for scope/ordering");
+		assert.equal(slugItem?.repair, undefined, "local plan binding never asserts a repair");
+
+		// Multi-target practice only partially overlapping the miss target is not a repair.
+		const partialMiss = makeMiss("chat_partial_miss", BASE, "Sure but wrong.");
+		const partialRepair = makeIndependentRepair("chat_partial_repair", ["compose-rates", "extra-node"], BASE + 3_600_000);
+		const partialEvidence = buildRecentEvidence({
+			current: courseRecord(newSession, "course-a", "chat_partial_current"),
+			saved: [partialMiss, partialRepair],
+			courseId: "course-a",
+			optimized: true,
+		});
+		assert.equal(partialEvidence.items.find(item => item.sessionId === partialMiss.id)?.repair, undefined);
+
+		// A missing rung/hint outcome record is not affirmative proof of a clean solve.
+		const hintedSolved = makePractice("chat_hinted_solved", ["compose-rates"], BASE, "solved");
+		for (const message of hintedSolved.messages) {
+			if (message.role !== "assistant") continue;
+			for (const block of message.content) {
+				if (block.type === "toolCall" && block.name === "conclude") {
+					delete (block.arguments as Record<string, unknown>).rung;
+				}
+			}
+		}
+		const hintedEvidence = buildRecentEvidence({ current: hintedSolved, optimized: true });
+		assert.equal(hintedEvidence.items[0]?.independent, undefined);
+		const cleanRepair = makeIndependentRepair("chat_clean_repair", ["compose-rates"], BASE);
+		const cleanEvidence = buildRecentEvidence({ current: cleanRepair, optimized: true });
+		assert.equal(cleanEvidence.items[0]?.independent, true);
+	});
+
+	it("enforces explicit empty and multi-target allow-lists in optimized mode while legacy default stays unchanged", () => {
+		const tagged = makePractice("chat_scope_tagged", ["target-node"], BASE);
+		const mixed = makePractice("chat_scope_mixed", ["target-node", "secret-node"], BASE + 60_000);
+		const empty = buildRecentEvidence({
+			current: courseRecord(newSession, "course-a", "chat_scope_current"),
+			saved: [tagged, mixed],
+			courseId: "course-a",
+			optimized: true,
+			allowedNodeIds: new Set<string>(),
+		});
+		assert.equal(empty.items.length, 0, "empty allow-list cannot act as all-visible");
+
+		const partial = buildRecentEvidence({
+			current: courseRecord(newSession, "course-a", "chat_scope_current2"),
+			saved: [tagged, mixed],
+			courseId: "course-a",
+			optimized: true,
+			allowedNodeIds: new Set(["target-node"]),
+		});
+		assert.deepEqual(partial.items.map(item => item.sessionId), [tagged.id], "multi-target item with an unauthorized node is excluded");
+
+		const legacy = buildRecentEvidence({
+			current: courseRecord(cuedCheck, "course-a", "chat_scope_legacy"),
+			courseId: "course-a",
+			allowedNodeIds: new Set<string>(),
+		});
+		assert.ok(legacy.items.length > 0, "default-off behavior is preserved");
+		assert.equal(legacy.optimized, undefined);
+		assert.equal(legacy.items[0]!.original, undefined);
+		assert.doesNotMatch(formatRecentEvidenceNote(legacy) ?? "", /\[E1\]/);
+	});
+
+	it("dedups only exact single-block visible originals, not similar text, cross-block joins, citation rewrites, truncation or duplicate ids", () => {
+		const splitHint = structuredClone(assistedPractice);
+		for (const message of splitHint.messages) {
+			if (message.id === "msg_practice_hint" && message.role === "assistant") {
+				message.content = [
+					{ type: "text", text: "What is the rate of change of the inner expression " },
+					{ type: "text", text: "by itself?" },
+				];
+			}
+		}
+		const splitEvidence = buildRecentEvidence({ current: assistedPractice, optimized: true, visibleMessages: splitHint.messages });
+		assert.ok(splitEvidence.items[0]!.dedupedFields?.includes("reasoning"));
+		assert.ok(!splitEvidence.items[0]!.dedupedFields?.includes("hints"), "split blocks are never joined to fake a match");
+
+		const similar = structuredClone(assistedPractice);
+		for (const message of similar.messages) {
+			if (message.id === "msg_work_before_hint" && message.role === "custom") {
+				message.content = `Your thinking:\nI get 10 from squaring. What do I do with the three? EXACTLY_EXTRA`;
+			}
+		}
+		const similarEvidence = buildRecentEvidence({ current: assistedPractice, optimized: true, visibleMessages: similar.messages });
+		assert.ok(!similarEvidence.items[0]!.dedupedFields?.includes("reasoning"), "similar longer text is not exact visibility");
+
+		const cited = structuredClone(assistedPractice);
+		const citation = serializeCitation({
+			version: 1, chatId: "chat_fixture_practice", messageId: "msg_practice_hint",
+			text: "quoted", start: 0, end: 6, prefix: "", suffix: "",
+		});
+		for (const message of cited.messages) {
+			if (message.id === "msg_work_before_hint" && message.role === "custom") {
+				message.content = `${message.content} ${citation}`;
+			}
+		}
+		const citedEvidence = buildRecentEvidence({ current: assistedPractice, optimized: true, visibleMessages: cited.messages });
+		assert.ok(!citedEvidence.items[0]!.dedupedFields?.includes("reasoning"), "citation rewrite is not exact raw visibility");
+
+		const truncated = structuredClone(assistedPractice);
+		for (const message of truncated.messages) {
+			if (message.id === "msg_practice_hint" && message.role === "assistant") {
+				(message as unknown as { stopReason?: string }).stopReason = "length";
+			}
+		}
+		const truncatedEvidence = buildRecentEvidence({ current: truncated, optimized: true });
+		assert.ok(!truncatedEvidence.items[0]!.dedupedFields?.includes("hints"), "truncated generation stays explicit");
+
+		const duplicate = structuredClone(assistedPractice);
+		const duplicatedMessages = duplicate.messages.map(message => ({ ...message }));
+		const first = duplicatedMessages.find(message => message.id === "msg_work_before_hint")!;
+		duplicatedMessages.push(structuredClone(first));
+		const duplicateEvidence = buildRecentEvidence({ current: duplicate, optimized: true, visibleMessages: duplicatedMessages });
+		assert.ok(!duplicateEvidence.items[0]!.dedupedFields?.includes("reasoning"), "duplicate message ids cannot be attributed safely");
+	});
+
+	it("keeps protected key items and structured visibility under the 7000-char budget", () => {
+		const longPractice = (id: string, at: number): ChatRecord => {
+			const record = makePractice(id, ["target-a", "target-b", "target-c", "target-d", "target-e"], at);
+			for (const message of record.messages) {
+				if (message.role === "assistant") {
+					for (const block of message.content) {
+						if (block.type !== "toolCall") continue;
+						if (block.name === "problem") {
+							(block.arguments as Record<string, unknown>).statement = "Long statement ".repeat(80);
+						}
+						if (block.name === "conclude") {
+							(block.arguments as Record<string, unknown>).verdict = "Long verdict ".repeat(80);
+						}
+					}
+					if (message.id === "msg_practice_hint") {
+						message.content = [{ type: "text", text: "Long hint ".repeat(80) }];
+					}
+				}
+				if (message.role === "custom" && message.customType === "practice-thinking") {
+					const longWork = "Long work ".repeat(80);
+					(message.details as Record<string, unknown>).text = longWork;
+					message.content = `Your thinking:\n${longWork}`;
+				}
+			}
+			return record;
+		};
+		const miss = makeMiss("chat_budget_miss", BASE, "Long reasoning ".repeat(120));
+		const repair = makeIndependentRepair("chat_budget_repair", ["compose-rates"], BASE + 3_600_000);
+		const routines = Array.from({ length: 8 }, (_, index) =>
+			longPractice(`chat_budget_routine_${index}`, BASE + 7_200_000 + index * 60_000));
+		const evidence = buildRecentEvidence({
+			current: courseRecord(newSession, "course-a", "chat_budget_current"),
+			saved: [miss, repair, ...routines],
+			courseId: "course-a",
+			optimized: true,
+			maxItems: 10,
+		});
+		const note = formatRecentEvidenceNote(evidence) ?? "";
+		assert.ok(note.length <= 7000);
+		assert.doesNotMatch(note, /lh-evidence:\/\/v1\//);
+		assert.ok(evidence.items.length > 0);
+		for (const [index, item] of evidence.items.entries()) {
+			assert.ok(note.includes(`[E${index + 1}]`), `structured item ${index} is actually rendered`);
+			assert.ok(item.citation && parseEvidenceCitation(item.citation), "structured source stays verifiable");
+		}
+		const missItem = evidence.items.find(item => item.sessionId === miss.id);
+		const repairItem = evidence.items.find(item => item.sessionId === repair.id);
+		assert.ok(missItem && repairItem, "protected repair pair survives budget compaction");
+		assert.equal(missItem.repair?.role, "miss");
+		assert.equal(repairItem.repair?.role, "repair");
+		assert.ok(missItem.original?.reasoning?.includes("Long reasoning"), "full original reasoning remains structured");
+		assert.match(note, /HIGH-CONFIDENCE MISS/);
+		assert.match(note, /independent solution/);
+		assert.doesNotMatch(note, /older evidence omitted/);
 	});
 });
