@@ -20,6 +20,7 @@ import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import { ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import { usageWasAdmitted } from "../agent/subscription-request-cycle.ts";
 import { composeSideChatInstructions, nativeSideLessonHandoff, sideNativeMessages, streamSideAnswer } from "../agent/side-chat.ts";
+import { selectedSideChatLessonText, sideChatContextOptimizationEnabled } from "../core/side-chat-context.ts";
 import { closeLiveAcpSession, commitLiveAcpSession, verifyAcpResumePrefix, type RunAcpBinary } from "../agent/antigravity/acp-agent.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
@@ -258,7 +259,13 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		if (native && inputStart < 0) return Response.json({ error: "No side question to answer" }, { status: 409 });
 		// A native resume owns its lesson context. Only a fresh session
 		// builds the safe lesson projection from this canonical snapshot.
-		const turns = native ? [] : sideChatModelTurns(modelThread, sideChatLessonDocument(projectNativePoseMessages(record)));
+		const projectedLesson = native ? undefined : projectNativePoseMessages(record);
+		const lessonDocument = projectedLesson === undefined
+			? ""
+			: sideChatContextOptimizationEnabled("ordinary")
+				? selectedSideChatLessonText(projectedLesson, thread)
+				: sideChatLessonDocument(projectedLesson);
+		const turns = native ? [] : sideChatModelTurns(modelThread, lessonDocument);
 		const working = input.working?.trim();
 		const workingContext = working ? `Learner's current working (not submitted):\n${working}` : undefined;
 		if (!native && workingContext) turns[turns.length - 1]!.text += `\n\n${workingContext}`;

@@ -131,6 +131,12 @@ function replyState(message: SideChatMessage): string {
 	return message.pending ? "pending" : message.stopped ? "stopped" : message.error !== undefined ? "failed" : "complete";
 }
 
+/** Phase 7 (default off): when enabled, append-only exchanges shared back to
+ * the main tutor carry an explicit source and public visibility marker. */
+function sideShareMarkersEnabled(): boolean {
+	return typeof process !== "undefined" && (process.env?.LH_CONTEXT_SIDE_CHAT === "1" || process.env?.LH_CONTEXT_SIDE_CHAT_ACP === "1");
+}
+
 /** Delivery watermarks live IN immutable native entries, not in a mutable
  * UI-thread cutoff. Recording text and its watermark is therefore one atomic
  * write. Full native history survives compaction, so these stay recoverable.
@@ -193,12 +199,14 @@ export function sideConversationEntries(record: Pick<ChatRecord, "messages" | "s
 			message.stopped ? "\n[The learner stopped this helper reply; it is incomplete.]" :
 			message.error !== undefined ? "\n[This helper reply failed or was interrupted; any recorded text is incomplete.]" :
 			previous?.pending ? "\n[This helper reply is now complete.]" : "";
+		const marked = sideShareMarkersEnabled();
+		const sharing = marked ? "\nSource: side-conversation\nVisibility: public-shared (public learner–helper exchange; private assessment keys, unpublished solutions and internal scores excluded)" : "";
 		return {
 			id, role: "custom", customType: "side-question",
-			content: `Recorded learner–helper conversation update\nConversation: ${threadId}\n\n${quoted ? `${quoted}\n\n` : ""}${label}${kind}:\n${text}${status}\n\nEnd of recorded learner–helper conversation update.`,
+			content: `Recorded learner–helper conversation update\nConversation: ${threadId}${sharing}\n\n${quoted ? `${quoted}\n\n` : ""}${label}${kind}:\n${text}${status}\n\nEnd of recorded learner–helper conversation update.`,
 			// Store only the new suffix in the ledger too, not a growing full
 			// reply copy on every request. Old snapshot entries still decode.
-			details: { threadId, updates: [{ ...message, text, append: extendsPrevious === true }] }, display: false, timestamp: Date.parse(message.at) || 0,
+			details: { threadId, ...(marked ? { source: "side-conversation", visibility: "public-shared" } : {}), updates: [{ ...message, text, append: extendsPrevious === true }] }, display: false, timestamp: Date.parse(message.at) || 0,
 		};
 	});
 }
@@ -450,12 +458,20 @@ function problemMarkdown(args: { statement?: unknown } | undefined, open: boolea
 		: `### Problem\n\n${statement}`;
 }
 
+export type SideChatLessonBlockKind = "history" | "learner" | "teacher" | "question" | "problem" | "notes" | "conclusion";
+export interface SideChatLessonBlock {
+	index: number;
+	text: string;
+	assessment?: boolean;
+	kind: SideChatLessonBlockKind;
+}
+
 /** The shared spoiler-safe lesson projection. Source indices let the native
  * transport budget whole turns without rescanning a cutoff slice for authority.
  * Only the visible state of a live assessment may cross the compaction cut. */
 function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut = false) {
-	const blocks: { index: number; text: string; assessment?: boolean }[] = [];
-	const add = (index: number, text: string, assessment = false) => { blocks.push({ index, text, assessment }); };
+	const blocks: SideChatLessonBlock[] = [];
+	const add = (index: number, text: string, assessment = false, kind: SideChatLessonBlockKind = "teacher") => { blocks.push({ index, text, assessment, kind }); };
 	let start = 0;
 	const marker = activeCompactionOf(messages);
 	if (marker) {
@@ -463,7 +479,7 @@ function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut =
 		if (kept >= 0 || conservativeCut) {
 			start = kept >= 0 ? kept : messages.indexOf(marker) + 1;
 			// A model-private summary may contain the open assessment's key.
-			add(-1, "### Earlier session history\n\nEarlier history is omitted after compaction; its private summary is not supplied to the helper.");
+			add(-1, "### Earlier session history\n\nEarlier history is omitted after compaction; its private summary is not supplied to the helper.", false, "history");
 		}
 	}
 	const calls = new Map<string, { name: string; args: Record<string, unknown> | undefined }>();
@@ -509,7 +525,7 @@ function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut =
 		const index = messages.findIndex(message => message.id === question.occurrence.messageId);
 		if (!question.result && index >= 0 && index < start) {
 			const md = sidePluginQuestionMarkdown(question);
-			if (md) add(index, md, !question.blocked);
+			if (md) add(index, md, !question.blocked, "question");
 		}
 	}
 	for (const [source, m] of messages.slice(0, start).entries()) {
@@ -517,31 +533,31 @@ function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut =
 			const question = openQuestions.get(questionOccurrenceKey(m.id, index));
 			if (block.type === "toolCall" && question) {
 				const open = openQuestionMarkdown(block.name, block.arguments, block.id, question.blocked);
-				if (open) add(source, open, question.active);
+				if (open) add(source, open, question.active, "question");
 			}
 		}
 		if (m.role === "toolResult" && m.toolCallId === activeProblem && !m.isError) {
 			const problem = problemMarkdown(pluginProblems.get(m)?.input ?? calls.get(m.toolCallId)?.args, true, blockedProblem);
-			if (problem) add(source, problem, true);
+			if (problem) add(source, problem, true, "problem");
 		}
 	}
 
 	for (const [offset, m] of messages.slice(start).entries()) {
 		const source = start + offset;
 		if (m.role === "user") {
-			for (const text of userFacingTextOf(m.content)) add(source, `### Learner\n\n${text.trim()}`);
+			for (const text of userFacingTextOf(m.content)) add(source, `### Learner\n\n${text.trim()}`, false, "learner");
 		} else if (m.role === "assistant") {
 			const assistant = m as AssistantMessage;
-			for (const text of userFacingTextOf(assistant.content, failedOutputs)) add(source, `### Teacher\n\n${text.trim()}`);
+			for (const text of userFacingTextOf(assistant.content, failedOutputs)) add(source, `### Teacher\n\n${text.trim()}`, false, "teacher");
 			for (const question of pluginQuestions.filter(question => question.occurrence.messageId === m.id && !question.result)) {
 				const md = sidePluginQuestionMarkdown(question);
-				if (md) add(source, md, !question.blocked);
+				if (md) add(source, md, !question.blocked, "question");
 			}
 			for (const [index, block] of assistant.content.entries()) {
 				const question = openQuestions.get(questionOccurrenceKey(m.id, index));
 				if (block.type === "toolCall" && question) {
 					const open = openQuestionMarkdown(block.name, block.arguments, block.id, question.blocked);
-					if (open) add(source, open, question.active);
+					if (open) add(source, open, question.active, "question");
 				}
 			}
 		} else if (m.role === "toolResult") {
@@ -551,27 +567,27 @@ function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut =
 			const pluginProblem = pluginProblems.get(m);
 			if (pluginQuestion) {
 				const md = sidePluginQuestionMarkdown(pluginQuestion);
-				if (md) add(source, md);
+				if (md) add(source, md, false, "question");
 			} else if (pluginProblem || result.toolName === PRACTICE_PROBLEM_TOOL) {
 				const active = result.toolCallId === activeProblem;
 				const md = problemMarkdown(pluginProblem?.input ?? calls.get(result.toolCallId)?.args, active, active && blockedProblem);
-				if (md) add(source, md, active);
+				if (md) add(source, md, active, "problem");
 			} else if ((QUESTION_TOOLS as readonly string[]).includes(result.toolName)) {
 				const md = answeredQuestionMarkdown(result, answeredInputs.get(result));
-				if (md) add(source, md);
+				if (md) add(source, md, false, "question");
 			} else if (result.toolName === PRACTICE_CONCLUDE_TOOL) {
 				// Concluded: the shared engine reveals the committed solution.
 				const md = messageMarkdown(m, m.id, false, { messages, calls, failedOutputCalls: failedOutputs });
-				if (md) add(source, md);
+				if (md) add(source, md, false, "conclusion");
 			}
 		} else if (m.role === "custom") {
 			const marker = m as LhMarkerMessage;
 			if (marker.customType === "plugin-problem-submission") {
 				const submission = sidePluginSubmission(messages, source);
-				if (submission?.thinking.trim()) add(source, `### Learner (notes on the problem)\n\n${submission.thinking.trim()}`);
+				if (submission?.thinking.trim()) add(source, `### Learner (notes on the problem)\n\n${submission.thinking.trim()}`, false, "notes");
 			} else if (marker.customType === "practice-thinking") {
 				const text = (marker.details as { text?: unknown } | null)?.text;
-				if (typeof text === "string" && text.trim()) add(source, `### Learner (notes on the problem)\n\n${text.trim()}`);
+				if (typeof text === "string" && text.trim()) add(source, `### Learner (notes on the problem)\n\n${text.trim()}`, false, "notes");
 			}
 		}
 	}
@@ -580,6 +596,12 @@ function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut =
 
 export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 	return citationsToReadableText(projectSideChatLesson(messages).blocks.map(block => block.text).join("\n\n"));
+}
+
+/** Structured view of the same spoiler-safe public lesson projection, used
+ * only by the default-off Phase 7 side-chat selector. */
+export function sideChatLessonUnits(messages: readonly LhMessage[], conservativeCut = false): { start: number; blocks: SideChatLessonBlock[] } {
+	return projectSideChatLesson(messages, conservativeCut);
 }
 
 /** Separate just the safe live assessment state from evictable archived prose. */

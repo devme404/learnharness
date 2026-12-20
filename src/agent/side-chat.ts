@@ -33,6 +33,7 @@ import type { LhMessage } from "../core/native-messages.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import { PATHS } from "../../config.ts";
 import { sideAnchorContext, sideChatLessonHandoff, sideQuestionText, type SideModelTurn } from "../core/side-chat.ts";
+import { selectedSideChatLessonHandoff, sideChatContextOptimizationEnabled } from "../core/side-chat-context.ts";
 import type { PiEngine } from "./models.ts";
 import { readPromptOverride } from "./prompt-segments.ts";
 
@@ -98,8 +99,16 @@ export function sideNativeMessages(messages: readonly SideChatMessage[], engine:
 /** Reuse the ordinary side model's safe view before applying any budget.
  * Reserve the visible live assessment (never the key), plus the explicit
  * anchor if new or still retained. Ordinary lesson turns are quoted context. */
-export function nativeSideLessonHandoff(messages: readonly LhMessage[], thread: SideChatThread, first: boolean): Pick<AcpHistoryHandoffOptions, "lessonContext" | "lessonTurns"> {
-	const { start, assessment, archive } = sideChatLessonHandoff(messages);
+export function nativeSideLessonHandoff(
+	messages: readonly LhMessage[],
+	thread: SideChatThread,
+	first: boolean,
+	options: { optimized?: boolean } = {},
+): Pick<AcpHistoryHandoffOptions, "lessonContext" | "lessonTurns"> {
+	const optimized = options.optimized ?? sideChatContextOptimizationEnabled("acp");
+	const { start, assessment, archive } = optimized
+		? selectedSideChatLessonHandoff(messages, thread)
+		: sideChatLessonHandoff(messages);
 	const retained = messages.slice(start);
 	const anchor = first || retained.some(message => message.id === thread.anchor.messageId) ? sideAnchorContext(thread) : "";
 	const starts = acpHistoryTurnStarts(retained);
