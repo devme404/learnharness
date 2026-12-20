@@ -15,6 +15,8 @@ import {
 	isStateGrounded,
 	learningDateIso,
 	lookupNodeState,
+	resolveDayBudget,
+	resolveEffectiveSlotWindows,
 	resolveTombstoneChain,
 	solveDailyQueue,
 	type DailyQueueInput,
@@ -25,6 +27,7 @@ import {
 	type QueueItem,
 	type ScheduleConstraint,
 	type ScopedGraphNode,
+	type TimeSlot,
 } from "../core/index.ts";
 
 const MS_PER_DAY = 86_400_000;
@@ -80,6 +83,103 @@ function createMutableLookup(
 			},
 		},
 	};
+}
+
+interface OccupiedClockInterval {
+	start: number;
+	end: number;
+}
+
+function parseSlotClockMinutes(value: string): number | null {
+	const match = /^(\d{2}):(\d{2})$/.exec(value);
+	if (!match) return null;
+	const hour = Number(match[1]);
+	const minute = Number(match[2]);
+	if (hour < 0 || hour > 24 || minute < 0 || minute > 59) return null;
+	if (hour === 24 && minute !== 0) return null;
+	return hour * 60 + minute;
+}
+
+function formatSlotClockMinutes(total: number): string {
+	const clamped = Math.max(0, Math.min(1440, Math.round(total)));
+	return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
+}
+
+function collectOccupiedSlotIntervals(
+	items: ReadonlyArray<QueueItem>,
+): OccupiedClockInterval[] {
+	const intervals: OccupiedClockInterval[] = [];
+	for (const item of items) {
+		if (!item.slot) continue;
+		const start = parseSlotClockMinutes(item.slot.start);
+		const end = parseSlotClockMinutes(item.slot.end);
+		if (start === null || end === null || start >= end) continue;
+		intervals.push({ start, end });
+	}
+	return intervals;
+}
+
+function mergeClockIntervals(
+	intervals: ReadonlyArray<OccupiedClockInterval>,
+): OccupiedClockInterval[] {
+	const sorted = intervals
+		.filter((interval) => interval.start < interval.end)
+		.map((interval) => ({ ...interval }))
+		.sort((a, b) => a.start - b.start || a.end - b.end);
+	const merged: OccupiedClockInterval[] = [];
+	for (const interval of sorted) {
+		const last = merged[merged.length - 1];
+		if (last && interval.start <= last.end) {
+			last.end = Math.max(last.end, interval.end);
+		} else {
+			merged.push(interval);
+		}
+	}
+	return merged;
+}
+
+function remainingSlotsAfterOccupancy(
+	baseSlots: ReadonlyArray<TimeSlot>,
+	knownCourseIds: ReadonlySet<string> | undefined,
+	occupied: ReadonlyArray<OccupiedClockInterval>,
+): { slots: TimeSlot[]; minutes: number } {
+	const mergedOccupied = mergeClockIntervals(occupied);
+	const windows = resolveEffectiveSlotWindows(baseSlots, knownCourseIds);
+	const slots: TimeSlot[] = [];
+	let minutes = 0;
+	for (const window of windows) {
+		let segments: OccupiedClockInterval[] = [
+			{ start: window.start, end: window.end },
+		];
+		for (const block of mergedOccupied) {
+			const next: OccupiedClockInterval[] = [];
+			for (const segment of segments) {
+				if (block.end <= segment.start || block.start >= segment.end) {
+					next.push(segment);
+					continue;
+				}
+				if (block.start > segment.start) {
+					next.push({ start: segment.start, end: block.start });
+				}
+				if (block.end < segment.end) {
+					next.push({ start: block.end, end: segment.end });
+				}
+			}
+			segments = next;
+		}
+		for (const segment of segments) {
+			if (segment.start >= segment.end) continue;
+			slots.push({
+				start: formatSlotClockMinutes(segment.start),
+				end: formatSlotClockMinutes(segment.end),
+				...(window.courseId !== undefined
+					? { courseId: window.courseId }
+					: {}),
+			});
+			minutes += segment.end - segment.start;
+		}
+	}
+	return { slots, minutes };
 }
 
 function hasOwn(
@@ -310,13 +410,89 @@ export function buildQueueContinuation(
 	};
 	const skippedUnmaterializedChapterTitles = new Set<string>();
 	let lastRoundResult: DailyQueueResult | undefined;
+	let lastRoundRemainingMinutes = spareMinutes;
 	let totalMinutes = 0;
 	let forecastSpentMinutes = 0;
+	let ordinarySpentMinutes = 0;
+	let extensionSpentMinutes = 0;
 	let solverCalls = 0;
 
 	const baseUsedMinutes = Math.max(0, input.usedMinutes ?? 0);
 	const actualTotalMinutes = result.totalMinutes;
 	const baseExcludedNodeIdsByCourse = input.excludedNodeIdsByCourse;
+	const hasSlots = input.slots !== undefined;
+	const knownCourseIds =
+		hasSlots && input.courses && input.courses.length > 0
+			? new Set(input.courses.map((course) => course.courseId))
+			: undefined;
+	const occupiedSlotIntervals: OccupiedClockInterval[] = hasSlots
+		? collectOccupiedSlotIntervals(result.items)
+		: [];
+	const extraPlan = input.extraPlan;
+	const requestedExtraMinutes =
+		extraPlan && Number.isFinite(extraPlan.minutes)
+			? Math.max(0, Math.round(extraPlan.minutes))
+			: 0;
+	const extraPreference = extraPlan?.preference;
+	const extraCourseId =
+		typeof extraPlan?.courseId === "string" && extraPlan.courseId.trim().length > 0
+			? extraPlan.courseId.trim()
+			: undefined;
+	const resolution =
+		input.dayBudget ??
+		resolveDayBudget({
+			dateIso,
+			todayIso: dateIso,
+			manualTodayMinutes: input.budgetMinutes,
+			hardMaxMinutes: input.hardMaxMinutes,
+			constraints: input.constraints ?? [],
+		});
+	const normalResolutionMinutes = extraPlan
+		? Math.max(0, resolution.minutes - requestedExtraMinutes)
+		: resolution.minutes;
+	const slotMinutes = hasSlots
+		? resolveEffectiveSlotWindows(input.slots ?? [], knownCourseIds).reduce(
+				(sum, slot) => sum + slot.end - slot.start,
+				0,
+			)
+		: undefined;
+	const normalBudgetMinutes = hasSlots
+		? Math.min(normalResolutionMinutes, slotMinutes ?? 0)
+		: normalResolutionMinutes;
+	const normalAvailableMinutes = Math.max(
+		0,
+		normalBudgetMinutes - baseUsedMinutes,
+	);
+	const extraNodeIds = new Set<string>();
+	let extraActualMinutes = 0;
+	if (extraPlan) {
+		for (const item of result.items) {
+			if (!item.reasons.includes("extra_plan")) continue;
+			extraActualMinutes += item.estimatedMinutes;
+			extraNodeIds.add(item.nodeId);
+		}
+		for (const item of result.items) {
+			if (item.reasons.includes("extra_plan")) continue;
+			if (
+				item.isWarmupForNodeId &&
+				extraNodeIds.has(item.isWarmupForNodeId)
+			) {
+				extraActualMinutes += item.estimatedMinutes;
+			}
+		}
+	}
+	const ordinaryActualMinutes = extraPlan
+		? Math.max(0, actualTotalMinutes - extraActualMinutes)
+		: actualTotalMinutes;
+	const ordinaryUnusedMinutes = extraPlan
+		? Math.min(
+				spareMinutes,
+				Math.max(0, Math.floor(normalAvailableMinutes - ordinaryActualMinutes)),
+			)
+		: spareMinutes;
+	const extensionUnusedMinutes = extraPlan
+		? Math.max(0, spareMinutes - ordinaryUnusedMinutes)
+		: 0;
 
 	const describeUnlockAfter = (
 		item: Pick<QueueItem, "courseId" | "chapterId" | "nodeId">,
@@ -425,7 +601,9 @@ export function buildQueueContinuation(
 		});
 	};
 
-	const buildForecastInput = (): DailyQueueInput => {
+	const buildForecastInput = (
+		mode: "ordinary" | "extension",
+	): DailyQueueInput => {
 		const { extraPlan: _extraPlan, ...baseInput } = input;
 		const courseStates: Record<string, NodeStateLookup> | undefined =
 			baseInput.courseStates
@@ -436,14 +614,75 @@ export function buildQueueContinuation(
 						]),
 					)
 				: undefined;
+		const forecastSlots = hasSlots
+			? remainingSlotsAfterOccupancy(
+					baseInput.slots ?? [],
+					knownCourseIds,
+					occupiedSlotIntervals,
+				)
+			: undefined;
+		const phaseResolution =
+			mode === "extension"
+				? {
+						...resolution,
+						minutes: extensionUnusedMinutes,
+						rawMinutes: extensionUnusedMinutes,
+					}
+				: extraPlan
+					? {
+							...resolution,
+							minutes: normalResolutionMinutes,
+							rawMinutes: Math.max(
+								0,
+								resolution.rawMinutes - requestedExtraMinutes,
+							),
+						}
+					: resolution;
+		let forecastUsedMinutes =
+			mode === "extension"
+				? extensionSpentMinutes
+				: baseUsedMinutes + ordinaryActualMinutes + ordinarySpentMinutes;
+		if (forecastSlots) {
+			// Occupied slots are removed from the forecast's time windows and their
+			// minutes must not also be deducted from the remaining budget.
+			const capacity = Math.max(
+				0,
+				Math.min(phaseResolution.minutes, forecastSlots.minutes),
+			);
+			const desiredAvailable = Math.max(
+				0,
+				mode === "extension"
+					? extensionUnusedMinutes - extensionSpentMinutes
+					: ordinaryUnusedMinutes - ordinarySpentMinutes,
+			);
+			forecastUsedMinutes = Math.max(0, capacity - desiredAvailable);
+		}
+		const extensionBudget: Partial<DailyQueueInput> =
+			mode === "extension"
+				? {
+						extraPlan: {
+							minutes: extensionUnusedMinutes,
+							preference: "new",
+							...(extraCourseId ? { courseId: extraCourseId } : {}),
+						},
+						dayBudget: phaseResolution,
+						budgetMinutes: extensionUnusedMinutes,
+					}
+				: extraPlan
+					? {
+							dayBudget: phaseResolution,
+							budgetMinutes: normalResolutionMinutes,
+						}
+					: {};
 		return {
 			...baseInput,
 			...(courseStates ? { courseStates } : {}),
 			states: baseInput.courseStates
 				? baseInput.states
 				: globalLookup.lookup,
-			usedMinutes:
-				baseUsedMinutes + actualTotalMinutes + forecastSpentMinutes,
+			...((forecastSlots ? { slots: forecastSlots.slots } : {})),
+			...extensionBudget,
+			usedMinutes: forecastUsedMinutes,
 			excludedItemIds: [...excludedItemIds].sort(),
 			constraints: buildAdjustedConstraints(),
 			...(baseExcludedNodeIdsByCourse
@@ -452,33 +691,22 @@ export function buildQueueContinuation(
 		};
 	};
 
-	while (
-		solverCalls < MAX_CONTINUATION_SOLVER_CALLS &&
-		continuationItems.length < MAX_CONTINUATION_ITEMS &&
-		totalMinutes < spareMinutes
-	) {
-		solverCalls += 1;
-		const roundResult = solveDailyQueue(buildForecastInput());
-		lastRoundResult = roundResult;
+	const acceptRoundNewItems = (
+		roundResult: DailyQueueResult,
+		phaseRemainingMinutes: number,
+		acceptItem: (item: QueueItem) => boolean,
+	): { accepted: number; acceptedMinutes: number } => {
 		const roundNewItems = roundResult.items.filter(
 			(item) => item.actionKind === "new_encode",
 		);
-		if (roundNewItems.length === 0) {
-			// Exclude any non-teaching work the forecaster surfaced so a later call
-			// still focuses on follow-on teaching instead of repeating busywork.
-			let addedExclusion = false;
-			for (const item of roundResult.items) {
-				if (excludedItemIds.has(item.itemId)) continue;
-				excludedItemIds.add(item.itemId);
-				addedExclusion = true;
-			}
-			if (!addedExclusion) break;
-			continue;
-		}
-
-		let acceptedInRound = 0;
+		let accepted = 0;
+		let acceptedMinutes = 0;
 		for (const item of roundNewItems) {
 			if (continuationItems.length >= MAX_CONTINUATION_ITEMS) break;
+			if (!acceptItem(item)) {
+				excludedItemIds.add(item.itemId);
+				continue;
+			}
 			if (!item.courseId || !item.chapterId) continue;
 			if (seenNodeIds.has(item.nodeId)) continue;
 			const chapter = chapterById.get(item.chapterId);
@@ -506,9 +734,13 @@ export function buildQueueContinuation(
 				Math.max(0, Math.round(item.estimatedMinutes)) +
 				Math.max(0, Math.round(warmupMinutes));
 			if (estimatedMinutes <= 0) continue;
-			if (totalMinutes + estimatedMinutes > spareMinutes) {
+			const remainingForPhase = Math.max(
+				0,
+				phaseRemainingMinutes - acceptedMinutes,
+			);
+			if (estimatedMinutes > remainingForPhase) {
 				addBlocker(
-					`Next lesson "${item.title}" needs ${pluralMinutes(estimatedMinutes)}; ${pluralMinutes(Math.max(0, spareMinutes - totalMinutes))} remain.`,
+					`Next lesson "${item.title}" needs ${pluralMinutes(estimatedMinutes)}; ${pluralMinutes(remainingForPhase)} remain.`,
 				);
 				excludedItemIds.add(item.itemId);
 				continue;
@@ -533,19 +765,116 @@ export function buildQueueContinuation(
 			addCourseMinutes(item.courseId, estimatedMinutes);
 			totalMinutes += estimatedMinutes;
 			forecastSpentMinutes += estimatedMinutes;
-			acceptedInRound += 1;
+			acceptedMinutes += estimatedMinutes;
+			accepted += 1;
 		}
-
 		// Also exclude non-teaching items returned alongside selected teaching so
 		// they never consume a later round's budget or repeat as busywork.
 		for (const item of roundResult.items) {
 			if (item.actionKind === "new_encode") continue;
 			excludedItemIds.add(item.itemId);
 		}
-		if (acceptedInRound === 0) break;
+		return { accepted, acceptedMinutes };
+	};
+
+	const excludeNonTeachingRoundItems = (
+		roundResult: DailyQueueResult,
+	): boolean => {
+		let addedExclusion = false;
+		for (const item of roundResult.items) {
+			if (excludedItemIds.has(item.itemId)) continue;
+			excludedItemIds.add(item.itemId);
+			addedExclusion = true;
+		}
+		return addedExclusion;
+	};
+
+	while (
+		solverCalls < MAX_CONTINUATION_SOLVER_CALLS &&
+		continuationItems.length < MAX_CONTINUATION_ITEMS &&
+		ordinarySpentMinutes < ordinaryUnusedMinutes
+	) {
+		solverCalls += 1;
+		const roundResult = solveDailyQueue(buildForecastInput("ordinary"));
+		lastRoundResult = roundResult;
+		if (hasSlots) {
+			occupiedSlotIntervals.push(
+				...collectOccupiedSlotIntervals(roundResult.items),
+			);
+		}
+		const roundNewItems = roundResult.items.filter(
+			(item) => item.actionKind === "new_encode",
+		);
+		if (roundNewItems.length === 0) {
+			// Exclude any non-teaching work the forecaster surfaced so a later call
+			// still focuses on follow-on teaching instead of repeating busywork.
+			if (!excludeNonTeachingRoundItems(roundResult)) break;
+			continue;
+		}
+		const outcome = acceptRoundNewItems(
+			roundResult,
+			Math.min(
+				ordinaryUnusedMinutes - ordinarySpentMinutes,
+				spareMinutes - totalMinutes,
+			),
+			() => true,
+		);
+		ordinarySpentMinutes += outcome.acceptedMinutes;
+		lastRoundRemainingMinutes = Math.max(
+			0,
+			ordinaryUnusedMinutes - ordinarySpentMinutes,
+		);
+		if (outcome.accepted === 0) break;
+	}
+
+	if (
+		extraPlan &&
+		extensionUnusedMinutes > 0 &&
+		(extraPreference === "auto" || extraPreference === "new")
+	) {
+		while (
+			solverCalls < MAX_CONTINUATION_SOLVER_CALLS &&
+			continuationItems.length < MAX_CONTINUATION_ITEMS &&
+			extensionSpentMinutes < extensionUnusedMinutes &&
+			totalMinutes < spareMinutes
+		) {
+			solverCalls += 1;
+			const roundResult = solveDailyQueue(buildForecastInput("extension"));
+			lastRoundResult = roundResult;
+			if (hasSlots) {
+				occupiedSlotIntervals.push(
+					...collectOccupiedSlotIntervals(roundResult.items),
+				);
+			}
+			const roundNewItems = roundResult.items.filter(
+				(item) => item.actionKind === "new_encode",
+			);
+			if (roundNewItems.length === 0) {
+				if (!excludeNonTeachingRoundItems(roundResult)) break;
+				continue;
+			}
+			const outcome = acceptRoundNewItems(
+				roundResult,
+				Math.min(
+					extensionUnusedMinutes - extensionSpentMinutes,
+					spareMinutes - totalMinutes,
+				),
+				(item) => !extraCourseId || item.courseId === extraCourseId,
+			);
+			extensionSpentMinutes += outcome.acceptedMinutes;
+			lastRoundRemainingMinutes = Math.max(
+				0,
+				extensionUnusedMinutes - extensionSpentMinutes,
+			);
+			if (outcome.accepted === 0) break;
+		}
 	}
 
 	const unallocatedMinutes = Math.max(0, spareMinutes - totalMinutes);
+	const remainingReservedExtensionMinutes = Math.max(
+		0,
+		extensionUnusedMinutes - extensionSpentMinutes,
+	);
 
 	const hasRemainingMaterializedNode = (courseId?: string): boolean => {
 		for (const chapter of input.chapters ?? []) {
@@ -615,13 +944,38 @@ export function buildQueueContinuation(
 			addBlocker(`Daily course cap reached for ${title}.`);
 		}
 
+		if (extraPlan && remainingReservedExtensionMinutes > 0) {
+			const extensionCourseTitle = extraCourseId
+				? courseById.get(extraCourseId)?.title?.trim() || extraCourseId
+				: undefined;
+			const preferenceLabel = extraPreference ?? "mixed";
+			const scopeLabel = extensionCourseTitle
+				? ` in ${extensionCourseTitle}`
+				: "";
+			if (preferenceLabel !== "auto" && preferenceLabel !== "new") {
+				addBlocker(
+					`Reserved extension minutes for ${preferenceLabel}${scopeLabel} are not forecast as new lessons; ${pluralMinutes(remainingReservedExtensionMinutes)} remain unallocated.`,
+				);
+			} else if (extensionSpentMinutes === 0) {
+				addBlocker(
+					extensionCourseTitle
+						? `Reserved extension minutes remain unallocated: no eligible new lesson in ${extensionCourseTitle} was forecast.`
+						: "Reserved extension minutes remain unallocated: no eligible new lesson was forecast.",
+				);
+			} else {
+				addBlocker(
+					`Reserved extension minutes remain unallocated: ${pluralMinutes(remainingReservedExtensionMinutes)} of reserved extension work${scopeLabel} could not be forecast.`,
+				);
+			}
+		}
+
 		const unplacedNew = (lastRoundResult?.unplacedItems ?? []).find(
 			(unplaced) => unplaced.actionKind === "new_encode",
 		);
 		if (unplacedNew) {
 			if (unplacedNew.reason === "budget_exhausted") {
 				addBlocker(
-					`Next lesson "${unplacedNew.title}" needs ${pluralMinutes(unplacedNew.estimatedMinutes)}; ${pluralMinutes(unallocatedMinutes)} remain.`,
+					`Next lesson "${unplacedNew.title}" needs ${pluralMinutes(unplacedNew.estimatedMinutes)}; ${pluralMinutes(Math.max(0, lastRoundRemainingMinutes))} remain.`,
 				);
 			} else if (
 				unplacedNew.reason.startsWith("no_") ||
