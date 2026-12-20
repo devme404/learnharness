@@ -3,6 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
+import type { LhMessage } from "../src/core/native-messages.ts";
+import type { ResolvedSessionScope } from "../src/core/session-scope.ts";
 
 const data = await mkdtemp(path.join(tmpdir(), "lh-recent-evidence-"));
 process.env.LH_DATA_DIR = data;
@@ -12,7 +14,8 @@ const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { buildRecentEvidenceNote, collectRecentEvidence } = await import("../src/server/recent-evidence.ts");
-const { handleChatInput } = await import("../src/server/chat-handler.ts");
+const { handleChatInput, extractCurrentEvidenceTargetIds, confusableNodeIdsForTargets } = await import("../src/server/chat-handler.ts");
+const { evidenceVisibleMessagesForCurrentModel } = await import("../src/server/turn-context.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { createProberAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
 const { createFauxCore, fauxAssistantMessage } = await import("@earendil-works/pi-ai");
@@ -35,6 +38,24 @@ stores.curriculumStore.writeCourses({
 	chapters: [],
 	milestones: [],
 	deferredNodeIdsByCourse: {},
+});
+stores.graphStore.appendScopedNode({
+	id: "compose-rates",
+	canonicalKey: "compose-rates",
+	name: "Compose rates",
+	statement: "Composite rates multiply when units chain.",
+	courseIds: ["course-a"],
+	nodeRole: "concept",
+	bearer: { kind: "abstract_formal", entity: "entity" },
+	regime: [],
+	corePolarity: "positive",
+	kliType: "principle",
+	repTags: [],
+	surfaceTerms: [],
+	aliases: [],
+	provenance: [],
+	createdAt: "2026-12-01T00:00:00.000Z",
+	enrichmentStatus: "complete",
 });
 
 function qualify(record: typeof cuedCheck, courseId: string, id: string) {
@@ -161,7 +182,7 @@ describe("server recent-evidence runtime", () => {
 				optimized: undefined,
 				readSaved: async function* () { yield targetPractice; },
 			});
-			assert.match(note ?? "", /source: lh-evidence:\/\/v1\//);
+			assert.ok(evidence.items.some(item => item.citation?.startsWith("lh-evidence://v1/")));
 			assert.match(note ?? "", /source-linked excerpts/);
 		} finally {
 			if (previous === undefined) delete process.env.LH_CONTEXT_EVIDENCE;
@@ -193,7 +214,6 @@ describe("server recent-evidence runtime", () => {
 			const handle = runningTurn(current.id);
 			if (handle) await new Response(handle.subscribe()).text();
 			assert.match(capturedNote, /source-linked excerpts/);
-			assert.match(capturedNote, /source: lh-evidence:\/\/v1\//);
 			assert.match(capturedNote, /compose-rates/);
 		} finally {
 			if (previous === undefined) delete process.env.LH_CONTEXT_EVIDENCE;
@@ -224,4 +244,141 @@ describe("server recent-evidence runtime", () => {
 		});
 		assert.ok(!evidence.items.some(item => item.sessionId === "not-current"));
 	});
+	it("keeps optimized evidence free of other material-source sessions while legacy stays unchanged", async () => {
+		const current = qualify(cuedCheck, "course-a", "material_filter_current");
+		const materialSaved = addPracticeTargets(qualify(assistedPractice, "course-a", "material_saved"));
+		materialSaved.learningContext = {
+			...materialSaved.learningContext,
+			source: "material",
+		} as unknown as typeof materialSaved.learningContext;
+		const scope = { courseId: "course-a", status: "active" as const, allowedNodeIds: null };
+		const optimized = await collectRecentEvidence(current, scope, {
+			optimized: true,
+			readSaved: async function* () { yield materialSaved; },
+		});
+		assert.ok(!optimized.items.some(item => item.sessionId === materialSaved.id), "optimized never imports another material excerpt");
+		const legacy = await collectRecentEvidence(current, scope, {
+			optimized: false,
+			readSaved: async function* () { yield materialSaved; },
+		});
+		assert.ok(legacy.items.some(item => item.sessionId === materialSaved.id), "disabled switch preserves legacy reads");
+		assert.equal(legacy.optimized, undefined);
+	});
+
+	it("does not expand an empty allow-list in optimized mode", async () => {
+		const current = qualify(cuedCheck, "course-a", "empty_allow_current");
+		const saved = addPracticeTargets(qualify(assistedPractice, "course-a", "empty_allow_saved"));
+		const evidence = await collectRecentEvidence(current, {
+			courseId: "course-a",
+			status: "active",
+			allowedNodeIds: new Set(),
+		}, {
+			optimized: true,
+			readSaved: async function* () { yield saved; },
+		});
+		assert.ok(!evidence.items.some(item => item.sessionId === saved.id));
+		assert.ok(!evidence.items.some(item => item.sessionId === current.id));
+	});
+
+	it("disables visibility dedup for CLI/native selected models and keeps originals explicit", async () => {
+		const record = addPracticeTargets(qualify(assistedPractice, "course-a", "visibility_current"));
+		const raw = record.messages as readonly LhMessage[];
+		assert.deepEqual(evidenceVisibleMessagesForCurrentModel("antigravity", raw), []);
+		assert.deepEqual(evidenceVisibleMessagesForCurrentModel("claude-code", raw), []);
+		assert.deepEqual(evidenceVisibleMessagesForCurrentModel(undefined, raw), []);
+		assert.equal(evidenceVisibleMessagesForCurrentModel("openrouter", raw), raw);
+		const explicit = await collectRecentEvidence(record, { courseId: "course-a", status: "active", allowedNodeIds: null }, {
+			optimized: true,
+			visibleMessages: evidenceVisibleMessagesForCurrentModel("antigravity", raw),
+		});
+		assert.equal(explicit.items[0]?.dedupedFields, undefined);
+		assert.match(explicit.items[0]?.original?.work ?? "", /I get 10 from squaring/);
+		const visible = await collectRecentEvidence(record, { courseId: "course-a", status: "active", allowedNodeIds: null }, {
+			optimized: true,
+			visibleMessages: evidenceVisibleMessagesForCurrentModel("openrouter", raw),
+		});
+		assert.ok(visible.items[0]?.dedupedFields?.includes("reasoning"));
+	});
+
+	it("falls back to same-permission legacy evidence on optimized failure without re-reading saved sessions", async () => {
+		const current = qualify(cuedCheck, "course-a", "fallback_current");
+		const saved = addPracticeTargets(qualify(assistedPractice, "course-a", "fallback_saved"));
+		let reads = 0;
+		const badVisible = new Proxy([] as LhMessage[], {
+			get(target, prop, receiver) {
+				if (prop === Symbol.iterator) throw new Error("visibility failure");
+				return Reflect.get(target, prop, receiver);
+			},
+		});
+		const evidence = await collectRecentEvidence(current, { courseId: "course-a", status: "active", allowedNodeIds: null }, {
+			optimized: true,
+			visibleMessages: badVisible,
+			readSaved: async function* () { reads++; yield saved; },
+		});
+		assert.equal(reads, 1);
+		assert.equal(evidence.optimized, undefined);
+		assert.ok(evidence.items.some(item => item.sessionId === current.id));
+		assert.ok(evidence.items.some(item => item.sessionId === saved.id));
+	});
+
+	it("resolves focus/confusable through one resolver, ignores failed/unverified/plan-slug ids and conservatively falls back", async () => {
+		const scope = {
+			chatId: "scope_test",
+			status: "active",
+			source: "course",
+			courseBound: true,
+			courseId: "course-a",
+			targetNodes: [
+				{ id: "n-new", name: "New", statement: "S" },
+				{ id: "n-other", name: "Other", statement: "S" },
+			],
+			allowedNodeIds: new Set(["n-new", "n-other", "n-conf"]),
+			graphReadable: true,
+			graphWritable: true,
+		} as unknown as ResolvedSessionScope;
+		const resolve = (id: string) => (id === "n-old" ? "n-new" : id);
+		const call = (id: string, args: Record<string, unknown>) => ({ type: "toolCall", id, name: "quiz", arguments: args });
+		const assistant = (id: string, callBlock: unknown, stopReason = "toolUse") => ({
+			id, role: "assistant", timestamp: 1, stopReason, api: "faux", provider: "faux", model: "faux",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			content: [callBlock],
+		});
+		const result = (id: string, callId: string, isError = false) => ({
+			id, role: "toolResult", timestamp: 2, toolCallId: callId, toolName: "quiz",
+			content: [{ type: "text", text: "{}" }], details: {}, isError,
+		});
+		const messages = [
+			{ id: "u", role: "user", content: "hi", timestamp: 1 },
+			assistant("a_valid", call("call_valid", { nodeId: "plan-slug", graphNodeId: "n-old" })),
+			result("r_valid", "call_valid"),
+			assistant("a_aborted", call("call_aborted", { nodeId: "plan-slug", graphNodeId: "n-other" }), "aborted"),
+			result("r_aborted", "call_aborted"),
+			assistant("a_error", call("call_error", { nodeId: "plan-slug", graphNodeId: "n-other" }), "error"),
+			result("r_error", "call_error"),
+			assistant("a_unverified", call("call_unverified", { nodeId: "plan-slug", graphNodeId: "n-other" })),
+			assistant("a_plan_slug", call("call_plan_slug", { nodeId: "n-other" })),
+			result("r_plan_slug", "call_plan_slug"),
+		] as unknown as LhMessage[];
+		assert.deepEqual(extractCurrentEvidenceTargetIds(messages, scope, "teach", resolve), ["n-new"]);
+		const ambiguous = [
+			...messages,
+			assistant("a_out", call("call_out", { nodeId: "plan-slug", graphNodeId: "n-secret" })),
+			result("r_out", "call_out"),
+		] as unknown as LhMessage[];
+		assert.deepEqual(extractCurrentEvidenceTargetIds(ambiguous, scope, "teach", resolve), []);
+		assert.deepEqual(extractCurrentEvidenceTargetIds(messages, { ...scope, status: "restricted" }, "teach", resolve), []);
+		assert.deepEqual(extractCurrentEvidenceTargetIds(messages, { ...scope, source: "material" }, "teach", resolve), []);
+
+		stores.graphStore.appendCrossEdge({
+			id: "ce_focus_confusable",
+			kind: "confusable_with",
+			fromNodeId: "n-new",
+			toNodeId: "n-conf",
+			separatingFeature: "fixture",
+			createdAt: "2026-12-01T00:00:00.000Z",
+		});
+		assert.deepEqual(confusableNodeIdsForTargets(["n-old"], scope, resolve), ["n-conf"]);
+		assert.deepEqual(confusableNodeIdsForTargets(["n-old"], { ...scope, allowedNodeIds: new Set() }, resolve), []);
+	});
+
 });

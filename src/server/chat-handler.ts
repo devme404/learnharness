@@ -41,15 +41,12 @@ import { activeLockRegistry, effectiveSettings, stores } from "./stores.ts";
 import {
 	buildDynamicScopeNote,
 	checkChatMaterial,
-	currentTeachingStep,
 	resolveActiveChatScope,
 	resolveChatScope,
 	scopedGraphChainsForSession,
 	scopedGraphNodesForSession,
-	selectDirectPrerequisite,
 } from "./session-scope.ts";
 import {
-	buildSessionScopePrompt,
 	filterNodesForToolScope,
 	toolScopeFromResolved,
 	type ResolvedSessionScope,
@@ -80,7 +77,8 @@ import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { savedSessionMemory } from "./session-query/evidence.ts";
-import { buildRecentEvidenceNote, recentEvidenceOptimizationEnabled } from "./recent-evidence.ts";
+import { buildRecentEvidenceNote, recentEvidenceOptimizationEnabled, type CollectRecentEvidenceOptions } from "./recent-evidence.ts";
+import { buildTurnScopeContext, evidenceVisibleMessagesForCurrentModel, scopeAllowsGraphRead } from "./turn-context.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
@@ -197,72 +195,124 @@ function extractGraphContextNodeIds(messages: readonly LhMessage[]): string[] {
 	return ids;
 }
 
-function extractCurrentEvidenceTargetIds(
+function cleanToolResultNames(messages: readonly LhMessage[]): Map<string, string | null> {
+	const names = new Map<string, string | null>();
+	for (const message of messages) {
+		if (message.role !== "toolResult" || message.isError === true) continue;
+		if (typeof message.toolCallId !== "string" || typeof message.toolName !== "string") continue;
+		const existing = names.get(message.toolCallId);
+		if (existing === undefined) names.set(message.toolCallId, message.toolName);
+		else if (existing !== message.toolName) names.set(message.toolCallId, null);
+	}
+	return names;
+}
+
+function isVerifiedAssistantCall(
+	message: Extract<LhMessage, { role: "assistant" }>,
+	block: Extract<Extract<LhMessage, { role: "assistant" }>["content"][number], { type: "toolCall" }>,
+	cleanResults: ReadonlyMap<string, string | null>,
+): boolean {
+	if (message.stopReason === "error" || message.stopReason === "aborted" || message.stopReason === "pending") return false;
+	if ((block as { argumentsError?: unknown }).argumentsError) return false;
+	return cleanResults.get(block.id) === block.name;
+}
+
+export function extractCurrentEvidenceTargetIds(
 	messages: readonly LhMessage[],
 	scope: ResolvedSessionScope,
 	kind: ChatRecord["kind"],
+	resolve: (id: string) => string,
 ): string[] {
-	const tombstones = readTombstonesSafe();
-	const resolve = (id: string) => resolveTombstoneChain(id, tombstones);
-	const allowed = (id: string) => !scope.allowedNodeIds || scope.allowedNodeIds.has(resolve(id));
+	if (!scopeAllowsGraphRead(scope)) return [];
+	const allowedSet = scope.allowedNodeIds;
+	const allowed = (raw: string): string | undefined => {
+		const resolved = resolve(raw);
+		return allowedSet.has(resolved) ? resolved : undefined;
+	};
 	const add = (out: string[], id: unknown) => {
 		if (typeof id !== "string" || !id.trim()) return;
-		const resolved = resolve(id.trim());
-		if (allowed(id.trim()) && !out.includes(resolved)) out.push(resolved);
+		const resolved = allowed(id.trim());
+		if (resolved && !out.includes(resolved)) out.push(resolved);
 	};
-	if (scope.status !== "active") return [];
 	if (kind === "practice") {
 		const practiceTargets: string[] = [];
 		for (const id of extractPracticeTargetNodeIds(messages)) add(practiceTargets, id);
 		if (practiceTargets.length > 0) return practiceTargets;
 	} else {
-		const targetIds = new Set(scope.targetNodes.map(node => node.id));
-		for (let i = messages.length - 1; i >= 0; i--) {
+		const targetIds = new Set(scope.targetNodes.map(node => resolve(node.id)));
+		const cleanQuestionResults = cleanToolResultNames(messages);
+		let ambiguous = false;
+		for (let i = messages.length - 1; i >= 0 && !ambiguous; i--) {
 			const message = messages[i]!;
 			if (message.role !== "assistant") continue;
 			for (let j = message.content.length - 1; j >= 0; j--) {
 				const block = message.content[j]!;
 				if (block.type !== "toolCall") continue;
 				if (!(QUESTION_TOOLS as readonly string[]).includes(block.name)) continue;
-				const args = block.arguments as { graphNodeId?: unknown; nodeId?: unknown } | null | undefined;
-				const graphNodeId = typeof args?.graphNodeId === "string" ? resolve(args.graphNodeId.trim()) : undefined;
-				if (graphNodeId && allowed(graphNodeId) && (targetIds.has(graphNodeId) || targetIds.size === 0)) return [graphNodeId];
-				const nodeId = typeof args?.nodeId === "string" ? resolve(args.nodeId.trim()) : undefined;
-				if (nodeId && targetIds.has(nodeId) && allowed(nodeId)) return [nodeId];
+				if (!isVerifiedAssistantCall(message, block, cleanQuestionResults)) continue;
+				const args = block.arguments as { graphNodeId?: unknown } | null | undefined;
+				if (typeof args?.graphNodeId !== "string" || !args.graphNodeId.trim()) continue;
+				const graphNodeId = allowed(args.graphNodeId.trim());
+				if (graphNodeId && (targetIds.has(graphNodeId) || targetIds.size === 0)) return [graphNodeId];
+				ambiguous = true;
+				break;
 			}
 		}
-		const picks: string[] = [];
-		for (const id of extractGraphContextNodeIds(messages)) add(picks, id);
-		if (picks.length > 0) return picks;
+		if (!ambiguous) {
+			const picks: string[] = [];
+			for (const id of extractGraphContextNodeIds(messages)) add(picks, id);
+			if (picks.length > 0) return picks;
+		}
 	}
-	if (scope.targetNodes.length === 1) return [scope.targetNodes[0]!.id];
+	if (scope.targetNodes.length === 1) {
+		const only = allowed(scope.targetNodes[0]!.id);
+		if (only) return [only];
+	}
 	return [];
 }
 
-function confusableNodeIdsForTargets(targetIds: readonly string[], scope: ResolvedSessionScope): string[] {
-	if (targetIds.length === 0 || scope.status !== "active" || !scope.courseId) return [];
-	const tombstones = readTombstonesSafe();
-	const resolve = (id: string) => resolveTombstoneChain(id, tombstones);
+export function confusableNodeIdsForTargets(
+	targetIds: readonly string[],
+	scope: ResolvedSessionScope,
+	resolve: (id: string) => string,
+): string[] {
+	if (targetIds.length === 0 || !scopeAllowsGraphRead(scope) || !scope.courseId) return [];
+	const allowedSet = scope.allowedNodeIds;
 	const targets = new Set(targetIds.map(resolve));
-	const allowed = (id: string) => !scope.allowedNodeIds || scope.allowedNodeIds.has(resolve(id));
 	const out: string[] = [];
 	for (const edge of readCrossEdgesSafe()) {
 		if (edge.kind !== "confusable_with" && edge.kind !== "homonym_conflict") continue;
 		const from = resolve(edge.fromNodeId);
 		const to = resolve(edge.toNodeId);
 		const neighbor = targets.has(from) ? to : targets.has(to) ? from : undefined;
-		if (!neighbor || targets.has(neighbor) || !allowed(neighbor) || !allowed(from) || !allowed(to)) continue;
+		if (!neighbor || targets.has(neighbor) || !allowedSet.has(neighbor) || !allowedSet.has(from) || !allowedSet.has(to)) continue;
 		if (!out.includes(neighbor)) out.push(neighbor);
 	}
 	return out;
 }
 
 function extractPracticeTargetNodeIds(messages: readonly LhMessage[]): string[] {
+	const cleanResults = cleanToolResultNames(messages);
+	const targetsFromInput = (input: unknown): string[] => {
+		const raw = (input as { target?: unknown } | null | undefined)?.target;
+		return Array.isArray(raw)
+			? raw.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+			: [];
+	};
 	const active = activeProblemOf(messages);
-	const activeTargets = (active?.input as { target?: unknown } | null | undefined)?.target;
-	if (Array.isArray(activeTargets)) {
-		const filtered = activeTargets.filter((id): id is string => typeof id === "string" && id.trim().length > 0);
-		if (filtered.length > 0) return filtered;
+	if (active) {
+		let activeVerified = false;
+		for (const message of messages) {
+			if (message.role !== "assistant") continue;
+			for (const block of message.content) {
+				if (block.type !== "toolCall" || block.id !== active.toolCallId) continue;
+				if (isVerifiedAssistantCall(message, block, cleanResults)) activeVerified = true;
+			}
+		}
+		if (activeVerified) {
+			const activeTargets = targetsFromInput(active.input);
+			if (activeTargets.length > 0) return activeTargets;
+		}
 	}
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const msg = messages[i]!;
@@ -270,11 +320,9 @@ function extractPracticeTargetNodeIds(messages: readonly LhMessage[]): string[] 
 		for (let j = msg.content.length - 1; j >= 0; j--) {
 			const block = msg.content[j]!;
 			if (block.type !== "toolCall" || block.name !== "problem") continue;
-			const rawTarget = (block.arguments as { target?: unknown } | null | undefined)?.target;
-			if (Array.isArray(rawTarget)) {
-				const filtered = rawTarget.filter((id): id is string => typeof id === "string" && id.trim().length > 0);
-				if (filtered.length > 0) return filtered;
-			}
+			if (!isVerifiedAssistantCall(msg, block, cleanResults)) continue;
+			const targets = targetsFromInput(block.arguments);
+			if (targets.length > 0) return targets;
 		}
 	}
 	return extractGraphContextNodeIds(messages);
@@ -358,7 +406,7 @@ function scopeReplayOptions(scope?: ResolvedSessionScope): { courseId?: string; 
 
 function buildProberDagCatHint(messages: readonly LhMessage[], scope?: ResolvedSessionScope): string | undefined {
 	try {
-		if (scope && (scope.status === "restricted" || scope.source === "material" || !scope.graphReadable)) return undefined;
+		if (scope && (scope.status === "restricted" || scope.source === "material" || !scope.graphReadable || (scope.allowedNodeIds && scope.allowedNodeIds.size === 0))) return undefined;
 		const rawNodes = readScopedNodesSafe();
 		if (rawNodes.length === 0) return undefined;
 		const tombstones = readTombstonesSafe();
@@ -441,7 +489,7 @@ function buildProberDagCatHint(messages: readonly LhMessage[], scope?: ResolvedS
 
 function buildPracticeAllocatorHint(messages: readonly LhMessage[], scope?: ResolvedSessionScope): string | undefined {
 	try {
-		if (scope && (scope.status === "restricted" || scope.source === "material" || !scope.graphReadable)) return undefined;
+		if (scope && (scope.status === "restricted" || scope.source === "material" || !scope.graphReadable || (scope.allowedNodeIds && scope.allowedNodeIds.size === 0))) return undefined;
 		const rawScoped = readScopedNodesSafe();
 		if (rawScoped.length === 0) return undefined;
 		const tombstones = readTombstonesSafe();
@@ -1325,17 +1373,9 @@ export async function handleChatInput(
 		: record.learningContext?.budgetMinutes;
 	const dynamicNotes: string[] = [];
 	const evidenceOptimized = recentEvidenceOptimizationEnabled();
-	const directPrerequisite = evidenceOptimized ? selectDirectPrerequisite(resolvedScope, record) : undefined;
-	const scopeNote = evidenceOptimized
-		? (() => {
-				const step = currentTeachingStep(record);
-				return buildSessionScopePrompt(resolvedScope, {
-					...(directPrerequisite ? { helper: directPrerequisite } : {}),
-					...(step ? { currentStep: step } : {}),
-				});
-			})()
-		: buildDynamicScopeNote(record, resolvedScope);
-	if (scopeNote) dynamicNotes.push(scopeNote);
+	const scopeContext = buildTurnScopeContext(record, resolvedScope, { optimized: evidenceOptimized });
+	const directPrerequisite = scopeContext.directPrerequisite;
+	if (scopeContext.note) dynamicNotes.push(scopeContext.note);
 	if (isTeachSession && !teaching) {
 		const probeHint = buildProberDagCatHint(agentMessages, resolvedScope);
 		if (probeHint) dynamicNotes.push(probeHint);
@@ -1354,22 +1394,39 @@ export async function handleChatInput(
 	// (probing, teaching and practice). Course-scoped and excerpted; a
 	// read failure never blocks the turn.
 	if (isTeachSession || record.kind === "practice") {
+		const legacyOptions: CollectRecentEvidenceOptions = {
+			courseIdRestricted: narrowScope || effective.agent.tools?.query_sessions === false,
+		};
+		let evidenceOptions: CollectRecentEvidenceOptions = legacyOptions;
+		if (evidenceOptimized) {
+			try {
+				let resolveNodeId: ((id: string) => string) | undefined;
+				let focusTargetIds: string[] = [];
+				let confusableNodeIds: string[] = [];
+				if (scopeAllowsGraphRead(resolvedScope)) {
+					const tombstones = readTombstonesSafe();
+					resolveNodeId = (id: string) => resolveTombstoneChain(id, tombstones);
+					focusTargetIds = extractCurrentEvidenceTargetIds(agentMessages, resolvedScope, record.kind, resolveNodeId);
+					confusableNodeIds = confusableNodeIdsForTargets(focusTargetIds, resolvedScope, resolveNodeId);
+				}
+				evidenceOptions = {
+					...legacyOptions,
+					optimized: true,
+					visibleMessages: evidenceVisibleMessagesForCurrentModel(engine.model.provider || conversation.provider, agentMessages),
+					targetNodeIds: focusTargetIds,
+					...(directPrerequisite ? { prerequisiteNodeIds: [directPrerequisite.id] } : {}),
+					...(confusableNodeIds.length ? { confusableNodeIds } : {}),
+					...(resolveNodeId ? { resolveNodeId } : {}),
+				};
+			} catch {
+				evidenceOptions = { ...legacyOptions, optimized: false };
+			}
+		}
 		try {
-			const focusTargetIds = evidenceOptimized ? extractCurrentEvidenceTargetIds(agentMessages, resolvedScope, record.kind) : [];
-			const confusableNodeIds = evidenceOptimized ? confusableNodeIdsForTargets(focusTargetIds, resolvedScope) : [];
 			const recentEvidence = await buildRecentEvidenceNote(
 				{ ...record, messages: agentMessages },
 				resolvedScope,
-				{
-					courseIdRestricted: narrowScope || effective.agent.tools?.query_sessions === false,
-					...(evidenceOptimized ? {
-						optimized: true,
-						visibleMessages: agentMessages,
-						...(focusTargetIds.length ? { targetNodeIds: focusTargetIds } : {}),
-						...(directPrerequisite ? { prerequisiteNodeIds: [directPrerequisite.id] } : {}),
-						...(confusableNodeIds.length ? { confusableNodeIds } : {}),
-					} : {}),
-				},
+				evidenceOptions,
 			);
 			if (recentEvidence) dynamicNotes.push(recentEvidence);
 		} catch {

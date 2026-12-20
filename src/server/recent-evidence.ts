@@ -43,6 +43,7 @@ async function readCourseSessions(
 	record: ChatRecord,
 	courseId: string | undefined,
 	options: RecentEvidenceServerOptions,
+	excludeMaterial: boolean,
 ): Promise<ChatRecord[]> {
 	// Free/course-less sessions keep evidence local to the current
 	// transcript; an explicit course id shares only same-course sessions.
@@ -60,6 +61,7 @@ async function readCourseSessions(
 			if (!saved) continue;
 			if (saved.id === record.id) continue;
 			if (saved.learningContext?.courseId !== courseId) continue;
+			if (excludeMaterial && (saved.learningContext?.source === "material" || saved.learningContext?.material !== undefined)) continue;
 			const kind = saved.kind ?? "teach";
 			if (kind !== "teach" && kind !== "practice") continue;
 			out.push(saved);
@@ -76,33 +78,53 @@ export interface CollectRecentEvidenceOptions extends RecentEvidenceServerOption
 	courseIdRestricted?: boolean;
 }
 
+type RecentEvidenceScope = Pick<ResolvedSessionScope, "courseId" | "allowedNodeIds" | "status"> &
+	Partial<Pick<ResolvedSessionScope, "source">>;
+
 export async function collectRecentEvidence(
 	record: ChatRecord,
-	scope?: Pick<ResolvedSessionScope, "courseId" | "allowedNodeIds" | "status"> | null,
+	scope?: RecentEvidenceScope | null,
 	options: CollectRecentEvidenceOptions = {},
 ): Promise<RecentEvidence> {
+	const optimized = options.optimized ?? recentEvidenceOptimizationEnabled();
 	const courseId = scope?.courseId ?? record.learningContext?.courseId;
 	const restricted = scope?.status === "restricted" || record.learningContext?.source === "material" ||
-		options.courseIdRestricted === true;
-	const saved = await readCourseSessions(record, courseId, { ...options, courseIdRestricted: restricted });
-	const optimized = options.optimized ?? recentEvidenceOptimizationEnabled();
-	return buildRecentEvidence({
+		options.courseIdRestricted === true ||
+		(optimized && (scope?.source === "material" || record.learningContext?.material !== undefined));
+	const saved = await readCourseSessions(
+		record,
+		courseId,
+		{ ...options, courseIdRestricted: restricted },
+		optimized,
+	);
+	const baseInput = {
 		current: record,
 		saved,
 		...(courseId ? { courseId } : {}),
 		...(scope?.allowedNodeIds ? { allowedNodeIds: scope.allowedNodeIds } : {}),
 		...(options.resolveNodeId ? { resolveNodeId: options.resolveNodeId } : {}),
-		optimized,
-		...(options.targetNodeIds ? { targetNodeIds: options.targetNodeIds } : {}),
-		...(options.prerequisiteNodeIds ? { prerequisiteNodeIds: options.prerequisiteNodeIds } : {}),
-		...(options.confusableNodeIds ? { confusableNodeIds: options.confusableNodeIds } : {}),
-		...(options.visibleMessages ? { visibleMessages: options.visibleMessages } : {}),
-	});
+	};
+	if (optimized) {
+		try {
+			return buildRecentEvidence({
+				...baseInput,
+				optimized: true,
+				...(options.targetNodeIds !== undefined ? { targetNodeIds: options.targetNodeIds } : {}),
+				...(options.prerequisiteNodeIds !== undefined ? { prerequisiteNodeIds: options.prerequisiteNodeIds } : {}),
+				...(options.confusableNodeIds !== undefined ? { confusableNodeIds: options.confusableNodeIds } : {}),
+				...(options.visibleMessages !== undefined ? { visibleMessages: options.visibleMessages } : {}),
+			});
+		} catch {
+			// An optimized projection failure falls back within the same
+			// permissions and the already-read session snapshot (never a re-read).
+		}
+	}
+	return buildRecentEvidence(baseInput);
 }
 
 export async function buildRecentEvidenceNote(
 	record: ChatRecord,
-	scope?: Pick<ResolvedSessionScope, "courseId" | "allowedNodeIds" | "status"> | null,
+	scope?: RecentEvidenceScope | null,
 	options: CollectRecentEvidenceOptions = {},
 ): Promise<string | undefined> {
 	const evidence = await collectRecentEvidence(record, scope, options);
