@@ -1,6 +1,6 @@
 # Dtudy Context 优化方案 v1.0
 
-- 状态：已批准，待实施
+- 状态：已批准；第一批 Phase 0–2 工程实现已完成，处于验证阶段（质量放行仍待多轮盲评与足量长期复测；未进入 Phase 3）
 - 文档性质：独立完整的工程实施文档
 - 适用范围：Dtudy 上下文构建、工具门控、学习证据、课程范围、压缩预算、成本计量与长期评测
 - 标记约定：【基线】为前次实测或现有约束，【提案】为待实施方案，【估计】为尚未实测的预测或粗估
@@ -259,7 +259,7 @@ flowchart TD
 
 ### 7.1 目标
 以实际注册的工具集合为依据，裁剪不适用的操作说明，保持可用工具集合与权限不变。
-按实际阶段、权限、范围和任务需要决定工具是否可见。保留所有已有禁用规则，减少无关工具 Schema，但不削弱必要能力。
+本节仅裁剪说明文本，不改变工具可见性与权限。保留所有已有禁用规则，减少无关工具 Schema，但不削弱必要能力。
 
 ### 7.2 工具身份、门控与去重
 
@@ -553,3 +553,13 @@ Practice 的阶段限制、限时、章节、实验门控按台账执行。提�
 - 稳定前缀分渠道验证，缓存收益按缓存读和未缓存输入判断，不只看总字符。
 - 容量公式、尾窗和分级回收按保护项执行，过载显式，摘要不重复。
 - 全量回归和长期归因完成，临时双路径按期移除，发布决策和回退有记录。
+
+## 附录：第一批（Phase 0–2）实施与回退索引
+
+第一批工程实现已完成，当前处于验证阶段；质量放行仍待多轮盲评与足量长期复测，尚未进入 Phase 3。本索引不宣称教学等价或真实节省，也不包含个人学习数据或真实评测结论。
+
+- 离线校验与计量入口：`scripts/context-replay.ts`、`scripts/context-cost.ts`、`scripts/context-calibration.ts`、`scripts/context-followup.ts`、`scripts/context-blind-review.ts`；对应测试位于 `tests/context-replay.test.ts`、`tests/context-cost.test.ts`、`tests/context-calibration.test.ts`、`tests/context-followup.test.ts`、`tests/context-blind-review.test.ts`。压缩与成本口径见 [compaction-accounting.md](./compaction-accounting.md)。
+- 已默认生效的性能改动：历史工具结果反向索引位于 [src/core/native-messages.ts](../src/core/native-messages.ts)（覆盖测试 `tests/context-history-index.test.ts`）；静态源缓存位于 [src/agent/prompt-segments.ts](../src/agent/prompt-segments.ts)（按文件 mtime 与大小失效，源文件修改在下一次组合生效）。两者不改变教学语义，也无持久化结构迁移。
+- 影子观察（默认关）：设置本地环境变量 `LH_USAGE_OBSERVATION=1` 才启用，仅在本地诊断文件追加数值型记录（默认上限 20 MiB，无网络、无请求内容改动），不改变硬预算、原计费口径或学习状态；对应测试为 `tests/usage-observation.test.ts`、`tests/usage-observation-integration.test.ts`、`tests/usage-observation-acp.test.ts`、`tests/context-usage.test.ts`。回退方式为取消该变量。
+- 工具说明门控（默认关）：设置 `LH_CONTEXT_TOOL_GUIDANCE=1` 才启用，基于实际注册的内置能力裁剪源提示片段中的不适用说明；不改工具注册集合与权限，已启用的用户覆盖保持原文，现有禁用规则保持。对应测试为 `tests/context-tool-guidance.test.ts`。回退方式为取消该变量。
+- 回退原则：两个开关均可通过取消环境变量恢复原行为；默认生效的历史索引与静态源缓存为当前代码内的性能路径，回退时恢复对应旧实现/提交，不删除原始聊天、任务、事件或观测数据；离线命令不改线上请求路径也不写学习状态。
