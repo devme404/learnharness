@@ -293,6 +293,10 @@ function classifyRule(file: RuleSourceFile, section: string, line: string): Prom
 	const s = section.toLowerCase();
 	const l = line.toLowerCase();
 	if (file === "practice/10-doctrine.md") {
+		// Universal target/attribution guards sit under the chapter-probe section
+		// in the source, but are unconditional resident safety/verification rules.
+		if (l.includes("**target only what the problem actually exercises.**")) return "safety";
+		if (l.includes("**explicit attribution only.**")) return "verification";
 		if (s.includes("structured assessment") || s.includes("lab execution")) return "practice_gate";
 		if (s.includes("chapter and diagnostic")) return "practice_gate";
 		if (s.includes("timed practice")) {
@@ -315,11 +319,12 @@ function classifyRule(file: RuleSourceFile, section: string, line: string): Prom
 	}
 	if (file === "teacher/05-method.md") {
 		if (l.includes("why this works") || l.includes("payoff of structure")) return "teaching_motivation";
-		if (s.includes("principle i")) return "unconditional_truth_axiom";
-		if (s.includes("principle ii")) {
+		// Match against the real headings, not the substring "principle i" inside "principle ii".
+		if (/^#{1,6}\s+principle ii\b/.test(s)) {
 			if (l.includes("motivat") || l.includes("arbitrary") || l.includes("feels") || l.includes("why")) return "teaching_motivation";
 			return "method_philosophy";
 		}
+		if (/^#{1,6}\s+principle i\b/.test(s)) return "unconditional_truth_axiom";
 		return "method_philosophy";
 	}
 	if (file === "teacher/28-predictions.md") {
@@ -358,6 +363,13 @@ function triggerFor(
 ): RuleTrigger {
 	if (file === "practice/10-doctrine.md") {
 		const s = section.toLowerCase();
+		const lineLower = line.toLowerCase();
+		if (
+			lineLower.includes("**target only what the problem actually exercises.**")
+			|| lineLower.includes("**explicit attribution only.**")
+		) {
+			return { kind: "always" };
+		}
 		if (s.includes("structured assessment") && dependentTools.includes("run_lab_probe")) {
 			return { kind: "practice_gate", gate: "lab_probe" };
 		}
@@ -699,6 +711,18 @@ function ruleKeepDecision(
 	return { keep: true, fallback: false };
 }
 
+function isUniversalChapterGuard(entry: RuleLedgerEntry): boolean {
+	if (entry.trigger.kind !== "always") return false;
+	return (
+		entry.sourceQuote.includes("**Target only what the problem actually exercises.**")
+		|| entry.sourceQuote.includes("**Explicit attribution only.**")
+	);
+}
+
+function isChapterDiagnosticHeading(line: string): boolean {
+	return /^##\s+XI\.\s+Chapter and diagnostic probes\s*$/.test(line.trim());
+}
+
 /** Drop gated rule lines while retaining untouched source lines and keeping
  *  sections whose heading still owns at least one injected rule. */
 function filterSourceByRuleLines(
@@ -733,13 +757,29 @@ function filterSourceByRuleLines(
 	for (const bound of bounds) {
 		let hasRule = false;
 		let hasKeptRule = false;
+		const keptEntries: RuleLedgerEntry[] = [];
 		for (let i = bound.start; i < bound.end; i++) {
-			if (!entryLines.has(i + 1)) continue;
+			const entry = entryLines.get(i + 1);
+			if (!entry) continue;
 			hasRule = true;
-			if (!droppedLines.has(i + 1)) hasKeptRule = true;
+			if (!droppedLines.has(i + 1)) {
+				hasKeptRule = true;
+				keptEntries.push(entry);
+			}
 		}
 		if (hasRule && !hasKeptRule && bound.heading) {
 			for (let i = bound.start; i < bound.end; i++) remove.add(i);
+			continue;
+		}
+		if (
+			bound.heading
+			&& hasRule
+			&& isChapterDiagnosticHeading(lines[bound.start]!)
+			&& keptEntries.length === 2
+			&& keptEntries.every(isUniversalChapterGuard)
+		) {
+			// Only the two universal guards remain: drop just the stale chapter heading.
+			remove.add(bound.start);
 		}
 	}
 	return lines

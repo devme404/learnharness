@@ -142,6 +142,20 @@ describe("rule ledger traceability and fixed order", () => {
 		}
 	});
 
+	it("matches Principle i and Principle ii by real heading boundaries", () => {
+		const ledger = buildRuleLedger();
+		assert.equal(ledger.ok, true);
+		const methodEntries = ledger.entries.filter((entry) => entry.sourceFile === "teacher/05-method.md");
+		const principleI = methodEntries.filter((entry) => /^##\s+principle i\b/i.test(entry.location.section));
+		const principleII = methodEntries.filter((entry) => /^##\s+principle ii\b/i.test(entry.location.section));
+		assert.ok(principleI.length > 0);
+		assert.ok(principleII.length > 0);
+		assert.ok(principleI.every((entry) => entry.category === "unconditional_truth_axiom"));
+		assert.ok(principleII.every((entry) => entry.category !== "unconditional_truth_axiom"), "Principle ii is not swallowed by Principle i");
+		assert.ok(principleII.some((entry) => entry.category === "teaching_motivation"));
+		assert.ok(principleII.every((entry) => entry.category === "teaching_motivation" || entry.category === "method_philosophy"));
+	});
+
 	it("records each source digest and falls back safely on missing or changed sources", () => {
 		for (const file of RULE_FILE_ORDER) {
 			const digest = RULE_SOURCE_DIGESTS[file];
@@ -309,13 +323,18 @@ describe("Practice capability gates protect resident rules", () => {
 				practice: { chapterProbe: false, timedBudget: false, groupedBlock: false, labAvailable: false },
 			});
 			const text = result.text;
-			assert.doesNotMatch(text, /## XI\. Chapter and diagnostic probes/);
-			assert.doesNotMatch(text, /## XIII\. Grouped study blocks/);
 			assert.doesNotMatch(text, /When the session goal is a chapter or diagnostic probe/);
+			assert.doesNotMatch(text, /## XI\. Chapter and diagnostic probes/);
+			assert.doesNotMatch(text, /Focused gaps only\./);
+			assert.doesNotMatch(text, /stop after the single probe unless the learner explicitly asks to continue/);
+			assert.doesNotMatch(text, /## XIII\. Grouped study blocks/);
 			assert.doesNotMatch(text, /A grouped session lists/);
 			assert.doesNotMatch(text, /When the session carries a time budget/);
 			assert.doesNotMatch(text, /For short automatic probes and retests/);
 			assert.doesNotMatch(text, /When `run_lab_probe` is available/);
+			// Universal target/attribution guards stay resident even with all gates off.
+			assert.match(text, /\*\*Target only what the problem actually exercises\.\*\*/);
+			assert.match(text, /\*\*Explicit attribution only\.\*\*/);
 			// Resident guard inside the timed section survives, as do all core rules.
 			assert.match(text, /Unbudgeted sessions \(normal practice, existing plugins, whole-course diagnostic batches and mixed practice\) keep their ordinary behavior; never invent a time limit when no budget is present\./);
 			assert.match(text, /# The practice session/);
@@ -346,6 +365,101 @@ describe("Practice capability gates protect resident rules", () => {
 		});
 	});
 
+	it("removes only the stale chapter heading when the two universal guards are all that remain", () => {
+		const targetGuard = "**Target only what the problem actually exercises.**";
+		const attributionGuard = "**Explicit attribution only.**";
+		const assertUniversalGuardsOnceInOrder = (text: string) => {
+			const targetCount = text.split(targetGuard).length - 1;
+			const attributionCount = text.split(attributionGuard).length - 1;
+			assert.equal(targetCount, 1, "target guard kept verbatim exactly once");
+			assert.equal(attributionCount, 1, "attribution guard kept verbatim exactly once");
+			assert.ok(text.indexOf(targetGuard) < text.indexOf(attributionGuard), "guards stay in source order");
+		};
+		withRules(() => {
+			const allClosed = composeInstructionsWithRules({
+				agent: "practice",
+				registeredTools: ALL_PRACTICE_TOOLS,
+				practice: { chapterProbe: false, timedBudget: false, groupedBlock: false, labAvailable: false },
+			});
+			assert.doesNotMatch(allClosed.text, /## XI\. Chapter and diagnostic probes/);
+			assert.doesNotMatch(allClosed.text, /A grouped session lists/);
+			assertUniversalGuardsOnceInOrder(allClosed.text);
+
+			const chapterActive = composeInstructionsWithRules({
+				agent: "practice",
+				registeredTools: ALL_PRACTICE_TOOLS,
+				practice: { chapterProbe: true, timedBudget: false, groupedBlock: false, labAvailable: false },
+			});
+			assert.match(chapterActive.text, /## XI\. Chapter and diagnostic probes/);
+			assert.doesNotMatch(chapterActive.text, /A grouped session lists/);
+			assertUniversalGuardsOnceInOrder(chapterActive.text);
+
+			const timedActive = composeInstructionsWithRules({
+				agent: "practice",
+				registeredTools: ALL_PRACTICE_TOOLS,
+				practice: { chapterProbe: false, timedBudget: true, groupedBlock: false, labAvailable: false },
+			});
+			assert.match(timedActive.text, /## XI\. Chapter and diagnostic probes/);
+			assert.match(timedActive.text, /For short automatic probes and retests/);
+			assert.doesNotMatch(timedActive.text, /A grouped session lists/);
+			assertUniversalGuardsOnceInOrder(timedActive.text);
+
+			const unknownGates = composeInstructionsWithRules({ agent: "practice" });
+			assert.match(unknownGates.text, /## XI\. Chapter and diagnostic probes/);
+			assert.match(unknownGates.text, /When the session goal is a chapter or diagnostic probe/);
+			assertUniversalGuardsOnceInOrder(unknownGates.text);
+
+			const groupedActive = composeInstructionsWithRules({
+				agent: "practice",
+				registeredTools: ALL_PRACTICE_TOOLS,
+				practice: { chapterProbe: false, timedBudget: false, groupedBlock: true, labAvailable: false },
+			});
+			assert.match(groupedActive.text, /## XIII\. Grouped study blocks/);
+			assert.match(groupedActive.text, /A grouped session lists/);
+			assert.doesNotMatch(groupedActive.text, /## XI\. Chapter and diagnostic probes/);
+			assertUniversalGuardsOnceInOrder(groupedActive.text);
+		});
+	});
+
+	it("keeps universal target and attribution guards resident and gates probe-only stop rules", () => {
+		withRules(() => {
+			const ledger = buildRuleLedger();
+			const doctrineEntries = ledger.entries.filter((entry) => entry.sourceFile === "practice/10-doctrine.md");
+			const targetGuard = doctrineEntries.find((entry) => entry.sourceQuote.includes("**Target only what the problem actually exercises.**"));
+			const attributionGuard = doctrineEntries.find((entry) => entry.sourceQuote.includes("**Explicit attribution only.**"));
+			assert.ok(targetGuard);
+			assert.ok(attributionGuard);
+			for (const guard of [targetGuard, attributionGuard]) {
+				assert.equal(guard.resident, true);
+				assert.deepEqual(guard.trigger, { kind: "always" });
+				assert.ok(guard.category === "safety" || guard.category === "verification");
+			}
+			const probeStop = doctrineEntries.find((entry) => entry.sourceQuote.includes("Focused gaps only."));
+			assert.ok(probeStop);
+			assert.equal(probeStop.resident, false);
+			assert.notEqual(probeStop.category, "stop_condition");
+			assert.deepEqual(probeStop.trigger, { kind: "practice_gate", gate: "chapter_probe" });
+
+			const chapterOnly = composeInstructionsWithRules({
+				agent: "practice",
+				registeredTools: ALL_PRACTICE_TOOLS,
+				practice: { chapterProbe: true, timedBudget: false, groupedBlock: false, labAvailable: false },
+			});
+			assert.match(chapterOnly.text, /Focused gaps only\./);
+			assert.match(chapterOnly.text, /stop after the single probe unless the learner explicitly asks to continue/);
+
+			const nonProbe = composeInstructionsWithRules({
+				agent: "practice",
+				registeredTools: ALL_PRACTICE_TOOLS,
+				practice: { chapterProbe: false, timedBudget: true, groupedBlock: false, labAvailable: false },
+			});
+			assert.doesNotMatch(nonProbe.text, /Focused gaps only\./);
+			assert.doesNotMatch(nonProbe.text, /stop after the single probe unless the learner explicitly asks to continue/);
+			assert.match(nonProbe.text, /\*\*Target only what the problem actually exercises\.\*\*/);
+			assert.match(nonProbe.text, /\*\*Explicit attribution only\.\*\*/);
+		});
+	});
+
 	it("keeps unknown gates conservative and activates only the explicitly applicable special section", () => {
 		withRules(() => {
 			const unknown = composeInstructionsWithRules({ agent: "practice" });
@@ -360,8 +474,11 @@ describe("Practice capability gates protect resident rules", () => {
 			});
 			assert.match(timedOnly.text, /When the session carries a time budget/);
 			assert.match(timedOnly.text, /For short automatic probes and retests/);
+			assert.match(timedOnly.text, /\*\*Target only what the problem actually exercises\.\*\*/);
+			assert.match(timedOnly.text, /\*\*Explicit attribution only\.\*\*/);
 			assert.doesNotMatch(timedOnly.text, /A grouped session lists/);
-			assert.doesNotMatch(timedOnly.text, /When the session goal is a chapter or diagnostic probe[^]*?\*\*Target only what the problem actually exercises\.\*\*/);
+			assert.doesNotMatch(timedOnly.text, /Focused gaps only\./);
+			assert.doesNotMatch(timedOnly.text, /stop after the single probe unless the learner explicitly asks to continue/);
 			assert.equal(timedOnly.manifest.practice.gates.timedBudget, "active");
 			assert.equal(timedOnly.manifest.practice.safetyProtected, true);
 		});
