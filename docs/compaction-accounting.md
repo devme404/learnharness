@@ -146,6 +146,65 @@ files remain untouched. If source reading or isolation looks anomalous, stop
 the run, preserve the read-only raw data, fix the reader, and re-run from a
 fresh read-only snapshot instead of using incomplete aggregates.
 
+## Phase 3/4 evidence, scope, and cache accounting
+
+The second-batch Phase 3/4 paths are opt-in and independent, all default-off:
+`LH_CONTEXT_EVIDENCE_CACHE=1`, `LH_CONTEXT_EVIDENCE=1`, and `LH_CONTEXT_SCOPE=1`.
+Unset or non-`1` keeps the previous bounded evidence, prompt, and compaction
+behavior. No schema migration, long-term reindex, or new retrieval tool is
+introduced.
+
+- **Evidence read cache (`LH_CONTEXT_EVIDENCE_CACHE`)**: process-local bounded
+  cache for `newestFirst` saved-chat reads only (64 entries and 64 MiB total);
+  validated records are cloned on return, invalidated by directory/file
+  identity and version, and never store graph projections. Warm reads still
+  recheck file identity/permissions per file but skip opening, reading, and
+  parsing; cold misses do not evict warm entries. Disabling the switch clears
+  memory entries and returns to the original bounded read path.
+- **Evidence projection (`LH_CONTEXT_EVIDENCE`)**: keeps structured original
+  text, sources, stable evidence id, and parseable `lh-evidence://v1/...`
+  locations while model-facing notes render only bounded excerpts. Exact-text
+  visibility dedup requires explicit current-model-visible messages (ordinary
+  API/custom providers only; CLI/native, ACP, subscription, and unknown
+  visibility skip dedup), unique message ids, single-block exact normalized
+  text in the effective projection (respecting compaction cut, failed/aborted/
+  pending/truncated drops, citation rewrites, and non-visible thinking).
+  Similar text, cross-block joins, other-session copies, and uncertain
+  visibility retain the text. High-confidence misses and later independent
+  same-target successes are paired atomically; fallback timestamps, local plan
+  slugs, partial target overlap, hint-assisted work, and choice-only checks do
+  not assert repair. Multi-target evidence is retained only when every target
+  node is in the allowed set; an empty allow-list is never expanded to all.
+- **Scope projection (`LH_CONTEXT_SCOPE`)**: only built-in active unfinished
+  practice with a verified single target and real lookup capability (`practice`
+  kind, authorized active non-material course scope, readable graph, non-CLI/
+  native/subscription selected model, query tools enabled) projects the target,
+  authorized direct prerequisites, and confirmed confusions; the permission set
+  itself is unchanged. All other cases (planning/teaching/probing/sidecar/free,
+  material/chapter/restricted, explicit selection, helper present, no/multiple
+  targets, no lookup, mixed-authorization chain, graph error, or no character
+  savings) fall back to the full authorized scope prompt and current step with
+  an explicit reason. The manifest is emitted only through the existing
+  `LH_PROVIDER_EVENTS=1` provider-event debug output as enum/number/boolean
+  fields, with no ids, names, text, paths, or content.
+- **Read-only sanitized scripts**: `scripts/context-evidence-compare.ts`
+  (`--source <chats-dir> [--max-files <n>] [--max-bytes <n>]`, defaults
+  500/32 MiB) and `scripts/context-scope-compare.ts` (`--synthetic`, or
+  `--source <chats> --graph <graph-dir> --courses <courses.json>` with the same
+  defaults) emit aggregate JSON with fixed enums/numbers only: no raw text,
+  ids, paths, hashes, network calls, or model calls. The evidence comparison
+  runs with empty visible messages, so it does not claim dedup savings; scope
+  comparison recomputes the current final session snapshot only, not historical
+  graph state. Reported characters are not measured provider tokens, and no
+  real token or tool-round-trip claim is made.
+
+Limitations: multi-round teaching blind evaluation and real compaction-recovery
+samples are not yet complete; no full graph version index or long-term
+migration was added. Rollback is turning off the independent switches (restoring
+legacy evidence/scope behavior and clearing the in-memory read cache); original
+chats, evidence archives, graph ledgers, and local diagnostic data remain
+untouched.
+
 ## Compaction and maintainer references
 
 Compaction summarizes older context for future requests; original messages remain stored. The next-request estimate is separate from the displayed last-call measurement: it anchors on reported usage, estimates later messages, and falls back to active-transcript/system-prompt heuristics. Antigravity anchors on context occupancy rather than cumulative tool-turn usage; without occupancy the estimator falls back to an earlier valid anchor or the existing transcript heuristic. The trigger is the smaller of the configured threshold and catalog window minus reserve. Unknown catalog windows use the configured threshold alone; CLI display metadata does not change that trigger.

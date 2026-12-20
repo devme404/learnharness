@@ -1,6 +1,6 @@
 # Dtudy Context 优化方案 v1.0
 
-- 状态：已批准；第一批 Phase 0–2 工程实现已完成，处于验证阶段（质量放行仍待多轮盲评与足量长期复测；未进入 Phase 3）
+- 状态：已批准；第一批 Phase 0–2 工程实现已完成；第二批 Phase 3–4 以默认关的独立开关交付。当前处于验证阶段（质量放行仍待多轮教学盲评、足量长期复测与真实压缩恢复样本；未宣称教学等价）
 - 文档性质：独立完整的工程实施文档
 - 适用范围：Dtudy 上下文构建、工具门控、学习证据、课程范围、压缩预算、成本计量与长期评测
 - 标记约定：【基线】为前次实测或现有约束，【提案】为待实施方案，【估计】为尚未实测的预测或粗估
@@ -328,7 +328,7 @@ flowchart TD
 - 条件概率猜对、误解修复、压缩后继续推导等样例中，错误和修复成对命中。
 - 当前模型不可见的重复内容不会被错误去重，可见去重后强化记录和原始引用仍存在。
 - 压缩后必要证据恢复率达到既定评测要求，缺失项显式，臆测证据为 0。
-- 在 10 项、7000 字符、100 匹配、32MiB 单会话、2.5 秒单文件和目录扫描基线下，报告命中、延迟和资源变化。
+- 在 10 项、7000 字符、100 匹配、32MiB 单会话、整次跨会话读取 2.5 秒超时基线下，报告命中、延迟和资源变化。
 - 旧数据迁移可回放，索引失效后可回退到原检索路径。
 
 回退方式：关闭新排序和增量索引，回退到既有 projectSessionEvidence 与旧查询路径。保留新索引为只读，不删除原始数据。迁移失败时停止切换并重建，不能以空索引对外服务。
@@ -554,12 +554,31 @@ Practice 的阶段限制、限时、章节、实验门控按台账执行。提�
 - 容量公式、尾窗和分级回收按保护项执行，过载显式，摘要不重复。
 - 全量回归和长期归因完成，临时双路径按期移除，发布决策和回退有记录。
 
-## 附录：第一批（Phase 0–2）实施与回退索引
+## 附录：第一批（Phase 0–2）与第二批（Phase 3–4）实施与回退索引
 
-第一批工程实现已完成，当前处于验证阶段；质量放行仍待多轮盲评与足量长期复测，尚未进入 Phase 3。本索引不宣称教学等价或真实节省，也不包含个人学习数据或真实评测结论。
+第一批工程实现已完成；第二批 Phase 3–4 以三个默认关的独立开关交付，处于工程验证与待评测阶段。质量放行仍待多轮教学盲评、足量长期复测与真实压缩恢复样本；本索引不宣称教学等价或真实节省，也不包含个人学习数据、个人测量数字或真实评测结论。
 
 - 离线校验与计量入口：`scripts/context-replay.ts`、`scripts/context-cost.ts`、`scripts/context-calibration.ts`、`scripts/context-followup.ts`、`scripts/context-blind-review.ts`；对应测试位于 `tests/context-replay.test.ts`、`tests/context-cost.test.ts`、`tests/context-calibration.test.ts`、`tests/context-followup.test.ts`、`tests/context-blind-review.test.ts`。压缩与成本口径见 [compaction-accounting.md](./compaction-accounting.md)。
 - 已默认生效的性能改动：历史工具结果反向索引位于 [src/core/native-messages.ts](../src/core/native-messages.ts)（覆盖测试 `tests/context-history-index.test.ts`）；静态源缓存位于 [src/agent/prompt-segments.ts](../src/agent/prompt-segments.ts)（按文件 mtime 与大小失效，源文件修改在下一次组合生效）。两者不改变教学语义，也无持久化结构迁移。
 - 影子观察（默认关）：设置本地环境变量 `LH_USAGE_OBSERVATION=1` 才启用，仅在本地诊断文件追加数值型记录（默认上限 20 MiB，无网络、无请求内容改动），不改变硬预算、原计费口径或学习状态；对应测试为 `tests/usage-observation.test.ts`、`tests/usage-observation-integration.test.ts`、`tests/usage-observation-acp.test.ts`、`tests/context-usage.test.ts`。回退方式为取消该变量。
 - 工具说明门控（默认关）：设置 `LH_CONTEXT_TOOL_GUIDANCE=1` 才启用，基于实际注册的内置能力裁剪源提示片段中的不适用说明；不改工具注册集合与权限，已启用的用户覆盖保持原文，现有禁用规则保持。对应测试为 `tests/context-tool-guidance.test.ts`。回退方式为取消该变量。
-- 回退原则：两个开关均可通过取消环境变量恢复原行为；默认生效的历史索引与静态源缓存为当前代码内的性能路径，回退时恢复对应旧实现/提交，不删除原始聊天、任务、事件或观测数据；离线命令不改线上请求路径也不写学习状态。
+- 回退原则：第一批与第二批的环境变量开关均可通过取消变量恢复原行为；默认生效的历史索引与静态源缓存为当前代码内的性能路径，回退时恢复对应旧实现/提交，不删除原始聊天、任务、事件、图谱或观测数据；离线命令不改线上请求路径也不写学习状态或学习状态迁移。
+
+### 第二批 Phase 3：近期证据（默认关）
+
+- 三个独立开关均默认关，互不依赖：`LH_CONTEXT_EVIDENCE_CACHE=1`、`LH_CONTEXT_EVIDENCE=1`、`LH_CONTEXT_SCOPE=1`；未设置或非 `1` 均走原路径。
+- 证据读缓存（`LH_CONTEXT_EVIDENCE_CACHE`）：仅 `newestFirst` 的只读会话枚举使用进程内缓存，最多 64 条且总大小不超过 64 MiB，只缓存完整校验后的记录并返回副本；按目录、文件身份/版本（含权限与时间）失效，重叠写入、删除、替换、符号链接、损坏或权限变更均不沿用旧值，冷未命中不挤出已热条目；缓存不保存图谱投影，不跨进程持久化。热读仍逐个复核身份与权限，但不再打开文件、读取字节或解析 JSON；关闭开关立即回到原受限文件读取并清空内存条目。
+- 优化证据投影（`LH_CONTEXT_EVIDENCE`）：仅通过显式 `visibleMessages` 且当前模型/渠道被判断可保留原文（普通 API/自定义端点）才允许精确原文去重；CLI/native、ACP、订阅渠道或未提供时保守不去重。去重只针对当前有效投影中同一原始消息、唯一 ID、单块且规范化后完全相同的原文，遵守压缩截断、失败/中止/挂起/截断消息、引用改写、思考块不可见等排除条件；相似文本、跨块拼接、其他会话复制或不确定可见性一律保留原文。
+- 原文与短引用结构：优化结果在结构化条目中保留原始 `original`、来源 `sources`、稳定 `evidenceId` 和可解析的 `lh-evidence://v1/...` 引用（定位会话、消息、分块与时间）；模型可见 note 只渲染受限摘录，引用本身不渲染进 note，去重字段显示为 `[visible]` 而原文、来源和修复关系仍在结构化条目和档案中。高置信错误与后续独立同目标成功成对保护；兜底时间、本地计划 slug、部分目标重叠、提示辅助或仅有选择题正确不作修复断言。
+- 多目标证据仅在全部目标节点都位于允许集内时保留；空允许集不视为全可见。允许集外节点不进入优化投影。
+- 范围与限制：离线对比脚本 `scripts/context-evidence-compare.ts` 为只读聚合，默认上限 500 文件/32 MiB，仅用固定枚举和数字，不输出原文、ID、路径或哈希；它显式以空可见消息运行，因此不宣称可见去重收益，仅作字符与结构对比参考。字符不是实测 token；尚未完成多轮教学盲评、真实压缩恢复样本，亦未引入完整图谱版本索引、长期迁移或新检索工具。
+- 对应测试：`tests/recent-evidence-phase3.test.ts`、`tests/evidence-read-cache.test.ts`、`tests/recent-evidence-server.test.ts`、`tests/context-evidence-compare.test.ts`。服务端接入位于 [src/server/recent-evidence.ts](../src/server/recent-evidence.ts)、[src/core/recent-evidence.ts](../src/core/recent-evidence.ts) 与 [src/store/chats.ts](../src/store/chats.ts)。
+
+### 第二批 Phase 4：课程范围（默认关）
+
+- 范围裁剪只在内置活跃练习实际具备查询能力时启用：需要 `LH_CONTEXT_SCOPE=1`、当前是 `practice` 且存在活跃未完成题目、有已验证的单一目标节点、处于默认整课执行阶段，并同时满足服务端范围允许、图谱可读、模型/渠道非 CLI/native/订阅且查询工具未被禁用。命中时仅投影该目标、已授权直接前置和已确认混淆/同音区分，权限集合本身不变。
+- 其他情况全部保留原授权范围提示与当前步骤：规划/教学/探测/侧栏、自由会话、受限或材料/章节范围、显式选择或图谱点选、已有可选直接前置助手、无/多目标、无查询能力、混合授权链、图谱读取异常或无可观测字符节省均按原因回退为全量授权范围；混合授权链不会静默丢前提，完全越权链不引入节点。
+- manifest：通过现有 `LH_PROVIDER_EVENTS=1` 的 provider 事件调试输出 `turn scope-manifest`，仅含固定原因枚举、模式、是否可查询、各类节点数量与额外读取数等枚举/数字/布尔值，不含节点 ID、名称、目标、消息、路径或正文。
+- 脱敏脚本：`node --import tsx scripts/context-scope-compare.ts --synthetic` 跑 10/100/500/1000 节点合成场景；真实数据只读模式为 `node --import tsx scripts/context-scope-compare.ts --source <chats> --graph <graph-dir> --courses <courses.json>`（可加 `--max-files`、`--max-bytes`，默认 500/32 MiB）。输出仅固定枚举与聚合数字，不输出正文、路径、ID、哈希或错误文本，不联网、不调用模型，不宣称实测 token 或真实工具往返；当前快照按会话最终状态重算，不重建历史图谱。
+- 对应测试：`tests/scope-projection.test.ts`、`tests/turn-scope-projection.test.ts`、`tests/context-scope-compare.test.ts`；实现位于 [src/core/scope-projection.ts](../src/core/scope-projection.ts)、[src/server/turn-context.ts](../src/server/turn-context.ts)、[src/core/session-scope.ts](../src/core/session-scope.ts) 与 [src/server/session-scope.ts](../src/server/session-scope.ts)。
+- 回退方式：取消 `LH_CONTEXT_SCOPE` 即恢复原范围提示与助手路径；取消 `LH_CONTEXT_EVIDENCE` 恢复原证据投影/排序；取消 `LH_CONTEXT_EVIDENCE_CACHE` 恢复原证据文件读取并清空内存缓存。三者无持久化结构或索引迁移，原始聊天、证据档案和图谱数据保持不变；离线脚本只读，可随时停止。
