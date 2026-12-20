@@ -149,7 +149,7 @@ describe("continuation forecast reserved extension accounting", () => {
 			remainingMinutes: 151,
 			energyLevel: 0.7,
 			blockedByConstraints: [],
-			budgetAssumption: "manual",
+			budgetAssumption: "manual_today",
 			slotMinutes: 0,
 			unplacedItems: [],
 			outerFringeCount: 2,
