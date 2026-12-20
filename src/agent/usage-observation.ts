@@ -128,13 +128,21 @@ export interface FinishObservation {
 	status: string;
 	usage?: unknown;
 	usageAvailable?: boolean;
+	/** Explicit reason the provider usage cannot calibrate this request window
+	 *  (for example ACP aggregate usage that cannot be reliably paired). */
+	uncalibratedReason?: string;
 	message?: { stopReason?: string; content?: readonly { type?: string }[] };
 }
 
+/** Opaque handle for one started request; avoids FIFO pairing of responses. */
+export interface ObservationToken {
+	readonly requestId: string;
+}
+
 export interface RequestObserver {
-	begin(input: BeginObservation): void;
-	finish(input: FinishObservation): void;
-	finishPending(): void;
+	begin(input: BeginObservation): ObservationToken | null;
+	finish(input: FinishObservation, token?: ObservationToken): void;
+	finishPending(reason?: string): void;
 }
 
 interface PendingObservation {
@@ -165,11 +173,11 @@ function ioSnapshot(): { fsRead: number; fsWrite: number } | null {
 }
 
 function writeObservation(record: Record<string, unknown>): void {
-	const requestId = record.requestId;
-	if (typeof requestId !== "string" || writtenRequestIds.has(requestId)) return;
-	const file = path.join(/* turbopackIgnore: true */ usageObservationDir.current, "requests.jsonl");
-	const line = `${JSON.stringify(record)}\n`;
 	try {
+		const requestId = record.requestId;
+		if (typeof requestId !== "string" || writtenRequestIds.has(requestId)) return;
+		const file = path.join(/* turbopackIgnore: true */ usageObservationDir.current, "requests.jsonl");
+		const line = `${JSON.stringify(record)}\n`;
 		fs.mkdirSync(path.dirname(file), { recursive: true });
 		const before = fs.existsSync(file) ? fs.statSync(file).size : 0;
 		if (before >= usageObservationCap.current) return;
@@ -184,100 +192,138 @@ function writeObservation(record: Record<string, unknown>): void {
 export function createRequestObserver(anchor?: string): RequestObserver | undefined {
 	if (!usageObservationEnabled()) return undefined;
 	const runAnchor = anchor || randomUUID();
-	const pending: PendingObservation[] = [];
+	const pending = new Map<string, PendingObservation>();
 	let sequence = 0;
 
 	const finalize = (entry: PendingObservation, finish: FinishObservation) => {
-		const endedAt = performance.now();
-		const cpuEnd = cpuSnapshot();
-		const ioEnd = ioSnapshot();
-		const usage = finish.usageAvailable === false ? { ...EMPTY_USAGE } : normalizeObservedUsage(finish.usage);
-		const calibration = calibrateRequestFootprint(
-			entry.footprint,
-			finish.usageAvailable === false ? null : usage as {
-				inputTokens?: number;
-				outputTokens?: number;
-				cacheReadTokens?: number;
-				cacheWriteTokens?: number;
-				totalTokens?: number;
-			},
-		);
-		const estimatedPromptTokens = entry.footprint.total.estimatedTokens;
-		const actualPromptTokens = calibration.actualPromptTokens;
-		const legacyEstimatedPromptTokens = entry.legacyEstimateTokens;
-		const legacySignedErrorTokens = legacyEstimatedPromptTokens !== null && actualPromptTokens !== null
-			? legacyEstimatedPromptTokens - actualPromptTokens : null;
-		const legacySignedRelativeError = legacySignedErrorTokens !== null && actualPromptTokens !== null && actualPromptTokens > 0
-			? legacySignedErrorTokens / actualPromptTokens : null;
-		const breakdown = footprintNumbers(entry.footprint);
-		const cpuUserMs = cpuEnd && entry.cpuStart ? Math.max(0, (cpuEnd.user - entry.cpuStart.user) / 1000) : null;
-		const cpuSystemMs = cpuEnd && entry.cpuStart ? Math.max(0, (cpuEnd.system - entry.cpuStart.system) / 1000) : null;
-		const ioRead = ioEnd && entry.ioStart ? Math.max(0, ioEnd.fsRead - entry.ioStart.fsRead) : null;
-		const ioWrite = ioEnd && entry.ioStart ? Math.max(0, ioEnd.fsWrite - entry.ioStart.fsWrite) : null;
-		const toolCalls = finish.message?.content?.filter((block) => block.type === "toolCall").length ?? null;
-		const status = typeof finish.status === "string" && /^[a-zA-Z_]+$/.test(finish.status) ? finish.status : "unknown";
-		const record: Record<string, unknown> = {
-			v: 1,
-			requestId: entry.requestId,
-			role: entry.role,
-			model: entry.model,
-			provider: entry.provider,
-			channel: entry.channel,
-			status,
-			sequence: entry.sequence,
-			toolCalls,
-			usage,
-			usageMissing: finish.usageAvailable === false,
-			footprint: breakdown,
-			estimatedPromptTokens,
-			shadowEstimatedPromptTokens: estimatedPromptTokens,
-			legacyEstimatedPromptTokens,
-			actualPromptTokens,
-			legacySignedErrorTokens,
-			legacySignedRelativeError,
-			calibration: {
-				signedErrorTokens: calibration.signedErrorTokens,
-				absoluteErrorTokens: calibration.absoluteErrorTokens,
-				signedRelativeError: calibration.signedRelativeError,
-				absoluteRelativeError: calibration.absoluteRelativeError,
-				perCategoryMeasured: calibration.perCategoryMeasured,
-				missing: calibration.missing,
-			},
-			latencyMs: Math.max(0, endedAt - entry.startedAt),
-			cpuUserMs,
-			cpuSystemMs,
-			ioRead,
-			ioWrite,
-		};
-		writeObservation(record);
+		try {
+			const endedAt = performance.now();
+			const cpuEnd = cpuSnapshot();
+			const ioEnd = ioSnapshot();
+			const uncalibratedReason = typeof finish.uncalibratedReason === "string" && finish.uncalibratedReason.length > 0
+				? finish.uncalibratedReason : null;
+			const usageMissing = finish.usageAvailable === false || uncalibratedReason !== null;
+			const usage = usageMissing ? { ...EMPTY_USAGE } : normalizeObservedUsage(finish.usage);
+			const measuredCalibration = calibrateRequestFootprint(
+				entry.footprint,
+				usageMissing ? null : usage as {
+					inputTokens?: number;
+					outputTokens?: number;
+					cacheReadTokens?: number;
+					cacheWriteTokens?: number;
+					totalTokens?: number;
+				},
+			);
+			const calibration = uncalibratedReason
+				? { ...measuredCalibration, missing: [uncalibratedReason] }
+				: measuredCalibration;
+			const estimatedPromptTokens = entry.footprint.total.estimatedTokens;
+			const actualPromptTokens = calibration.actualPromptTokens;
+			const legacyEstimatedPromptTokens = entry.legacyEstimateTokens;
+			const legacySignedErrorTokens = legacyEstimatedPromptTokens !== null && actualPromptTokens !== null
+				? legacyEstimatedPromptTokens - actualPromptTokens : null;
+			const legacySignedRelativeError = legacySignedErrorTokens !== null && actualPromptTokens !== null && actualPromptTokens > 0
+				? legacySignedErrorTokens / actualPromptTokens : null;
+			const breakdown = footprintNumbers(entry.footprint);
+			const cpuUserMs = cpuEnd && entry.cpuStart ? Math.max(0, (cpuEnd.user - entry.cpuStart.user) / 1000) : null;
+			const cpuSystemMs = cpuEnd && entry.cpuStart ? Math.max(0, (cpuEnd.system - entry.cpuStart.system) / 1000) : null;
+			const ioRead = ioEnd && entry.ioStart ? Math.max(0, ioEnd.fsRead - entry.ioStart.fsRead) : null;
+			const ioWrite = ioEnd && entry.ioStart ? Math.max(0, ioEnd.fsWrite - entry.ioStart.fsWrite) : null;
+			const toolCalls = finish.message?.content?.filter((block) => block.type === "toolCall").length ?? null;
+			const status = typeof finish.status === "string" && /^[a-zA-Z_]+$/.test(finish.status) ? finish.status : "unknown";
+			const record: Record<string, unknown> = {
+				v: 1,
+				requestId: entry.requestId,
+				role: entry.role,
+				model: entry.model,
+				provider: entry.provider,
+				channel: entry.channel,
+				status,
+				sequence: entry.sequence,
+				toolCalls,
+				usage,
+				usageMissing,
+				...(uncalibratedReason ? { calibrationUnavailable: uncalibratedReason } : {}),
+				footprint: breakdown,
+				estimatedPromptTokens,
+				shadowEstimatedPromptTokens: estimatedPromptTokens,
+				legacyEstimatedPromptTokens,
+				actualPromptTokens,
+				legacySignedErrorTokens,
+				legacySignedRelativeError,
+				calibration: {
+					signedErrorTokens: calibration.signedErrorTokens,
+					absoluteErrorTokens: calibration.absoluteErrorTokens,
+					signedRelativeError: calibration.signedRelativeError,
+					absoluteRelativeError: calibration.absoluteRelativeError,
+					perCategoryMeasured: calibration.perCategoryMeasured,
+					missing: calibration.missing,
+				},
+				latencyMs: Math.max(0, endedAt - entry.startedAt),
+				cpuUserMs,
+				cpuSystemMs,
+				ioRead,
+				ioWrite,
+			};
+			writeObservation(record);
+		} catch {
+			// Shadow observation must never affect the request or turn.
+		}
 	};
 
 	return {
 		begin(input) {
-			sequence += 1;
-			pending.push({
-				requestId: `${runAnchor}:${sequence}`,
-				sequence,
-				role: input.role,
-				model: input.model,
-				provider: input.provider,
-				channel: observationChannel(input.provider),
-				startedAt: performance.now(),
-				cpuStart: cpuSnapshot(),
-				ioStart: ioSnapshot(),
-				footprint: input.footprint,
-				legacyEstimateTokens: finiteNonNegative(input.legacyEstimateTokens),
-			});
+			try {
+				sequence += 1;
+				const requestId = `${runAnchor}:${sequence}`;
+				pending.set(requestId, {
+					requestId,
+					sequence,
+					role: input.role,
+					model: input.model,
+					provider: input.provider,
+					channel: observationChannel(input.provider),
+					startedAt: performance.now(),
+					cpuStart: cpuSnapshot(),
+					ioStart: ioSnapshot(),
+					footprint: input.footprint,
+					legacyEstimateTokens: finiteNonNegative(input.legacyEstimateTokens),
+				});
+				return { requestId };
+			} catch {
+				return null;
+			}
 		},
-		finish(input) {
-			const entry = pending.shift();
-			if (!entry) return;
-			finalize(entry, input);
+		finish(input, token) {
+			try {
+				// Exact token pairing only. Without a token, pair only when a
+				// single request is unambiguously pending; never FIFO-guess.
+				let entry: PendingObservation | undefined;
+				if (token) {
+					entry = pending.get(token.requestId);
+					if (entry) pending.delete(token.requestId);
+				} else if (pending.size === 1) {
+					entry = pending.values().next().value;
+					if (entry) pending.delete(entry.requestId);
+				}
+				if (!entry) return;
+				finalize(entry, input);
+			} catch {
+				// Shadow observation must never affect the request or turn.
+			}
 		},
-		finishPending() {
-			while (pending.length > 0) {
-				const entry = pending.shift()!;
-				finalize(entry, { status: "no_response", usageAvailable: false });
+		finishPending(reason) {
+			try {
+				const entries = [...pending.values()];
+				pending.clear();
+				const uncalibratedReason = typeof reason === "string" && reason.length > 0 ? reason : undefined;
+				for (const entry of entries) {
+					finalize(entry, uncalibratedReason
+						? { status: "uncalibrated", usageAvailable: false, uncalibratedReason }
+						: { status: "no_response", usageAvailable: false });
+				}
+			} catch {
+				// Shadow observation must never affect the request or turn.
 			}
 		},
 	};

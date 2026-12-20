@@ -197,3 +197,69 @@ describe("shadow request observer", () => {
 		assert.equal(fs.readFileSync(file, "utf-8").trim().split("\n").length, 1);
 	});
 });
+
+describe("shadow observer pairing and failure isolation", () => {
+	it("pairs only explicit request tokens and never FIFO-guesses ambiguous responses", () => {
+		process.env.LH_USAGE_OBSERVATION = "1";
+		usageObservationDir.current = tempDir();
+		const observer = createRequestObserver("pair-anchor")!;
+		const footprint = sampleFootprint();
+		const first = observer.begin({ role: "teacher", model: "fixture:model", provider: "fixture", footprint });
+		const second = observer.begin({ role: "teacher", model: "fixture:model", provider: "fixture", footprint });
+		assert.ok(first && second);
+		// Ambiguous untokened finish must not consume the first pending slot.
+		observer.finish({ status: "stop", usage: { input: 1, cacheRead: 0, cacheWrite: 0 } });
+		// Out-of-order exact token response lands on its own request.
+		observer.finish({ status: "stop", usage: { input: 22, cacheRead: 0, cacheWrite: 0 } }, second);
+		observer.finish({ status: "stop", usage: { input: 11, cacheRead: 0, cacheWrite: 0 } }, first);
+		const file = path.join(usageObservationDir.current, "requests.jsonl");
+		const records = fs.readFileSync(file, "utf-8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, any>);
+		assert.equal(records.length, 2);
+		const byId = new Map(records.map((record) => [record.requestId, record]));
+		assert.deepEqual([...byId.keys()].sort(), ["pair-anchor:1", "pair-anchor:2"]);
+		assert.equal(byId.get("pair-anchor:1")!.usage.inputTokens, 11);
+		assert.equal(byId.get("pair-anchor:2")!.usage.inputTokens, 22);
+		assert.equal(byId.get("pair-anchor:1")!.actualPromptTokens, 11);
+		assert.equal(byId.get("pair-anchor:2")!.actualPromptTokens, 22);
+	});
+
+	it("closes unpaired aggregate windows as explicitly missing and uncalibratable", () => {
+		process.env.LH_USAGE_OBSERVATION = "1";
+		usageObservationDir.current = tempDir();
+		const observer = createRequestObserver("acp-anchor")!;
+		const footprint = sampleFootprint();
+		observer.begin({ role: "teacher", model: "antigravity:model", provider: "antigravity", footprint });
+		observer.begin({ role: "teacher", model: "antigravity:model", provider: "antigravity", footprint });
+		observer.finishPending("acp_aggregate_usage");
+		const records = fs.readFileSync(path.join(usageObservationDir.current, "requests.jsonl"), "utf-8")
+			.trim().split("\n").map((line) => JSON.parse(line) as Record<string, any>);
+		assert.equal(records.length, 2);
+		for (const record of records) {
+			assert.equal(record.status, "uncalibrated");
+			assert.equal(record.usageMissing, true);
+			assert.equal(record.calibrationUnavailable, "acp_aggregate_usage");
+			assert.equal(record.actualPromptTokens, null);
+			assert.equal(record.calibration.signedErrorTokens, null);
+			assert.deepEqual(record.calibration.missing, ["acp_aggregate_usage"]);
+			assert.equal(record.usage.inputTokens, null);
+			assert.equal(record.usage.outputTokens, null);
+		}
+	});
+
+	it("swallows malformed footprint and serialization failures without throwing", () => {
+		process.env.LH_USAGE_OBSERVATION = "1";
+		usageObservationDir.current = tempDir();
+		const observer = createRequestObserver("fail-anchor")!;
+		const brokenFootprint = {
+			get total(): never { throw new Error("synthetic footprint failure"); },
+		} as never;
+		const token = observer.begin({ role: "teacher", model: "fixture:model", provider: "fixture", footprint: brokenFootprint });
+		assert.doesNotThrow(() => observer.finish({ status: "stop", usage: { input: 1 } }, token ?? undefined));
+		assert.doesNotThrow(() => observer.finish({ status: "stop", usage: { input: 1 } }, token ?? undefined));
+		assert.doesNotThrow(() => observer.finishPending());
+		// Invalid output path/JSON serialization failures are contained too.
+		const valid = observer.begin({ role: "teacher", model: "fixture:model", provider: "fixture", footprint: sampleFootprint() });
+		usageObservationDir.current = { toString() { throw new Error("synthetic path failure"); } } as never;
+		assert.doesNotThrow(() => observer.finish({ status: "stop", usage: { input: 1 } }, valid ?? undefined));
+	});
+});
