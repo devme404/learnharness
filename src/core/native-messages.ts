@@ -1053,6 +1053,43 @@ function resultIdsFrom(messages: readonly AgentMessage[]): Set<string> {
   return ids;
 }
 
+/** A linear reverse index of toolResult positions by call id. Duplicate ids
+ *  keep every occurrence's position, so a suffix query preserves the exact
+ *  `slice(after + 1)` semantics of the scans it replaces. */
+function resultIndexFrom(messages: readonly AgentMessage[]): {
+  hasAfter(id: string, index: number): boolean;
+  someAfter(
+    id: string,
+    index: number,
+    predicate: (message: LhMessage) => boolean,
+  ): boolean;
+} {
+  const byId = new Map<string, { index: number; message: LhMessage }[]>();
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index]!;
+    if ((message as { role?: string }).role !== "toolResult") continue;
+    const id = (message as ToolResultMessage).toolCallId;
+    const entry = { index, message: message as LhMessage };
+    const entries = byId.get(id);
+    if (entries) entries.push(entry);
+    else byId.set(id, [entry]);
+  }
+  return {
+    hasAfter(id, index) {
+      const entries = byId.get(id);
+      return (
+        entries !== undefined && entries[entries.length - 1]!.index > index
+      );
+    },
+    someAfter(id, index, predicate) {
+      for (const entry of byId.get(id) ?? []) {
+        if (entry.index > index && predicate(entry.message)) return true;
+      }
+      return false;
+    },
+  };
+}
+
 function expandUserCitations(message: UserMessage): UserMessage {
   if (typeof message.content === "string")
     return { ...message, content: expandCitationsForModel(message.content) };
@@ -1123,6 +1160,7 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
       ? (messages[0] as Message)
       : null;
   const out: Message[] = [];
+  let resultIndex: ReturnType<typeof resultIndexFrom> | null = null;
   if (leading) out.push(leading);
   if (head) out.push(head);
   for (let i = leading ? Math.max(start, 1) : start; i < messages.length; i++) {
@@ -1201,7 +1239,7 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
         continue;
       const calls = assistant.content.filter((b) => b.type === "toolCall");
       if (calls.length === 0) continue;
-      const answered = resultIdsFrom(messages.slice(i + 1));
+      const results = (resultIndex ??= resultIndexFrom(messages));
       for (const call of calls) {
         const contentIndex = assistant.content.indexOf(call);
         const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
@@ -1213,16 +1251,10 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
         };
         if (
           annotation.status === "absent" || annotation.status === "attempt"
-            ? answered.has(call.id)
-            : messages
-                .slice(i + 1)
-                .some((result) =>
-                  pluginQuestionResultMatches(
-                    result as LhMessage,
-                    occurrence,
-                    annotation,
-                  ),
-                )
+            ? results.hasAfter(call.id, i)
+            : results.someAfter(call.id, i, (result) =>
+                pluginQuestionResultMatches(result, occurrence, annotation),
+              )
         )
           continue;
         out.push({
@@ -1304,6 +1336,7 @@ function scanPluginQuestionCalls(
   messages: readonly LhMessage[],
 ): PluginQuestionCall[] {
   const calls: PluginQuestionCall[] = [];
+  let resultIndex: ReturnType<typeof resultIndexFrom> | null = null;
   for (let mi = messages.length - 1; mi >= 0; mi--) {
     const message = messages[mi]!;
     if (message.role !== "assistant") continue;
@@ -1320,12 +1353,11 @@ function scanPluginQuestionCalls(
         toolCallId: block.id,
         toolName: block.name,
       };
+      const results = (resultIndex ??= resultIndexFrom(messages));
       if (
-        messages
-          .slice(mi + 1)
-          .some((result) =>
-            pluginQuestionResultMatches(result, occurrence, annotation),
-          )
+        results.someAfter(occurrence.toolCallId, mi, (result) =>
+          pluginQuestionResultMatches(result, occurrence, annotation),
+        )
       )
         continue;
       const status = nativePoseBlocked(message, messages.slice(mi + 1))
