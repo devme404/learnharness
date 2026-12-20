@@ -4,6 +4,7 @@ import type { ChatRecord } from "../src/core/contracts/chat.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { ANTIGRAVITY_PROVIDER } from "../src/core/contracts/antigravity.ts";
 import { serializeCitation } from "../src/core/citations.ts";
+import { newCompactionMarker } from "../src/core/compaction.ts";
 import {
 	buildRecentEvidence,
 	formatRecentEvidenceNote,
@@ -567,5 +568,202 @@ describe("recent evidence phase 3 optimized projection", () => {
 		assert.match(note, /independent solution/);
 		assert.match(note, /Long reasoning/, "key reasoning survives budget pressure");
 		assert.doesNotMatch(note, /older evidence omitted/);
+	});
+
+	it("does not treat a correct conditional-probability guess as independent mastery", () => {
+		const record = courseRecord(cuedCheck, "course-a", "chat_phase3_condprob_guess");
+		for (const message of record.messages) {
+			if (message.role === "assistant") {
+				for (const block of message.content) {
+					if (block.type === "toolCall" && block.name === "quiz") {
+						(block.arguments as Record<string, unknown>).question = "Given a positive test, what is P(condition | evidence)?";
+					}
+				}
+			}
+			if (message.role !== "toolResult" || !message.details || typeof message.details !== "object") continue;
+			const details = message.details as Record<string, unknown>;
+			details.questionText = "Given a positive test, what is P(condition | evidence)?";
+			details.correct = true;
+			details.confidence = 93;
+			details.thinking = "I guessed between the two conditional formulas and happened to pick the right choice.";
+			details.readingThinking = "I did not derive the denominator.";
+		}
+		const evidence = buildRecentEvidence({ current: record, courseId: "course-a", optimized: true });
+		const item = evidence.items[0]!;
+		assert.equal(item.correct, true);
+		assert.equal(item.confidence, 93);
+		assert.equal(item.independent, undefined);
+		assert.equal(item.highConfidenceMiss, undefined);
+		const note = formatRecentEvidenceNote(evidence) ?? "";
+		assert.match(note, /graded check only/);
+		assert.match(note, /choice alone does not prove mastery/);
+		assert.match(note, /I guessed between the two conditional formulas/);
+		assert.doesNotMatch(note, /Status: independent solution/);
+	});
+
+	it("preserves exact formula and code reasoning with source location and parseable citations", () => {
+		const raw = "Bayes: P(A|B) = P(B|A) * P(A) / P(B).\n" +
+			"const posterior = (prior, likelihood) => prior * likelihood / evidence;";
+		const record = courseRecord(cuedCheck, "course-a", "chat_phase3_formula_code");
+		record.messages = record.messages.filter(message => !(message.role === "custom" && message.customType === "compaction"));
+		for (const message of record.messages) {
+			if (message.role !== "toolResult" || !message.details || typeof message.details !== "object") continue;
+			const details = message.details as Record<string, unknown>;
+			details.correct = false;
+			details.confidence = 95;
+			details.thinking = raw;
+			delete details.readingThinking;
+		}
+		const evidence = buildRecentEvidence({ current: record, courseId: "course-a", optimized: true });
+		const item = evidence.items[0]!;
+		assert.equal(item.reasoning, raw.replace(/\s+/g, " ").trim());
+		assert.equal(item.original?.reasoning, raw);
+		assert.equal(item.source?.messageId, "msg_teach_answer");
+		assert.equal(item.source?.messageIndex, 4);
+		assert.equal(item.source?.kind, "answer");
+		const parsed = parseEvidenceCitation(item.citation!);
+		assert.ok(parsed);
+		assert.equal(parsed.sessionId, record.id);
+		assert.equal(parsed.messageId, "msg_teach_answer");
+		assert.equal(parsed.messageIndex, 4);
+		assert.equal(parsed.kind, "answer");
+		const reasoningSource = item.sources?.find(source => source.kind === "reasoning");
+		assert.ok(reasoningSource);
+		assert.equal(reasoningSource.text, raw);
+		assert.equal(reasoningSource.messageId, "msg_teach_answer");
+		assert.equal(reasoningSource.messageIndex, 4);
+		const parsedReasoning = parseEvidenceCitation(reasoningSource.citation!);
+		assert.equal(parsedReasoning?.messageId, "msg_teach_answer");
+		assert.equal(parsedReasoning?.messageIndex, 4);
+		assert.equal(parsedReasoning?.kind, "reasoning");
+		const note = formatRecentEvidenceNote(evidence) ?? "";
+		assert.match(note, /P\(A\|B\)/);
+		assert.match(note, /const posterior = \(prior, likelihood\) =>/);
+		assert.doesNotMatch(note, /lh-evidence:\/\//);
+	});
+
+	it("restores pre-cut evidence and keeps a miss-repair pair rendered after a real compaction marker", () => {
+		const raw = "Bayes: P(A|B) = P(B|A) * P(A) / P(B).\n" +
+			"const posterior = (prior, likelihood) => prior * likelihood / evidence;";
+		const before = courseRecord(cuedCheck, "course-a", "chat_phase3_compaction_miss");
+		before.messages = before.messages.filter(message => !(message.role === "custom" && message.customType === "compaction"));
+		for (const message of before.messages) {
+			if (message.role !== "toolResult" || !message.details || typeof message.details !== "object") continue;
+			const details = message.details as Record<string, unknown>;
+			details.correct = false;
+			details.confidence = 95;
+			details.thinking = raw;
+			delete details.readingThinking;
+		}
+		const repair = makeIndependentRepair("chat_phase3_compaction_repair", ["compose-rates"], BASE + 3_600_000);
+		const beforeEvidence = buildRecentEvidence({
+			current: before,
+			saved: [repair],
+			courseId: "course-a",
+			optimized: true,
+		});
+		const after = structuredClone(before);
+		const keptId = "msg_teach_next";
+		const marker = newCompactionMarker(`Synthetic summary repeating ${raw}`, {
+			firstKeptMessageId: keptId,
+			tokensBefore: 50_000,
+			at: iso(BASE + 600_000),
+		});
+		marker.id = "msg_phase3_real_compaction";
+		marker.timestamp = BASE + 600_000;
+		after.messages.push(marker);
+		const keptIndex = after.messages.findIndex(message => message.id === keptId);
+		assert.ok(keptIndex > 0);
+		const afterEvidence = buildRecentEvidence({
+			current: after,
+			saved: [repair],
+			courseId: "course-a",
+			optimized: true,
+			visibleMessages: after.messages,
+		});
+		const beforeMiss = beforeEvidence.items.find(item => item.sessionId === before.id)!;
+		const afterMiss = afterEvidence.items.find(item => item.sessionId === after.id)!;
+		assert.ok(beforeMiss && afterMiss);
+		assert.ok(afterMiss.source);
+		assert.equal(afterMiss.source.messageId, "msg_teach_answer");
+		assert.equal(afterMiss.source.messageIndex, 4);
+		assert.ok(afterMiss.source.messageIndex < keptIndex, "evidence source sits before the compaction cut");
+		assert.equal(after.messages[afterMiss.source.messageIndex]!.id, afterMiss.source.messageId);
+		assert.equal(afterMiss.source.messageIndex, beforeMiss.source?.messageIndex);
+		assert.equal(afterMiss.source.partIndex, beforeMiss.source?.partIndex);
+		assert.equal(afterMiss.citation, beforeMiss.citation);
+		assert.equal(afterMiss.original?.reasoning, raw);
+		assert.deepEqual(afterMiss.original, beforeMiss.original);
+		const parsed = parseEvidenceCitation(afterMiss.citation!);
+		assert.ok(parsed);
+		assert.equal(parsed.sessionId, after.id);
+		assert.equal(parsed.messageId, "msg_teach_answer");
+		assert.equal(parsed.messageIndex, 4);
+		assert.equal(parsed.kind, "answer");
+		const reasoningSource = afterMiss.sources?.find(source => source.kind === "reasoning");
+		assert.ok(reasoningSource);
+		assert.equal(reasoningSource.text, raw);
+		assert.equal(parseEvidenceCitation(reasoningSource.citation!)?.kind, "reasoning");
+		assert.equal(afterMiss.dedupedFields, undefined, "the compaction summary is never visible duplicate evidence");
+		const afterRepair = afterEvidence.items.find(item => item.sessionId === repair.id)!;
+		assert.ok(afterRepair);
+		assert.equal(afterMiss.repair?.role, "miss");
+		assert.equal(afterRepair.repair?.role, "repair");
+		assert.equal(afterMiss.repair?.pairId, afterRepair.repair?.pairId);
+		assert.equal(afterMiss.repair?.partnerId, afterRepair.evidenceId);
+		assert.equal(afterRepair.repair?.partnerId, afterMiss.evidenceId);
+		const note = formatRecentEvidenceNote(afterEvidence) ?? "";
+		assert.ok(note.length <= 7000);
+		assert.match(note, /P\(A\|B\)/);
+		assert.doesNotMatch(note, /\[visible\]/);
+		assert.ok(note.includes(`[E${afterEvidence.items.indexOf(afterMiss) + 1}]`));
+		assert.ok(note.includes(`[E${afterEvidence.items.indexOf(afterRepair) + 1}]`));
+		assert.match(note, /repair-pair:miss/);
+		assert.match(note, /repair-pair:repair/);
+		assert.match(note, /historical, not current/i);
+	});
+
+	it("marks missing repairs as unresolved and never fabricates visibility with a corrupt compaction cut", () => {
+		const miss = courseRecord(cuedCheck, "course-a", "chat_phase3_unresolved_miss");
+		miss.messages = miss.messages.filter(message => !(message.role === "custom" && message.customType === "compaction"));
+		for (const message of miss.messages) {
+			if (message.role !== "toolResult" || !message.details || typeof message.details !== "object") continue;
+			const details = message.details as Record<string, unknown>;
+			details.correct = false;
+			details.confidence = 95;
+		}
+		const missEvidence = buildRecentEvidence({ current: miss, courseId: "course-a", optimized: true });
+		const missItem = missEvidence.items[0]!;
+		assert.equal(missItem.highConfidenceMiss, true);
+		assert.equal(missItem.repair, undefined);
+		assert.equal(missItem.protected, true);
+		assert.ok(parseEvidenceCitation(missItem.citation!));
+		const missNote = formatRecentEvidenceNote(missEvidence) ?? "";
+		assert.match(missNote, /unresolved high-confidence miss/);
+		assert.doesNotMatch(missNote, /repair-pair/);
+
+		const visibleBase = makePractice("chat_phase3_corrupt_base", ["compose-rates"], BASE);
+		const baseEvidence = buildRecentEvidence({ current: visibleBase, optimized: true, visibleMessages: visibleBase.messages });
+		assert.ok(baseEvidence.items[0]!.dedupedFields?.includes("reasoning"));
+		const corrupt = makePractice("chat_phase3_corrupt_cut", ["compose-rates"], BASE + 60_000);
+		const marker = newCompactionMarker("Synthetic summary with corrupt cut", {
+			firstKeptMessageId: "msg_missing_cut_target",
+			tokensBefore: 10_000,
+			at: iso(BASE + 120_000),
+		});
+		marker.id = "msg_phase3_corrupt_compaction";
+		marker.timestamp = BASE + 120_000;
+		corrupt.messages.push(marker);
+		const corruptEvidence = buildRecentEvidence({ current: corrupt, optimized: true, visibleMessages: corrupt.messages });
+		const corruptItem = corruptEvidence.items[0]!;
+		assert.equal(corruptItem.dedupedFields, undefined, "a corrupt cut never asserts exact visibility");
+		assert.match(formatRecentEvidenceNote(corruptEvidence) ?? "", /I get 10 from squaring/);
+
+		const orphanRepair = makeIndependentRepair("chat_phase3_orphan_repair", ["compose-rates"], BASE);
+		const orphanEvidence = buildRecentEvidence({ current: orphanRepair, optimized: true });
+		const orphanItem = orphanEvidence.items[0]!;
+		assert.equal(orphanItem.independent, true);
+		assert.equal(orphanItem.repair, undefined);
+		assert.doesNotMatch(formatRecentEvidenceNote(orphanEvidence) ?? "", /repair-pair/);
 	});
 });
