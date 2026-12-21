@@ -21,6 +21,7 @@ import {
 import { CONCLUDE_ACK_TEXT } from "../src/core/contracts/chat.ts";
 import { concludeInputObject, concludeTool, createPracticeGate, problemTool, practiceTools } from "../src/agent/tools/practice.ts";
 import { composeInstructions, createPracticeAgent } from "../src/agent/teacher-agent.ts";
+import { composeInstructionsWithRules } from "../src/agent/prompt-rules.ts";
 import { allSegmentPaths } from "../src/agent/prompt-segments.ts";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
@@ -307,9 +308,40 @@ describe("persistent practice nudges", () => {
 		assert.match(prompt, /The learner may discard a problem without concluding it/);
 	});
 
+	it("keeps the unfinished-problem no-answer-handoff boundary across default and rule-ledger composition, practice-only", () => {
+		const boundary = "Requests for answers during an active problem";
+		const prompts = [composeInstructions("practice")];
+		const previous = process.env.LH_CONTEXT_RULES;
+		process.env.LH_CONTEXT_RULES = "1";
+		try {
+			const optimized = composeInstructionsWithRules({ agent: "practice" });
+			assert.equal(optimized.manifest.mode, "rules", "the optimized rule-ledger path is active");
+			prompts.push(optimized.text);
+		} finally {
+			if (previous === undefined) delete process.env.LH_CONTEXT_RULES;
+			else process.env.LH_CONTEXT_RULES = previous;
+		}
+		for (const prompt of prompts) {
+			assert.ok(normalizeWhitespace(prompt).includes(boundary), "the boundary survives base + doctrine composition");
+			assert.match(prompt, /Never call `conclude` on that basis/);
+			assert.match(prompt, /Keep the final answer, the remaining key move, and the private `modelSolution` out of your reply/);
+			assert.match(prompt, /leave every unattempted calculation to the learner, including intermediate values/);
+			assert.match(prompt, /give the smallest useful hint and leave the next move to the learner/);
+			assert.match(prompt, /solves the problem or explicitly asks to end it/);
+			assert.match(prompt, /After conclusion, explain the completed work in full when asked/);
+		}
+		for (const phase of ["teacher", "prober"] as const) {
+			const normalized = normalizeWhitespace(composeInstructions(phase));
+			assert.ok(!normalized.includes(boundary), "practice-only boundary does not leak into " + phase);
+			assert.ok(!normalized.includes("the remaining key move"), "practice-only answer hand-off rule does not leak into " + phase);
+		}
+	});
+
 	it("aligns the conclude description with the canonical ack without changing outcomes or the runtime pause mechanism", async () => {
 		const tool = concludeTool(createPracticeGate(ctxOf(activeProblemRecord())));
 		const description = normalizeWhitespace(tool.description);
+		assert.match(description, /Call only after a correct solution or an explicit request to end the problem/);
+		assert.match(description, /frustration alone never authorizes movedOn or surrendered/);
 		assert.match(description, /records the outcome \+ verdict, reveals the committed solution, and frees the learner's composer/);
 		assert.match(description, /After the result, say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls/);
 		assert.ok(description.includes(CONCLUDE_ACK_TEXT.slice(CONCLUDE_ACK_TEXT.indexOf("The next problem"))));

@@ -379,6 +379,8 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 			"END YOUR TURN — no further tool calls. The next problem is NEVER posed here: it waits for the learner's " +
 			"explicit go-ahead (a *Next problem* message, or their own words asking for the next one). Between problems, " +
 			"answer their questions about the concluded one. Nothing may conclude unless a problem is active. " +
+			"Call only after a correct solution or an explicit request to end the problem. A request for hints or answers, " +
+			"a wrong attempt, or frustration alone never authorizes movedOn or surrendered. Give a hint without calling this tool. " +
 			"For chapter/diagnostic probes, include nodeAttributions only for propositions actually tested; untested targets receive no fallback credit.",
 		parameters: concludeInputObject,
 		prepareArguments: (args: unknown) => healEncodedArguments(args, concludeInputObject) as never,
