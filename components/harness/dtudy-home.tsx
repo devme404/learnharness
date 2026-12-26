@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { CalendarClockIcon, KeyRoundIcon, SearchIcon, SparklesIcon } from "lucide-react";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "@/components/plugin-surfaces";
@@ -11,7 +11,6 @@ import {
 	type TodayQueueData,
 } from "@/components/harness/today-queue-home";
 import { ScheduleNegotiateDrawer } from "@/components/harness/schedule-negotiate-drawer";
-import { useNotifyHub } from "@/components/server-events";
 import { SetupDialog } from "@/components/setup-dialog";
 import {
 	useModelSetup,
@@ -25,14 +24,13 @@ import { SessionStarter } from "@/components/start-session";
 import { stashOpeningPrompt } from "@/components/opening-prompt";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
-import { useLearningRollover } from "@/components/use-learning-rollover";
+import { useTodayQueue } from "@/components/harness/today/use-today-queue";
 import type {
 	DiagnosticActionResponse,
-	EnergyLevel,
 	QueueItem,
 	TodayDiagnosticPrompt,
 } from "@/src/core";
-import { learningDateIso, queueItemLaunchPayload } from "@/src/core";
+import { queueItemLaunchPayload } from "@/src/core";
 
 /**
  * Home (`/`) — strictly the Today Focus Brief: renders the editorial TopBar,
@@ -50,7 +48,6 @@ export function DtudyHome({
 	/** Optional preloaded Today Queue (used by tests or SSR seeds). */
 	initialQueue?: TodayQueueData | null;
 }) {
-	const notifyHub = useNotifyHub();
 	const router = useRouter();
 	const pathname = usePathname();
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -66,7 +63,18 @@ export function DtudyHome({
 	});
 	const chromeStyle = useSurfaceChromeStyle(surfaceTarget);
 
-	const [queueSnapshot, setQueueSnapshot] = useState<TodayQueueData | null>(initialQueue ?? null);
+	const {
+		queue: queueSnapshot,
+		setQueue: setQueueSnapshot,
+		fetchQueue,
+		reloadQueue,
+		fetchQueueForEnergy,
+		rollover,
+	} = useTodayQueue({
+		enabled: true,
+		initialQueue,
+		requireValidItems: true,
+	});
 	const [negotiateOpen, setNegotiateOpen] = useState(false);
 	const [codeDefenseNotice, setCodeDefenseNotice] = useState<string | null>(null);
 	const [setupOpen, setSetupOpen] = useState(false);
@@ -76,173 +84,6 @@ export function DtudyHome({
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
-
-	interface HomeQueueRequest {
-		expectedDay?: string;
-		energy?: EnergyLevel;
-		throwOnError: boolean;
-	}
-	const queueRequestSeq = useRef(0);
-	const queueLoopRef = useRef<{
-		active: Promise<void> | null;
-		pending: HomeQueueRequest | null;
-		dirty: boolean;
-	}>({ active: null, pending: null, dirty: false });
-	const performHomeQueueFetchRef = useRef<
-		(request: HomeQueueRequest) => Promise<void>
-	>(async () => {});
-	const mountedRef = useRef(true);
-	const scheduledRefreshRef = useRef<(() => void) | null>(null);
-	const refreshScheduledRef = useRef(false);
-
-	const performHomeQueueFetch = useCallback(
-		async (request: HomeQueueRequest): Promise<void> => {
-			const seq = ++queueRequestSeq.current;
-			const url =
-				request.energy === undefined
-					? "/api/queue"
-					: `/api/queue?energyLevel=${encodeURIComponent(String(request.energy))}`;
-			try {
-				const res = await fetch(url, { cache: "no-store" });
-				if (!res.ok) {
-					if (request.throwOnError) {
-						throw new Error(`Queue request failed (${res.status})`);
-					}
-					return;
-				}
-				const data = (await res.json()) as TodayQueueData;
-				if (seq !== queueRequestSeq.current) return;
-				if (request.expectedDay && learningDateIso() !== request.expectedDay) {
-					return;
-				}
-				if (data && Array.isArray(data.items)) {
-					setQueueSnapshot(data);
-				}
-			} catch (err) {
-				if (request.throwOnError) throw err;
-				/* Keep the current queue if the pacing refresh fails. */
-			}
-		},
-		[],
-	);
-	performHomeQueueFetchRef.current = performHomeQueueFetch;
-
-	const runHomeQueueRequest = useCallback(
-		(request: HomeQueueRequest): Promise<void> => {
-			const loop = queueLoopRef.current;
-			if (loop.active) {
-				loop.pending = request;
-				loop.dirty = true;
-				// A newer scope/update supersedes the in-flight response.
-				queueRequestSeq.current += 1;
-				return loop.active;
-			}
-			let run!: Promise<void>;
-			run = (async () => {
-				let current = request;
-				let lastError: unknown;
-				try {
-					while (true) {
-						loop.dirty = false;
-						loop.pending = null;
-						lastError = undefined;
-						try {
-							await performHomeQueueFetchRef.current(current);
-						} catch (err) {
-							lastError = err;
-						}
-						if (!loop.dirty && !loop.pending) {
-							if (lastError !== undefined) throw lastError;
-							return;
-						}
-						current = loop.pending ?? current;
-					}
-				} finally {
-					if (loop.active === run) loop.active = null;
-				}
-			})();
-			loop.active = run;
-			return run;
-		},
-		[],
-	);
-
-	const fetchQueue = useCallback(
-		(expectedDay?: string, force = false): Promise<void> => {
-			if (initialQueue !== undefined && !expectedDay && !force) {
-				return Promise.resolve();
-			}
-			return runHomeQueueRequest({
-				expectedDay,
-				throwOnError: true,
-			});
-		},
-		[initialQueue, runHomeQueueRequest],
-	);
-	const reloadQueue = useCallback(async () => {
-		try {
-			await fetchQueue(undefined, true);
-		} catch {
-			/* Today keeps its locally resolved action state if refresh fails. */
-		}
-	}, [fetchQueue]);
-	const fetchQueueForEnergy = useCallback(
-		(energy: EnergyLevel): Promise<void> =>
-			runHomeQueueRequest({
-				energy,
-				throwOnError: false,
-			}),
-		[runHomeQueueRequest],
-	);
-	const rollover = useLearningRollover({
-		enabled: true,
-		fetchQueue,
-	});
-
-	const scheduleRefresh = useCallback((action: () => void) => {
-		scheduledRefreshRef.current = action;
-		if (refreshScheduledRef.current) return;
-		refreshScheduledRef.current = true;
-		queueMicrotask(() => {
-			refreshScheduledRef.current = false;
-			const run = scheduledRefreshRef.current;
-			scheduledRefreshRef.current = null;
-			if (mountedRef.current) run?.();
-		});
-	}, []);
-
-	useEffect(() => {
-		mountedRef.current = true;
-		return () => {
-			mountedRef.current = false;
-			refreshScheduledRef.current = false;
-			scheduledRefreshRef.current = null;
-		};
-	}, []);
-
-	useEffect(() => {
-		void fetchQueue().catch(() => {});
-	}, [fetchQueue]);
-
-	useEffect(() => {
-		if (!notifyHub) return;
-		const refresh = () =>
-			scheduleRefresh(() => {
-				void fetchQueue(undefined, true).catch(() => {});
-			});
-		const offs = [
-			notifyHub.subscribe("queue-changed", refresh),
-			notifyHub.subscribe("curriculum-changed", refresh),
-			notifyHub.subscribe("epistemic-changed", refresh),
-			notifyHub.subscribe("code-defense-changed", refresh),
-			notifyHub.subscribe("turn-settled", refresh),
-			notifyHub.subscribe("chats-changed", refresh),
-			notifyHub.onResync(refresh),
-		];
-		return () => {
-			for (const off of offs) off();
-		};
-	}, [notifyHub, fetchQueue, scheduleRefresh]);
 
 	const launchSession = async (opts: {
 		title: string;
@@ -539,7 +380,9 @@ export function DtudyHome({
 						onStartCodeDefense={(summary) => void startCodeDefense(summary)}
 						onQueueUpdated={(next) => setQueueSnapshot(next)}
 						onRefreshQueue={reloadQueue}
-						onEnergyChange={fetchQueueForEnergy}
+						onEnergyChange={async (energy) => {
+							await fetchQueueForEnergy(energy);
+						}}
 						configured={configured && !zeroKeys}
 						onOpenSetup={() => setSetupOpen(true)}
 						hasCourses={Object.keys(queueSnapshot?.courseTitles ?? {}).length > 0}

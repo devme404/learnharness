@@ -12,6 +12,7 @@ import type {
 import { migrateLegacyGraphAndFlashcards } from "./migration-v1.ts";
 import { reconcilePendingEpistemicSync } from "./epistemic-sync.ts";
 import { startMaintenanceScheduler } from "./maintenance-scheduler.ts";
+import { startChapterPreparationWatcher } from "./chapter-preparation.ts";
 import { startLearningSummaryExport } from "./learning-summary.ts";
 import { startLearningChannel } from "./learning-channel.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
@@ -108,6 +109,14 @@ export async function runHarnessStartupHooks(
 			startMaintenanceScheduler();
 		} catch (err) {
 			console.error("[startup] maintenance scheduler start failed:", err);
+		}
+		try {
+			startChapterPreparationWatcher();
+		} catch (err) {
+			console.error(
+				"[startup] chapter preparation watcher start failed:",
+				err,
+			);
 		}
 	}
 

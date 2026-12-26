@@ -162,11 +162,10 @@ export function NextChapters({
   const mountedRef = useRef(true);
   const inFlightRef = useRef<Promise<void> | null>(null);
   const rerunRef = useRef(false);
+  const requestSeqRef = useRef(0);
   const manualEnabledRef = useRef<boolean | null>(null);
   const toggleSeqRef = useRef(0);
-  const latestRequestRef = useRef<
-    (body: Record<string, unknown>, coalesce: boolean) => Promise<void>
-  >(async () => {});
+  const latestReadRef = useRef<() => Promise<void>>(async () => {});
 
   const applyStatus = useCallback((nextStatus: PreparationStatus) => {
     if (!mountedRef.current) return;
@@ -182,6 +181,8 @@ export function NextChapters({
       seq: number,
       previousEnabled: boolean,
     ): Promise<void> => {
+      // A manual toggle supersedes any older in-flight read/retry status.
+      requestSeqRef.current += 1;
       if (mountedRef.current) setError(null);
       try {
         const res = await fetch("/api/chapter-preparation", {
@@ -222,25 +223,23 @@ export function NextChapters({
     [applyStatus],
   );
 
-  const performRequest = useCallback(
-    async (body: Record<string, unknown>, coalesce: boolean): Promise<void> => {
-      if (coalesce && inFlightRef.current) {
-        rerunRef.current = true;
-        return;
+  const runPrepRequest = useCallback(
+    (request: () => Promise<Response>, coalesce: boolean): Promise<void> => {
+      if (inFlightRef.current) {
+        if (coalesce) rerunRef.current = true;
+        return inFlightRef.current;
       }
-      if (!coalesce && inFlightRef.current) return;
+      const seq = ++requestSeqRef.current;
       if (mountedRef.current) {
         setBusy(true);
         setError(null);
       }
-      const request = (async () => {
+      let run!: Promise<void>;
+      run = (async () => {
         try {
-          const res = await fetch("/api/chapter-preparation", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          });
+          const res = await request();
           const payload: unknown = await res.json().catch(() => ({}));
+          if (seq !== requestSeqRef.current) return;
           if (!res.ok) {
             const message =
               isRecord(payload) && typeof payload.error === "string"
@@ -254,6 +253,7 @@ export function NextChapters({
             : null;
           if (nextStatus) applyStatus(nextStatus);
         } catch (err) {
+          if (seq !== requestSeqRef.current) return;
           if (mountedRef.current) {
             setError(
               err instanceof Error
@@ -261,23 +261,54 @@ export function NextChapters({
                 : "Could not prepare chapters",
             );
           }
+        } finally {
+          if (inFlightRef.current === run) inFlightRef.current = null;
+          if (mountedRef.current) setBusy(false);
+          if (rerunRef.current && mountedRef.current) {
+            rerunRef.current = false;
+            void latestReadRef.current();
+          }
         }
       })();
-      inFlightRef.current = request;
-      try {
-        await request;
-      } finally {
-        if (inFlightRef.current === request) inFlightRef.current = null;
-        if (mountedRef.current) setBusy(false);
-        if (rerunRef.current && mountedRef.current) {
-          rerunRef.current = false;
-          void latestRequestRef.current({ action: "run" }, true);
-        }
-      }
+      inFlightRef.current = run;
+      return run;
     },
     [applyStatus],
   );
-  latestRequestRef.current = performRequest;
+
+  // Automatic refreshes are read-only status reads; preparation itself is
+  // triggered server-side by the event watcher.
+  const performRead = useCallback(
+    (coalesce = true): Promise<void> =>
+      runPrepRequest(
+        () =>
+          fetch("/api/chapter-preparation", {
+            method: "GET",
+            cache: "no-store",
+          }),
+        coalesce,
+      ),
+    [runPrepRequest],
+  );
+  latestReadRef.current = performRead;
+
+  const performRetry = useCallback(
+    (chapterId?: string): Promise<void> =>
+      runPrepRequest(
+        () =>
+          fetch("/api/chapter-preparation", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "retry",
+              ...(chapterId ? { chapterId } : {}),
+            }),
+          }),
+        false,
+      ),
+    [runPrepRequest],
+  );
+
   const scheduledRunRef = useRef(false);
   const scheduleRun = useCallback(() => {
     if (scheduledRunRef.current) return;
@@ -285,7 +316,7 @@ export function NextChapters({
     queueMicrotask(() => {
       scheduledRunRef.current = false;
       if (!mountedRef.current) return;
-      void latestRequestRef.current({ action: "run" }, true);
+      void latestReadRef.current();
     });
   }, []);
 
@@ -296,6 +327,7 @@ export function NextChapters({
       mountedRef.current = false;
       scheduledRunRef.current = false;
       rerunRef.current = false;
+      requestSeqRef.current += 1;
     };
   }, [scheduleRun]);
 
@@ -343,13 +375,7 @@ export function NextChapters({
 
   const handleRetry = (chapterId?: string) => {
     if (busy || inFlightRef.current) return;
-    void performRequest(
-      {
-        action: "retry",
-        ...(chapterId ? { chapterId } : {}),
-      },
-      false,
-    );
+    void performRetry(chapterId);
   };
 
   const handleToggle = () => {

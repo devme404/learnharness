@@ -16,7 +16,7 @@ import type {
   TriageProposal,
 } from "@/src/core";
 import { findTodayContinueSession, learningDateIso } from "@/src/core";
-import { useLearningRollover } from "@/components/use-learning-rollover";
+import { useTodayQueue } from "@/components/harness/today/use-today-queue";
 import { ContinueCard } from "@/components/harness/today/ContinueCard";
 import { TodayHero } from "@/components/harness/today/TodayHero";
 import { FirstRunChecklist } from "@/components/harness/today/FirstRunChecklist";
@@ -230,11 +230,9 @@ export function TodayQueueHome({
     refreshCurriculum,
   } = useTodayContext();
 
-  const [fetchedQueue, setFetchedQueue] = useState<TodayQueueData | null>(null);
   const [energyChoice, setEnergyChoice] = useState<EnergyLevel>("normal");
   const [budgetEditorOpen, setBudgetEditorOpen] = useState(false);
   const [extendPlanOpen, setExtendPlanOpen] = useState(false);
-  const [loading, setLoading] = useState(controlledQueue === undefined);
   const [busyChapterId, setBusyChapterId] = useState<string | null>(null);
   const [resolvedChapterDays, setResolvedChapterDays] = useState<
     Map<string, string>
@@ -251,92 +249,45 @@ export function TodayQueueHome({
   );
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const {
+    queue: fetchedQueue,
+    loading,
+    fetchQueue,
+    fetchQueueForEnergy,
+    rollover: localRollover,
+  } = useTodayQueue({
+    enabled: controlledQueue === undefined,
+    energy: energyChoice,
+    onQueueData: onQueueUpdated,
+  });
+
   const activeQueue =
     controlledQueue !== undefined ? controlledQueue : fetchedQueue;
 
-  const queueSeqRef = useRef(0);
-  const queueLoopRef = useRef<{
-    active: Promise<boolean> | null;
-    pending: { energy: EnergyLevel; expectedDay?: string } | null;
-    dirty: boolean;
-  }>({ active: null, pending: null, dirty: false });
-  const performQueueFetchRef = useRef<
-    (energy: EnergyLevel, expectedDay?: string) => Promise<boolean>
-  >(async () => false);
+  const refreshQueue = useCallback(
+    async (
+      energy: EnergyLevel = energyChoice,
+      expectedDay?: string,
+    ): Promise<boolean> => {
+      try {
+        if (energy !== energyChoice) {
+          return await fetchQueueForEnergy(energy);
+        }
+        return await fetchQueue(expectedDay);
+      } catch {
+        return false;
+      }
+    },
+    [energyChoice, fetchQueue, fetchQueueForEnergy],
+  );
+
   const returnRefreshScheduledRef = useRef(false);
   const mountedRef = useRef(true);
   const scheduledRefreshRef = useRef<(() => void) | null>(null);
   const refreshScheduledRef = useRef(false);
 
-  const performQueueFetch = useCallback(
-    async (energy: EnergyLevel, expectedDay?: string): Promise<boolean> => {
-      const seq = ++queueSeqRef.current;
-      try {
-        const params = new URLSearchParams();
-        params.set("energyLevel", String(energy));
-        const res = await fetch(`/api/queue?${params.toString()}`, {
-          cache: "no-store",
-        });
-        if (!res.ok) return false;
-        const data = (await res.json()) as TodayQueueData;
-        if (seq !== queueSeqRef.current) return true;
-        if (expectedDay && learningDateIso() !== expectedDay) return true;
-        setFetchedQueue(data);
-        onQueueUpdated?.(data);
-        return true;
-      } catch {
-        /* Keep existing view on transient network failure */
-        return false;
-      } finally {
-        if (seq === queueSeqRef.current) setLoading(false);
-      }
-    },
-    [onQueueUpdated],
-  );
-  performQueueFetchRef.current = performQueueFetch;
-
-  const refreshQueue = useCallback(
-    (
-      energy: EnergyLevel = energyChoice,
-      expectedDay?: string,
-    ): Promise<boolean> => {
-      const loop = queueLoopRef.current;
-      const request = { energy, expectedDay };
-      if (loop.active) {
-        loop.pending = request;
-        loop.dirty = true;
-        // A newer scope/update supersedes the in-flight response.
-        queueSeqRef.current += 1;
-        return loop.active;
-      }
-      let run!: Promise<boolean>;
-      run = (async () => {
-        let current = request;
-        let ok = false;
-        try {
-          while (true) {
-            loop.dirty = false;
-            loop.pending = null;
-            ok = await performQueueFetchRef.current(
-              current.energy,
-              current.expectedDay,
-            );
-            if (!loop.dirty && !loop.pending) return ok;
-            current = loop.pending ?? current;
-          }
-        } finally {
-          if (loop.active === run) loop.active = null;
-        }
-      })();
-      loop.active = run;
-      return run;
-    },
-    [energyChoice],
-  );
-
-  // Event-driven refreshes coalesce into one microtask; a burst therefore
-  // issues one read, and an event during an in-flight read queues exactly one
-  // fresh trailing read for the latest scope.
+  // Controlled-mode signal refreshes coalesce into one microtask; the
+  // uncontrolled queue hook owns its own identical scheduler.
   const scheduleRefresh = useCallback((action: () => void) => {
     scheduledRefreshRef.current = action;
     if (refreshScheduledRef.current) return;
@@ -357,46 +308,6 @@ export function TodayQueueHome({
       scheduledRefreshRef.current = null;
     };
   }, []);
-
-  const rolloverFetchQueue = useCallback(
-    async (expectedDay: string) => {
-      const ok = await refreshQueue(energyChoice, expectedDay);
-      if (!ok) throw new Error("Could not load today's learning plan");
-    },
-    [energyChoice, refreshQueue],
-  );
-  const localRollover = useLearningRollover({
-    enabled: controlledQueue === undefined,
-    fetchQueue: rolloverFetchQueue,
-  });
-
-  useEffect(() => {
-    if (controlledQueue !== undefined) {
-      setLoading(false);
-      return;
-    }
-    void refreshQueue(energyChoice);
-  }, [controlledQueue, energyChoice, refreshQueue]);
-
-  useEffect(() => {
-    if (!notifyHub || controlledQueue !== undefined) return;
-    const refresh = () =>
-      scheduleRefresh(() => {
-        void refreshQueue(energyChoice);
-      });
-    const offs = [
-      notifyHub.subscribe("queue-changed", refresh),
-      notifyHub.subscribe("curriculum-changed", refresh),
-      notifyHub.subscribe("epistemic-changed", refresh),
-      notifyHub.subscribe("code-defense-changed", refresh),
-      notifyHub.subscribe("turn-settled", refresh),
-      notifyHub.subscribe("chats-changed", refresh),
-      notifyHub.onResync(refresh),
-    ];
-    return () => {
-      for (const off of offs) off();
-    };
-  }, [notifyHub, controlledQueue, refreshQueue, scheduleRefresh, energyChoice]);
 
   const pendingQueueChapters = useMemo(
     () => activeQueue?.externalSyncPrompt?.pendingChapters ?? [],

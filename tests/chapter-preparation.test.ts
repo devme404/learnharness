@@ -28,8 +28,9 @@ const {
   retryChapterPreparation,
   runChapterPreparation,
   setChapterPreparationEnabled,
+  startChapterPreparationWatcher,
 } = await import("../src/server/chapter-preparation.ts");
-const { subscribe } = await import("../src/core/events.ts");
+const { emit, subscribe } = await import("../src/core/events.ts");
 const route = await import("../app/api/chapter-preparation/route.ts");
 
 const NOW_MS = Date.parse("2030-03-05T02:00:00.000Z");
@@ -790,5 +791,132 @@ describe("continuous chapter preparation", () => {
     );
     assert.equal(retried.preparedCount, 1);
     assert.equal(retried.status.enabled, false);
+  });
+});
+
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+describe("chapter preparation event watcher", () => {
+  it("debounces bursts of curriculum-changed and epistemic-changed into one run", async () => {
+    let calls = 0;
+    const watcher = startChapterPreparationWatcher({
+      debounceMs: 30,
+      run: async () => {
+        calls += 1;
+      },
+      isEnabled: () => true,
+    });
+    try {
+      emit("curriculum-changed", {});
+      await sleep(15);
+      emit("epistemic-changed", {});
+      emit("curriculum-changed", {});
+      await sleep(10);
+      assert.equal(calls, 0, "still inside the debounce window");
+      await sleep(60);
+      assert.equal(calls, 1);
+    } finally {
+      watcher.stop();
+    }
+  });
+
+  it("ignores unrelated events", async () => {
+    let calls = 0;
+    const watcher = startChapterPreparationWatcher({
+      debounceMs: 10,
+      run: async () => {
+        calls += 1;
+      },
+      isEnabled: () => true,
+    });
+    try {
+      emit("queue-changed", {});
+      emit("record-changed", { chatId: "c1" });
+      await sleep(40);
+      assert.equal(calls, 0);
+      emit("curriculum-changed", {});
+      await sleep(40);
+      assert.equal(calls, 1);
+    } finally {
+      watcher.stop();
+    }
+  });
+
+  it("skips running when isEnabled returns false and rechecks at fire time", async () => {
+    let enabled = false;
+    let calls = 0;
+    const watcher = startChapterPreparationWatcher({
+      debounceMs: 10,
+      run: async () => {
+        calls += 1;
+      },
+      isEnabled: () => enabled,
+    });
+    try {
+      emit("epistemic-changed", {});
+      await sleep(40);
+      assert.equal(calls, 0);
+      enabled = true;
+      emit("epistemic-changed", {});
+      await sleep(40);
+      assert.equal(calls, 1);
+    } finally {
+      watcher.stop();
+    }
+  });
+
+  it("catches rejected run promises without crashing or unsubscribing", async () => {
+    const originalError = console.error;
+    const logged: unknown[][] = [];
+    console.error = (...args: unknown[]) => {
+      logged.push(args);
+    };
+    let calls = 0;
+    const watcher = startChapterPreparationWatcher({
+      debounceMs: 10,
+      run: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("boom");
+      },
+      isEnabled: () => true,
+    });
+    try {
+      emit("curriculum-changed", {});
+      await sleep(40);
+      assert.equal(calls, 1);
+      assert.ok(logged.length >= 1, "rejection is logged");
+      emit("curriculum-changed", {});
+      await sleep(40);
+      assert.equal(calls, 2, "watcher stays subscribed after a rejection");
+    } finally {
+      watcher.stop();
+      console.error = originalError;
+    }
+  });
+
+  it("stop cancels pending debounced calls and unsubscribes", async () => {
+    let calls = 0;
+    const watcher = startChapterPreparationWatcher({
+      debounceMs: 20,
+      run: async () => {
+        calls += 1;
+      },
+      isEnabled: () => true,
+    });
+    try {
+      emit("curriculum-changed", {});
+      watcher.stop();
+      await sleep(60);
+      assert.equal(calls, 0, "pending debounce is cancelled");
+      emit("epistemic-changed", {});
+      await sleep(40);
+      assert.equal(calls, 0, "listener is unsubscribed");
+      watcher.stop();
+    } finally {
+      watcher.stop();
+    }
   });
 });

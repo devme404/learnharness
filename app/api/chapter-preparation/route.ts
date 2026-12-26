@@ -2,9 +2,11 @@
  * Continuous chapter preparation status/trigger route.
  *
  * GET is a read-only projection of the current two-ready buffer, persisted
- * opt-out and failure backoff. POST action "run" starts the sequential
- * automatic pass; "retry" bypasses backoff for manual retry; "set_enabled"
- * persists the automatic opt-out/opt-in preference.
+ * opt-out and failure backoff; automatic passes are triggered server-side by
+ * the chapter-preparation event watcher. POST is reserved for explicit user
+ * actions: "retry" bypasses backoff for manual retry; "set_enabled" persists
+ * the automatic opt-out/opt-in preference. "run"/"prepare" remain available
+ * for explicit callers and route tests.
  */
 import {
   getChapterPreparationStatus,

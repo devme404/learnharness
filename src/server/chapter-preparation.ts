@@ -9,8 +9,9 @@
  * on, can be opted out persistently, and failures back off persistently so
  * remounting Today never loops duplicate model calls.
  *
- * Deliberately separate from queue reads and other endpoints: Today triggers
- * it explicitly on mount / progress events via POST /api/chapter-preparation.
+ * Automatic preparation is triggered server-side by an event watcher subscribed
+ * to curriculum/epistemic changes; the HTTP route exposes read-only status GET
+ * plus explicit manual retry/opt-out POST actions.
  */
 
 import * as fs from "node:fs";
@@ -31,7 +32,7 @@ import {
   type ScheduleConstraint,
   type TombstoneEntry,
 } from "../core/index.ts";
-import { emit } from "../core/events.ts";
+import { emit, subscribe } from "../core/events.ts";
 import type { ChapterExtractFn } from "../agent/consolidation/chapter-materialize.ts";
 import { runMaintenanceTask } from "./maintenance-scheduler.ts";
 import type { ChapterMaterializeResult } from "../agent/consolidation/chapter-materialize.ts";
@@ -1051,6 +1052,110 @@ export function retryChapterPreparation(
     deps,
     "manual_retry",
   );
+}
+
+export const CHAPTER_PREPARATION_WATCH_DEBOUNCE_MS = 750;
+const CHAPTER_PREPARATION_WATCHER_KEY = Symbol.for(
+  "lh.chapter-prep.watcher.v1",
+);
+
+export interface ChapterPreparationWatcherOptions {
+  debounceMs?: number;
+  run?: () => Promise<unknown>;
+  isEnabled?: () => boolean;
+}
+
+export interface ChapterPreparationWatcherHandle {
+  stop: () => void;
+}
+
+/**
+ * Server event watcher for automatic chapter preparation. Debounces
+ * curriculum-changed / epistemic-changed bursts into one sequential pass.
+ * The no-options production handle is idempotent per process via a
+ * globalThis guard, and `stop()` tears down timer/listener/guard.
+ */
+export function startChapterPreparationWatcher(
+  options?: ChapterPreparationWatcherOptions,
+): ChapterPreparationWatcherHandle {
+  const isGlobal = options === undefined;
+  const globalRegistry = globalThis as Record<PropertyKey, unknown>;
+  if (isGlobal && globalRegistry[CHAPTER_PREPARATION_WATCHER_KEY]) {
+    return globalRegistry[
+      CHAPTER_PREPARATION_WATCHER_KEY
+    ] as ChapterPreparationWatcherHandle;
+  }
+
+  const debounceMs =
+    options?.debounceMs ?? CHAPTER_PREPARATION_WATCH_DEBOUNCE_MS;
+  const run = options?.run ?? (() => runChapterPreparation());
+  const isEnabled =
+    options?.isEnabled ?? (() => readChapterPreparationState().enabled);
+
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearPending = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const fire = () => {
+    timer = null;
+    if (stopped) return;
+    let enabled = true;
+    try {
+      enabled = isEnabled();
+    } catch (err) {
+      console.error("[chapter-preparation] watcher enable check failed:", err);
+      enabled = false;
+    }
+    if (!enabled) return;
+    try {
+      void Promise.resolve(run()).catch((err) => {
+        console.error("[chapter-preparation] watcher run failed:", err);
+      });
+    } catch (err) {
+      console.error("[chapter-preparation] watcher run failed:", err);
+    }
+  };
+
+  const schedule = () => {
+    if (stopped) return;
+    clearPending();
+    timer = setTimeout(fire, debounceMs);
+    timer.unref?.();
+  };
+
+  const unsubscribe = subscribe((event) => {
+    if (
+      event.type === "curriculum-changed" ||
+      event.type === "epistemic-changed"
+    ) {
+      schedule();
+    }
+  });
+
+  const handle: ChapterPreparationWatcherHandle = {
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      clearPending();
+      unsubscribe();
+      if (
+        isGlobal &&
+        globalRegistry[CHAPTER_PREPARATION_WATCHER_KEY] === handle
+      ) {
+        delete globalRegistry[CHAPTER_PREPARATION_WATCHER_KEY];
+      }
+    },
+  };
+  if (isGlobal) {
+    globalRegistry[CHAPTER_PREPARATION_WATCHER_KEY] = handle;
+  }
+  return handle;
 }
 
 // Convenient aliases for callers/tests using alternate natural names.

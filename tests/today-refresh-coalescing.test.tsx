@@ -452,12 +452,17 @@ describe("Today/Home refresh coalescing", () => {
     assert.doesNotMatch(container.textContent ?? "", /HOME_STALE/);
   });
 
-  it("coalesces NextChapters event bursts and runs one trailing preparation pass", async () => {
-    const requests: Array<{ body: unknown; resolve: (r: Response) => void }> = [];
+  it("coalesces NextChapters event bursts and performs one trailing read", async () => {
+    const requests: Array<{
+      method?: string;
+      body: unknown;
+      resolve: (r: Response) => void;
+    }> = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       assert.equal(String(input), "/api/chapter-preparation");
       return new Promise<Response>((resolve) => {
         requests.push({
+          method: init?.method,
           body:
             typeof init?.body === "string"
               ? JSON.parse(init.body)
@@ -484,7 +489,8 @@ describe("Today/Home refresh coalescing", () => {
     );
     await flush();
     assert.equal(requests.length, 1);
-    assert.deepEqual(requests[0]!.body, { action: "run" });
+    assert.equal(requests[0]!.method, "GET");
+    assert.equal(requests[0]!.body, undefined);
     await act(async () => {
       requests.shift()!.resolve(
         Response.json({ ok: true, status: statusPayload() }),
@@ -500,13 +506,13 @@ describe("Today/Home refresh coalescing", () => {
       await Promise.resolve();
     });
     await flush();
-    assert.equal(requests.length, 1, "event burst coalesces to one run");
+    assert.equal(requests.length, 1, "event burst coalesces to one read");
     await act(async () => {
       events.emit("queue-changed", {});
       await Promise.resolve();
     });
     await flush();
-    assert.equal(requests.length, 1, "in-flight update waits for trailing run");
+    assert.equal(requests.length, 1, "in-flight update waits for trailing read");
     await act(async () => {
       requests.shift()!.resolve(
         Response.json({ ok: true, status: statusPayload() }),
@@ -514,7 +520,7 @@ describe("Today/Home refresh coalescing", () => {
       await Promise.resolve();
     });
     await flush();
-    assert.equal(requests.length, 1, "one dirty follow-up run is queued");
+    assert.equal(requests.length, 1, "one dirty follow-up read is queued");
     await act(async () => {
       requests.shift()!.resolve(
         Response.json({ ok: true, status: statusPayload() }),

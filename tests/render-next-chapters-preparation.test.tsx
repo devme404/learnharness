@@ -1,7 +1,8 @@
 /**
  * Today next chapters: preserves manual prepare links, explains automatic
- * preparation cost/status, triggers POST on mount even with no queue
- * chapters, and replenishes when the chapter frontier changes.
+ * preparation cost/status, reads status with GET on mount/SSE/frontier
+ * changes without triggering runs from the client, and keeps POST only for
+ * explicit retry/opt-out actions.
  */
 import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
@@ -59,6 +60,9 @@ const { createRoot } = await import("react-dom/client");
 const { NextChapters } = await import(
   "../components/harness/today/NextChapters.tsx"
 );
+const { ServerEventsProvider } = await import(
+  "../components/server-events.tsx"
+);
 type NextChapter = import("../components/harness/today/types.ts").NextChapter;
 
 const originalFetch = globalThis.fetch;
@@ -107,6 +111,33 @@ function mount() {
   dom.document.body.appendChild(host);
   root = createRoot(host);
   return host;
+}
+
+function makeEventSource() {
+  const listeners = new Map<string, Array<(data: string) => void>>();
+  let openCb: (() => void) | null = null;
+  const source = {
+    close() {},
+    onOpen(cb: () => void) {
+      openCb = cb;
+    },
+    onEvent(name: string, cb: (data: string) => void) {
+      const list = listeners.get(name) ?? [];
+      list.push(cb);
+      listeners.set(name, list);
+    },
+  };
+  return {
+    source,
+    emit(name: string, payload: Record<string, unknown> = {}) {
+      for (const cb of [...(listeners.get(name) ?? [])]) {
+        cb(JSON.stringify(payload));
+      }
+    },
+    open() {
+      openCb?.();
+    },
+  };
 }
 
 describe("Today next chapters continuous preparation UI", () => {
@@ -168,7 +199,7 @@ describe("Today next chapters continuous preparation UI", () => {
     assert.match(toggle?.textContent ?? "", /Automatic prep: On/);
   });
 
-  it("triggers POST /api/chapter-preparation on mount even when chapters are empty and again after frontier changes", async () => {
+  it("triggers read-only GET /api/chapter-preparation on mount even when chapters are empty and again after frontier changes", async () => {
     const requests: Array<{ url: string; method?: string; body: unknown }> = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       requests.push({
@@ -194,8 +225,8 @@ describe("Today next chapters continuous preparation UI", () => {
     });
     assert.equal(requests.length, 1);
     assert.equal(requests[0]!.url, "/api/chapter-preparation");
-    assert.equal(requests[0]!.method, "POST");
-    assert.deepEqual(requests[0]!.body, { action: "run" });
+    assert.equal(requests[0]!.method, "GET");
+    assert.equal(requests[0]!.body, undefined);
     assert.equal(container.innerHTML, "");
 
     await act(async () => {
@@ -208,7 +239,20 @@ describe("Today next chapters continuous preparation UI", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     assert.equal(requests.length, 2);
-    assert.deepEqual(requests[1]!.body, { action: "run" });
+    assert.equal(requests[1]!.method, "GET");
+    assert.equal(requests[1]!.body, undefined);
+    assert.ok(
+      requests.every(
+        (request) =>
+          request.method === "GET" &&
+          !(
+            typeof request.body === "object" &&
+            request.body !== null &&
+            (request.body as { action?: string }).action === "run"
+          ),
+      ),
+      "automatic refreshes never POST action run",
+    );
     assert.match(container.innerHTML, /Next chapters \(1\)/);
     assert.doesNotMatch(container.innerHTML, /Fourier Transform/);
     const disclosure = container.querySelector(
@@ -222,6 +266,76 @@ describe("Today next chapters continuous preparation UI", () => {
     });
     assert.match(container.innerHTML, /Fourier Transform/);
     assert.match(container.innerHTML, /Prepare concepts/);
+  });
+
+  it("refreshes with a read-only GET coalesced after SSE updates and never POSTs action run", async () => {
+    const requests: Array<{ url: string; method?: string; body: unknown }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        url: String(input),
+        method: init?.method,
+        body:
+          typeof init?.body === "string"
+            ? JSON.parse(init.body)
+            : init?.body,
+      });
+      return new Response(
+        JSON.stringify({ ok: true, status: statusPayload() }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const events = makeEventSource();
+    const container = mount();
+    await act(async () => {
+      root!.render(
+        <ServerEventsProvider connect={() => events.source}>
+          <NextChapters
+            chapters={[sampleChapter()]}
+            courseName={() => "Signals"}
+          />
+        </ServerEventsProvider>,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]!.method, "GET");
+    assert.equal(requests[0]!.body, undefined);
+
+    await act(async () => {
+      events.emit("curriculum-changed", {});
+      events.emit("epistemic-changed", {});
+      events.emit("queue-changed", {});
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.equal(requests.length, 2, "SSE burst coalesces into one GET read");
+    assert.equal(requests[1]!.method, "GET");
+    assert.equal(requests[1]!.body, undefined);
+
+    await act(async () => {
+      events.emit("curriculum-changed", {});
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.equal(requests.length, 3);
+    assert.ok(
+      requests.every(
+        (request) =>
+          request.url === "/api/chapter-preparation" &&
+          request.method === "GET" &&
+          request.body === undefined,
+      ),
+      "SSE refreshes are read-only GETs",
+    );
+    assert.ok(
+      !requests.some(
+        (request) =>
+          request.method === "POST" &&
+          typeof request.body === "object" &&
+          request.body !== null &&
+          (request.body as { action?: string }).action === "run",
+      ),
+      "client never POSTs action run",
+    );
+    assert.ok(container.querySelector('[data-testid="today-next-chapters"]'));
   });
 
   it("shows persisted opt-out and manual retry controls from the server status", async () => {
@@ -436,14 +550,16 @@ describe("Today next chapters continuous preparation UI", () => {
     assert.match(container.innerHTML, /Automatic prep: Off/);
   });
 
-  it("allows opt-out during an in-flight run, ignores stale run status, and respects switching back on", async () => {
+  it("allows opt-out during an in-flight read, ignores stale read status, and respects switching back on", async () => {
     const pending: Array<{
+      method?: string;
       body: unknown;
       resolve: (response: Response) => void;
     }> = [];
     globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
       new Promise<Response>((resolve) => {
         pending.push({
+          method: init?.method,
           body:
             typeof init?.body === "string" ? JSON.parse(init.body) : init?.body,
           resolve,
@@ -461,7 +577,8 @@ describe("Today next chapters continuous preparation UI", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     assert.equal(pending.length, 1);
-    assert.deepEqual(pending[0]!.body, { action: "run" });
+    assert.equal(pending[0]!.method, "GET");
+    assert.equal(pending[0]!.body, undefined);
 
     const disclosure = container.querySelector(
       '[data-testid="today-next-chapters-toggle"]',
@@ -488,6 +605,7 @@ describe("Today next chapters continuous preparation UI", () => {
 
     await clickToggle();
     assert.equal(pending.length, 2);
+    assert.equal(pending[1]!.method, "POST");
     assert.deepEqual(pending[1]!.body, {
       action: "set_enabled",
       enabled: false,
@@ -541,6 +659,7 @@ describe("Today next chapters continuous preparation UI", () => {
 
     await clickToggle();
     assert.equal(pending.length, 3);
+    assert.equal(pending[2]!.method, "POST");
     assert.deepEqual(pending[2]!.body, {
       action: "set_enabled",
       enabled: true,
