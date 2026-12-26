@@ -20,6 +20,17 @@ import { courseNodeIdSet } from "./epistemic/course-scope.ts";
 import { resolveTombstoneChain } from "./hypergraph/tombstones.ts";
 import { projectSessionEvidence } from "./session-evidence.ts";
 
+/** Lightweight context describing where a practice chat sits inside an active
+ *  whole-course diagnostic run. Used to offer a seamless next-batch action. */
+export interface DiagnosticBatchContext {
+	courseId: string;
+	courseTitle: string;
+	runId: string;
+	batchIndex: number;
+	totalBatches: number;
+	isLastBatch: boolean;
+}
+
 export type DiagnosticMethod = "recall" | "discrimination" | "composition";
 
 export const DIAGNOSTIC_METHODS: readonly DiagnosticMethod[] = [

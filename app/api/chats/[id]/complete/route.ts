@@ -66,6 +66,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 		...(result.autoCompletedChapter
 			? { autoCompletedChapter: result.autoCompletedChapter }
 			: {}),
+		...(result.diagnosticBatch !== undefined
+			? { diagnosticBatch: result.diagnosticBatch }
+			: {}),
 	});
 }
 

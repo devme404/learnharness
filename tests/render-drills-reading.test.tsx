@@ -500,7 +500,7 @@ describe("SidecarPromoteCard and Chat wiring — SSR and error handling", () => 
 		);
 	});
 
-	it("shows Reading Summary toggle for teach sessions only and posts SidecarPromoteCard to /api/graph/promote", async () => {
+	it("keeps standalone Recall out of the session header and posts SidecarPromoteCard to /api/graph/promote", async () => {
 		const teachHtml = renderToStaticMarkup(
 			wrapChat(
 				<Chat
@@ -513,7 +513,7 @@ describe("SidecarPromoteCard and Chat wiring — SSR and error handling", () => 
 				"chat_teach_rs",
 			),
 		);
-		assert.ok(teachHtml.includes('data-testid="reading-summary-toggle"'));
+		assert.equal(teachHtml.includes('data-testid="reading-summary-toggle"'), false);
 
 		const practiceHtml = renderToStaticMarkup(
 			wrapChat(
@@ -528,6 +528,7 @@ describe("SidecarPromoteCard and Chat wiring — SSR and error handling", () => 
 			),
 		);
 		assert.equal(practiceHtml.includes('data-testid="reading-summary-toggle"'), false);
+		assert.ok(teachHtml.includes('data-testid="session-overflow-trigger"'));
 
 		const promoteBodies: Array<Record<string, unknown>> = [];
 		globalThis.fetch = async (input, init) => {

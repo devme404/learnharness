@@ -1,5 +1,6 @@
 import {
 	DiagnosticServiceError,
+	getDiagnosticBatchContextForChat,
 	getDiagnosticOverview,
 	runDiagnosticAction,
 } from "@/src/server";
@@ -8,8 +9,12 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
 	try {
-		const courseId =
-			new URL(req.url).searchParams.get("courseId")?.trim() || undefined;
+		const params = new URL(req.url).searchParams;
+		const chatId = params.get("chatId")?.trim();
+		if (chatId) {
+			return Response.json({ batch: getDiagnosticBatchContextForChat(chatId) });
+		}
+		const courseId = params.get("courseId")?.trim() || undefined;
 		return Response.json(getDiagnosticOverview({ courseId }));
 	} catch (err) {
 		if (err instanceof DiagnosticServiceError) {

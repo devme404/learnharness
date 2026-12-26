@@ -38,6 +38,7 @@ import {
 	selectMixedPracticeTargets,
 	sortCourseChapters,
 	type DiagnosticActionResponse,
+	type DiagnosticBatchContext,
 	type DiagnosticBatchOverview,
 	type DiagnosticCourseOverview,
 	type DiagnosticOverviewResponse,
@@ -582,6 +583,42 @@ function selectCourse(
 	return (
 		courses.find((candidate) => candidate.lifecycle === "active") ?? courses[0]
 	);
+}
+
+/**
+ * Resolve the active diagnostic batch context for a practice chat. Scans
+ * course state for an active run whose CURRENT batch owns `chatId`; returns
+ * null for non-current, completed, or unrelated chats.
+ */
+export function getDiagnosticBatchContextForChat(
+	chatId: string,
+	deps: DiagnosticServiceDeps = {},
+): DiagnosticBatchContext | null {
+	if (!chatId) return null;
+	const diagnosticStore = deps.diagnosticStore ?? stores.diagnosticStore;
+	const curriculumStore = deps.curriculumStore ?? stores.curriculumStore;
+	const storeState = diagnosticStore.read();
+	for (const [courseId, courseState] of Object.entries(storeState.courses)) {
+		if (!courseState.activeRunId) continue;
+		const run = courseState.runs.find(
+			(candidate) =>
+				candidate.runId === courseState.activeRunId && candidate.status === "active",
+		);
+		if (!run) continue;
+		const batch = run.batches[run.currentBatchIndex];
+		if (!batch || batch.chatId !== chatId) continue;
+		const curriculum = curriculumStore.readState();
+		const course = curriculum.courses.find((candidate) => candidate.courseId === courseId);
+		return {
+			courseId,
+			courseTitle: course?.title?.trim() || courseId,
+			runId: run.runId,
+			batchIndex: run.currentBatchIndex,
+			totalBatches: run.batches.length,
+			isLastBatch: run.currentBatchIndex === run.batches.length - 1,
+		};
+	}
+	return null;
 }
 
 export function getDiagnosticOverview(

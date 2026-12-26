@@ -44,6 +44,8 @@ export interface SessionStudioPanelProps {
 	sidecarCandidates: ReadonlyArray<SidecarPromoteCandidate>;
 	onPromote?: (selected: SidecarPromoteCandidate[]) => Promise<void> | void;
 	onKeepAsRecord?: () => Promise<void> | void;
+	/** Called after a successful recall summary submission from the Recall tab. */
+	onSummarySubmitted?: () => void;
 	/** A finished session closes its last plan stay (derivePlanStatuses). */
 	completed?: boolean;
 	className?: string;
@@ -68,6 +70,7 @@ export function SessionStudioPanel({
 	sidecarCandidates,
 	onPromote,
 	onKeepAsRecord,
+	onSummarySubmitted,
 	completed = false,
 	className,
 }: SessionStudioPanelProps) {
@@ -242,6 +245,7 @@ export function SessionStudioPanel({
 							chatId={chatId}
 							defaultNodeIds={readingDefaultNodeIds}
 							collapsibleAdvanced
+							onSummarySubmitted={onSummarySubmitted}
 						/>
 					</div>
 				)}

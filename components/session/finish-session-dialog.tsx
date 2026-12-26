@@ -25,6 +25,7 @@ import { SessionEvidenceSummary } from "@/components/session/session-evidence";
 import type {
 	AutoCompletedChapterInfo,
 	ChapterProgress,
+	DiagnosticBatchContext,
 	LearningContext,
 	QuestionAnswerData,
 } from "@/src/core";
@@ -42,13 +43,17 @@ export interface FinishSessionDialogProps {
 	learningContext?: LearningContext;
 	/** Submitted native graded quiz answers from this session (no extra fetch). */
 	evidenceAnswers?: readonly QuestionAnswerData[];
+	/** A recall summary (section_summary) was already recorded for this session. */
+	recallSummarySubmitted?: boolean;
 	onOpenPromote?: () => void;
 	onCompleted: (result: {
 		completedAt: string;
 		settledNodeIds: string[];
 		extractionStarted: boolean;
+		summaryRecordedEvents?: number;
 		chapterProgress?: ChapterProgress;
 		autoCompletedChapter?: AutoCompletedChapterInfo;
+		diagnosticBatch?: DiagnosticBatchContext | null;
 	}) => void;
 }
 
@@ -62,6 +67,7 @@ export function FinishSessionDialog({
 	targetNodes,
 	sidecarCandidateCount,
 	evidenceAnswers,
+	recallSummarySubmitted = false,
 	onOpenPromote,
 	onCompleted,
 }: FinishSessionDialogProps) {
@@ -92,7 +98,7 @@ export function FinishSessionDialog({
 		setError(null);
 		try {
 			const trimmed = summaryText.trim();
-			const includeSummary = showRecall && trimmed.length > 0;
+			const includeSummary = showRecall && !recallSummarySubmitted && trimmed.length > 0;
 			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/complete`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -108,8 +114,10 @@ export function FinishSessionDialog({
 				completedAt?: string;
 				settledNodeIds?: string[];
 				extractionStarted?: boolean;
+				summaryRecordedEvents?: number;
 				chapterProgress?: ChapterProgress;
 				autoCompletedChapter?: AutoCompletedChapterInfo;
+				diagnosticBatch?: DiagnosticBatchContext | null;
 			};
 			if (!res.ok || typeof payload.completedAt !== "string") {
 				setError(payload.error ?? `Could not finish the session (${res.status}).`);
@@ -119,11 +127,17 @@ export function FinishSessionDialog({
 				completedAt: payload.completedAt,
 				settledNodeIds: payload.settledNodeIds ?? [],
 				extractionStarted: payload.extractionStarted === true,
+				...(typeof payload.summaryRecordedEvents === "number"
+					? { summaryRecordedEvents: payload.summaryRecordedEvents }
+					: {}),
 				...(payload.chapterProgress
 					? { chapterProgress: payload.chapterProgress }
 					: {}),
 				...(payload.autoCompletedChapter
 					? { autoCompletedChapter: payload.autoCompletedChapter }
+					: {}),
+				...(payload.diagnosticBatch !== undefined
+					? { diagnosticBatch: payload.diagnosticBatch }
 					: {}),
 			});
 			onClose();
@@ -222,7 +236,13 @@ export function FinishSessionDialog({
 					</p>
 				)}
 
-				{showRecall && (
+				{showRecall && recallSummarySubmitted && (
+					<p data-testid="finish-recall-already-recorded" className="text-xs text-ink-secondary">
+						Recall summary already recorded for this session.
+					</p>
+				)}
+
+				{showRecall && !recallSummarySubmitted && (
 					<section className="flex flex-col gap-2">
 						<div className="flex flex-wrap items-baseline justify-between gap-2">
 							<label

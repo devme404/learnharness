@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { StickToBottomContext } from "use-stick-to-bottom";
+import { useRouter } from "next/navigation";
 import { CheckCircle2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { stashOpeningPrompt } from "@/components/opening-prompt";
 import { timeAgo } from "@/components/sidebar-session-rows";
 import { ExamSimulationBar, type ExamItemTiming } from "@/components/harness/exam-simulation-bar";
 import {
@@ -36,6 +38,7 @@ import {
 	type AutoCompletedChapterInfo,
 	type ChapterProgress,
 	type ChatSettings,
+	type DiagnosticBatchContext,
 	type LearningContext,
 	type LhMessage,
 	type LhViewMessage,
@@ -169,13 +172,86 @@ export function useDtudySessionLifecycle({
 	const [defaultTeachingPace, setDefaultTeachingPace] = useState<TeachingPace>("standard");
 	const [finishOpen, setFinishOpen] = useState(false);
 	const [skippingProbe, setSkippingProbe] = useState(false);
+	const [recallSummarySubmitted, setRecallSummarySubmitted] = useState(false);
 	const [completionNotice, setCompletionNotice] = useState<{
 		settledNodeIds: string[];
 		extractionStarted: boolean;
 		chapterProgress?: ChapterProgress | null;
 		autoCompletedChapter?: AutoCompletedChapterInfo | null;
+		diagnosticBatch?: DiagnosticBatchContext | null;
 	} | null>(null);
 	const practiceTimerRef = useRef<PracticeStopwatchController | null>(null);
+
+	const handleSummarySubmitted = useCallback(() => {
+		setRecallSummarySubmitted(true);
+	}, []);
+
+	// `section_summary` writes epistemic events keyed by chat id (not a chat
+	// message marker). Hydrate the dedup flag from the recent-summaries API so a
+	// reloaded session does not ask for the same recall summary twice.
+	useEffect(() => {
+		let cancelled = false;
+		const checkExistingSummary = async () => {
+			try {
+				const res = await fetch("/api/reading/summarize?limit=200", { cache: "no-store" });
+				if (!res.ok) return;
+				const body = (await res.json()) as { summaries?: Array<{ eventId?: unknown }> };
+				if (cancelled || !Array.isArray(body.summaries)) return;
+				const prefix = `section_summary:${chatId}:`;
+				if (
+					body.summaries.some(
+						(entry) =>
+							typeof entry?.eventId === "string" && entry.eventId.startsWith(prefix),
+					)
+				) {
+					setRecallSummarySubmitted(true);
+				}
+			} catch {
+				/* keep the local submission state */
+			}
+		};
+		void checkExistingSummary();
+		return () => {
+			cancelled = true;
+		};
+	}, [chatId]);
+
+	// On a reloaded completed practice session, ask whether it belongs to an
+	// active diagnostic run so the banner can offer the next batch.
+	useEffect(() => {
+		if (kind !== "practice" || !completedAt) return;
+		if (completionNotice?.diagnosticBatch !== undefined) return;
+		let cancelled = false;
+		const loadDiagnosticBatch = async () => {
+			try {
+				const res = await fetch(
+					`/api/diagnostics?chatId=${encodeURIComponent(chatId)}`,
+					{ cache: "no-store" },
+				);
+				if (!res.ok) return;
+				const body = (await res.json()) as { batch?: DiagnosticBatchContext | null };
+				if (cancelled) return;
+				const batch = body?.batch ?? null;
+				setCompletionNotice((previous) =>
+					previous
+						? { ...previous, diagnosticBatch: batch }
+						: {
+								settledNodeIds: [],
+								extractionStarted: false,
+								chapterProgress: null,
+								autoCompletedChapter: null,
+								diagnosticBatch: batch,
+							},
+				);
+			} catch {
+				/* no diagnostic context available */
+			}
+		};
+		void loadDiagnosticBatch();
+		return () => {
+			cancelled = true;
+		};
+	}, [kind, completedAt, completionNotice?.diagnosticBatch, chatId]);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -276,16 +352,20 @@ export function useDtudySessionLifecycle({
 			completedAt: string;
 			settledNodeIds: string[];
 			extractionStarted: boolean;
+			summaryRecordedEvents?: number;
 			chapterProgress?: ChapterProgress | null;
 			autoCompletedChapter?: AutoCompletedChapterInfo | null;
+			diagnosticBatch?: DiagnosticBatchContext | null;
 		}) => {
 			practiceTimerRef.current?.stop();
+			if ((result.summaryRecordedEvents ?? 0) > 0) setRecallSummarySubmitted(true);
 			setCompletedAt(result.completedAt);
 			setCompletionNotice({
 				settledNodeIds: result.settledNodeIds,
 				extractionStarted: result.extractionStarted,
 				chapterProgress: result.chapterProgress ?? null,
 				autoCompletedChapter: result.autoCompletedChapter ?? null,
+				diagnosticBatch: result.diagnosticBatch ?? null,
 			});
 			void callbacks.current.syncFromServer();
 		},
@@ -319,6 +399,8 @@ export function useDtudySessionLifecycle({
 	return {
 		completedAt,
 		setCompletedAt,
+		recallSummarySubmitted,
+		handleSummarySubmitted,
 		chatSettings,
 		defaultTeachingPace,
 		finishOpen,
@@ -668,6 +750,7 @@ export function DtudyCodeDefensePane({
 export function DtudyStudioPanel({
 	workspace,
 	sidecar,
+	lifecycle,
 	chatId,
 	kind,
 	planTree,
@@ -677,6 +760,7 @@ export function DtudyStudioPanel({
 }: {
 	workspace: DtudyWorkspaceState;
 	sidecar: DtudySidecarState;
+	lifecycle: DtudySessionLifecycleState;
 	chatId: string;
 	kind: "teach" | "practice" | "free_explore" | "code_defense";
 	planTree: PlanTree | null;
@@ -700,6 +784,7 @@ export function DtudyStudioPanel({
 			sidecarCandidates={sidecar.sidecarCandidates}
 			onPromote={sidecar.handleSidecarPromote}
 			onKeepAsRecord={sidecar.handleSidecarKeepAsRecord}
+			onSummarySubmitted={lifecycle.handleSummarySubmitted}
 			completed={completed}
 		/>
 	);
@@ -810,19 +895,68 @@ export function DtudyCompletedSessionBanner({
 	lifecycle: DtudySessionLifecycleState;
 	onBackToToday: () => void;
 }) {
+	const router = useRouter();
 	const { completedAt, completionNotice } = lifecycle;
 	const [undoneChapterId, setUndoneChapterId] = useState<string | null>(null);
 	const [undoingAutoComplete, setUndoingAutoComplete] = useState(false);
 	const [undoError, setUndoError] = useState<string | null>(null);
+	const [advancingDiagnostic, setAdvancingDiagnostic] = useState(false);
+	const [diagnosticError, setDiagnosticError] = useState<string | null>(null);
+	const [diagnosticComplete, setDiagnosticComplete] = useState(false);
 	useEffect(() => {
 		setUndoneChapterId(null);
 		setUndoingAutoComplete(false);
 		setUndoError(null);
+		setAdvancingDiagnostic(false);
+		setDiagnosticError(null);
+		setDiagnosticComplete(false);
 	}, [completedAt, completionNotice]);
 	if (!completedAt) return null;
 	const auto = completionNotice?.autoCompletedChapter ?? null;
 	const progress = completionNotice?.chapterProgress ?? null;
+	const diagnosticBatch = completionNotice?.diagnosticBatch ?? null;
 	const autoUndone = auto ? undoneChapterId === auto.chapterId : false;
+
+	const advanceDiagnostic = async () => {
+		if (!diagnosticBatch || advancingDiagnostic) return;
+		setAdvancingDiagnostic(true);
+		setDiagnosticError(null);
+		try {
+			const res = await fetch("/api/diagnostics", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					action: "advance",
+					courseId: diagnosticBatch.courseId,
+				}),
+			});
+			const payload = (await res.json().catch(() => ({}))) as {
+				error?: string;
+				session?: { chatId?: string; openingPrompt?: string };
+			};
+			if (!res.ok) {
+				setDiagnosticError(
+					typeof payload.error === "string" && payload.error.trim()
+						? payload.error
+						: "Could not advance the diagnostic.",
+				);
+				return;
+			}
+			const nextChatId = payload.session?.chatId;
+			if (typeof nextChatId === "string" && nextChatId) {
+				if (payload.session?.openingPrompt) {
+					stashOpeningPrompt(nextChatId, payload.session.openingPrompt, false);
+				}
+				router.push(`/chat/${nextChatId}`);
+				return;
+			}
+			setDiagnosticComplete(true);
+		} catch {
+			setDiagnosticError("Could not reach the server — try again.");
+		} finally {
+			setAdvancingDiagnostic(false);
+		}
+	};
 
 	const undoAutoComplete = async () => {
 		if (!auto || undoingAutoComplete) return;
@@ -876,6 +1010,42 @@ export function DtudyCompletedSessionBanner({
 					</Button>
 				</div>
 			</div>
+			{diagnosticBatch && (
+				<div
+					data-testid="banner-diagnostic"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border-subtle bg-surface-elevated px-3 py-2"
+				>
+					{diagnosticComplete ? (
+						<p data-testid="banner-diagnostic-complete" className="text-xs text-ink-secondary">
+							Whole-course diagnostic complete.
+						</p>
+					) : (
+						<>
+							<p className="text-xs text-ink-secondary">
+								{`Diagnostic · ${diagnosticBatch.courseTitle} · Batch ${diagnosticBatch.batchIndex + 1} of ${diagnosticBatch.totalBatches}`}
+							</p>
+							<Button
+								type="button"
+								size="xs"
+								data-testid="banner-diagnostic-advance"
+								disabled={advancingDiagnostic}
+								onClick={() => void advanceDiagnostic()}
+							>
+								{advancingDiagnostic
+									? "Advancing…"
+									: diagnosticBatch.isLastBatch
+										? "Complete diagnostic"
+										: `Next batch (${diagnosticBatch.batchIndex + 2}/${diagnosticBatch.totalBatches})`}
+							</Button>
+						</>
+					)}
+					{diagnosticError && (
+						<p role="alert" className="w-full text-xs text-danger-fg">
+							{diagnosticError}
+						</p>
+					)}
+				</div>
+			)}
 			{completionNotice && (completionNotice.settledNodeIds.length > 0 || completionNotice.extractionStarted) && (
 				<p className="text-xs text-ink-tertiary">
 					{completionNotice.settledNodeIds.length > 0
@@ -955,6 +1125,7 @@ export function DtudyFinishSessionDialog({
 			kind={kind}
 			learningContext={learningContext}
 			evidenceAnswers={lifecycle.finishEvidenceAnswers}
+			recallSummarySubmitted={lifecycle.recallSummarySubmitted}
 			targetNodes={lifecycle.targetGraphNodes}
 			sidecarCandidateCount={sidecarCandidateCount}
 			onOpenPromote={() => {

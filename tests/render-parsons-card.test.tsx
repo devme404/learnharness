@@ -410,7 +410,7 @@ describe("Chat integration — Parsons dock, SidecarPromoteCard, and ExamSimulat
 			),
 		);
 		assert.ok(parsonsHtml.includes('data-testid="parsons-order-card"'));
-		assert.ok(parsonsHtml.includes('data-testid="exam-simulation-toggle"'));
+		assert.ok(parsonsHtml.includes('data-testid="session-overflow-trigger"'));
 
 		const sidecarMessages = [
 			{
@@ -553,7 +553,9 @@ describe("Chat integration — Parsons dock, SidecarPromoteCard, and ExamSimulat
 		assert.ok(document.querySelector('[data-testid="answered-card"]'));
 		assert.equal(document.querySelector('[data-testid="exam-simulation-bar"]'), null);
 
+		await clickEl('[data-testid="session-overflow-trigger"]');
 		await clickEl('[data-testid="exam-simulation-toggle"]');
+		assert.ok(document.querySelector('[data-testid="exam-simulation-active-chip"]'));
 		assert.ok(document.querySelector('[data-testid="exam-simulation-bar"]'));
 		assert.ok(document.querySelector('[data-testid="exam-dock-shield"]'));
 		assert.equal(document.querySelector('[data-testid="answered-card"]'), null);

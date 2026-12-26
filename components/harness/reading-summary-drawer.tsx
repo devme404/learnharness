@@ -58,6 +58,8 @@ export interface ReadingSummaryFormProps {
 	collapsibleAdvanced?: boolean;
 	/** Optional close callback for drawer hosts that render a footer Close button. */
 	onClose?: () => void;
+	/** Called after a successful `POST /api/reading/summarize`. */
+	onSummarySubmitted?: () => void;
 	className?: string;
 }
 
@@ -71,6 +73,7 @@ export function ReadingSummaryForm({
 	defaultCourseId,
 	collapsibleAdvanced = false,
 	onClose,
+	onSummarySubmitted,
 	className,
 }: ReadingSummaryFormProps) {
 	const [summaryText, setSummaryText] = useState("");
@@ -160,6 +163,7 @@ export function ReadingSummaryForm({
 					typeof data.recordedAt === "string" ? data.recordedAt : new Date().toISOString(),
 				...(evaluation ? { evaluation } : {}),
 			});
+			onSummarySubmitted?.();
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Failed to submit reading summary");
 		} finally {

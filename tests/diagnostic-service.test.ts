@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 
 const { stores } = await import("../src/server/stores.ts");
+const { getDiagnosticBatchContextForChat } = await import("../src/server/diagnostic.ts");
 const diagnosticsRoute = await import("../app/api/diagnostics/route.ts");
+const completeRoute = await import("../app/api/chats/[id]/complete/route.ts");
 
 const NOW_MS = Date.now();
 
@@ -354,5 +356,75 @@ describe("whole-course diagnostic service", () => {
 		assert.ok(retestPrompt);
 		assert.equal(retestPrompt.label, "Retest delayed errors");
 		assert.equal(retestPrompt.dueCount, 1);
+	});
+
+	it("resolves diagnostic batch context only for the active run's current batch chat", async () => {
+		const courseId = "c_batch_ctx";
+		seedCourse({
+			courseId,
+			nodeIds: ["bc_a", "bc_b"],
+			chapters: [
+				{ chapterId: "bc_ch1", title: "First", order: 1, nodeIds: ["bc_a"], materializationStatus: "materialized" },
+				{ chapterId: "bc_ch2", title: "Second", order: 2, nodeIds: ["bc_b"], materializationStatus: "materialized" },
+			],
+			events: [],
+		});
+		const unrelated = stores.chatStore.createChat("Unrelated session", "practice");
+		assert.equal(getDiagnosticBatchContextForChat(unrelated.id), null);
+
+		const started = await postAction({ action: "start", courseId });
+		assert.equal(started.response.status, 200);
+		const firstChatId = started.body.session.chatId as string;
+		const runId = started.body.overview.run.runId as string;
+		const firstContext = {
+			courseId,
+			courseTitle: `Course ${courseId}`,
+			runId,
+			batchIndex: 0,
+			totalBatches: 2,
+			isLastBatch: false,
+		};
+		assert.deepEqual(getDiagnosticBatchContextForChat(firstChatId), firstContext);
+
+		const finishResponse = await completeRoute.POST(
+			new Request(`http://localhost/api/chats/${firstChatId}/complete`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: "{}",
+			}),
+			{ params: Promise.resolve({ id: firstChatId }) },
+		);
+		assert.equal(finishResponse.status, 200);
+		const finishBody = (await finishResponse.json()) as Record<string, unknown>;
+		assert.deepEqual(finishBody.diagnosticBatch, firstContext);
+
+		const advanced = await postAction({ action: "advance", courseId });
+		assert.equal(advanced.response.status, 200);
+		const secondChatId = advanced.body.session.chatId as string;
+		assert.equal(getDiagnosticBatchContextForChat(firstChatId), null, "completed/non-current batch chats have no advance context");
+		const expectedSecond = {
+			courseId,
+			courseTitle: `Course ${courseId}`,
+			runId,
+			batchIndex: 1,
+			totalBatches: 2,
+			isLastBatch: true,
+		};
+		assert.deepEqual(getDiagnosticBatchContextForChat(secondChatId), expectedSecond);
+
+		const lookup = await diagnosticsRoute.GET(
+			new Request(`http://localhost/api/diagnostics?chatId=${encodeURIComponent(secondChatId)}`),
+		);
+		assert.equal(lookup.status, 200);
+		assert.deepEqual(await lookup.json(), { batch: expectedSecond });
+
+		const completed = await postAction({ action: "advance", courseId });
+		assert.equal(completed.response.status, 200);
+		assert.equal(completed.body.overview.run.status, "completed");
+		assert.equal(getDiagnosticBatchContextForChat(secondChatId), null, "completed runs have no active batch context");
+		const afterComplete = await diagnosticsRoute.GET(
+			new Request(`http://localhost/api/diagnostics?chatId=${encodeURIComponent(secondChatId)}`),
+		);
+		assert.deepEqual(await afterComplete.json(), { batch: null });
 	});
 });

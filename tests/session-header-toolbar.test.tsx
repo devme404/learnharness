@@ -150,8 +150,6 @@ describe("SessionHeader — responsive toolbar", () => {
 		for (const testid of [
 			"phase-stepper",
 			"plan-chip",
-			"reading-summary-toggle",
-			"exam-simulation-toggle",
 			"code-diff-toggle",
 			"studio-panel-toggle",
 			"session-pace-select",
@@ -159,12 +157,25 @@ describe("SessionHeader — responsive toolbar", () => {
 			"finish-session-btn",
 			"session-scope",
 			"session-scope-new",
+			"session-overflow-trigger",
 		]) {
 			assert.match(html, new RegExp(`data-testid="${testid}"`), testid);
 		}
 		assert.match(html, />New session</);
 		assert.doesNotMatch(html, /另开会话/);
-		assert.doesNotMatch(html, /data-testid="session-overflow-trigger"/);
+		assert.doesNotMatch(html, /data-testid="reading-summary-toggle"/);
+		assert.doesNotMatch(html, /data-testid="exam-simulation-toggle"/, "Exam mode stays in the closed overflow menu");
+	});
+
+	it("shows an inline active warning chip only while exam mode is active", () => {
+		const inactive = renderWithInteractionLayers(header({ examActive: false }));
+		assert.doesNotMatch(inactive, /data-testid="exam-simulation-active-chip"/);
+		assert.doesNotMatch(inactive, /data-testid="exam-simulation-toggle"/);
+
+		const active = renderWithInteractionLayers(header({ examActive: true }));
+		assert.match(active, /data-testid="exam-simulation-active-chip"/);
+		assert.match(active, /data-testid="session-overflow-trigger"/);
+		assert.doesNotMatch(active, /data-testid="reading-summary-toggle"/);
 	});
 
 	it("keeps plugin and Finish inline at 508/440px and folds every other control into an accessible dialog", async () => {
@@ -268,7 +279,6 @@ describe("SessionHeader — responsive toolbar", () => {
 			assert.equal(trigger.getAttribute("aria-expanded"), "true");
 			for (const testid of [
 				"plan-chip",
-				"reading-summary-toggle",
 				"exam-simulation-toggle",
 				"code-diff-toggle",
 				"studio-panel-toggle",
@@ -278,10 +288,11 @@ describe("SessionHeader — responsive toolbar", () => {
 			]) {
 				assert.ok(menu()!.querySelector(`[data-testid="${testid}"]`), testid);
 			}
+			assert.equal(menu()!.querySelector('[data-testid="reading-summary-toggle"]'), null, "standalone Recall is gone from overflow");
 			const scopeLink = menu()!.querySelector<HTMLAnchorElement>('[data-testid="session-scope-new"]');
 			assert.equal(scopeLink?.textContent, "New session");
 			assert.equal(scopeLink?.getAttribute("href"), "/chat/new");
-			assert.ok(menu()!.querySelectorAll("[data-session-menu-control]").length >= 8);
+			assert.ok(menu()!.querySelectorAll("[data-session-menu-control]").length >= 7);
 
 			await f.click(menu()!.querySelector<HTMLButtonElement>('[data-testid="plan-chip"]')!);
 			assert.equal(planToggles, 1);
@@ -329,11 +340,12 @@ describe("SessionHeader — responsive toolbar", () => {
 			assert.equal(identity.getAttribute("data-session-layout"), "full");
 			assert.ok(chrome.querySelector('[data-testid="phase-stepper"]'));
 			assert.ok(chrome.querySelector('[data-testid="plan-chip"]'));
-			assert.ok(chrome.querySelector('[data-testid="reading-summary-toggle"]'));
+			assert.equal(chrome.querySelector('[data-testid="reading-summary-toggle"]'), null);
 			assert.ok(chrome.querySelector('[data-testid="session-pace-select"]'));
 			assert.ok(chrome.querySelector('[data-testid="skip-probe-btn"]'));
 			assert.match(chrome.querySelector('[data-testid="session-scope"]')?.textContent ?? "", /New session/);
-			assert.equal(chrome.querySelector('[data-testid="session-overflow-trigger"]'), null, "full width needs no overflow");
+			assert.ok(chrome.querySelector('[data-testid="session-overflow-trigger"]'), "More stays available at full width for Exam mode");
+			assert.equal(chrome.querySelector('[data-testid="exam-simulation-toggle"]'), null, "Exam mode stays in the closed overflow menu");
 			assert.ok(chrome.querySelector('[data-testid="plugin-top-bar-actions"]'), "plugin action survives resize back to full");
 
 		} finally {

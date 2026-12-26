@@ -2411,7 +2411,7 @@ export function Chat({
 					/>
 				)}
 
-				<DtudyStudioPanel workspace={dtudyWorkspace} sidecar={dtudySidecar} chatId={chatId} kind={kind} planTree={planTree} messages={messages} completed={Boolean(completedAt)} onOpenPlan={openPlan} />
+				<DtudyStudioPanel workspace={dtudyWorkspace} sidecar={dtudySidecar} lifecycle={dtudyLifecycle} chatId={chatId} kind={kind} planTree={planTree} messages={messages} completed={Boolean(completedAt)} onOpenPlan={openPlan} />
 
 				{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
 				    INSIDE the session area — absolute inset-0 siblings of the scroller,

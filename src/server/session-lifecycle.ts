@@ -23,6 +23,7 @@ import type {
 import type {
 	AutoCompletedChapterInfo,
 	ChapterProgress,
+	DiagnosticBatchContext,
 } from "../core/index.ts";
 import { reconcileAutoChapterCompletion } from "./chapter-auto-complete.ts";
 import { getChapterProgressOverview } from "./chapter-progress.ts";
@@ -52,6 +53,8 @@ import type {
 	HypergraphStore,
 } from "../core/ports.ts";
 import type { ExtractionPipeline } from "../agent/subagents/extraction.ts";
+import type { DiagnosticStore } from "../store/diagnostics.ts";
+import { getDiagnosticBatchContextForChat } from "./diagnostic.ts";
 import { deliverJobResult } from "./jobs.ts";
 import { pendingPluginQuestionDismissal } from "./plugin-questions.ts";
 import { submitSectionReadingSummary, type SubmitSectionReadingSummaryEvaluation } from "./queue-service.ts";
@@ -74,6 +77,9 @@ export interface SessionLifecycleDeps {
 	/** The reading-summary settlement (default: the queue service); tests
 	 *  inject one that starts a turn to exercise the final liveness gate. */
 	submitSummary?: typeof submitSectionReadingSummary;
+	/** Optional diagnostic state for resolving the active batch context. */
+	diagnosticStore?: DiagnosticStore;
+	getDiagnosticBatchContext?: typeof getDiagnosticBatchContextForChat;
 }
 
 export interface CompleteChatSessionOptions {
@@ -98,6 +104,7 @@ export type CompleteChatSessionResult =
 			summaryEvaluation?: SubmitSectionReadingSummaryEvaluation;
 			chapterProgress?: ChapterProgress;
 			autoCompletedChapter?: AutoCompletedChapterInfo;
+			diagnosticBatch?: DiagnosticBatchContext | null;
 	  }
 	| {
 			ok: false;
@@ -313,6 +320,32 @@ export async function completeChatSession(
 		}
 	}
 
+	// 7. Practice sessions that are the current batch of an active whole-course
+	// diagnostic carry enough context for a seamless next-batch action. This is
+	// best-effort and never gates completion.
+	let diagnosticBatch: DiagnosticBatchContext | null | undefined;
+	if (record.kind === "practice") {
+		const canResolve =
+			Boolean(deps.getDiagnosticBatchContext) ||
+			Boolean(deps.diagnosticStore) ||
+			!deps.chatStore;
+		if (canResolve) {
+			diagnosticBatch = null;
+			try {
+				const resolveBatch =
+					deps.getDiagnosticBatchContext ??
+					((id: string) =>
+						getDiagnosticBatchContextForChat(id, {
+							...(deps.diagnosticStore ? { diagnosticStore: deps.diagnosticStore } : {}),
+							...(deps.curriculumStore ? { curriculumStore: deps.curriculumStore } : {}),
+						}));
+				diagnosticBatch = resolveBatch(chatId) ?? null;
+			} catch (err) {
+				console.error(`[chat ${chatId}] diagnostic batch lookup failed:`, err);
+			}
+		}
+	}
+
 	return {
 		ok: true,
 		completedAt,
@@ -322,6 +355,7 @@ export async function completeChatSession(
 		...(summaryEvaluation ? { summaryEvaluation } : {}),
 		...(chapterProgress ? { chapterProgress } : {}),
 		...(autoCompletedChapter ? { autoCompletedChapter } : {}),
+		...(diagnosticBatch !== undefined ? { diagnosticBatch } : {}),
 	};
 }
 

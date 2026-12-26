@@ -558,6 +558,56 @@ describe("FinishSessionDialog — streamlined one-step finish", () => {
 		}
 	});
 
+	it("hides the recall form and omits summary fields when a recall summary is already recorded", async () => {
+		const bodies: Array<Record<string, unknown>> = [];
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url.includes("/complete")) {
+				bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+				return Response.json({
+					completedAt: "2026-12-13T10:00:00.000Z",
+					settledNodeIds: ["n1"],
+					extractionStarted: false,
+					summaryRecordedEvents: 0,
+				});
+			}
+			throw new Error(`unexpected fetch ${url}`);
+		}) as typeof fetch;
+
+		let closed = 0;
+		const handle = await mount(
+			<FinishSessionDialog
+				open
+				onClose={() => (closed += 1)}
+				chatId="c_lifecycle"
+				kind="teach"
+				targetNodes={[{ id: "n1", name: "Conditioning" }]}
+				sidecarCandidateCount={0}
+				recallSummarySubmitted
+				onCompleted={() => {}}
+			/>,
+		);
+		try {
+			assert.equal(document.querySelector('[data-testid="finish-recall-textarea"]'), null);
+			assert.equal(document.querySelector('[data-testid="finish-confidence-1"]'), null);
+			const recorded = document.querySelector('[data-testid="finish-recall-already-recorded"]');
+			assert.ok(recorded);
+			assert.equal(recorded!.textContent, "Recall summary already recorded for this session.");
+			await act(async () => {
+				document
+					.querySelector('[data-testid="finish-session-confirm"]')!
+					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
+			});
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			});
+			assert.deepEqual(bodies, [{}]);
+			assert.equal(closed, 1);
+		} finally {
+			await unmount(handle);
+		}
+	});
+
 	it("shows the server error and stays open when finishing fails", async () => {
 		globalThis.fetch = (async () =>
 			Response.json({ error: "A response is still running" }, { status: 409 })) as typeof fetch;
@@ -720,6 +770,102 @@ describe("DtudyCompletedSessionBanner — auto-completion and progress", () => {
 			assert.equal(
 				progress!.textContent,
 				"Chapter progress: 2/4 concepts demonstrated · 1 misconception to repair",
+			);
+		} finally {
+			await unmount(handle);
+		}
+	});
+
+	it("offers the next diagnostic batch and navigates to the new session", async () => {
+		const posts: Array<Record<string, unknown>> = [];
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (String(input) === "/api/diagnostics" && init?.method === "POST") {
+				posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+				return Response.json({
+					ok: true,
+					action: "advance",
+					session: { chatId: "chat_next_batch", title: "Next", openingPrompt: "Start batch 2 now." },
+				});
+			}
+			return Response.json({});
+		}) as typeof fetch;
+		const pushed: string[] = [];
+		const handle = await mount(
+			<DtudyCompletedSessionBanner
+				lifecycle={bannerLifecycle({
+					settledNodeIds: [],
+					extractionStarted: false,
+					diagnosticBatch: {
+						courseId: "course_1",
+						courseTitle: "Course 1",
+						runId: "run_1",
+						batchIndex: 0,
+						totalBatches: 4,
+						isLastBatch: false,
+					},
+				})}
+				onBackToToday={() => {}}
+			/>,
+			pushed,
+		);
+		try {
+			const advance = document.querySelector('[data-testid="banner-diagnostic-advance"]');
+			assert.ok(advance);
+			assert.equal(advance!.textContent, "Next batch (2/4)");
+			await act(async () => {
+				advance!.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
+			});
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			});
+			assert.deepEqual(posts, [{ action: "advance", courseId: "course_1" }]);
+			assert.deepEqual(pushed, ["/chat/chat_next_batch"]);
+		} finally {
+			await unmount(handle);
+		}
+	});
+
+	it("completes the diagnostic on the last batch and clears the action", async () => {
+		const posts: Array<Record<string, unknown>> = [];
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (String(input) === "/api/diagnostics" && init?.method === "POST") {
+				posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+				return Response.json({ ok: true, action: "advance", overview: null });
+			}
+			return Response.json({});
+		}) as typeof fetch;
+		const handle = await mount(
+			<DtudyCompletedSessionBanner
+				lifecycle={bannerLifecycle({
+					settledNodeIds: [],
+					extractionStarted: false,
+					diagnosticBatch: {
+						courseId: "course_1",
+						courseTitle: "Course 1",
+						runId: "run_1",
+						batchIndex: 3,
+						totalBatches: 4,
+						isLastBatch: true,
+					},
+				})}
+				onBackToToday={() => {}}
+			/>,
+		);
+		try {
+			const advance = document.querySelector('[data-testid="banner-diagnostic-advance"]');
+			assert.ok(advance);
+			assert.equal(advance!.textContent, "Complete diagnostic");
+			await act(async () => {
+				advance!.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
+			});
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			});
+			assert.deepEqual(posts, [{ action: "advance", courseId: "course_1" }]);
+			assert.equal(document.querySelector('[data-testid="banner-diagnostic-advance"]'), null);
+			assert.equal(
+				document.querySelector('[data-testid="banner-diagnostic-complete"]')?.textContent,
+				"Whole-course diagnostic complete.",
 			);
 		} finally {
 			await unmount(handle);

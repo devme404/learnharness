@@ -16,7 +16,6 @@ import {
 import Link from "next/link";
 import {
 	ArrowRightIcon,
-	BookOpenIcon,
 	CheckCircle2Icon,
 	Code2Icon,
 	DumbbellIcon,
@@ -171,8 +170,6 @@ export function SessionHeader({
 	phases,
 	studioOpen,
 	setStudioOpen,
-	effectiveStudioTab,
-	setStudioTab,
 	examActive,
 	handleToggleExam,
 	codeDefenseContext,
@@ -284,13 +281,13 @@ export function SessionHeader({
 	const hasPlan = Boolean(planTree);
 	const hasCodeDefense = Boolean(codeDefenseContext);
 	const hasPace = !sidecarKind && (!kind || kind === "teach") && !completedAt && Boolean(teachingPace && onChangePace);
-	const hasRecall = !sidecarKind && (!kind || kind === "teach");
 	const skipAvailable = !sidecarKind && canSkipProbe && Boolean(onSkipProbe);
 	const toolsInOverflow = !layout.inlineTools;
 	const paceInOverflow = hasPace && !layout.paceInline;
 	const skipInOverflow = skipAvailable && !layout.skipInline;
 	const scopeInOverflow = Boolean(scopeLabel) && !layout.scopeInline;
-	const hasOverflow = toolsInOverflow || paceInOverflow || skipInOverflow || scopeInOverflow;
+	// Exam mode always lives in the overflow menu, so More is always available.
+	const hasOverflow = true;
 	const showInlineScope = Boolean(scopeLabel) && layout.scopeInline;
 	const showPhaseChip = kind !== "practice" && !sidecarKind;
 	const phaseStatus = completedAt ? "Completed" : PHASE_LABEL[currentPhase];
@@ -298,9 +295,6 @@ export function SessionHeader({
 	useEffect(() => {
 		setMenuOpen(false);
 	}, [layout.density]);
-	useEffect(() => {
-		if (!hasOverflow) setMenuOpen(false);
-	}, [hasOverflow]);
 
 	const toolClass = (active: boolean, iconOnly: boolean) =>
 		cn(
@@ -314,14 +308,6 @@ export function SessionHeader({
 	const togglePlan = (event: ReactMouseEvent<HTMLButtonElement>) => {
 		blurAfterPointerClick(event);
 		setPlanOpen((open) => !open);
-	};
-	const toggleRecall = (event: ReactMouseEvent<HTMLButtonElement>) => {
-		blurAfterPointerClick(event);
-		if (studioOpen && effectiveStudioTab === "recall") setStudioOpen(false);
-		else {
-			setStudioTab("recall");
-			setStudioOpen(true);
-		}
 	};
 	const toggleDiff = (event: ReactMouseEvent<HTMLButtonElement>) => {
 		blurAfterPointerClick(event);
@@ -420,37 +406,6 @@ export function SessionHeader({
 					</button>
 				</Hint>
 			)}
-			{hasRecall && (
-				<Hint label="Recall" side="bottom">
-					<button
-						type="button"
-						data-testid="reading-summary-toggle"
-						aria-label="Recall"
-						aria-expanded={studioOpen && effectiveStudioTab === "recall"}
-						onClick={toggleRecall}
-						className={toolClass(studioOpen && effectiveStudioTab === "recall", !layout.labels)}
-					>
-						<BookOpenIcon className={TOOL_ICON} strokeWidth={1.6} aria-hidden />
-						{layout.labels && <span>Recall</span>}
-					</button>
-				</Hint>
-			)}
-			<button
-				type="button"
-				data-testid="exam-simulation-toggle"
-				aria-label="Exam mode"
-				aria-pressed={examActive}
-				title="Exam mode"
-				onClick={toggleExam}
-				className={cn(
-					HEADER_TOOL,
-					!layout.labels && "w-7 justify-center px-0",
-					examActive ? HEADER_TOOL_WARNING : HEADER_TOOL_IDLE,
-				)}
-			>
-				<LockIcon className="size-3 shrink-0" strokeWidth={1.6} aria-hidden />
-				{layout.labels && <span>{examActive ? "Exam On" : "Exam Mode"}</span>}
-			</button>
 			{hasCodeDefense && (
 				<Hint label="Code diff" side="bottom">
 					<button
@@ -656,6 +611,24 @@ export function SessionHeader({
 						{skippingProbe ? "Skipping…" : "Skip to teaching"}
 					</Button>
 				)}
+				{examActive && (
+					<button
+						type="button"
+						data-testid="exam-simulation-active-chip"
+						aria-label="Exit exam mode"
+						aria-pressed={true}
+						title="Exam mode is active — click to exit"
+						onClick={toggleExam}
+						className={cn(
+							HEADER_TOOL,
+							HEADER_TOOL_WARNING,
+							!layout.labels && "w-7 justify-center px-0",
+						)}
+					>
+						<LockIcon className="size-3 shrink-0" strokeWidth={1.6} aria-hidden />
+						{layout.labels && <span>Exam On</span>}
+					</button>
+				)}
 				{inlineToolRail}
 				{finishControl}
 				{hasOverflow && (
@@ -729,42 +702,6 @@ export function SessionHeader({
 										{planOpen && <span className="text-xs text-ink-tertiary">Open</span>}
 									</button>
 								)}
-								{hasRecall && (
-									<button
-										type="button"
-										data-session-menu-control=""
-										data-testid="reading-summary-toggle"
-										aria-label="Recall"
-										aria-expanded={studioOpen && effectiveStudioTab === "recall"}
-										onClick={(event) => {
-											toggleRecall(event);
-											setMenuOpen(false);
-										}}
-										className={menuClass(studioOpen && effectiveStudioTab === "recall")}
-									>
-										<BookOpenIcon className={TOOL_ICON} strokeWidth={1.6} aria-hidden />
-										<span className="min-w-0 flex-1 truncate">Recall</span>
-										{studioOpen && effectiveStudioTab === "recall" && (
-											<span className="text-xs text-ink-tertiary">Open</span>
-										)}
-									</button>
-								)}
-								<button
-									type="button"
-									data-session-menu-control=""
-									data-testid="exam-simulation-toggle"
-									aria-label="Exam mode"
-									aria-pressed={examActive}
-									onClick={() => {
-										toggleExam();
-										setMenuOpen(false);
-									}}
-									className={menuClass(examActive, examActive)}
-								>
-									<LockIcon className="size-3 shrink-0" strokeWidth={1.6} aria-hidden />
-									<span className="min-w-0 flex-1 truncate">Exam mode</span>
-									{examActive && <span className="text-xs">On</span>}
-								</button>
 								{hasCodeDefense && (
 									<button
 										type="button"
@@ -804,6 +741,30 @@ export function SessionHeader({
 								</button>
 							</div>
 						)}
+
+						<div
+							className={cn(
+								"flex flex-col gap-0.5 pt-1",
+								toolsInOverflow && "mt-1 border-t border-border-subtle",
+							)}
+						>
+							<button
+								type="button"
+								data-session-menu-control=""
+								data-testid="exam-simulation-toggle"
+								aria-label="Exam mode"
+								aria-pressed={examActive}
+								onClick={() => {
+									toggleExam();
+									setMenuOpen(false);
+								}}
+								className={menuClass(examActive, examActive)}
+							>
+								<LockIcon className="size-3 shrink-0" strokeWidth={1.6} aria-hidden />
+								<span className="min-w-0 flex-1 truncate">Exam mode</span>
+								{examActive && <span className="text-xs">On</span>}
+							</button>
+						</div>
 
 						{(paceInOverflow || skipInOverflow) && (
 							<div className="mt-1 flex flex-col gap-0.5 border-t border-border-subtle pt-1">
