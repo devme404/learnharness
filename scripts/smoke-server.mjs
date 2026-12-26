@@ -25,7 +25,7 @@
  * way, same day).
  */
 import { spawn } from "node:child_process";
-import { probeEnv, verifyDemoRuntime } from "./smoke-demo-runtime.mjs";
+import { verifyDemoRuntime } from "./smoke-demo-runtime.mjs";
 import { verifyProviderRuntime } from "./smoke-provider-runtime.mjs";
 import { createPluginSmokeFixture, verifyPluginServer } from "./smoke-plugin-runtime.mjs";
 import { verifyCorePlugins } from "./smoke-core-plugins.mjs";
@@ -34,14 +34,13 @@ import { createRequire } from "node:module";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as net from "node:net";
-import * as os from "node:os";
 import * as path from "node:path";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SOURCE_STANDALONE = path.join(ROOT, ".next", "standalone");
 const ISOLATED_MODE = process.argv.includes("--isolated");
 const BROWSER_MODE = process.argv.includes("--browser");
-let isolatedRoot;
 const ELECTRON_MODE = process.argv.includes("--electron");
 const RUNTIME = ELECTRON_MODE ? createRequire(import.meta.url)("electron") : process.execPath;
 
@@ -123,10 +122,13 @@ function postJson(url, body, timeoutMs = 60_000) {
 }
 
 async function main() {
+	const runtime = createIsolatedRuntime("dtudy-smoke-server");
+	try {
 	// Optional source-free proof: run a copy outside the checkout, so missing
 	// dependencies cannot resolve upward into development node_modules.
+	let isolatedRoot;
 	if (ISOLATED_MODE) {
-		isolatedRoot = fs.mkdtempSync(path.join(os.tmpdir(), "lh-isolated-server-"));
+		isolatedRoot = path.join(runtime.root, "isolated-server");
 		// Preserve Next's relative external-package links. cpSync otherwise
 		// rewrites them to absolute links back into the original checkout.
 		fs.cpSync(SOURCE_STANDALONE, path.join(isolatedRoot, "standalone"), { recursive: true, verbatimSymlinks: true });
@@ -142,17 +144,17 @@ async function main() {
 	verifyCompressionRuntime(standalone, RUNTIME);
 	const port = await freePort();
 	const url = `http://127.0.0.1:${port}`;
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-smoke-"));
-	const dataDir = path.join(home, "data");
-	const authFile = path.join(home, "auth.json");
-	fs.writeFileSync(authFile, "{}\n", "utf-8");
-	createPluginSmokeFixture(home);
+	const home = runtime.env.HOME;
+	const dataDir = runtime.env.LH_DATA_DIR;
+	const authFile = runtime.env.LH_AUTH_FILE;
+	fs.writeFileSync(authFile, "{}\n", { mode: 0o600 });
+	createPluginSmokeFixture(home, dataDir);
 	const imports = [];
 	if (ISOLATED_MODE) {
 		// Reject absolute import escapes as well as incidental upward resolution.
-		const guard = path.join(home, "payload-import-guard.mjs");
+		const guard = path.join(runtime.root, "payload-import-guard.mjs");
 		fs.writeFileSync(guard, `import {registerHooks} from 'node:module'; import {realpathSync} from 'node:fs'; import path from 'node:path'; import {fileURLToPath} from 'node:url';
-const roots = ${JSON.stringify([standalone, path.join(home, "data", "plugins")])}.map(p=>realpathSync(p));
+const roots = ${JSON.stringify([standalone, path.join(dataDir, "plugins")])}.map(p=>realpathSync(p));
 registerHooks({resolve(specifier,context,next){ const result=next(specifier,context); if(result.url.startsWith('file:')) { const file=realpathSync(fileURLToPath(result.url)); if(!roots.some(root=>file===root || file.startsWith(root+path.sep))) throw new Error('Import escaped standalone/plugin payload: '+file); } return result; }});`);
 		imports.push("--import", guard);
 	}
@@ -178,13 +180,14 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 	const child = spawn(RUNTIME, [...imports, server], {
 		cwd: standalone,
 		env: {
-			...probeEnv(process.env, home),
+			...runtime.env,
 			...(ELECTRON_MODE ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
 			NODE_ENV: "production",
 			PORT: String(port),
 			HOSTNAME: "127.0.0.1",
 			LH_DATA_DIR: dataDir,
 			LH_AUTH_FILE: authFile,
+			NEXT_TELEMETRY_DISABLED: "1",
 		},
 		stdio: ["ignore", "pipe", "pipe"],
 	});
@@ -266,10 +269,11 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 			`[smoke-server] derived index: materialized "${smokeChapter.title}" (${materialized.result.addedNodeIds?.length ?? 0} node(s))`,
 		);
 		await verifyCorePlugins({ root: ROOT, standalone, dataDirectory: dataDir, url });
-		await verifyPluginServer(url, home);
+		await verifyPluginServer(url, home, {}, dataDir);
 		if (BROWSER_MODE) {
 			const { verifyPluginBrowser } = await import("./smoke-plugin-browser.mjs");
-			const evidenceDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plugin-browser-evidence-"));
+			const evidenceDirectory = path.join(runtime.root, "plugin-browser-evidence");
+			fs.mkdirSync(evidenceDirectory, { recursive: true });
 			console.log("[smoke-server] browser evidence:", evidenceDirectory);
 			await verifyPluginBrowser(url, { scratchDirectory: evidenceDirectory });
 		}
@@ -277,11 +281,6 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 		failed = err;
 	} finally {
 		await kill();
-		try {
-			fs.rmSync(home, { recursive: true, force: true });
-		} catch {
-			/* best effort — it's under os.tmpdir() */
-		}
 	}
 
 	if (failed) {
@@ -290,11 +289,12 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 		throw failed;
 	}
 	console.log(`[smoke-server] smoke passed — the packaged server boots and serves${ISOLATED_MODE ? " outside the source checkout" : ""}${BROWSER_MODE ? ", including live plugin UI" : ""}.`);
+	} finally {
+		runtime.cleanup();
+	}
 }
 
 main().catch((err) => {
 	console.error(`[smoke-server] FAIL: ${err.message}`);
 	process.exitCode = 1;
-}).finally(() => {
-	if (isolatedRoot) fs.rmSync(isolatedRoot, { recursive: true, force: true });
 });

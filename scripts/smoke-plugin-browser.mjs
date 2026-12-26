@@ -19,6 +19,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
 import { PLUGIN_KNOWLEDGE_FIXTURE as KNOWLEDGE, PLUGIN_PICKER_SETTINGS_FIXTURE as PICKER_SETTINGS, PLUGIN_QUESTION_FIXTURE as QUESTION, PLUGIN_SESSION_FIXTURE as SESSION } from "./smoke-plugin-runtime.mjs";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
+import { isolatedBrowserArgs, isolatedBrowserEnv } from "./lib/isolated-browser.mjs";
 
 const PLUGIN = "/api/plugins/native-smoke";
 const VIEW = "/plugins/native-smoke/proof";
@@ -159,6 +161,7 @@ export async function verifyPluginBrowser(url, options = {}) {
 	const timeoutMs = options.timeoutMs ?? 30_000;
 	assert.ok(Number.isFinite(timeoutMs) && timeoutMs > 0, "timeoutMs must be positive");
 	const executablePath = await chromeExecutable(options.executablePath);
+	const runtime = createIsolatedRuntime("dtudy-b-pb");
 	const evidence = {
 		origin: base, executablePath, stage: "launch", console: [], pageErrors: [],
 		requests: [], responses: [], failedRequests: [], blockedRequests: [], expectedPickerReadAborts: [],
@@ -529,7 +532,9 @@ export async function verifyPluginBrowser(url, options = {}) {
 	try {
 		browser = await puppeteer.launch({
 			executablePath, headless: true,
-			args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--no-default-browser-check"],
+			env: isolatedBrowserEnv(runtime),
+			userDataDir: path.join(runtime.root, "browser-profile"),
+			args: isolatedBrowserArgs(["--no-default-browser-check"]),
 		});
 		page = await browser.newPage();
 		page.setDefaultTimeout(timeoutMs);
@@ -1648,6 +1653,7 @@ export async function verifyPluginBrowser(url, options = {}) {
 				await writeFile(path.join(options.scratchDirectory, "plugin-browser-evidence.json"), JSON.stringify(evidence, null, 2) + "\n");
 			} catch (error) { failed ??= error; }
 		}
+		runtime.cleanup();
 	}
 	if (failed) {
 		const diagnostic = {

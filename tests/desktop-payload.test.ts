@@ -40,6 +40,7 @@ function withPayload(test: (fixture: {
 	try {
 		seedAuthoringReferenceFixture(root);
 		write(path.join("scripts", "build-server.mjs"), source);
+		write("scripts/lib/build-coordination.mjs", fs.readFileSync(new URL("../scripts/lib/build-coordination.mjs", import.meta.url), "utf8"));
 		write("scripts/build-plugin-authoring.mjs", fs.readFileSync(new URL("../scripts/build-plugin-authoring.mjs", import.meta.url), "utf8"));
 		write("scripts/install-plugin-local.mjs", fs.readFileSync(new URL("../scripts/install-plugin-local.mjs", import.meta.url), "utf8"));
 		write("package.json", JSON.stringify({ version: "0.4.1" }));

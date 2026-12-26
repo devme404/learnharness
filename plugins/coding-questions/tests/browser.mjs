@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { createIsolatedRuntime } from "../../../scripts/lib/isolated-runtime.mjs";
+import { isolatedBrowserArgs } from "../../../scripts/lib/isolated-browser.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const built = path.join(root, "dist");
 const chrome = process.env.CHROME_PATH ?? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(file => fs.existsSync(file));
 if (!chrome) throw new Error("Set CHROME_PATH to a local Chrome/Chromium executable.");
-const evidence = fs.mkdtempSync(path.join(os.tmpdir(), "lh-coding-browser-"));
+const runtime = createIsolatedRuntime("dtudy-b-cq");
+const evidence = path.join(runtime.root, "evidence");
+fs.mkdirSync(evidence, { recursive: true });
 const html = `<!doctype html><html><head><link rel="stylesheet" href="/styles.css"><style>:root{--font-ui:ui-monospace,SFMono-Regular,monospace;--foreground:#e6e6e6;--muted-foreground:#8d8d8d}body{margin:30px;background:#141414;color:var(--foreground);font-family:var(--font-ui)}#editor,#answered-card{max-width:800px;margin-bottom:20px}#answered-heading,.practice-heading{display:flex;align-items:center;gap:8px;font-size:11px;margin-bottom:8px}#answered-header{display:inline-flex}#thinking{margin-top:8px;border-left:2px solid #434343;padding-left:14px;font-size:11px}#native-why{margin-top:8px}.native-why{padding:0;border:0;background:transparent;font-family:inherit;font-size:11px;line-height:1.4;font-weight:500;color:var(--muted-foreground);transition:color 150ms}.native-why:hover{color:var(--foreground)}</style></head><body><div id="editor"></div><section id="answered-card"><div id="answered-heading"><span>Coding question</span><span id="answered-header"></span></div><div id="answered"></div><div id="thinking">YOUR THINKING</div><div id="answered-footer"></div></section><div id="practice-history"></div><div id="native-why"><button class="native-why">Why</button></div><script type="module">
 import {activate} from '/main.js';
 let renderer,problemRenderer,formatGradingBadge,formatProcessingBadge,activeBadges=0,activeMarkdown=0,activeQuestions=0;
@@ -106,7 +109,7 @@ const server = http.createServer((req, res) => {
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 let browser;
 try {
-  browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(evidence, "profile"), args: ["--no-sandbox"] });
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true, env: { ...runtime.env }, userDataDir: path.join(runtime.root, "browser-profile"), args: isolatedBrowserArgs(["--no-sandbox"]) });
   const page = await browser.newPage();
   await page.setViewport({ width: 1100, height: 850 });
   const errors = [], requests = [];
@@ -712,4 +715,5 @@ try {
 } finally {
   if(browser)await browser.close();
   server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
+  runtime.cleanup();
 }

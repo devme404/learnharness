@@ -1,10 +1,15 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD, PHASE_PRODUCTION_SERVER } from "next/constants";
 import type { NextConfig } from "next";
 import { MAX_IMPORT_BODY_BYTES } from "./lib/notes-import-limits.ts";
+import { assertNoActiveBuildLock, assertProductionBuildAllowed, resolveTestDistDir } from "./scripts/lib/build-coordination.mjs";
 
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string; homepage: string };
 
-const nextConfig: NextConfig = {
+const baseConfig: NextConfig = {
 	// Public build metadata only; no new runtime Electron version API.
 	env: { LH_VERSION: pkg.version, LH_HOMEPAGE: pkg.homepage },
 	// Leave multipart headroom above the 25 MiB file allowance. This is a
@@ -139,5 +144,23 @@ const nextConfig: NextConfig = {
 		"@resvg/resvg-js", // native binding — same
 	],
 };
+
+export function createNextConfig({
+	root = ROOT,
+	env = process.env,
+	phase = PHASE_PRODUCTION_BUILD,
+}: { root?: string; env?: Record<string, string | undefined>; phase?: string } = {}): NextConfig {
+	if (phase === PHASE_PRODUCTION_BUILD) assertProductionBuildAllowed(root, { env });
+	else if (phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_SERVER) assertNoActiveBuildLock(root, { env });
+	// Private smoke outputs apply to dev servers and staged `next start` runs.
+	// Production builds and the standalone payload always use `.next`; no test
+	// path or build flag is serialized into the production server.
+	const testDistDir = phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_SERVER
+		? resolveTestDistDir(root, env.LH_TEST_DIST_DIR)
+		: undefined;
+	return { ...baseConfig, ...(testDistDir ? { distDir: testDistDir } : {}) };
+}
+
+const nextConfig = Object.assign((phase: string) => createNextConfig({ phase }), baseConfig);
 
 export default nextConfig;

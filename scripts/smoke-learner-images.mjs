@@ -9,19 +9,21 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import puppeteer from "puppeteer-core";
 import { boundedSmokeOperation, stopOwnedSmokeServer } from "./lib/owned-smoke-lifetime.mjs";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
+import { isolatedBrowserArgs } from "./lib/isolated-browser.mjs";
+import { createIsolatedNextWorkspace } from "./smoke-next-runtime.mjs";
 
 // This developer smoke needs detached POSIX groups to own descendant cleanup.
 if (process.platform === "win32") throw new Error("Learner-image UI smoke requires POSIX owned process groups");
-const root = path.resolve(import.meta.dirname, "..");
-const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lh364-ui-"));
-const data = path.join(home, "data");
+const runtime = createIsolatedRuntime("dtudy-b-li");
+const workspace = createIsolatedNextWorkspace(runtime, { label: "learner-images-workspace" });
+const home = runtime.env.HOME, data = runtime.env.LH_DATA_DIR, auth = runtime.env.LH_AUTH_FILE;
 fs.mkdirSync(path.join(data, "chats"), { recursive: true });
-fs.writeFileSync(path.join(home, "auth.json"), "{}");
+fs.writeFileSync(auth, "{}");
 const require = createRequire(import.meta.url);
 const { getFontAxes } = require("next/dist/compiled/@next/font/dist/google/get-font-axes.js");
 const { getGoogleFontsUrl } = require("next/dist/compiled/@next/font/dist/google/get-google-fonts-url.js");
@@ -75,8 +77,8 @@ const listener = net.createServer(); listener.listen(0, "127.0.0.1"); await once
 const port = listener.address().port; await new Promise(resolve => listener.close(resolve));
 assert.ok(port !== 3000 && port !== 3100 && (port < 3102 || port > 3109), "Smoke must stay off reserved app ports");
 const origin = `http://127.0.0.1:${port}`;
-const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, LH_DATA_DIR: data, LH_AUTH_FILE: path.join(home, "auth.json"), NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
-const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+const env = { ...runtime.env, NODE_ENV: "development", LH_DATA_DIR: data, LH_AUTH_FILE: auth, NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
+const server = spawn(process.execPath, [workspace.nextBin, "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: workspace.dir, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 let logs = "";
 server.stdout.on("data", chunk => { logs += chunk; }); server.stderr.on("data", chunk => { logs += chunk; });
 let browser;
@@ -88,7 +90,7 @@ try {
 		const ready = () => { if (logs.includes("Ready in")) { clearTimeout(timeout); server.stdout.off("data", ready); resolve(); } };
 		server.stdout.on("data", ready); server.once("exit", code => { clearTimeout(timeout); reject(new Error(`server exited ${code}`)); }); ready();
 	});
-	browser = await puppeteer.launch({ executablePath: process.env.LH_TEST_CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true, protocolTimeout: 30000, userDataDir: path.join(home, "browser"), env, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+	browser = await puppeteer.launch({ executablePath: process.env.LH_TEST_CHROME || process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true, protocolTimeout: 30000, userDataDir: path.join(home, "browser"), env, args: isolatedBrowserArgs() });
 	page = await browser.newPage(); page.setDefaultTimeout(30000);
 	page.on("pageerror", error => errors.push(error.message));
 	await page.setRequestInterception(true);
@@ -367,6 +369,9 @@ try {
 	]);
 	server.stdout.destroy(); server.stderr.destroy();
 	const failed = cleanup.find(result => result.status === "rejected");
-	if (failed) { console.error(`Cleanup incomplete; preserving scratch ${home}`); throw failed.reason; }
-	fs.rmSync(home, { recursive: true, force: true });
+	try {
+		if (failed) { console.error("Cleanup incomplete"); throw failed.reason; }
+	} finally {
+		runtime.cleanup();
+	}
 }

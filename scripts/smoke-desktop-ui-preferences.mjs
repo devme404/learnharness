@@ -5,13 +5,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
 
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -74,8 +74,10 @@ const probe = `(() => {
 				liveActive: panel.getSnapshot().active, browserUnchanged: localStorage.getItem(browserKey) === poison };
 		};
 })();`;
-const scratch = await mkdtemp(path.join(os.tmpdir(), "lh-ui-preferences-smoke-"));
-const home = path.join(scratch, "home"), profile = path.join(scratch, "profile"), temp = path.join(scratch, "tmp");
+const runtime = createIsolatedRuntime("dtudy-b-pref");
+const scratch = runtime.root;
+const home = runtime.env.HOME, profile = path.join(scratch, "profile");
+const dataDir = runtime.env.LH_DATA_DIR, authFile = runtime.env.LH_AUTH_FILE;
 const servers = [];
 async function serve() {
 	const server = createServer((request, response) => {
@@ -87,13 +89,12 @@ async function serve() {
 	return `http://127.0.0.1:${server.address().port}`;
 }
 async function run(origin, phase, launcher) {
-	const pass = ["PATH", "SystemRoot", "SYSTEMROOT", "WINDIR", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"];
-	const env = Object.fromEntries(pass.filter(key => process.env[key]).map(key => [key, process.env[key]]));
+	const pass = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"];
+	const display = Object.fromEntries(pass.filter(key => process.env[key]).map(key => [key, process.env[key]]));
 	const child = spawn(require("electron"), [launcher], {
 		cwd: root, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
-		env: { ...env, HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, XDG_CONFIG_HOME: home,
-			TMPDIR: temp, TMP: temp, TEMP: temp, LH_DATA_DIR: path.join(scratch, "data"), LH_AUTH_FILE: path.join(scratch, "auth.json"),
-			LH_DEV_URL: origin, LH_PROBE_PHASE: phase },
+		env: { ...runtime.env, ...display, LH_DATA_DIR: dataDir, LH_AUTH_FILE: authFile,
+			LH_DEV_URL: origin, LH_PROBE_PHASE: phase, NODE_ENV: "production" },
 	});
 	let output = "";
 	for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => { output = (output + chunk).slice(-18000); });
@@ -110,8 +111,8 @@ async function run(origin, phase, launcher) {
 	} finally { clearTimeout(timeout); }
 }
 try {
-	await Promise.all([home, profile, `${profile}-dev`, temp, path.join(scratch, "data"), path.join(scratch, "session"), path.join(scratch, "crashes")].map(dir => mkdir(dir)));
-	await writeFile(path.join(scratch, "auth.json"), "{}");
+	await Promise.all([profile, `${profile}-dev`, path.join(scratch, "session"), path.join(scratch, "crashes")].map(dir => mkdir(dir, { recursive: true, mode: 0o700 })));
+	await writeFile(authFile, "{}\n", { mode: 0o600 });
 	const launcher = path.join(scratch, "launcher.cjs");
 	await writeFile(launcher, `const { app, session } = require('electron');
 		app.setPath('home', ${JSON.stringify(home)});
@@ -166,5 +167,5 @@ try {
 	console.log("Real Electron: cold synchronous open, hide and close survived immediate normal quit across origins; unrelated view unchanged.");
 } finally {
 	await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
-	await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+	runtime.cleanup();
 }

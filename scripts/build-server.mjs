@@ -14,9 +14,16 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { validateCorePackages } from "./build-core-plugins.mjs";
 import { buildPluginAuthoring } from "./build-plugin-authoring.mjs";
+import { acquireBuildLock, assertNoActiveCheckoutDev } from "./lib/build-coordination.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const STANDALONE = path.join(ROOT, ".next", "standalone");
+
+// Payload curation rewrites .next/standalone; refuse while a checkout dev or
+// another build owns the shared outputs.
+assertNoActiveCheckoutDev(ROOT);
+const buildLock = acquireBuildLock(ROOT, { kind: "build-server" });
+assertNoActiveCheckoutDev(ROOT);
 
 const copyTree = (from, to) => {
 	fs.cpSync(from, to, { recursive: true });
@@ -262,3 +269,4 @@ if (exists(hashedModules) && fs.readdirSync(hashedModules).some((name) => name.s
 
 console.log(`[build-server] verified ${requiredAssetCount} required runtime files (core packages validated separately)`);
 console.log("[build-server] server payload ready:", STANDALONE);
+buildLock.release();

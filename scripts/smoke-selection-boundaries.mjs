@@ -1,11 +1,12 @@
 /** Run with `node --test scripts/smoke-selection-boundaries.mjs` (optional CHROME_PATH). */
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import puppeteer from "puppeteer-core";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
+import { isolatedBrowserArgs, isolatedBrowserEnv } from "./lib/isolated-browser.mjs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Streamdown } from "streamdown";
@@ -27,11 +28,11 @@ test("Chromium Range boundaries use the same tutor chunks for text and Markdown"
 	const require = createRequire(import.meta.url);
 	const turndown = moduleUrl(await readFile(require.resolve("turndown/lib/turndown.browser.es.js"), "utf8"));
 	const markdown = await browserModule("components/selection-markdown.ts", code => code.replace('"./selection-text"', JSON.stringify(selection)).replace('"turndown"', JSON.stringify(turndown)));
-	const home = await mkdtemp(path.join(tmpdir(), "lh-selection-range-"));
+	const runtime = createIsolatedRuntime("dtudy-b-sb");
 	let browser;
 	try {
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-			env: { PATH: process.env.PATH, HOME: home, TMPDIR: home }, userDataDir: home, headless: true, pipe: true, args: ["--disable-background-networking"] });
+			env: isolatedBrowserEnv(runtime), userDataDir: path.join(runtime.root, "browser-profile"), headless: true, pipe: true, args: isolatedBrowserArgs() });
 		const page = await browser.newPage();
 		const table = "| Key |\n| --- |\n| **highlight** |";
 		const fence = "```demo\n| literal |\n7) literal code\n```";
@@ -169,6 +170,6 @@ test("Chromium Range boundaries use the same tutor chunks for text and Markdown"
 		});
 	} finally {
 		await browser?.close();
-		await rm(home, { recursive: true, force: true });
+		runtime.cleanup();
 	}
 });

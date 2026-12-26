@@ -9,23 +9,18 @@ import { once } from "node:events";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import { createRequire } from "node:module";
-import * as os from "node:os";
 import * as path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
 
 export function verifyCompressionRuntime(root, runtime = process.execPath) {
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-compression-runtime-"));
+	const isolated = createIsolatedRuntime("dtudy-compression-runtime");
 	try {
-		for (const dir of ["data", "tmp"]) fs.mkdirSync(path.join(home, dir));
-		fs.writeFileSync(path.join(home, "auth.json"), "{}\n", { mode: 0o600 });
-		// Allowlist rather than inherit credentials, Node preloads, or app settings.
-		const env = Object.fromEntries(["PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT"].flatMap(key =>
-			process.env[key] === undefined ? [] : [[key, process.env[key]]]));
+		fs.writeFileSync(isolated.env.LH_AUTH_FILE, "{}\n", { mode: 0o600 });
 		const result = spawnSync(runtime, [fileURLToPath(import.meta.url), "--probe", path.resolve(root)], {
-			cwd: home,
-			env: { ...env, HOME: home, USERPROFILE: home, TMPDIR: path.join(home, "tmp"), TEMP: path.join(home, "tmp"), TMP: path.join(home, "tmp"),
-				LH_DATA_DIR: path.join(home, "data"), LH_AUTH_FILE: path.join(home, "auth.json"), NODE_ENV: "production", ELECTRON_RUN_AS_NODE: "1", NEXT_TELEMETRY_DISABLED: "1" },
+			cwd: isolated.env.HOME,
+			env: { ...isolated.env, NODE_ENV: "production", ELECTRON_RUN_AS_NODE: "1", NEXT_TELEMETRY_DISABLED: "1" },
 			encoding: "utf8", timeout: 30_000, maxBuffer: 128 * 1024,
 		});
 		assert.equal(result.error, undefined, `compression probe failed: ${result.error?.message}`);
@@ -35,7 +30,7 @@ export function verifyCompressionRuntime(root, runtime = process.execPath) {
 		console.log(`[compression-runtime] passed (${report.node}): gzip Node/Web, identity, no-transform, disconnect`);
 		return report;
 	} finally {
-		fs.rmSync(home, { recursive: true, force: true });
+		isolated.cleanup();
 	}
 }
 

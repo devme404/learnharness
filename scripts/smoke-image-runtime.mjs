@@ -9,20 +9,20 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
-import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { deflateSync } from "node:zlib";
-import { formatProbeError, probeEnv } from "./smoke-demo-runtime.mjs";
+import { formatProbeError } from "./smoke-demo-runtime.mjs";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
 
 export function verifyImageRuntime(standalone, runtime = process.execPath) {
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-image-runtime-"));
+	const isolated = createIsolatedRuntime("dtudy-image-runtime");
 	try {
-		fs.writeFileSync(path.join(home, "auth.json"), "{}\n", { mode: 0o600 });
+		fs.writeFileSync(isolated.env.LH_AUTH_FILE, "{}\n", { mode: 0o600 });
 		const result = spawnSync(runtime, [fileURLToPath(import.meta.url), "--probe", path.resolve(standalone)], {
-			cwd: home,
-			env: { ...probeEnv(process.env, home), ELECTRON_RUN_AS_NODE: "1" },
+			cwd: isolated.env.HOME,
+			env: { ...isolated.env, NODE_ENV: "production", ELECTRON_RUN_AS_NODE: "1" },
 			encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL", maxBuffer: 128 * 1024,
 		});
 		if (result.status !== 0 || result.error) {
@@ -30,7 +30,7 @@ export function verifyImageRuntime(standalone, runtime = process.execPath) {
 		}
 		assert.match(result.stdout, /Photon in-process and worker resizing passed/, "probe exited without success marker");
 		process.stdout.write(result.stdout);
-	} finally { fs.rmSync(home, { recursive: true, force: true }); }
+	} finally { isolated.cleanup(); }
 }
 
 // Self-contained so the eval worker can install the SAME guards using only

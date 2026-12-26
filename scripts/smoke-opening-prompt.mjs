@@ -9,14 +9,17 @@ import { once } from "node:events";
 import fs from "node:fs";
 import net from "node:net";
 import { createRequire } from "node:module";
-import os from "node:os";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
+import { isolatedBrowserArgs } from "./lib/isolated-browser.mjs";
+import { createIsolatedNextWorkspace } from "./smoke-next-runtime.mjs";
 
-const root = path.resolve(import.meta.dirname, "..");
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh154-ui-"));
-fs.mkdirSync(path.join(home, "data"));
-fs.writeFileSync(path.join(home, "auth.json"), "{}\n");
+const runtime = createIsolatedRuntime("dtudy-b-op");
+const workspace = createIsolatedNextWorkspace(runtime, { label: "opening-prompt-workspace" });
+const home = runtime.env.HOME, data = runtime.env.LH_DATA_DIR, authFile = runtime.env.LH_AUTH_FILE;
+fs.mkdirSync(data, { recursive: true });
+fs.writeFileSync(authFile, "{}\n");
 // Next's supported font fixture avoids external font downloads in this check.
 const require = createRequire(import.meta.url);
 const { getFontAxes } = require("next/dist/compiled/@next/font/dist/google/get-font-axes.js");
@@ -33,13 +36,13 @@ const port = listener.address().port;
 await new Promise(resolve => listener.close(resolve));
 const origin = `http://127.0.0.1:${port}`;
 const env = {
-	PATH: process.env.PATH, HOME: home, TMPDIR: home, NODE_ENV: "development",
-	LH_DATA_DIR: path.join(home, "data"), LH_AUTH_FILE: path.join(home, "auth.json"),
-	LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1",
+	...runtime.env, NODE_ENV: "development",
+	LH_DATA_DIR: data, LH_AUTH_FILE: authFile,
+	NEXT_TELEMETRY_DISABLED: "1",
 	NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs"),
 };
-const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], {
-	cwd: root, env, stdio: ["ignore", "pipe", "pipe"],
+const server = spawn(process.execPath, [workspace.nextBin, "dev", "--hostname", "127.0.0.1", "--port", String(port)], {
+	cwd: workspace.dir, env, stdio: ["ignore", "pipe", "pipe"],
 });
 let logs = "";
 const capture = data => { logs = (logs + data).slice(-24000); };
@@ -57,9 +60,9 @@ try {
 		ready();
 	});
 	browser = await puppeteer.launch({
-		executablePath: process.env.LH_TEST_CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+		executablePath: process.env.LH_TEST_CHROME || process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 		headless: true, pipe: true, userDataDir: path.join(home, "browser"), env,
-		args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"],
+		args: isolatedBrowserArgs(),
 	});
 	page = await browser.newPage();
 	page.setDefaultTimeout(45000);
@@ -402,7 +405,7 @@ try {
 	assert.equal(posts.at(-1).input.text, "marker opening");
 	checks.push("graph-marker-only record still receives opening text");
 	// A real persisted user prevents delivery and cleans a stale copy on mount.
-	const chatFile = path.join(home, "data", "chats", `${markerId}.json`);
+	const chatFile = path.join(data, "chats", `${markerId}.json`);
 	const record = JSON.parse(fs.readFileSync(chatFile, "utf8"));
 	record.messages.push({ id: "confirmed_fixture", role: "user", content: "already received", timestamp: Date.now() });
 	fs.writeFileSync(chatFile, JSON.stringify(record));
@@ -431,10 +434,15 @@ try {
 	console.error(JSON.stringify({ checks, errors, url: page?.url(), dom: await page?.evaluate(() => ({ inputs: [...document.querySelectorAll('[data-file-path-input]')].map(e => ({ length: [...e.childNodes].map(n => n.nodeType === 1 ? n.getAttribute('data-file-path-source') ?? n.textContent : n.textContent).join('').length, placeholder: e.getAttribute('data-placeholder') })), buttons: [...document.querySelectorAll('button[aria-label="Send"], button[aria-label="Start session"]')].map(e => ({ disabled: e.disabled, label: e.getAttribute('aria-label') })), alerts: [...document.querySelectorAll('[role="alert"]')].map(e => e.textContent), failStorage: window.failOpeningStorage, text: document.body.innerText.slice(-1200) })).catch(() => null) }, null, 2));
 	console.error(logs); process.exitCode = 1;
 } finally {
-	await browser?.close();
-	const exited = once(server, "exit");
-	server.kill("SIGTERM");
-	const killTimer = setTimeout(() => server.kill("SIGKILL"), 5000); killTimer.unref();
-	await exited; clearTimeout(killTimer);
-	fs.rmSync(home, { recursive: true, force: true });
+	try {
+		await browser?.close();
+		if (server && server.exitCode === null && server.signalCode === null) {
+			const exited = once(server, "exit");
+			server.kill("SIGTERM");
+			const killTimer = setTimeout(() => server.kill("SIGKILL"), 5000); killTimer.unref();
+			await exited; clearTimeout(killTimer);
+		}
+	} finally {
+		runtime.cleanup();
+	}
 }

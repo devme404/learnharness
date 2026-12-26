@@ -86,6 +86,8 @@ test("all supported development/build entry points stage core packages", () => {
 	const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 	assert.equal(pkg.scripts["plugins:build-core"], "node scripts/build-core-plugins.mjs");
 	assert.equal(pkg.scripts["plugins:build-authoring"], "node scripts/build-plugin-authoring.mjs");
-	for (const command of ["dev", "build"]) assert.match(pkg.scripts[command], /npm run plugins:build-core && npm run plugins:build-authoring && next /);
-	assert.match(pkg.scripts["desktop:dev"], /npm run dev/); assert.match(pkg.scripts["desktop:dist"], /npm run build/);
+	assert.match(pkg.scripts.dev, /npm run plugins:build-core && npm run plugins:build-authoring && next dev /);
+	assert.equal(pkg.scripts.build, "node scripts/build-app.mjs");
+	assert.match(pkg.scripts["desktop:dev"], /npm run dev/);
+	assert.equal(pkg.scripts["desktop:dist"], "node scripts/build-desktop-dist.mjs");
 });

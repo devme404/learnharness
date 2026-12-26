@@ -12,23 +12,27 @@ import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import http from "node:http";
 import { createRequire, registerHooks } from "node:module";
-import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
 
 /** @param {Record<string, string | undefined>} env @param {string} home @returns {Record<string, string | undefined>} */
 export function probeEnv(env, home) {
 	const clean = Object.fromEntries(Object.entries(env).filter(([key]) =>
 		!/KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL/i.test(key) &&
+		!/PROXY/i.test(key) &&
 		!/^(AWS_|GOOGLE_|GCLOUD_|CLOUDSDK_|AZURE_|ANTHROPIC_|OPENAI_|OPENROUTER_|GEMINI_)/.test(key) &&
-		!["NODE_OPTIONS", "NODE_PATH", "LH_DEV_URL", "ELECTRON_RUN_AS_NODE"].includes(key)));
+		!["NODE_OPTIONS", "NODE_PATH", "LH_DEV_URL", "ELECTRON_RUN_AS_NODE", "PERSONAL_SYSTEM_PORT"].includes(key)));
 	return {
 		...clean,
 		HOME: home, USERPROFILE: home,
 		APPDATA: path.join(home, "config"), LOCALAPPDATA: path.join(home, "local"),
-		XDG_CONFIG_HOME: path.join(home, "config"), XDG_CACHE_HOME: path.join(home, "cache"),
+		TMPDIR: path.join(home, "tmp"), TMP: path.join(home, "tmp"), TEMP: path.join(home, "tmp"),
+		XDG_DATA_HOME: path.join(home, "xdg-data"), XDG_CONFIG_HOME: path.join(home, "config"),
+		XDG_CACHE_HOME: path.join(home, "cache"), XDG_RUNTIME_DIR: path.join(home, "xdg-runtime"),
 		LH_DATA_DIR: path.join(home, "data"), LH_AUTH_FILE: path.join(home, "auth.json"),
-		LH_IGNORE_ENV_KEYS: "1", NODE_ENV: "production",
+		LH_IGNORE_ENV_KEYS: "1", LH_ISOLATED_RUNTIME: "1",
+		NODE_ENV: "production",
 	};
 }
 
@@ -49,13 +53,13 @@ export function formatProbeError(error, depth = 0) {
 }
 
 export function verifyDemoRuntime(standalone, runtime = process.execPath, browser = false, { pdf = false } = {}) {
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-demo-runtime-"));
+	const isolated = createIsolatedRuntime("dtudy-demo-runtime");
 	const payload = path.resolve(standalone);
 	try {
-		fs.writeFileSync(path.join(home, "auth.json"), "{}\n", { mode: 0o600 });
+		fs.writeFileSync(isolated.env.LH_AUTH_FILE, "{}\n", { mode: 0o600 });
 		const result = spawnSync(runtime, [fileURLToPath(import.meta.url), "--probe", payload, ...(browser ? ["--browser"] : []), ...(pdf ? ["--pdf"] : [])], {
-			cwd: pdf ? payload : home,
-			env: { ...probeEnv(process.env, home), ELECTRON_RUN_AS_NODE: "1" },
+			cwd: pdf ? payload : isolated.env.HOME,
+			env: { ...isolated.env, NODE_ENV: "production", ELECTRON_RUN_AS_NODE: "1" },
 			encoding: "utf8", timeout: 60_000, maxBuffer: 128 * 1024,
 		});
 		if (result.status !== 0 || result.error) {
@@ -64,7 +68,7 @@ export function verifyDemoRuntime(standalone, runtime = process.execPath, browse
 		if (pdf) assert.match(result.stdout, /packaged PDF render passed/, "PDF runtime probe exited without proof");
 		process.stdout.write(result.stdout);
 	} finally {
-		fs.rmSync(home, { recursive: true, force: true });
+		isolated.cleanup();
 	}
 }
 
@@ -196,6 +200,7 @@ export async function stopBrowserService(helper) {
 
 async function browserProbe(puppeteer) {
 	assert.ok(process.versions.electron, "--browser requires a packaged Electron --runtime binary");
+	assert.equal(process.env.LH_ISOLATED_RUNTIME, "1", "browser probe requires the isolated runtime environment");
 	const home = process.env.HOME;
 	const env = { ...process.env };
 	delete env.ELECTRON_RUN_AS_NODE;
@@ -203,6 +208,7 @@ async function browserProbe(puppeteer) {
 	const helper = spawn(process.execPath, [
 		"--browser-service", `--user-data-dir=${path.join(home, "browser-profile")}`,
 		"--disable-background-networking", "--disable-component-update", "--no-proxy-server",
+		"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
 		// Hosted Linux runners disallow Chromium's unprivileged sandbox.
 		...(process.platform === "linux" ? ["--no-sandbox"] : []),
 	], { cwd: home, env, stdio: ["ignore", "pipe", "pipe", "ipc"] });

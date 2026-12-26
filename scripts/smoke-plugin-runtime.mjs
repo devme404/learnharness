@@ -25,8 +25,8 @@ export const PLUGIN_SESSION_FIXTURE = Object.freeze({
 	pathText: "./fixture-attached.png",
 });
 
-export function createPluginSmokeFixture(home) {
-	const pluginRoot = path.join(home, "data", "plugins", "native-smoke");
+export function createPluginSmokeFixture(home, dataDirectory = path.join(home, "data")) {
+	const pluginRoot = path.join(dataDirectory, "plugins", "native-smoke");
 	const directory = path.join(pluginRoot, "dist");
 	fs.mkdirSync(path.join(directory, "assets"), { recursive: true });
 	fs.writeFileSync(path.join(directory, "manifest.json"), JSON.stringify({
@@ -536,7 +536,7 @@ export function activate(ctx) {
 	// Separate frontend-only custom Settings page: preserve native-smoke's
 	// existing schema registration/update-handle proof, without host injection.
 	const settingsFixture = PLUGIN_PICKER_SETTINGS_FIXTURE;
-	const settingsDirectory = path.join(home, "data", "plugins", settingsFixture.id, "dist");
+	const settingsDirectory = path.join(dataDirectory, "plugins", settingsFixture.id, "dist");
 	fs.mkdirSync(path.join(settingsDirectory, "assets"), { recursive: true });
 	fs.writeFileSync(path.join(settingsDirectory, "manifest.json"), JSON.stringify({
 		apiVersion: 1, id: settingsFixture.id, name: settingsFixture.name,
@@ -556,7 +556,7 @@ export function activate(ctx) {
 	// the separate question proof later generates scripted offline native turns.
 	// No external provider calls, accounts, or personal learning data are used.
 	// Browser proof exercises the SAME shared Markdown/tool surfaces as lessons.
-	const chats = path.join(home, "data", "chats");
+	const chats = path.join(dataDirectory, "chats");
 	fs.mkdirSync(chats, { recursive: true });
 	fs.writeFileSync(path.join(chats, "chat_plugin_smoke.json"), JSON.stringify({
 		version: 1, id: "chat_plugin_smoke", title: "Plugin transcript proof",
@@ -616,9 +616,9 @@ export function activate(ctx) {
 		settings: { model: { provider: "custom", id: session.model } }, messages: [],
 	}, null, 2));
 	// Inert graph truth is seeded by the HOST fixture before boot, never by
-	// plugin code. The caller must set LH_DATA_DIR to this disposable home/data
+	// plugin code. The caller must set LH_DATA_DIR to this disposable dataDirectory
 	// (as smoke-server.mjs does). Exclusive writes refuse existing graph data.
-	const graph = path.join(home, "data", "graph");
+	const graph = path.join(dataDirectory, "graph");
 	fs.mkdirSync(graph, { recursive: true });
 	const fixture = PLUGIN_KNOWLEDGE_FIXTURE;
 	const createdAt = "2026-11-01T00:00:00.000Z";
@@ -633,8 +633,8 @@ export function activate(ctx) {
 	return pluginRoot;
 }
 
-export async function verifyPluginServer(url, home, headers = {}) {
-	const directory = path.join(home, "data", "plugins", "native-smoke");
+export async function verifyPluginServer(url, home, headers = {}, dataDirectory = path.join(home, "data")) {
+	const directory = path.join(dataDirectory, "plugins", "native-smoke");
 	const activated = path.join(directory, "data", "activated.txt");
 	const disabled = path.join(directory, "data", "disabled.txt");
 	const jsonRequest = async (route, method, body, expected = 200) => {
@@ -650,7 +650,7 @@ export async function verifyPluginServer(url, home, headers = {}) {
 	await jsonRequest("/api/plugins", "PUT", { enabled: true });
 	await jsonRequest("/api/plugins/native-smoke", "PUT", { enabled: true });
 	const proof = await jsonRequest("/api/plugins/native-smoke/call", "POST", { operation: "proof", input: "packaged-runtime" });
-	if (proof.result?.answer !== "packaged-runtime" || !proof.result.node || proof.result.data !== path.join(directory, "data") || proof.result.learning !== path.join(home, "data")) throw new Error("Native backend/context/bridge proof failed");
+	if (proof.result?.answer !== "packaged-runtime" || !proof.result.node || proof.result.data !== path.join(directory, "data") || proof.result.learning !== dataDirectory) throw new Error("Native backend/context/bridge proof failed");
 	if (!fs.existsSync(activated)) throw new Error("Native backend did not activate");
 	const admission = await jsonRequest("/api/plugins/native-smoke/call", "POST", { operation: "admission-status" });
 	if (admission.result?.tasks?.length !== 0 || admission.result?.counts?.requests !== 0 || admission.result?.counts?.active !== 0) throw new Error("Plugin activation must not automatically start worker/model requests");

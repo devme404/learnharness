@@ -8,7 +8,7 @@
     "sdk": "node ../../scripts/build-plugin-types.mjs .sdk",
     "build": "node scripts/build.mjs",
     "typecheck": "node ../../node_modules/typescript/bin/tsc --noEmit",
-    "test": "node ../../node_modules/tsx/dist/cli.mjs --test tests/*.test.ts",
+    "test": "node ../../node_modules/tsx/dist/cli.mjs --import ../../tests/setup/isolated-data.ts --test tests/*.test.ts",
     "test:browser": "node tests/browser.mjs"
   },
   "dependencies": {

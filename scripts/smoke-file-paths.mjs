@@ -9,12 +9,16 @@ import { once } from "node:events";
 import fs from "node:fs";
 import net from "node:net";
 import { createRequire } from "node:module";
-import os from "node:os";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
+import { isolatedBrowserArgs } from "./lib/isolated-browser.mjs";
+import { createIsolatedNextWorkspace } from "./smoke-next-runtime.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-file-paths-"));
+const runtime = createIsolatedRuntime("dtudy-b-fp");
+const workspace = createIsolatedNextWorkspace(runtime, { label: "file-paths-workspace" });
+const home = runtime.env.HOME, dataDir = runtime.env.LH_DATA_DIR, authFile = runtime.env.LH_AUTH_FILE;
 const require = createRequire(import.meta.url);
 const checks = [];
 const errors = [];
@@ -176,7 +180,7 @@ function seedChatFixtures() {
 	];
 	for (const record of records) {
 		record.messages.unshift({ id: "sent_user", role: "user", content: "Attached `/synthetic/transcript notes.pdf`", timestamp: 0 });
-		fs.writeFileSync(path.join(home, "data", "chats", `${record.id}.json`), JSON.stringify({ version: 1, title: `Synthetic ${record.id}`, createdAt: "2026-10-28T00:00:00.000Z", updatedAt: "2026-10-28T00:00:00.000Z", ...record }));
+		fs.writeFileSync(path.join(dataDir, "chats", `${record.id}.json`), JSON.stringify({ version: 1, title: `Synthetic ${record.id}`, createdAt: "2026-10-28T00:00:00.000Z", updatedAt: "2026-10-28T00:00:00.000Z", ...record }));
 	}
 }
 async function foldDock(target, barSelector) {
@@ -200,21 +204,21 @@ async function foldDock(target, barSelector) {
 }
 
 try {
-	fs.mkdirSync(path.join(home, "data", "chats"), { recursive: true });
-	fs.writeFileSync(path.join(home, "auth.json"), "{}\n");
+	fs.mkdirSync(path.join(dataDir, "chats"), { recursive: true });
+	fs.writeFileSync(authFile, "{}\n");
 	seedChatFixtures();
 	const { getFontAxes } = require("next/dist/compiled/@next/font/dist/google/get-font-axes.js");
 	const { getGoogleFontsUrl } = require("next/dist/compiled/@next/font/dist/google/get-google-fonts-url.js");
 	const fonts = Object.fromEntries(["JetBrains Mono", "Source Sans 3"].map(family => [getGoogleFontsUrl(family, getFontAxes(family, ["variable"], ["normal"]), "swap"), `@font-face { font-family: '${family}'; src: local('Arial'); font-weight: 100 900; }`]));
 	fs.writeFileSync(path.join(home, "fonts.cjs"), `module.exports = ${JSON.stringify(fonts)};\n`);
 	const port = await freePort(); origin = `http://127.0.0.1:${port}`;
-	const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, NODE_ENV: "development", LH_DATA_DIR: path.join(home, "data"), LH_AUTH_FILE: path.join(home, "auth.json"), LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
-	const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] }); children.push(server);
+	const env = { ...runtime.env, NODE_ENV: "development", LH_DATA_DIR: dataDir, LH_AUTH_FILE: authFile, NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
+	const server = spawn(process.execPath, [workspace.nextBin, "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: workspace.dir, env, stdio: ["ignore", "pipe", "pipe"] }); children.push(server);
 	const captureServer = data => { serverLogs = (serverLogs + data).slice(-28000); };
 	server.stdout.on("data", captureServer); server.stderr.on("data", captureServer);
 	await startup(server, () => serverLogs, /Ready in/);
 	if (!process.argv.includes("--desktop-only")) {
-	const chrome = await puppeteer.launch({ executablePath: process.env.LH_TEST_CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true, userDataDir: path.join(home, "chrome-profile"), env, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] }); browsers.push(chrome);
+	const chrome = await puppeteer.launch({ executablePath: process.env.LH_TEST_CHROME || process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true, userDataDir: path.join(home, "chrome-profile"), env, args: isolatedBrowserArgs() }); browsers.push(chrome);
 	page = await chrome.newPage(); await page.setViewport({ width: 1280, height: 900 }); await instrument(page);
 	await chrome.defaultBrowserContext().overridePermissions(origin, ["clipboard-read", "clipboard-write", "clipboard-sanitized-write"]);
 	const token = "`/synthetic/course notes.pdf`";
@@ -407,7 +411,7 @@ try {
 	assert.equal(posts.length, beforeDesktopDrop, "actual OS-backed desktop drop must stage only");
 	assert.equal(await desktopPage.$('[role="status"]'), null, "successful desktop attachment has no confirmation bubble");
 	assert.ok(fs.existsSync(fixturePath));
-	assert.deepEqual(fs.readdirSync(path.join(home, "data")).filter(name => /upload|attachment/i.test(name)), []);
+	assert.deepEqual(fs.readdirSync(dataDir).filter(name => /upload|attachment/i.test(name)), []);
 	checks.push("Actual Electron production preload: Puppeteer-selected OS-backed File resolves exact Unicode/backtick full path; virtual File returns empty; real DataTransfer drop inserts at caret without submit or file reads");
 	assert.deepEqual(errors, []);
 	console.log(JSON.stringify({ checks, visualFailures, coverageFailures, screenshots, desktopLaunch, postsIntercepted: posts.length, blockedExternalRequests: blocked, isolation: "temporary HOME/data/auth/browser+Electron profiles; synthetic catalog; agent POSTs refused; no providers", origin }, null, 2));
@@ -419,7 +423,10 @@ try {
 	process.exitCode = 1;
 } finally {
 	shuttingDown = true;
-	for (const browser of browsers.reverse()) { try { await browser.close(); } catch {} }
-	for (const child of children.reverse()) await stop(child);
-	fs.rmSync(home, { recursive: true, force: true });
+	try {
+		for (const browser of browsers.reverse()) { try { await browser.close(); } catch {} }
+		for (const child of children.reverse()) await stop(child);
+	} finally {
+		runtime.cleanup();
+	}
 }

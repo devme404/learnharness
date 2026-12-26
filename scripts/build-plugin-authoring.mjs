@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { crc32 } from "node:zlib";
+import { acquireBuildLock } from "./lib/build-coordination.mjs";
 
 export const AUTHORING_DOCS = [
 	"plugin-authoring.md", "plugin-architecture.md", "plugin-question-contract.md",
@@ -152,5 +153,8 @@ export function buildPluginAuthoring({ root = path.resolve(import.meta.dirname, 
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
 	if (process.argv.slice(2).some(argument => argument !== "--standalone")) throw Error("Usage: node scripts/build-plugin-authoring.mjs [--standalone]");
-	buildPluginAuthoring({ standalone: process.argv.includes("--standalone") });
+	const root = path.resolve(import.meta.dirname, "..");
+	const lock = acquireBuildLock(root, { kind: "plugins:build-authoring" });
+	try { buildPluginAuthoring({ root, standalone: process.argv.includes("--standalone") }); }
+	finally { lock.release(); }
 }

@@ -35,6 +35,43 @@ test("config opts out each mutable path producer, retaining the shipped prompt a
 	for (const call of mutable) assert.ok(ignored(call), `Runtime path must not ship: ${call.getText(file)}`);
 });
 
+function moduleSpecifiers(relative: string): string[] {
+	const text = fs.readFileSync(new URL(`../${relative}`, import.meta.url), "utf8");
+	const file = ts.createSourceFile(relative, text, ts.ScriptTarget.Latest, true);
+	const specifiers: string[] = [];
+	const visit = (node: ts.Node) => {
+		if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+			specifiers.push(node.moduleSpecifier.text);
+		}
+		if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+			specifiers.push(node.moduleSpecifier.text);
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(file);
+	return specifiers;
+}
+
+test("isolated-runtime scratch helper path producers opt out of tracing", () => {
+	const { file, calls, ignored } = paths("scripts/lib/isolated-runtime.mjs");
+	assert.ok(calls.length > 0);
+	for (const call of calls) {
+		assert.ok(ignored(call), `shared runtime scratch path must not ship: ${call.getText(file)}`);
+	}
+});
+
+test("server imports the Node-only network guard without the scratch filesystem helper", () => {
+	assert.equal(paths("scripts/lib/isolated-network-guard.mjs").calls.length, 0,
+		"network guard must not construct filesystem paths");
+	assert.deepEqual(moduleSpecifiers("scripts/lib/isolated-network-guard.mjs").sort(), ["node:dns", "node:net"],
+		"network guard stays Node-only and free of scratch filesystem imports");
+	assert.ok(moduleSpecifiers("scripts/lib/isolated-runtime.mjs").includes("./isolated-network-guard.mjs"),
+		"scratch helper preserves installIsolatedNetworkGuard re-export for existing callers");
+	const serverImports = moduleSpecifiers("src/server/isolated-runtime.ts");
+	assert.ok(serverImports.includes("../../scripts/lib/isolated-network-guard.mjs"));
+	assert.equal(serverImports.includes("../../scripts/lib/isolated-runtime.mjs"), false);
+});
+
 test("selected/imported custom theme filenames never become deployment assets", () => {
 	const { file, calls, ignored } = paths("src/store/themes.ts");
 	assert.equal(calls.length, 1);

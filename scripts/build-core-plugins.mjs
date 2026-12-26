@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parsePluginManifest, PLUGIN_ID_PATTERN } from "../src/core/plugins.ts";
+import { acquireBuildLock } from "./lib/build-coordination.mjs";
 
 const exists = filename => { try { fs.lstatSync(filename); return true; } catch (error) { if (error.code === "ENOENT") return false; throw error; } };
 function directory(filename) {
@@ -85,6 +86,11 @@ export function buildCorePlugins(root, { run = runNpm } = {}) {
 	} finally { if (exists(staged)) fs.rmSync(staged, { recursive: true, force: true }); }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	try { buildCorePlugins(path.resolve(import.meta.dirname, "..")); }
-	catch (error) { console.error("[core-plugins]", error); process.exitCode = 1; }
+	const root = path.resolve(import.meta.dirname, "..");
+	let lock;
+	try {
+		lock = acquireBuildLock(root, { kind: "plugins:build-core" });
+		buildCorePlugins(root);
+	} catch (error) { console.error("[core-plugins]", error); process.exitCode = 1; }
+	finally { lock?.release(); }
 }

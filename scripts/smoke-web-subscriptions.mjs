@@ -1,16 +1,17 @@
 /** Offline Next runtime gate (run after next build, with no dev server running).
  * Proves cold-start registration, cross-route owner/events and dev reloads using
  * synthetic credentials in a fresh profile. No OAuth, provider traffic or real
- * auth/data. The dev reload changes only a source mtime, restoring it afterward.
+ * auth/data. The dev reload touches a source mtime only in its private workspace copy.
  * This is a test, not an alternative app launcher. */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import os from "node:os";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
+import { createIsolatedNextWorkspace, stageProductionBuild } from "./smoke-next-runtime.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const require = createRequire(import.meta.url);
@@ -25,10 +26,12 @@ const model = models.getModels("openai").find((entry) => entry.api === "openai-r
 const copilot = githubCopilotProvider().getModels()[0];
 assert(model && copilot, "Installed SDK catalogs required.");
 
-const profile = await fs.mkdtemp(path.join(os.tmpdir(), "lh-web-runtime-"));
-await fs.chmod(profile, 0o700);
-for (const name of ["home", "config", "cache", "xdg-data", "data", "pi", "claude", "codex", "tmp"]) await fs.mkdir(path.join(profile, name), { mode: 0o700 });
-await fs.writeFile(path.join(profile, "auth.json"), "{}\n", { mode: 0o600 });
+const runtime = createIsolatedRuntime("dtudy-web-subscriptions");
+const profile = runtime.root;
+const distStart = stageProductionBuild("web-subscriptions-start");
+const devWorkspace = createIsolatedNextWorkspace(runtime, { label: "web-subscriptions-workspace" });
+await fs.writeFile(runtime.env.LH_AUTH_FILE, "{}\n", { mode: 0o600 });
+for (const name of ["pi", "claude", "codex"]) await fs.mkdir(path.join(profile, name), { recursive: true, mode: 0o700 });
 const preload = path.join(profile, "offline-fetch.mjs");
 await fs.writeFile(preload, `const original = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
@@ -38,11 +41,10 @@ globalThis.fetch = async (input, init) => {
  throw new Error('Offline subscription gate forbids external network: ' + url.origin + url.pathname);
 };\n`, { mode: 0o600 });
 // Intentionally an allowlist, not a copy of the calling shell's environment.
-const env = {
-	PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: path.join(profile, "home"),
-	XDG_CONFIG_HOME: path.join(profile, "config"), XDG_CACHE_HOME: path.join(profile, "cache"), XDG_DATA_HOME: path.join(profile, "xdg-data"),
-	PI_CODING_AGENT_DIR: path.join(profile, "pi"), PI_AGENT_DIR: path.join(profile, "pi"), CLAUDE_CONFIG_DIR: path.join(profile, "claude"), CODEX_HOME: path.join(profile, "codex"),
-	TMPDIR: path.join(profile, "tmp"), LH_AUTH_FILE: path.join(profile, "auth.json"), LH_DATA_DIR: path.join(profile, "data"),
+const baseEnv = {
+	...runtime.env,
+	PI_CODING_AGENT_DIR: path.join(profile, "pi"), PI_AGENT_DIR: path.join(profile, "pi"),
+	CLAUDE_CONFIG_DIR: path.join(profile, "claude"), CODEX_HOME: path.join(profile, "codex"),
 	NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, NEXT_TELEMETRY_DISABLED: "1",
 };
 const saved = {
@@ -64,9 +66,17 @@ async function run(mode) {
 		version: 1, allowBackgroundUse: true, connectionId: "00000000-0000-4000-8000-000000000001",
 		credential: { type: "oauth", access: id === "xai" ? "fixture-xai-access" : "tid=fixture;proxy-ep=proxy.individual.githubcopilot.com;", refresh: "fixture-refresh", expires: Date.now() + 3600000, ...(id === "github-copilot" ? { availableModelIds: [copilot.id] } : {}) },
 	}), { mode: 0o600 });
-	const port = await freePort(), origin = `http://localhost:${port}`;
+	const port = await freePort(), origin = `http://127.0.0.1:${port}`;
+	const dev = mode === "dev";
+	const workspace = dev ? devWorkspace : null;
+	const env = {
+		...baseEnv,
+		NODE_ENV: dev ? "development" : "production",
+		...(dev ? {} : { LH_TEST_DIST_DIR: distStart.absolute }),
+	};
 	let logs = "", exited = false;
-	const child = spawn(process.execPath, [path.join(ROOT, "node_modules/next/dist/bin/next"), mode, "-p", String(port)], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
+	const nextBin = dev ? workspace.nextBin : path.join(ROOT, "node_modules", "next", "dist", "bin", "next");
+	const child = spawn(process.execPath, [nextBin, mode, "--hostname", "127.0.0.1", "--port", String(port)], { cwd: dev ? workspace.dir : ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
 	const exit = new Promise((resolve) => child.once("exit", () => { exited = true; resolve(); }));
 	try {
 		await timeout(new Promise((resolve, reject) => {
@@ -99,8 +109,8 @@ async function run(mode) {
 		state = await (await request("/api/subscriptions")).json(); assert.equal(state.chatgpt.allowBackgroundUse, false);
 		const login = await (await request("/api/subscriptions", { providerId: "chatgpt", op: "login" })).json();
 		assert(login.browserAction); assert(!JSON.stringify(login).includes("auth.openai.com"));
-		if (mode === "dev") {
-			const file = path.join(ROOT, "src/server/web-subscriptions.ts"), times = await fs.stat(file);
+		if (dev) {
+			const file = path.join(workspace.dir, "src/server/web-subscriptions.ts"), times = await fs.stat(file);
 			await fs.utimes(file, new Date(), new Date());
 			try { assert.equal((await request("/api/models")).status, 200); assert.equal((await request("/api/subscriptions")).status, 200); }
 			finally { await fs.utimes(file, times.atime, times.mtime); }
@@ -118,8 +128,11 @@ async function run(mode) {
 	finally {
 		if (!exited) child.kill("SIGTERM");
 		try { await timeout(exit, 5000, "Next shutdown timeout."); }
-		catch { child.kill("SIGKILL"); await exit; }
+		catch { child.kill("SIGKILL"); await timeout(exit, 5000, "Next SIGKILL shutdown timeout.").catch(() => {}); }
 	}
 }
 try { await run("start"); await run("dev"); }
-finally { await fs.rm(profile, { recursive: true, force: true }); }
+finally {
+	distStart.cleanup();
+	runtime.cleanup();
+}

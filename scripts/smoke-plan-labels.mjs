@@ -27,14 +27,18 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
+import { isolatedBrowserArgs, isolatedBrowserEnv } from "./lib/isolated-browser.mjs";
+import { stageProductionBuild } from "./smoke-next-runtime.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
+const runtime = createIsolatedRuntime("dtudy-b-pl");
+const dist = stageProductionBuild("plan-labels");
 const outArg = process.argv.indexOf("--out");
-const out = outArg > 0 ? path.resolve(process.argv[outArg + 1]) : fs.mkdtempSync(path.join(os.tmpdir(), "lh-plan-labels-"));
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plan-labels-home-"));
+const out = outArg > 0 ? path.resolve(process.argv[outArg + 1]) : path.join(runtime.root, "evidence");
+const authFile = runtime.env.LH_AUTH_FILE;
 const PAD_X = 16; // components/plan-layout.ts
 const SLACK = 0.5; // px: sub-pixel rounding between measure and render
 const FIXTURE_CHAT = "chat_mv27rrra_feff23b6";
@@ -84,6 +88,7 @@ const strip = (s) => s.replace(/\s+/g, "");
 const consoleErrors = [];
 let server;
 let serverLogs = "";
+let requestIsolation = null;
 
 async function freePort() {
 	const listener = net.createServer();
@@ -95,7 +100,7 @@ async function freePort() {
 }
 
 function seedData() {
-	const data = path.join(home, "data");
+	const data = runtime.env.LH_DATA_DIR;
 	fs.cpSync(path.join(root, "tests/fixtures/golden-data"), data, { recursive: true });
 	// The hard-titles chat: the fixture teaching chat with every plan title
 	// swapped (same ids, same edges — the real 14-node shape).
@@ -134,9 +139,8 @@ function seedData() {
 }
 
 async function startServer(data) {
-	if (!fs.existsSync(path.join(root, ".next", "BUILD_ID"))) throw new Error("No production build: run `npm run build` first.");
 	const port = await freePort();
-	const env = { ...process.env, NODE_ENV: "production", LH_DATA_DIR: data, LH_AUTH_FILE: path.join(home, "auth.json"), LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1" };
+	const env = { ...runtime.env, NODE_ENV: "production", LH_DATA_DIR: data, LH_AUTH_FILE: authFile, NEXT_TELEMETRY_DISABLED: "1", LH_TEST_DIST_DIR: dist.absolute };
 	server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
 	server.stdout.on("data", (d) => (serverLogs += d));
 	server.stderr.on("data", (d) => (serverLogs += d));
@@ -357,12 +361,8 @@ async function checkFontInvalidation(page, origin) {
 	// real W glyph loads. No further setting, resize or reload may rescue it.
 	let release;
 	const gate = new Promise((resolve) => { release = resolve; });
-	const requests = (request) => { void (async () => {
-		if (request.url() === delayedUrl) await gate;
-		if (!request.isInterceptResolutionHandled()) await request.continue();
-	})(); };
-	await page.setRequestInterception(true);
-	page.on("request", requests);
+	requestIsolation.delayedFontUrl = delayedUrl;
+	requestIsolation.releaseDelayedFont = gate;
 	try {
 		await pickReadingFont(page, "PlanRegressionDelayed");
 		await settle(page); // the hook's initial document.fonts.ready has resolved
@@ -385,8 +385,8 @@ async function checkFontInvalidation(page, origin) {
 		check("unchanged sentinel · delayed font load", await measureLabels(page, "[data-testid=plan-block-full]"));
 	} finally {
 		release();
-		await page.setRequestInterception(false);
-		page.off("request", requests);
+		requestIsolation.delayedFontUrl = null;
+		requestIsolation.releaseDelayedFont = null;
 	}
 }
 
@@ -423,18 +423,35 @@ async function openChat(page, origin, id, font) {
 }
 
 async function main() {
-	fs.mkdirSync(out, { recursive: true });
-	const origin = await startServer(seedData());
-	const browser = await puppeteer.launch({
-		headless: true,
-		...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chrome" }),
-		defaultViewport: { width: 1600, height: 2400 },
-		// Ubuntu 24.04 runners block Chrome's user-namespace sandbox (same flag
-		// as scripts/smoke-demo-runtime.mjs); the page is our own local server.
-		args: process.platform === "linux" ? ["--no-sandbox"] : [],
-	});
+	let browser;
 	try {
+		fs.mkdirSync(out, { recursive: true });
+		const origin = await startServer(seedData());
+		browser = await puppeteer.launch({
+			env: isolatedBrowserEnv(runtime),
+			userDataDir: path.join(runtime.root, "browser-profile"),
+			headless: true,
+			...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chrome" }),
+			defaultViewport: { width: 1600, height: 2400 },
+			args: isolatedBrowserArgs(process.platform === "linux" ? ["--no-sandbox"] : []),
+		});
 		const page = await browser.newPage();
+		requestIsolation = { origin, delayedFontUrl: null, releaseDelayedFont: null, blockedOffOrigin: [] };
+		await page.setRequestInterception(true);
+		page.on("request", async (request) => {
+			const url = request.url();
+			let requestOrigin = null;
+			try { requestOrigin = new URL(url).origin; } catch { /* data:/blob:/about: requests are local */ }
+			if (!/^(data|blob|about):/.test(url) && requestOrigin !== origin) {
+				requestIsolation.blockedOffOrigin.push(url);
+				await request.abort().catch(() => {});
+				return;
+			}
+			if (requestIsolation.releaseDelayedFont && url === requestIsolation.delayedFontUrl) {
+				await requestIsolation.releaseDelayedFont;
+			}
+			await request.continue().catch(() => {});
+		});
 		page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
 		page.on("pageerror", (e) => consoleErrors.push(e.message));
 		page.on("response", (r) => { if (r.status() >= 400) consoleErrors.push(`${r.status()} ${r.url()}`); });
@@ -504,11 +521,15 @@ async function main() {
 
 		// 5. Font settings and completed loads cannot rely on sample widths.
 		await checkFontInvalidation(page, origin);
+		if (requestIsolation.blockedOffOrigin.length) {
+			const blocked = [...new Set(requestIsolation.blockedOffOrigin)];
+			failures.push({ label: "off-origin browser requests", bad: blocked });
+			console.log(`FAIL off-origin browser requests blocked: ${blocked.length}`);
+		}
 	} finally {
-		await browser.close();
+		await browser?.close();
 		await stopServer();
-		fs.writeFileSync(path.join(out, "results.json"), JSON.stringify({ failures, results, consoleErrors }, null, 2));
-		fs.rmSync(home, { recursive: true, force: true });
+		if (fs.existsSync(out)) fs.writeFileSync(path.join(out, "results.json"), JSON.stringify({ failures, results, consoleErrors }, null, 2));
 	}
 	console.log(`\n${failures.length ? `FAILED: ${failures.length} checks` : "All plan label checks passed"}. Evidence: ${out}`);
 	process.exitCode = failures.length ? 1 : 0;
@@ -518,4 +539,7 @@ main().catch(async (error) => {
 	console.error(error);
 	await stopServer();
 	process.exitCode = 1;
+}).finally(() => {
+	dist.cleanup();
+	runtime.cleanup();
 });

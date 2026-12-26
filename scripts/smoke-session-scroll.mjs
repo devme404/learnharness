@@ -3,14 +3,16 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import puppeteer from "puppeteer-core";
 import { stopOwnedSmokeServer } from "./lib/owned-smoke-lifetime.mjs";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
+import { isolatedBrowserArgs } from "./lib/isolated-browser.mjs";
+import { createIsolatedNextWorkspace } from "./smoke-next-runtime.mjs";
 
 const loopback = "127.0.0.1";
 const model = "scroll-fixture";
@@ -141,15 +143,15 @@ async function waitForNaturalHeight(page, fitsViewport = false) {
 test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t => {
 	assert.notEqual(process.platform, "win32", "This smoke uses owned POSIX process groups");
 	const ports = smokePortRange();
-	const root = path.resolve(import.meta.dirname, "..");
-	const home = await mkdtemp(path.join(tmpdir(), "lh-session-scroll-"));
-	const data = path.join(home, "data");
+		const runtime = createIsolatedRuntime("dtudy-b-ss");
+	const workspace = createIsolatedNextWorkspace(runtime, { label: "session-scroll-workspace" });
+	const home = runtime.env.HOME;
+	const data = runtime.env.LH_DATA_DIR;
+	const auth = runtime.env.LH_AUTH_FILE;
 	await mkdir(path.join(data, "chats"), { recursive: true });
-	await mkdir(path.join(home, "tmp"));
-	const auth = path.join(home, "auth.json");
 	await writeFile(auth, "{}");
-	const childEnv = { PATH: process.env.PATH, HOME: home, TMPDIR: path.join(home, "tmp"), npm_config_cache: path.join(home, "npm"),
-		LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1" };
+	const childEnv = { ...runtime.env, NODE_ENV: "development", LH_DATA_DIR: data, LH_AUTH_FILE: auth,
+		NEXT_TELEMETRY_DISABLED: "1" };
 	let replyDone;
 	const provider = loopbackProvider(() => replyDone.promise);
 	let browser, server, serverOutput = "";
@@ -160,8 +162,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		try { providerPort = await bindSmokePort(provider, ports); }
 		finally { await new Promise(resolve => reservation.close(resolve)); }
 		const base = `http://${loopback}:${port}`;
-		server = spawn("npm", ["run", "dev", "--", "--hostname", loopback, "--port", String(port)],
-			{ cwd: root, env: childEnv, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+		server = spawn(process.execPath, [workspace.nextBin, "dev", "--hostname", loopback, "--port", String(port)],
+			{ cwd: workspace.dir, env: childEnv, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 		server.stdout.on("data", chunk => { serverOutput += chunk; });
 		server.stderr.on("data", chunk => { serverOutput += chunk; });
 		const deadline = Date.now() + 30_000;
@@ -177,7 +179,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		await request(base, "/api/settings/models", "PUT", { strong: slot, cheap: slot, vision: slot });
 		await request(base, "/api/settings/graph", "PUT", { enabled: false, rendering: false });
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: isolatedBrowserArgs() });
 		for (const [scenario, description] of [
 			["send", "sending after a tall reply keeps the transcript from jumping up"],
 			["resize", "erased-thinking submit stays put and releases spare space on a height-only resize"],
@@ -286,10 +288,13 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 	} finally {
 		try { await browser?.close(); }
 		finally {
-			provider.closeAllConnections();
-			await new Promise(resolve => provider.close(resolve));
-			if (server?.pid) await stopOwnedSmokeServer(server);
-			await rm(home, { recursive: true, force: true });
+			try {
+				provider.closeAllConnections();
+				await new Promise(resolve => provider.close(resolve));
+				if (server?.pid) await stopOwnedSmokeServer(server);
+			} finally {
+				runtime.cleanup();
+			}
 		}
 	}
 });

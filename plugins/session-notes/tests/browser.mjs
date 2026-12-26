@@ -5,12 +5,14 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import puppeteer from "puppeteer-core";
 import { stopOwnedSmokeServer } from "../../../scripts/lib/owned-smoke-lifetime.mjs";
+import { createIsolatedRuntime } from "../../../scripts/lib/isolated-runtime.mjs";
+import { isolatedBrowserArgs } from "../../../scripts/lib/isolated-browser.mjs";
+import { createIsolatedNextWorkspace } from "../../../scripts/smoke-next-runtime.mjs";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const plugin = path.join(root, "core-plugins/session-notes");
@@ -18,14 +20,16 @@ const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Conte
 assert.ok(fs.existsSync(chrome), "Set CHROME_PATH to local Chrome/Chromium");
 assert.ok(fs.lstatSync(plugin, { throwIfNoEntry: false })?.isDirectory() && fs.existsSync(path.join(plugin, "manifest.json")),
   "Stage Session Notes with npm run plugins:build-core on LearnHarness 0.9.0 or later");
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-session-notes-"));
+const runtime = createIsolatedRuntime("dtudy-b-sn");
+const workspace = createIsolatedNextWorkspace(runtime, { label: "session-notes-workspace" });
+const home = runtime.env.HOME;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 let server, browser, logs = "";
 try {
-  const data = path.join(home, "data"), auth = path.join(home, "auth.json");
+  const data = runtime.env.LH_DATA_DIR, auth = runtime.env.LH_AUTH_FILE;
   const notesData = path.join(data, "core-plugin-data/session-notes");
   fs.mkdirSync(path.join(data, "chats"), { recursive: true });
-  fs.writeFileSync(auth, "{}");
+  fs.writeFileSync(auth, "{}", { mode: 0o600 });
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
   const at = "2026-12-01T00:00:00.000Z";
   const passage = "A native passage for the notes proof.";
@@ -74,15 +78,15 @@ try {
   const listener = net.createServer(); listener.listen(0, "127.0.0.1"); await once(listener, "listening");
   const port = listener.address().port; await new Promise(resolve => listener.close(resolve));
   const origin = `http://127.0.0.1:${port}`;
-  const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
-  server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const env = { ...runtime.env, NODE_ENV: "development", LH_DATA_DIR: data, LH_AUTH_FILE: auth, NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
+  server = spawn(process.execPath, [workspace.nextBin, "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: workspace.dir, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   server.stdout.on("data", chunk => { logs += chunk; }); server.stderr.on("data", chunk => { logs += chunk; });
   const deadline = Date.now() + 60_000;
   while (!logs.includes("Ready in")) {
     if (server.exitCode !== null || Date.now() > deadline) throw new Error("Dev server did not start");
     await delay(100);
   }
-  browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(home, "browser"), env, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(runtime.root, "browser-profile"), env, args: isolatedBrowserArgs() });
   const page = await browser.newPage();
   await browser.defaultBrowserContext().overridePermissions(origin, ["clipboard-read", "clipboard-sanitized-write"]);
   await page.setViewport({ width: 1100, height: 760 });
@@ -682,7 +686,9 @@ try {
 } finally {
   try { await browser?.close(); }
   finally {
-    await stopOwnedSmokeServer(server);
-    fs.rmSync(home, { recursive: true, force: true });
+    try { if (server?.pid) await stopOwnedSmokeServer(server); }
+    finally {
+      runtime.cleanup();
+    }
   }
 }

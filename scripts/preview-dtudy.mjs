@@ -25,11 +25,13 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import puppeteer from "puppeteer-core";
 import { stopOwnedSmokeServer } from "./lib/owned-smoke-lifetime.mjs";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
+import { isolatedBrowserArgs, isolatedBrowserEnv } from "./lib/isolated-browser.mjs";
+import { stageProductionBuild } from "./smoke-next-runtime.mjs";
 import {
 	PREVIEW_CHAT_ID,
 	PREVIEW_EXTERNAL_CHAPTER_ID,
@@ -96,32 +98,6 @@ async function freeLoopbackPort() {
 	const port = listener.address().port;
 	await new Promise((resolve) => listener.close(resolve));
 	return port;
-}
-
-function makeDirs(...parts) {
-	const dir = path.join(...parts);
-	fs.mkdirSync(dir, { recursive: true });
-	return dir;
-}
-
-function cleanEnv({ home, tmp, xdgData, xdgConfig, xdgCache, xdgRuntime, dataDir, authFile }) {
-	return {
-		PATH: process.env.PATH || "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-		HOME: home,
-		TMPDIR: tmp,
-		TZ: "Asia/Shanghai",
-		XDG_DATA_HOME: xdgData,
-		XDG_CONFIG_HOME: xdgConfig,
-		XDG_CACHE_HOME: xdgCache,
-		XDG_RUNTIME_DIR: xdgRuntime,
-		LH_DATA_DIR: dataDir,
-		LH_AUTH_FILE: authFile,
-		LH_IGNORE_ENV_KEYS: "1",
-		// Keep the optional Personal System reader off any real local service.
-		PERSONAL_SYSTEM_PORT: "1",
-		NEXT_TELEMETRY_DISABLED: "1",
-		NODE_ENV: "production",
-	};
 }
 
 async function fetchJson(origin, route) {
@@ -852,24 +828,14 @@ async function startOwnedServer({ env, logsRef }) {
 	}
 }
 
-async function launchBrowser({ chromePath, env, browserProfile }) {
+async function launchBrowser({ chromePath, env, browserProfile, runtime }) {
 	return puppeteer.launch({
 		executablePath: chromePath,
 		headless: true,
 		pipe: true,
 		userDataDir: browserProfile,
-		env,
-		args: [
-			"--no-sandbox",
-			"--disable-dev-shm-usage",
-			"--disable-background-networking",
-			"--disable-component-update",
-			"--disable-sync",
-			"--no-first-run",
-			"--disable-default-apps",
-			"--disable-features=Translate,OptimizationHints",
-			"--force-color-profile=srgb",
-		],
+		env: isolatedBrowserEnv(runtime, env),
+		args: isolatedBrowserArgs(["--no-sandbox", "--disable-dev-shm-usage", "--force-color-profile=srgb"]),
 	});
 }
 
@@ -975,27 +941,18 @@ async function measurePage(page) {
 	});
 }
 
-async function captureFixture({ fixtureName, outDir, chromePath, specs, results, failures, interact }) {
-	const tempRoot = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "dtudy-preview-"));
-	const home = makeDirs(tempRoot, "home");
-	const tmp = makeDirs(tempRoot, "tmp");
-	const xdgData = makeDirs(tempRoot, "xdg-data");
-	const xdgConfig = makeDirs(tempRoot, "xdg-config");
-	const xdgCache = makeDirs(tempRoot, "xdg-cache");
-	const xdgRuntime = path.join(tempRoot, "xdg-runtime");
-	fs.mkdirSync(xdgRuntime, { recursive: true, mode: 0o700 });
-	fs.chmodSync(xdgRuntime, 0o700);
-	const dataDir = path.join(tempRoot, "data");
-	const authFile = path.join(tempRoot, "auth.json");
-	const browserProfile = path.join(tempRoot, "browser");
+async function captureFixture({ fixtureName, outDir, chromePath, specs, results, failures, interact, build }) {
+	const runtime = createIsolatedRuntime("dtudy-b-pv");
+	const dataDir = runtime.env.LH_DATA_DIR;
+	const authFile = runtime.env.LH_AUTH_FILE;
+	const browserProfile = path.join(runtime.root, "browser");
 	const fixtureMeta = fixtureName === "populated"
 		? writePopulatedFixture({ dataDir, authFile })
 		: writeEmptyFixture({ dataDir, authFile });
-	const env = cleanEnv({ home, tmp, xdgData, xdgConfig, xdgCache, xdgRuntime, dataDir, authFile });
+	const env = { ...runtime.env, TZ: "Asia/Shanghai", NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", LH_DATA_DIR: dataDir, LH_AUTH_FILE: authFile, LH_TEST_DIST_DIR: build.absolute };
 	const logsRef = { value: "" };
 	let server;
 	let browser;
-	let exitedCleanly = false;
 	try {
 		const started = await startOwnedServer({ env, logsRef });
 		server = started.server;
@@ -1009,7 +966,7 @@ async function captureFixture({ fixtureName, outDir, chromePath, specs, results,
 			failures.push({ fixture: fixtureName, stage: "fixture-api", message: error instanceof Error ? error.message : String(error) });
 			console.error(`✗ [${fixtureName}] fixture API check failed: ${error instanceof Error ? error.message : error}`);
 		}
-		browser = await launchBrowser({ chromePath, env, browserProfile });
+		browser = await launchBrowser({ chromePath, env, browserProfile, runtime });
 		const page = await browser.newPage();
 		const instrument = await instrumentPage(page, origin);
 		for (const viewport of VIEWPORTS) {
@@ -1105,7 +1062,6 @@ async function captureFixture({ fixtureName, outDir, chromePath, specs, results,
 		await browser.close();
 		browser = null;
 		await stopOwnedSmokeServer(server);
-		exitedCleanly = true;
 		server = null;
 		console.log(`[${fixtureName}] fixture complete; owned server stopped.`);
 	} catch (error) {
@@ -1122,9 +1078,7 @@ async function captureFixture({ fixtureName, outDir, chromePath, specs, results,
 				console.error(`server cleanup: ${error instanceof Error ? error.message : error}`);
 			}
 		}
-		if (exitedCleanly || server === null) {
-			try { fs.rmSync(tempRoot, { recursive: true, force: true }); } catch { /* best-effort temp cleanup */ }
-		}
+		runtime.cleanup();
 	}
 	return fixtureMeta;
 }
@@ -1151,27 +1105,34 @@ async function main() {
 		process.exit(2);
 	}
 	fs.mkdirSync(outDir, { recursive: true });
+	const build = stageProductionBuild("preview-dtudy");
 	const specs = surfaceSpecs();
 	const results = { outDir, startedAt: new Date().toISOString(), fixtures: [], captures: [], interactions: [] };
 	const failures = [];
-	await captureFixture({
-		fixtureName: "populated",
-		outDir,
-		chromePath,
-		specs: specs.populated,
-		results,
-		failures,
-		interact,
-	});
-	await captureFixture({
-		fixtureName: "empty-first-run",
-		outDir,
-		chromePath,
-		specs: specs["empty-first-run"],
-		results,
-		failures,
-		interact: false,
-	});
+	try {
+		await captureFixture({
+			fixtureName: "populated",
+			outDir,
+			chromePath,
+			specs: specs.populated,
+			results,
+			failures,
+			interact,
+			build,
+		});
+		await captureFixture({
+			fixtureName: "empty-first-run",
+			outDir,
+			chromePath,
+			specs: specs["empty-first-run"],
+			results,
+			failures,
+			interact: false,
+			build,
+		});
+	} finally {
+		build.cleanup();
+	}
 	results.finishedAt = new Date().toISOString();
 	results.failures = failures;
 	console.log("\n=== preview summary ===");

@@ -6,16 +6,15 @@
 
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const REQUIRE_ELECTRON = process.argv.includes("--require-electron");
 const PROBE_ONLY = process.env.DTUDY_SQLITE_PROBE_ONLY === "1";
 
-async function runProbe(label) {
-	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-sqlite-smoke-"));
-	const dbPath = path.join(tmpDir, "smoke.sqlite");
+async function runProbe(label, isolated) {
+	const dbPath = path.join(isolated.root, "smoke.sqlite");
 	let db = null;
 	try {
 		const sqlite = await import("node:sqlite");
@@ -58,7 +57,6 @@ async function runProbe(label) {
 		} catch {
 			// Ignore close errors during cleanup.
 		}
-		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}
 }
 
@@ -88,42 +86,49 @@ function findInstalledElectronBinary() {
 }
 
 async function main() {
-	if (PROBE_ONLY) {
-		await runProbe("Electron ELECTRON_RUN_AS_NODE=1");
-		return;
-	}
-
-	await runProbe("host Node");
-
-	const electronBin = findInstalledElectronBinary();
-	if (!electronBin) {
-		const msg =
-			"[smoke-sqlite-runtime] SKIP (Electron binary not downloaded in node_modules/electron/dist)";
-		if (REQUIRE_ELECTRON) {
-			console.error(`${msg} — failing due to --require-electron`);
-			process.exit(1);
+	const isolated = createIsolatedRuntime("dtudy-sqlite-runtime");
+	try {
+		if (PROBE_ONLY) {
+			await runProbe("Electron ELECTRON_RUN_AS_NODE=1", isolated);
+			return;
 		}
-		console.log(msg);
-		return;
-	}
 
-	const res = spawnSync(electronBin, [import.meta.filename], {
-		env: {
-			...process.env,
-			ELECTRON_RUN_AS_NODE: "1",
-			DTUDY_SQLITE_PROBE_ONLY: "1",
-		},
-		encoding: "utf-8",
-	});
+		await runProbe("host Node", isolated);
 
-	if (res.stdout) process.stdout.write(res.stdout);
-	if (res.stderr) process.stderr.write(res.stderr);
+		const electronBin = findInstalledElectronBinary();
+		if (!electronBin) {
+			const msg =
+				"[smoke-sqlite-runtime] SKIP (Electron binary not downloaded in node_modules/electron/dist)";
+			if (REQUIRE_ELECTRON) {
+				console.error(`${msg} — failing due to --require-electron`);
+				process.exit(1);
+			}
+			console.log(msg);
+			return;
+		}
 
-	if (res.status !== 0) {
-		console.error(
-			`[smoke-sqlite-runtime] FAIL (Electron ELECTRON_RUN_AS_NODE=1 exited with ${res.status})`,
-		);
-		process.exit(res.status ?? 1);
+		const res = spawnSync(electronBin, [import.meta.filename], {
+			env: {
+				...isolated.env,
+				NODE_ENV: "production",
+				ELECTRON_RUN_AS_NODE: "1",
+				DTUDY_SQLITE_PROBE_ONLY: "1",
+			},
+			encoding: "utf-8",
+			timeout: 30_000,
+		});
+
+		if (res.stdout) process.stdout.write(res.stdout);
+		if (res.stderr) process.stderr.write(res.stderr);
+
+		if (res.status !== 0) {
+			console.error(
+				`[smoke-sqlite-runtime] FAIL (Electron ELECTRON_RUN_AS_NODE=1 exited with ${res.status})`,
+			);
+			process.exit(res.status ?? 1);
+		}
+	} finally {
+		isolated.cleanup();
 	}
 }
 

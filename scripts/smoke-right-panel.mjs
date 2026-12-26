@@ -9,10 +9,12 @@ import { once } from "node:events";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
 import { boundedSmokeOperation, stopOwnedSmokeServer } from "./lib/owned-smoke-lifetime.mjs";
+import { createIsolatedRuntime } from "./lib/isolated-runtime.mjs";
+import { isolatedBrowserArgs } from "./lib/isolated-browser.mjs";
+import { createIsolatedNextWorkspace } from "./smoke-next-runtime.mjs";
 
 if (process.platform === "win32") throw new Error("Right-panel smoke requires POSIX owned process groups");
 const root = path.resolve(import.meta.dirname, "..");
@@ -20,10 +22,12 @@ const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Conte
 assert.ok(fs.existsSync(chrome), "Set CHROME_PATH to a local Chrome/Chromium binary");
 assert.ok(fs.existsSync(path.join(root, "plugins/ui-showcase/dist/manifest.json")), "Build plugins/ui-showcase first");
 assert.ok(fs.existsSync(path.join(root, "core-plugins")), "Run npm run plugins:build-core first");
-const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lh-right-panel-"));
+const runtime = createIsolatedRuntime("dtudy-b-rp");
+const workspace = createIsolatedNextWorkspace(runtime, { label: "right-panel-workspace" });
+const home = runtime.env.HOME;
 let server, browser, logs = "", startupError;
 try {
-	const data = path.join(home, "data"), auth = path.join(home, "auth.json");
+	const data = runtime.env.LH_DATA_DIR, auth = runtime.env.LH_AUTH_FILE;
 	fs.mkdirSync(path.join(data, "chats"), { recursive: true });
 	fs.mkdirSync(path.join(data, "plugins/ui-showcase"), { recursive: true });
 	fs.cpSync(path.join(root, "plugins/ui-showcase/dist"), path.join(data, "plugins/ui-showcase/dist"), { recursive: true });
@@ -108,14 +112,14 @@ export function activate(ctx) {
 	const listener = net.createServer(); listener.listen(requestedPort, "127.0.0.1"); await once(listener, "listening");
 	const port = listener.address().port; await new Promise(resolve => listener.close(resolve));
 	const origin = `http://127.0.0.1:${port}`;
-	const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
-	server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+	const env = { ...runtime.env, NODE_ENV: "development", LH_DATA_DIR: data, LH_AUTH_FILE: auth, NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
+	server = spawn(process.execPath, [workspace.nextBin, "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: workspace.dir, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 	server.on("error", error => { startupError = error; });
 	server.stdout.on("data", chunk => { logs += chunk; }); server.stderr.on("data", chunk => { logs += chunk; });
 	const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 	const deadline = Date.now() + 60_000;
 	while (!logs.includes("Ready in")) { if (startupError) throw startupError; if (server.exitCode !== null || Date.now() > deadline) throw new Error("Development server did not start"); await delay(100); }
-	browser = await puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(home, "browser"), env, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+	browser = await puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(home, "browser"), env, args: isolatedBrowserArgs() });
 	const page = await browser.newPage(); page.setDefaultTimeout(30_000);
 	await page.setViewport({ width: 1440, height: 900 });
 	const errors = [], forbidden = [];
@@ -1266,6 +1270,9 @@ finally {
 	]);
 	server?.stdout.destroy(); server?.stderr.destroy();
 	const failed = cleanup.find(result => result.status === "rejected");
-	if (failed) { console.error(`Cleanup incomplete; preserving scratch ${home}`); throw failed.reason; }
-	fs.rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+	try {
+		if (failed) { console.error("Cleanup incomplete"); throw failed.reason; }
+	} finally {
+		runtime.cleanup();
+	}
 }

@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import puppeteer from "puppeteer-core";
+import { createIsolatedRuntime } from "../../../scripts/lib/isolated-runtime.mjs";
+import { isolatedBrowserArgs } from "../../../scripts/lib/isolated-browser.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)), repo = path.resolve(root, "../..");
-const evidence = fs.mkdtempSync(path.join(os.tmpdir(), "lh-drawing-pad-browser-"));
+const runtime = createIsolatedRuntime("dtudy-b-dp");
+const evidence = path.join(runtime.root, "evidence");
+fs.mkdirSync(evidence, { recursive: true });
 const chrome = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const errors = [], denied = [], groups = [], requests = [];
 let browser, server, page;
@@ -68,7 +71,7 @@ try {
     console.log(`Drawing Pad interactive fixture: ${origin}`);
     await new Promise(resolve => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
   } else {
-  browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(evidence, "profile"), args: ["--no-sandbox"] });
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true, env: { ...runtime.env }, userDataDir: path.join(runtime.root, "browser-profile"), args: isolatedBrowserArgs(["--no-sandbox"]) });
   page = await browser.newPage(); await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
   page.on("pageerror", error => errors.push(error.stack ?? String(error)));
@@ -1165,4 +1168,4 @@ try {
   fs.writeFileSync(path.join(evidence, "failure.json"), JSON.stringify({ groups, errors, denied, error: String(error) }, null, 2));
   if (page) { fs.writeFileSync(path.join(evidence, "failure.html"), await page.content()); await page.screenshot({ path: path.join(evidence, "failure.png") }); }
   throw error;
-} finally { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)); }
+} finally { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)); runtime.cleanup(); }
