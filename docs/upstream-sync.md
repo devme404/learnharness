@@ -1,7 +1,8 @@
 # Syncing upstream LearnHarness
 
 Dtudy tracks upstream LearnHarness while retaining the LearnHarness desktop
-`appId`, `productName`, and existing profile and keeping Dtudy additions such as
+`appId` and existing `LearnHarness` profile directory, using `Dtudy` as the
+user-visible desktop product name, and keeping Dtudy additions such as
 `dtudy://` links and the packaged updater off-switch. This guide gives the
 repeatable merge procedure, required checks, and version policy for maintainers.
 Run the checks on the merged tree and record anything unrun or blocked.
@@ -54,8 +55,9 @@ runtime and satisfy Core plugins whose `minAppVersion` baseline requires
 `0.9.0`, such as Session Notes. Do not copy an upstream version change without
 making and recording that decision.
 
-Keep the LearnHarness desktop `appId` (`com.learnharness.LearnHarness`),
-`productName` (`LearnHarness`), and existing profile. Keep Dtudy additions
+Keep the LearnHarness desktop `appId` (`com.learnharness.LearnHarness`) and
+existing profile, with desktop `productName` (`Dtudy`) and its generated icons.
+Keep Dtudy additions
 including `bin/dtudy`, `dtudy://` protocol handling, the packaged
 `electron/update-policy.json` switch that disables upstream updates, the
 isolated test data preload, and fork scripts.
@@ -169,10 +171,13 @@ behavior.
 Never validate a sync against real learner data, personal profiles, credentials,
 `.env`, the default `data/` directory, or `~/.local/share/dtudy`. Use throwaway
 `LH_DATA_DIR` and an empty `LH_AUTH_FILE`. `npm test` preloads
-[`tests/setup/isolated-data.ts`](../tests/setup/isolated-data.ts) so each test
-file starts in a temporary data root. Plugin browser suites and smoke scripts
-must also use disposable profiles, synthetic fixtures, loopback endpoints, and
-fake providers. Keep validation local and offline.
+[`tests/setup/isolated-data.ts`](../tests/setup/isolated-data.ts) (built on
+[`scripts/lib/isolated-runtime.mjs`](../scripts/lib/isolated-runtime.mjs)) so each
+test worker gets a private temporary root, stripped ambient env and an offline
+network guard (loopback/Unix fixtures allowed). Plugin package `npm test` scripts
+use the same preload. Plugin browser/native suites and smoke scripts must also
+use disposable profiles, synthetic fixtures, loopback endpoints, and fake
+providers. Keep validation local and offline.
 
 Run checks in proportion to the merged change on the merged tree:
 

@@ -48,14 +48,12 @@ const path = require("node:path");
 // renderer owns the number; this is the IPC widen target).
 const SIDEBAR_AUTOCLOSE = 928;
 
-const PRODUCT_NAME = "LearnHarness";
-
-// APP NAME → userData (owner, 2026-10-10): the Application Support dir is
-// exactly "LearnHarness" in dev AND packaged. Packaged Electron would
-// otherwise derive it from package.json "name" (now lowercase
-// "learnharness"), and productName metadata alone doesn't reach app.name.
-// Must run before the LH_DEV_URL suffix below — dev becomes
-// "LearnHarness-dev".
+const PRODUCT_NAME = "Dtudy";
+// Dtudy fork policy: the OS-visible desktop name is Dtudy, while the existing
+// LearnHarness profile directory remains the userData root so local data,
+// auth and plugin state survive the rename. Must stay before the LH_DEV_URL
+// suffix below — dev becomes "LearnHarness-dev".
+const PROFILE_NAME = "LearnHarness";
 app.setName(PRODUCT_NAME);
 const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
 const DATA_DIR = () => path.join(app.getPath("userData"), "data");
@@ -127,6 +125,12 @@ if (process.argv.includes("--browser-service")) {
 		}
 	})();
 } else {
+	// Preserve the existing profile across the desktop rename. Electron's
+	// setPath requires the directory to exist.
+	const profile = path.join(app.getPath("appData"), PROFILE_NAME);
+	fs.mkdirSync(profile, { recursive: true });
+	app.setPath("userData", profile);
+
 	// Dev shell (LH_DEV_URL) runs BESIDE the packaged app, not instead of it:
 	// its own userData so (a) the single-instance lock — checked below — doesn't
 	// silently kill it, and (b) it never reads/writes the real app's

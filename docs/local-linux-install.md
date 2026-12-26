@@ -18,8 +18,8 @@ npx electron-builder --linux --x64 --publish never
 
 Outputs:
 
-- `dist/LearnHarness-<version>-x86_64.AppImage` — the install used below.
-- `dist/LearnHarness-<version>-amd64.deb` — Debian/Ubuntu only; Arch does not
+- `dist/Dtudy-<version>-x86_64.AppImage` — the install used below.
+- `dist/Dtudy-<version>-amd64.deb` — Debian/Ubuntu only; Arch does not
   install it directly.
 - `dist/latest-linux.yml` — feed metadata; unused while the updater is disabled.
 
@@ -32,8 +32,8 @@ desktop entry:
 mkdir -p "$HOME/applications" \
   "$HOME/.local/share/icons/hicolor/512x512/apps" \
   "$HOME/.local/share/applications"
-cp dist/LearnHarness-<version>-x86_64.AppImage "$HOME/applications/"
-chmod +x "$HOME/applications/LearnHarness-<version>-x86_64.AppImage"
+cp dist/Dtudy-<version>-x86_64.AppImage "$HOME/applications/"
+chmod +x "$HOME/applications/Dtudy-<version>-x86_64.AppImage"
 cp build/icon.png "$HOME/.local/share/icons/hicolor/512x512/apps/learnharness.png"
 ```
 
@@ -42,8 +42,8 @@ absolute AppImage path and keep the filename stable across reinstalls:
 
 ```ini
 [Desktop Entry]
-Name=LearnHarness
-Exec=/absolute/path/to/LearnHarness-<version>-x86_64.AppImage --no-sandbox %U
+Name=Dtudy
+Exec=/absolute/path/to/Dtudy-<version>-x86_64.AppImage --no-sandbox %U
 MimeType=x-scheme-handler/dtudy;
 Terminal=false
 Type=Application
@@ -67,7 +67,9 @@ gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor"
 ## Profile and data
 
 A packaged app keeps mutable state outside the checkout, under
-`$XDG_CONFIG_HOME/LearnHarness` (normally `$HOME/.config/LearnHarness`):
+`$XDG_CONFIG_HOME/LearnHarness` (normally `$HOME/.config/LearnHarness`); the
+profile directory keeps its historical `LearnHarness` name so existing local
+state survives the Dtudy desktop rename:
 
 - `data/` — chats, graph, settings, plugin data (the server's `LH_DATA_DIR`).
 - `auth.json` — saved provider keys, beside `data/`, not inside it.

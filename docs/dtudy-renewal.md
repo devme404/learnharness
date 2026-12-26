@@ -143,11 +143,12 @@ Chapter state comes from separate stored facts. Sessions do not set it.
 
 ## Local version, updates, and data
 
-- The fork retains the LearnHarness desktop `appId` and `productName` and the
-  same existing profile while integrating upstream runtime changes. Fork builds
-  are local, disable the upstream auto-updater, and add `dtudy://` links
-  (including `dtudy://continue`). The
-  README download and release links point to upstream LearnHarness. See
+- The fork keeps the LearnHarness desktop `appId` and existing `LearnHarness`
+  profile directory while integrating upstream runtime changes. The user-visible
+  desktop product name is `Dtudy`, with icons generated from `dtudy.jpeg`.
+  Fork builds are local, disable the upstream auto-updater, and add `dtudy://`
+  links (including `dtudy://continue`). The README download and release links
+  point to upstream LearnHarness. See
   [Local Linux build and install](local-linux-install.md) and
   [Development](development.md).
 - The repository ships without real learner, account, or provider data. Chats,

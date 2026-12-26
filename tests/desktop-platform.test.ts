@@ -33,7 +33,9 @@ function windowOptions(platform: string, env: Record<string, string> = {}, repor
 		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 	};
 	const context = {
-		require: (id: string) => id === "electron" ? electron : mainRequire(id),
+		require: (id: string) => id === "electron" ? electron
+			: id === "node:fs" ? { ...mainRequire(id), mkdirSync() {} }
+			: mainRequire(id),
 		process: { platform, argv: [], env, on() {} },
 		__dirname: dirname(mainFile),
 	};
@@ -44,6 +46,44 @@ function windowOptions(platform: string, env: Record<string, string> = {}, repor
 	// The options originate in a VM realm; normalize prototypes for assertions.
 	return JSON.parse(JSON.stringify(win.options));
 }
+
+describe("desktop display identity", () => {
+	it("uses Dtudy while keeping the existing LearnHarness profile directory", () => {
+		const calls: unknown[] = [];
+		const directories: string[] = [];
+		class FakeWindow {
+			constructor(readonly options: unknown) {}
+			webContents = { on() {}, setWindowOpenHandler() {} };
+			loadURL() {}
+			once() {}
+		}
+		const context = {
+			require: (id: string) => id === "electron" ? {
+				app: {
+					setName: (name: string) => calls.push(["setName", name]),
+					getPath: (name: string) => name === "appData" ? "/fixture/app-data" : "/fixture/user-data",
+					setPath: (name: string, value: string) => calls.push(["setPath", name, value]),
+					requestSingleInstanceLock: () => false, quit() {},
+					on() {}, setAsDefaultProtocolClient() {}, isPackaged: false,
+				},
+				BrowserWindow: FakeWindow,
+				nativeTheme: { shouldUseDarkColors: true, themeSource: "system", on() {} },
+				session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
+			} : id === "node:fs" ? { ...mainRequire(id), mkdirSync: (directory: string) => directories.push(directory) }
+				: mainRequire(id),
+			process: { platform: "linux", argv: [], env: {}, on() {} },
+			__dirname: dirname(mainFile),
+		};
+		runInNewContext(mainSource, context, { filename: mainFile });
+		assert.deepEqual(calls, [
+			["setName", "Dtudy"],
+			["setPath", "userData", "/fixture/app-data/LearnHarness"],
+		]);
+		assert.deepEqual(directories, ["/fixture/app-data/LearnHarness"]);
+		const win = runInNewContext('createWindow("http://127.0.0.1:9000")', context) as FakeWindow;
+		assert.equal((win.options as { title: string }).title, "Dtudy");
+	});
+});
 
 describe("desktop development startup", () => {
 	it("does not open the window until the development server responds", async () => {
@@ -330,6 +370,16 @@ describe("desktop packaging policy", () => {
 		assert.equal(pkg.author.email, "255718537+amosblomqvist@users.noreply.github.com");
 		assert.equal(pkg.homepage, "https://github.com/amosblomqvist/learnharness");
 		assert.equal(pkg.desktopName, "learnharness.desktop");
+		assert.equal(pkg.name, "learnharness");
+	});
+
+	it("uses Dtudy as the desktop name while retaining the upstream appId and generated icon set", () => {
+		assert.equal(config.appId, "com.learnharness.LearnHarness");
+		assert.equal(config.productName, "Dtudy");
+		assert.equal(config.mac.icon, "build/icon.icns");
+		assert.equal(config.win.icon, "build/icon.ico");
+		assert.equal(config.linux.icon, "build/icon.png");
+		assert.equal(config.afterPack, undefined);
 	});
 });
 
@@ -434,9 +484,9 @@ describe("desktop release workflow", () => {
 		}
 	});
 
-	it("pairs Icon Composer packaging with macOS 26 and Xcode selection, retaining macOS 15 CI", () => {
+	it("selects the latest stable Xcode before macOS packaging while retaining macOS 15 CI", () => {
 		const mac = packaging.strategy?.matrix.include.find(entry => entry.platform === "mac-arm64");
-		assert.equal(mac?.os, "macos-26", "actool's .icon compiler needs macOS 26 host frameworks, not just newer Xcode");
+		assert.equal(mac?.os, "macos-26");
 		assert.equal(mac?.builder_args, "--mac --arm64");
 		assert.equal(packaging["runs-on"], "${{ matrix.os }}");
 		const xcodeIndex = packaging.steps.findIndex(step => step.uses === "maxim-lobanov/setup-xcode@v1");
@@ -445,7 +495,7 @@ describe("desktop release workflow", () => {
 		assert.equal(xcode?.if, "runner.os == 'macOS'");
 		assert.equal(xcode?.with?.["xcode-version"], "latest-stable");
 		const buildIndex = packaging.steps.findIndex(step => step.run?.includes("electron-builder"));
-		assert.ok(buildIndex > xcodeIndex, "select Xcode before packaging compiles the icon");
+		assert.ok(buildIndex > xcodeIndex, "select Xcode before packaging");
 
 		const ci = yaml.load(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
 		const ciMac = ci.jobs.standalone?.strategy?.matrix.include.find(entry => entry.platform === "mac-arm64");
