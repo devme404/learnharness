@@ -6,14 +6,7 @@ import type { PluginTaskRecord } from "../core/plugin-workers.ts";
 import { COMMUNITY_STAGE_PREFIX } from "../core/plugins.ts";
 import { validatePluginInferenceOptions } from "../core/plugin-validation.ts";
 import { safePluginDataDirectory, type CorePluginDataLocation } from "./plugin-data-paths.ts";
-import { BoundedFileRecordCache, cloneCachedRecord, fileVersionFromStat } from "./bounded-file-cache.ts";
-
-/** Bounded reuse across store instances and recovery reads. Version-checked
- *  against each file's strict lstat; writes invalidate explicitly. */
-const pluginTaskRecordCache = new BoundedFileRecordCache<PluginTaskRecord>({
-	maxEntries: 256,
-	maxBytes: 16 * 1024 * 1024,
-});
+import { decoratePluginTaskRecordStore } from "./dtudy-plugin-record-store.ts";
 
 const safeId = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -56,7 +49,7 @@ function validate(value: unknown, expected: string): PluginTaskRecord {
 
 /** Atomic one-file-per-task plugin-local records. One writer per directory;
  * this is not an interprocess lock. Never falls back past corrupt JSON. */
-export function createPluginTaskRecordStore(directory: string): PluginTaskRecordStore {
+function createPluginTaskRecordStoreBase(directory: string): PluginTaskRecordStore {
 	// Plugin data directories are runtime inputs, never deployment assets.
 	const root = path.resolve(/* turbopackIgnore: true */ directory);
 	const filename = (id: string) => { if (!safeId(id)) throw new Error("Invalid plugin task id"); return path.join(/* turbopackIgnore: true */ root, `${id}.json`); };
@@ -70,35 +63,14 @@ export function createPluginTaskRecordStore(directory: string): PluginTaskRecord
 		const file = filename(id);
 		if (!directoryExists()) return null;
 		let raw: string;
-		let version: string | undefined;
-		let bytes = 0;
 		try {
-			const stat = fs.lstatSync(file, { bigint: true });
+			const stat = fs.lstatSync(file);
 			if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`Unsafe plugin task file: ${id}`);
-			version = fileVersionFromStat(stat);
-			bytes = Number(stat.size);
-			const cached = pluginTaskRecordCache.get(file, version);
-			if (cached !== undefined) return cloneCachedRecord(cached);
 			raw = fs.readFileSync(/* turbopackIgnore: true */ file, "utf8");
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-				pluginTaskRecordCache.delete(file);
-				return null;
-			}
-			pluginTaskRecordCache.delete(file);
-			throw error;
-		}
+		} catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 		let parsed: unknown;
-		try { parsed = JSON.parse(raw); }
-		catch { pluginTaskRecordCache.delete(file); throw new Error(`Corrupt plugin task JSON: ${id}`); }
-		try {
-			const record = validate(parsed, id);
-			if (version !== undefined) pluginTaskRecordCache.set(file, version, record, bytes);
-			return cloneCachedRecord(record);
-		} catch (error) {
-			pluginTaskRecordCache.delete(file);
-			throw error;
-		}
+		try { parsed = JSON.parse(raw); } catch { throw new Error(`Corrupt plugin task JSON: ${id}`); }
+		return validate(parsed, id);
 	};
 	return {
 		get,
@@ -128,14 +100,12 @@ export function createPluginTaskRecordStore(directory: string): PluginTaskRecord
 			validate(JSON.parse(data), record.id);
 			if (!directoryExists()) fs.mkdirSync(root, { recursive: true });
 			directoryExists();
-			pluginTaskRecordCache.delete(file);
 			const temp = path.join(root, `.${record.id}.${randomUUID()}.tmp`);
 			let descriptor: number | undefined;
 			try {
 				descriptor = fs.openSync(temp, "wx", 0o600);
 				fs.writeFileSync(descriptor, data, "utf8"); fs.fsyncSync(descriptor); fs.closeSync(descriptor); descriptor = undefined;
 				fs.renameSync(temp, file);
-				pluginTaskRecordCache.delete(file);
 				if (process.platform !== "win32") {
 					const dir = fs.openSync(root, "r"); try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
 				}
@@ -145,6 +115,10 @@ export function createPluginTaskRecordStore(directory: string): PluginTaskRecord
 			}
 		},
 	};
+}
+
+export function createPluginTaskRecordStore(directory: string): PluginTaskRecordStore {
+	return decoratePluginTaskRecordStore(createPluginTaskRecordStoreBase(directory), directory);
 }
 
 function safeTaskDirectory(rootPluginsDirectory: string, pluginId: string, core?: CorePluginDataLocation): string | null {
