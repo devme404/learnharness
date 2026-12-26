@@ -83,6 +83,7 @@ const { PathnameContext } = await import("next/dist/shared/lib/hooks-client-cont
 const { TodayQueueHome, dueState } = await import("../components/harness/today-queue-home.tsx");
 const { TimeAllocation } = await import("../components/harness/today/TimeAllocation.tsx");
 type TodayQueueData = import("../components/harness/today-queue-home.tsx").TodayQueueData;
+type TodayDiagnosticPrompt = import("../components/harness/today-queue-home.tsx").TodayDiagnosticPrompt;
 const { ScheduleNegotiateDrawer } = await import("../components/harness/schedule-negotiate-drawer.tsx");
 type ScheduleNegotiateResult = import("../components/harness/schedule-negotiate-drawer.tsx").ScheduleNegotiateResult;
 const { Home } = await import("../components/home.tsx");
@@ -485,6 +486,60 @@ describe("TodayQueueHome — SSR & interactive actions", () => {
 		assert.ok(html.includes("Keep for later"));
 		assert.ok(html.includes("Not covered"));
 		assert.ok(html.includes("No review items in today"));
+	});
+
+	it("renders nothing for diagnostics when none are ready and compact actionable rows when present", async () => {
+		const base = sampleQueue();
+		const emptyHtml = renderToStaticMarkup(<TodayQueueHome queue={{ ...base, diagnosticPrompts: [] }} />);
+		assert.ok(!emptyHtml.includes('data-testid="today-diagnostic-prompts"'));
+		const absentHtml = renderToStaticMarkup(<TodayQueueHome queue={base} />);
+		assert.ok(!absentHtml.includes('data-testid="today-diagnostic-prompts"'));
+
+		const prompts: TodayDiagnosticPrompt[] = [
+			{
+				kind: "active_batch",
+				courseId: "ee201",
+				courseTitle: "Signals & Systems",
+				label: "Resume diagnostic batch",
+				detail: "Batch 2 of 4",
+				chatId: "chat_diag_batch",
+				batchIndex: 1,
+				totalBatches: 4,
+			},
+			{
+				kind: "delayed_retest",
+				courseId: "cs301",
+				courseTitle: "Operating Systems",
+				label: "Retest delayed errors",
+				detail: "3 high-confidence misses ready",
+				dueCount: 3,
+			},
+		];
+		const html = renderToStaticMarkup(
+			<TodayQueueHome queue={{ ...base, diagnosticPrompts: prompts }} />,
+		);
+		assert.ok(html.includes('data-testid="today-diagnostic-prompts"'));
+		assert.ok(html.includes("Resume diagnostic batch"));
+		assert.ok(html.includes("Batch 2 of 4"));
+		assert.ok(html.includes("Retest delayed errors"));
+		assert.ok(html.includes("3 high-confidence misses ready"));
+		assert.ok(html.includes("Open batch"));
+		assert.ok(html.includes("Start retest"));
+
+		const opened: TodayDiagnosticPrompt[] = [];
+		await mountNode(
+			<TodayQueueHome
+				queue={{ ...base, diagnosticPrompts: prompts }}
+				onOpenDiagnosticPrompt={(prompt) => opened.push(prompt)}
+			/>,
+		);
+		await clickEl(
+			'[data-testid="today-diagnostic-prompt-action-active_batch-ee201"]',
+		);
+		await clickEl(
+			'[data-testid="today-diagnostic-prompt-action-delayed_retest-cs301"]',
+		);
+		assert.deepEqual(opened, prompts);
 	});
 
 	it("renders at-risk triage without a zero-minute overload badge or unknown readiness", () => {

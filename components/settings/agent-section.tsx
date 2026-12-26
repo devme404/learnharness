@@ -83,6 +83,7 @@ import { SettingsGroup, SettingsRow, SettingsMenuTrigger, SettingsSegmentedContr
 import { ModelMenuList, ThinkingMenuList } from "./model-menu";
 import { ChatGPTBackgroundAccess } from "./chatgpt-connection";
 import { NativeSubscriptionBackgroundAccess } from "./subscription-connections";
+import { ModelEffectivenessPanel } from "@/components/model-effectiveness-panel";
 
 type ModelSelectionKey = ModelSlotName | ConversationModelRole;
 
@@ -1034,6 +1035,9 @@ export function AgentSection({
 						))}
 					</div>
 				)}
+			</SettingsGroup>
+			<SettingsGroup label="Diagnostics" testid="group-model-effectiveness">
+				<ModelEffectivenessPanel embedded />
 			</SettingsGroup>
 			{openSegment && <PromptSegmentDialog
 				name={promptSegmentName(openSegment.info.path)} returnFocusFallback={openSegment.row} source={openSegment.info.sourceText} override={openSegment.info.overrideText} mode={openSegment.mode}

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -42,6 +43,11 @@ import {
 import { CoursesOutlineRevise } from "@/components/workspace/courses-outline-revise";
 import { CourseAssignments } from "@/components/workspace/course-assignments";
 import { CourseMaterials } from "@/components/workspace/course-materials";
+import {
+  OPENING_PROMPT_FAILURE,
+  stashOpeningPrompt,
+} from "@/components/opening-prompt";
+import { WholeCourseDiagnostic } from "@/components/whole-course-diagnostic";
 
 const DETAIL_TABS = [
   { id: "outline", label: "Outline", icon: ListChecksIcon },
@@ -58,6 +64,10 @@ export function CoursesChapterList({
 }) {
   const {
     telemetryMode,
+    configured,
+    zeroKeys,
+    setNotice,
+    setSetupOpen,
     activeTab,
     setActiveTab,
     detailTab,
@@ -141,6 +151,7 @@ export function CoursesChapterList({
 
   const [deleteArmed, setDeleteArmed] = useState(false);
   const [rowActionsId, setRowActionsId] = useState<string | null>(null);
+  const router = useRouter();
 
   const selectableChapters = selectedCourseChapters.filter(canMaterializeChapter);
   const selectedMaterializeCount = selectableChapters.filter((chapter) =>
@@ -1596,23 +1607,45 @@ export function CoursesChapterList({
         {detailTab === "knowledge" && (
           <div
             data-testid="course-knowledge-tab"
-            className="flex flex-col items-start gap-3 rounded-card border border-border-subtle bg-surface-elevated p-6"
+            className="flex flex-col gap-3"
           >
-            <p className="text-sm text-ink-primary">
-              {selectedCourseChapters.reduce(
-                (total, chapter) => total + chapter.nodeIds.length,
-                0,
-              )}{" "}
-              concepts are linked to this course&apos;s chapters.
-            </p>
-            <Button asChild size="sm" variant="outline">
-              <Link
-                href={`/graph?course=${encodeURIComponent(selectedCourse.courseId)}`}
-              >
-                <NetworkIcon className="size-3.5" />
-                Open the graph
-              </Link>
-            </Button>
+            <div className="flex flex-col items-start gap-3 rounded-card border border-border-subtle bg-surface-elevated p-6">
+              <p className="text-sm text-ink-primary">
+                {selectedCourseChapters.reduce(
+                  (total, chapter) => total + chapter.nodeIds.length,
+                  0,
+                )}{" "}
+                concepts are linked to this course&apos;s chapters.
+              </p>
+              <Button asChild size="sm" variant="outline">
+                <Link
+                  href={`/graph?course=${encodeURIComponent(selectedCourse.courseId)}`}
+                >
+                  <NetworkIcon className="size-3.5" />
+                  Open the graph
+                </Link>
+              </Button>
+            </div>
+            <WholeCourseDiagnostic
+              courseId={selectedCourse.courseId}
+              embedded
+              configured={configured && !zeroKeys}
+              onOpenSetup={() => setSetupOpen(true)}
+              onOpenSession={(session) => {
+                if (
+                  session.openingPrompt &&
+                  !stashOpeningPrompt(
+                    session.chatId,
+                    session.openingPrompt,
+                    false,
+                  )
+                ) {
+                  setNotice(OPENING_PROMPT_FAILURE);
+                  return;
+                }
+                router.push(`/chat/${session.chatId}`);
+              }}
+            />
           </div>
         )}
       </section>

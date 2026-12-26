@@ -291,4 +291,68 @@ describe("whole-course diagnostic service", () => {
 		assert.equal(result.body.session, undefined);
 		assert.match(result.body.message, /No delayed high-confidence errors/);
 	});
+
+	it("surfaces active diagnostic batches and due delayed retests on the Today queue", async () => {
+		const { getTodayQueue } = await import("../src/server/queue-service.ts");
+		const courseId = "c_queue_diag";
+		seedCourse({
+			courseId,
+			nodeIds: ["qd_gap", "qd_miss"],
+			chapters: [
+				{
+					chapterId: "qd_ch1",
+					title: "Queue Diagnostics",
+					order: 1,
+					nodeIds: ["qd_gap", "qd_miss"],
+					materializationStatus: "materialized",
+				},
+			],
+			events: [
+				event(courseId, "old_miss", "qd_miss", {
+					timestamp: "2025-12-01T00:00:00.000Z",
+					status: "failed",
+					confidence: 0.9,
+				}),
+			],
+		});
+
+		const before = await getTodayQueue({ nowMs: NOW_MS });
+		const beforePrompts = (before.diagnosticPrompts ?? []).filter(
+			(prompt) => prompt.courseId === courseId,
+		);
+		assert.equal(
+			beforePrompts.filter((prompt) => prompt.kind === "active_batch").length,
+			0,
+		);
+		const beforeRetest = beforePrompts.find(
+			(prompt) => prompt.kind === "delayed_retest",
+		);
+		assert.ok(beforeRetest);
+		assert.equal(beforeRetest.dueCount, 1);
+		assert.equal(beforeRetest.detail, "1 high-confidence miss ready");
+
+		const started = await postAction({ action: "start", courseId });
+		assert.equal(started.response.status, 200);
+		assert.ok(started.body.session.chatId);
+
+		const queue = await getTodayQueue({ nowMs: NOW_MS });
+		const prompts = (queue.diagnosticPrompts ?? []).filter(
+			(prompt) => prompt.courseId === courseId,
+		);
+		const batchPrompt = prompts.find(
+			(prompt) => prompt.kind === "active_batch",
+		);
+		assert.ok(batchPrompt);
+		assert.equal(batchPrompt.chatId, started.body.session.chatId);
+		assert.equal(batchPrompt.batchIndex, 0);
+		assert.equal(batchPrompt.totalBatches, 1);
+		assert.equal(batchPrompt.label, "Resume diagnostic batch");
+		assert.equal(batchPrompt.detail, "Batch 1 of 1");
+		const retestPrompt = prompts.find(
+			(prompt) => prompt.kind === "delayed_retest",
+		);
+		assert.ok(retestPrompt);
+		assert.equal(retestPrompt.label, "Retest delayed errors");
+		assert.equal(retestPrompt.dueCount, 1);
+	});
 });

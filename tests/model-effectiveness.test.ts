@@ -1076,5 +1076,11 @@ describe("model effectiveness — server and API aggregate surface", () => {
 		assert.match(html, /Model effectiveness/);
 		assert.match(html, /aria-expanded="false"/);
 		assert.doesNotMatch(html, /Reading local observations/);
+		assert.match(html, /max-w-\[1240px\]/);
+		const embeddedHtml = renderToStaticMarkup(
+			React.createElement(ModelEffectivenessPanel, { embedded: true }),
+		);
+		assert.match(embeddedHtml, /data-testid="model-effectiveness-panel"/);
+		assert.doesNotMatch(embeddedHtml, /max-w-\[1240px\]/);
 	});
 });

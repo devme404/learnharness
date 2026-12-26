@@ -926,6 +926,19 @@ export interface DiagnosticSessionLaunch {
 	openingPrompt?: string;
 }
 
+/** Compact Today-row summary for a diagnostic state with a ready action. */
+export interface TodayDiagnosticPrompt {
+	kind: "active_batch" | "delayed_retest";
+	courseId: string;
+	courseTitle: string;
+	label: string;
+	detail: string;
+	chatId?: string;
+	batchIndex?: number;
+	totalBatches?: number;
+	dueCount?: number;
+}
+
 export interface DiagnosticActionResponse {
 	ok: true;
 	action: string;

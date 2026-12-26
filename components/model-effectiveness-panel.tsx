@@ -301,9 +301,15 @@ function GroupCard({ group, index }: { group: EffectivenessGroup; index: number 
 	);
 }
 
+export interface ModelEffectivenessPanelProps {
+	embedded?: boolean;
+}
+
 /** Compact, expandable Today panel. Fetches only when opened; never carries
  *  raw transcript content — the API returns local aggregates only. */
-export function ModelEffectivenessPanel() {
+export function ModelEffectivenessPanel({
+	embedded = false,
+}: ModelEffectivenessPanelProps) {
 	const [open, setOpen] = useState(false);
 	const [data, setData] = useState<EffectivenessReport | null>(null);
 	const [loading, setLoading] = useState(false);
@@ -350,7 +356,11 @@ export function ModelEffectivenessPanel() {
 	return (
 		<section
 			data-testid="model-effectiveness-panel"
-			className="mx-auto mt-4 w-full max-w-[1240px] px-6 sm:px-8"
+			className={
+				embedded
+					? undefined
+					: "mx-auto mt-4 w-full max-w-[1240px] px-6 sm:px-8"
+			}
 		>
 			<div className="rounded-card border border-border-subtle bg-card px-4 py-3">
 				<div className="flex flex-wrap items-center justify-between gap-2">

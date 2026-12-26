@@ -25,11 +25,14 @@ import { SessionStarter } from "@/components/start-session";
 import { stashOpeningPrompt } from "@/components/opening-prompt";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
-import type { EnergyLevel, QueueItem } from "@/src/core";
-import { learningDateIso, queueItemLaunchPayload } from "@/src/core";
 import { useLearningRollover } from "@/components/use-learning-rollover";
-import { WholeCourseDiagnostic } from "@/components/whole-course-diagnostic";
-import { ModelEffectivenessPanel } from "@/components/model-effectiveness-panel";
+import type {
+	DiagnosticActionResponse,
+	EnergyLevel,
+	QueueItem,
+	TodayDiagnosticPrompt,
+} from "@/src/core";
+import { learningDateIso, queueItemLaunchPayload } from "@/src/core";
 
 /**
  * Home (`/`) — strictly the Today Focus Brief: renders the editorial TopBar,
@@ -407,6 +410,52 @@ export function DtudyHome({
 		[router],
 	);
 
+	const openDiagnosticPrompt = useCallback(
+		(prompt: TodayDiagnosticPrompt) => {
+			if (prompt.kind === "active_batch" && prompt.chatId) {
+				openDiagnosticSession({ chatId: prompt.chatId });
+				return;
+			}
+			if (!configured || zeroKeys) {
+				setSetupOpen(true);
+				return;
+			}
+			setActivityNotice(null);
+			void fetch("/api/diagnostics", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					action:
+						prompt.kind === "delayed_retest"
+							? "start_delayed_retest"
+							: "start",
+					courseId: prompt.courseId,
+				}),
+			})
+				.then(async (response) => {
+					const payload = (await response.json().catch(() => ({}))) as
+						| DiagnosticActionResponse
+						| { error?: string };
+					if (!response.ok) {
+						throw new Error(
+							"error" in payload && typeof payload.error === "string"
+								? payload.error
+								: "Diagnostic action failed",
+						);
+					}
+					const result = payload as DiagnosticActionResponse;
+					if (result.session) openDiagnosticSession(result.session);
+					else if (result.message) setActivityNotice(result.message);
+				})
+				.catch((err: unknown) => {
+					setActivityNotice(
+						err instanceof Error ? err.message : "Diagnostic action failed",
+					);
+				});
+		},
+		[configured, zeroKeys, openDiagnosticSession],
+	);
+
 	return (
 		<div ref={frameRef} data-page-frame="" className="flex h-dvh min-w-0">
 			<div className="relative flex min-w-0 flex-1 flex-col">
@@ -481,15 +530,10 @@ export function DtudyHome({
 						</div>
 					)}
 
-					<WholeCourseDiagnostic
-						configured={configured && !zeroKeys}
-						onOpenSetup={() => setSetupOpen(true)}
-						onOpenSession={openDiagnosticSession}
-					/>
-
 					<TodayQueueHome
 						queue={queueSnapshot}
 						onStartItem={startQueueItem}
+						onOpenDiagnosticPrompt={openDiagnosticPrompt}
 						onOpenNegotiate={() => setNegotiateOpen(true)}
 						onFreeQuestion={openQuickAsk}
 						onStartCodeDefense={(summary) => void startCodeDefense(summary)}
@@ -507,8 +551,6 @@ export function DtudyHome({
 						rolloverError={rollover.error}
 						onRetryRollover={rollover.retry}
 					/>
-
-					<ModelEffectivenessPanel />
 				</main>
 				<SurfaceRegion target={surfaceTarget} />
 			</div>

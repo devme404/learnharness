@@ -3,8 +3,11 @@ import type {
   DayBudgetPlan,
   MilestoneForecast,
   QueueItem,
+  TodayDiagnosticPrompt,
   TriageProposal,
 } from "@/src/core";
+
+export type { TodayDiagnosticPrompt };
 
 export interface ExternalSyncPrompt {
   pendingChapters: Array<{
@@ -136,4 +139,6 @@ export interface TodayQueueData {
   courseTitles?: Record<string, string>;
   /** Today's completed/active sessions and time accounting (absent on legacy seeds). */
   progress?: TodayProgress | null;
+  /** Active diagnostic batches and due delayed retests ready from Today. */
+  diagnosticPrompts?: TodayDiagnosticPrompt[];
 }

@@ -54,6 +54,7 @@ import {
 	type TriageProposal,
 	type TimeSlot,
 	type DerivedNodeState,
+	type TodayDiagnosticPrompt,
 } from "../core/index.ts";
 import { emit, subscribe } from "../core/events.ts";
 import {
@@ -266,6 +267,8 @@ export interface TodayQueueResponse {
 	continuation?: QueueContinuation;
 	/** Completed same-day lessons whose failed teach check is still ungrounded. */
 	lessonGaps?: LessonGap[];
+	/** Active diagnostic batches and due delayed retests ready from Today. */
+	diagnosticPrompts?: TodayDiagnosticPrompt[];
 }
 
 export interface ConfirmExternalChapterInput {
@@ -373,6 +376,67 @@ function resolveDeps(deps: QueueServiceDeps = {}) {
 		readPracticeTiming: deps.readPracticeTiming ?? readPracticeTiming,
 		timeInputLoader: deps.timeInputLoader,
 	};
+}
+
+async function buildTodayDiagnosticPrompts(
+	activeCourses: ReadonlyArray<{ courseId: string }>,
+	resolved: ReturnType<typeof resolveDeps>,
+	nowMs: number,
+): Promise<TodayDiagnosticPrompt[]> {
+	const prompts: TodayDiagnosticPrompt[] = [];
+	if (activeCourses.length === 0) return prompts;
+	let getDiagnosticOverview: typeof import("./diagnostic.ts").getDiagnosticOverview;
+	try {
+		({ getDiagnosticOverview } = await import("./diagnostic.ts"));
+	} catch {
+		// An unavailable diagnostic service never blocks Today's queue.
+		return prompts;
+	}
+	for (const course of activeCourses) {
+		try {
+			const response = getDiagnosticOverview(
+				{ courseId: course.courseId, nowMs },
+				{
+					curriculumStore: resolved.curriculumStore,
+					graphStore: resolved.graphStore,
+					epistemicStore: resolved.epistemicStore,
+					chatStore: resolved.chatStore,
+				},
+			);
+			const overview = response.overview;
+			if (!overview) continue;
+			const run = overview.run;
+			if (run?.status === "active" && run.currentBatchIndex !== null) {
+				const batch = run.batches[run.currentBatchIndex];
+				if (batch && batch.status !== "completed" && batch.status !== "skipped") {
+					prompts.push({
+						kind: "active_batch",
+						courseId: overview.courseId,
+						courseTitle: overview.courseTitle,
+						label: "Resume diagnostic batch",
+						detail: `Batch ${run.currentBatchIndex + 1} of ${run.totalBatches}`,
+						...(batch.chatId ? { chatId: batch.chatId } : {}),
+						batchIndex: run.currentBatchIndex,
+						totalBatches: run.totalBatches,
+					});
+				}
+			}
+			const dueCount = overview.delayedRetestEntries.length;
+			if (dueCount > 0) {
+				prompts.push({
+					kind: "delayed_retest",
+					courseId: overview.courseId,
+					courseTitle: overview.courseTitle,
+					label: "Retest delayed errors",
+					detail: `${dueCount} high-confidence miss${dueCount === 1 ? "" : "es"} ready`,
+					dueCount,
+				});
+			}
+		} catch {
+			// A missing or unreadable diagnostic store never blocks Today's queue.
+		}
+	}
+	return prompts;
 }
 
 function resolveTodayBudget(
@@ -1626,6 +1690,12 @@ async function computeTodayQueue(
 		message: null,
 	};
 
+	const diagnosticPrompts = await buildTodayDiagnosticPrompts(
+		state.courses.filter((course) => course.lifecycle === "active"),
+		resolved,
+		nowMs,
+	);
+
 	const dateIso = learningDateIso(nowMs);
 	const groupedItems = groupStudyBlocks(queueResult.items);
 	const items = groupedItems.map((item) => ({
@@ -1669,6 +1739,7 @@ async function computeTodayQueue(
 		nextChapters: queueResult.nextChapters ?? [],
 		continuation,
 		lessonGaps,
+		...(diagnosticPrompts.length > 0 ? { diagnosticPrompts } : {}),
 		progress,
 		courseTitles: Object.fromEntries(
 			state.courses.flatMap((course) =>

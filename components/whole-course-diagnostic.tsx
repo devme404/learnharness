@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useNotifyHub } from "@/components/server-events";
+import { useAppearance } from "@/components/settings/appearance";
 import {
 	DIAGNOSTIC_CHAPTER_PROBE_BUDGET_OPTIONS,
 	DIAGNOSTIC_CHAPTER_PROBE_DEFAULT_MINUTES,
@@ -18,6 +19,10 @@ export interface WholeCourseDiagnosticProps {
 	onOpenSetup: () => void;
 	/** Home owns the existing opening-prompt handoff + router navigation. */
 	onOpenSession: (session: DiagnosticSessionLaunch) => void;
+	/** Pin the diagnostic to one course and hide the course dropdown. */
+	courseId?: string;
+	/** Render inside a host surface without the page-level wrapper margins. */
+	embedded?: boolean;
 }
 
 function formatCount(stat: DiagnosticStat): string {
@@ -55,10 +60,14 @@ export function WholeCourseDiagnostic({
 	configured,
 	onOpenSetup,
 	onOpenSession,
+	courseId,
+	embedded = false,
 }: WholeCourseDiagnosticProps) {
 	const notifyHub = useNotifyHub();
+	const { appearance } = useAppearance();
+	const telemetry = appearance.telemetryMode;
 	const [data, setData] = useState<DiagnosticOverviewResponse | null>(null);
-	const [selectedCourseId, setSelectedCourseId] = useState<string | undefined>(undefined);
+	const [selectedCourseId, setSelectedCourseId] = useState<string | undefined>(courseId);
 	const [selectedChapterId, setSelectedChapterId] = useState<string>("");
 	const [chapterProbeMinutes, setChapterProbeMinutes] = useState<number>(
 		DIAGNOSTIC_CHAPTER_PROBE_DEFAULT_MINUTES,
@@ -68,6 +77,7 @@ export function WholeCourseDiagnostic({
 	const [notice, setNotice] = useState<string | null>(null);
 	const requestSeq = useRef(0);
 	const mountedRef = useRef(true);
+	const activeCourseId = courseId ?? selectedCourseId;
 
 	const load = useCallback(async (courseId?: string) => {
 		const seq = ++requestSeq.current;
@@ -93,16 +103,22 @@ export function WholeCourseDiagnostic({
 	}, []);
 
 	useEffect(() => {
+		if (courseId === undefined) return;
+		setSelectedCourseId((current) => (current === courseId ? current : courseId));
+		setSelectedChapterId("");
+	}, [courseId]);
+
+	useEffect(() => {
 		mountedRef.current = true;
-		void load(selectedCourseId);
+		void load(activeCourseId);
 		return () => {
 			mountedRef.current = false;
 		};
-	}, [load, selectedCourseId]);
+	}, [load, activeCourseId]);
 
 	useEffect(() => {
 		if (!notifyHub) return;
-		const refresh = () => void load(selectedCourseId);
+		const refresh = () => void load(activeCourseId);
 		const offs = [
 			notifyHub.subscribe("epistemic-changed", refresh),
 			notifyHub.subscribe("curriculum-changed", refresh),
@@ -112,7 +128,7 @@ export function WholeCourseDiagnostic({
 		return () => {
 			for (const off of offs) off();
 		};
-	}, [notifyHub, load, selectedCourseId]);
+	}, [notifyHub, load, activeCourseId]);
 
 	const overview = data?.overview ?? null;
 
@@ -210,7 +226,11 @@ export function WholeCourseDiagnostic({
 		<section
 			data-testid="whole-course-diagnostic"
 			aria-labelledby="whole-course-diagnostic-heading"
-			className="mx-auto w-full max-w-[1240px] px-6 pt-5 sm:px-8"
+			className={
+				embedded
+					? undefined
+					: "mx-auto w-full max-w-[1240px] px-6 pt-5 sm:px-8"
+			}
 		>
 			<div className="rounded-card border border-border-subtle bg-card px-4 py-4">
 				<div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -222,10 +242,12 @@ export function WholeCourseDiagnostic({
 							Whole-course diagnostic
 						</h2>
 						<p className="m-0 mt-1 text-xs text-ink-tertiary">
-							Check a few concepts at a time, including chapters with only an outline.
+							{telemetry
+								? "Check a few concepts at a time, including chapters with only an outline."
+								: "Check understanding across chapters, run timed chapter probes, or practice mixing methods."}
 						</p>
 					</div>
-					{data.courses.length > 1 && (
+					{courseId === undefined && data.courses.length > 1 && (
 						<select
 							aria-label="Diagnostic course"
 							data-testid="diagnostic-course-select"
@@ -270,11 +292,22 @@ export function WholeCourseDiagnostic({
 									</span>
 								</div>
 								<p data-testid="diagnostic-coverage-progress" className="m-0 text-xs text-ink-secondary">
-									Coverage progress: {run.assessedPlannedNodeCount} / {run.plannedNodeCount}{" "}
-									planned nodes assessed
-									{run.outlineChapterCount > 0
-										? ` · ${run.assessedOutlineChapterCount} / ${run.outlineChapterCount} outline chapters assessed`
-										: ""}
+									{telemetry ? (
+										<>
+											Coverage progress: {run.assessedPlannedNodeCount} / {run.plannedNodeCount}{" "}
+											planned nodes assessed
+											{run.outlineChapterCount > 0
+												? ` · ${run.assessedOutlineChapterCount} / ${run.outlineChapterCount} outline chapters assessed`
+												: ""}
+										</>
+									) : (
+										<>
+											Coverage: {run.assessedPlannedNodeCount} / {run.plannedNodeCount} concepts checked
+											{run.outlineChapterCount > 0
+												? ` · ${run.assessedOutlineChapterCount} / ${run.outlineChapterCount} outline chapters checked`
+												: ""}
+										</>
+									)}
 								</p>
 								<ul className="m-0 flex max-h-28 list-none flex-col gap-1 overflow-y-auto p-0">
 									{run.batches.map((batch) => (
@@ -288,14 +321,18 @@ export function WholeCourseDiagnostic({
 													overview.courseTitle}
 											</span>
 											{batch.outlineOnlyChapterIds.length > 0 && (
-												<span className="text-ink-tertiary">skeleton/outline-only</span>
+												<span className="text-ink-tertiary">
+													{telemetry ? "skeleton/outline-only" : "Outline only"}
+												</span>
 											)}
 											<span className="text-ink-tertiary">
 												{batch.outlineOnlyChapterIds.length > 0
 													? batch.outlineAssessed
 														? "assessed"
 														: "not assessed"
-													: `${batch.assessedNodeCount} / ${batch.nodeIds.length} nodes`}
+													: telemetry
+														? `${batch.assessedNodeCount} / ${batch.nodeIds.length} nodes`
+														: `${batch.assessedNodeCount} / ${batch.nodeIds.length} concepts`}
 											</span>
 											<span className="text-ink-tertiary">{batch.status.replace("_", " ")}</span>
 										</li>
@@ -339,7 +376,8 @@ export function WholeCourseDiagnostic({
 									<StatusBadge text="Complete" color="var(--lh-success)" />
 									<span className="text-xs text-ink-secondary">
 										{run.totalBatches} batch{run.totalBatches === 1 ? "" : "es"} ·{" "}
-										{run.assessedPlannedNodeCount} / {run.plannedNodeCount} planned nodes assessed
+										{run.assessedPlannedNodeCount} / {run.plannedNodeCount}{" "}
+										{telemetry ? "planned nodes assessed" : "concepts checked"}
 									</span>
 								</div>
 								<div className="flex flex-wrap gap-2">
@@ -357,9 +395,19 @@ export function WholeCourseDiagnostic({
 						) : (
 							<>
 								<p className="m-0 text-xs text-ink-secondary">
-									No diagnostic run yet for {overview.courseTitle}. Bounded batches will cover{" "}
-									{overview.chapters.length} chapter
-									{overview.chapters.length === 1 ? "" : "s"}.
+									{telemetry ? (
+										<>
+											No diagnostic run yet for {overview.courseTitle}. Bounded batches will cover{" "}
+											{overview.chapters.length} chapter
+											{overview.chapters.length === 1 ? "" : "s"}.
+										</>
+									) : (
+										<>
+											No diagnostic yet for {overview.courseTitle}. Short batches will cover{" "}
+											{overview.chapters.length} chapter
+											{overview.chapters.length === 1 ? "" : "s"}.
+										</>
+									)}
 								</p>
 								<div className="flex flex-wrap gap-2">
 									<Button
@@ -437,7 +485,9 @@ export function WholeCourseDiagnostic({
 								</Button>
 							</div>
 							<p className="m-0 mt-1 text-xs text-ink-tertiary">
-								Voluntary timed probe over this chapter&apos;s gaps, independent of automatic caps. Choose short focused (6 min) or longer comprehensive (15/30 min); the time budget is enforced.
+								{telemetry
+									? "Voluntary timed probe over this chapter's gaps, independent of automatic caps. Choose short focused (6 min) or longer comprehensive (15/30 min); the time budget is enforced."
+									: "Run a timed probe on this chapter's gaps. Choose short focused (6 min) or longer comprehensive (15/30 min); the time budget is enforced."}
 							</p>
 						</div>
 
@@ -474,7 +524,9 @@ export function WholeCourseDiagnostic({
 								className="mt-1 rounded-card border border-border-subtle bg-surface-subtle px-3 py-2"
 							>
 								<p className="m-0 text-xs font-medium text-ink-secondary">
-									Delayed high-confidence errors ready for retest
+									{telemetry
+										? "Delayed high-confidence errors ready for retest"
+										: "Mistakes ready to retest"}
 								</p>
 								<ul className="m-0 mt-1 flex list-none flex-col gap-0.5 p-0 text-xs text-ink-tertiary">
 									{pendingDelayed.map((entry) => (
@@ -520,7 +572,9 @@ export function WholeCourseDiagnostic({
 
 				<details className="mt-3 border-t border-border-subtle pt-2">
 					<summary className="cursor-pointer text-xs font-medium text-ink-secondary">
-						Learning outcomes · {overview.stats.assessedChapterCoverage.numerator} of {overview.stats.assessedChapterCoverage.denominator} chapters assessed
+						{telemetry
+							? `Learning outcomes · ${overview.stats.assessedChapterCoverage.numerator} of ${overview.stats.assessedChapterCoverage.denominator} chapters assessed`
+							: `Results · ${overview.stats.assessedChapterCoverage.numerator} of ${overview.stats.assessedChapterCoverage.denominator} chapters checked`}
 					</summary>
 					<dl
 						data-testid="diagnostic-stats"
@@ -530,47 +584,77 @@ export function WholeCourseDiagnostic({
 							testId="diagnostic-stat-delayed-passes"
 							label="Delayed independent passes"
 							stat={overview.stats.delayedIndependentPasses}
-							caption="Later unassisted passes / delayed retests (≥24h after an error)"
+							caption={
+								telemetry
+									? "Later unassisted passes / delayed retests (≥24h after an error)"
+									: "Passed without help at a later retest"
+							}
 						/>
 						<StatRow
 							testId="diagnostic-stat-recurrence"
 							label="High-confidence mistake recurrence"
 							stat={overview.stats.highConfidenceMistakeRecurrence}
-							caption="Recurred / high-confidence mistakes with later evidence"
+							caption={
+								telemetry
+									? "Recurred / high-confidence mistakes with later evidence"
+									: "Missed again after a confident mistake"
+							}
 						/>
 						<StatRow
 							testId="diagnostic-stat-method-choice"
 							label="Independent method choice (identifiable)"
 							stat={overview.stats.independentMethodChoice}
-							caption="Independent solved / independent practice outcomes with recorded method + per-problem target"
+							caption={
+								telemetry
+									? "Independent solved / independent practice outcomes with recorded method + per-problem target"
+									: "Solved without help when a practice method was used"
+							}
 						/>
 						<StatRow
 							testId="diagnostic-stat-skipped"
 							label="Known concepts skipped"
 							stat={overview.stats.skippedPractice}
-							caption="Known nodes skipped / course nodes in the latest diagnostic plan"
+							caption={
+								telemetry
+									? "Known nodes skipped / course nodes in the latest diagnostic plan"
+									: "Known concepts skipped in the latest diagnostic"
+							}
 						/>
 						<StatRow
 							testId="diagnostic-stat-dismissals"
 							label="Dismissed practice problems"
 							stat={overview.stats.dismissedProblems}
-							caption="Dismissed problems / problems shown"
+							caption={
+								telemetry
+									? "Dismissed problems / problems shown"
+									: "Problems dismissed / problems shown"
+							}
 						/>
 						<StatRow
 							testId="diagnostic-stat-course-coverage"
 							label="Assessed course coverage"
 							stat={overview.stats.assessedCourseCoverage}
-							caption="Course nodes with allowed evidence / all course nodes"
+							caption={
+								telemetry
+									? "Course nodes with allowed evidence / all course nodes"
+									: "Course concepts practiced / all course concepts"
+							}
 						/>
 						<StatRow
 							testId="diagnostic-stat-chapter-coverage"
 							label="Assessed chapter coverage"
 							stat={overview.stats.assessedChapterCoverage}
-							caption={`Chapters assessed / all chapters including skeleton (${overview.stats.skeletonChapters} skeleton/outline-only)`}
+							caption={
+								telemetry
+									? `Chapters assessed / all chapters including skeleton (${overview.stats.skeletonChapters} skeleton/outline-only)`
+									: `Chapters practiced / all chapters (${overview.stats.skeletonChapters} outline only)`
+							}
 						/>
 					</dl>
 					<p data-testid="diagnostic-evidence-note" className="m-0 mt-1 text-xs text-ink-tertiary">
-						These results use course answers. Lecture attendance, summaries and older text-matched drills are excluded.
+						{telemetry
+							? "These results use course answers. Lecture attendance, summaries and older text-matched drills are excluded."
+							: "These results use your course answers. Lecture attendance, summaries and older drill types are excluded."}
 					</p>
 				</details>
 			</div>
