@@ -10,7 +10,7 @@ import {
 	XIcon,
 } from "lucide-react";
 import { PlanBlock } from "@/components/plan-block";
-import { ReadingSummaryForm } from "@/components/harness/reading-summary-drawer";
+import { ReadingSummaryForm } from "@/components/harness/reading-summary-form";
 import {
 	SidecarPromoteCard,
 	type SidecarPromoteCandidate,

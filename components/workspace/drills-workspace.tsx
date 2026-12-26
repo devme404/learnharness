@@ -19,7 +19,7 @@ import {
 	computeDrillSessionStats,
 	type DrillAttemptRecord,
 	type DrillSubmissionFeedback,
-} from "@/components/harness/quick-drill-modal";
+} from "@/components/harness/drill-session-stats";
 import { useAppearance } from "@/components/settings/appearance";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";

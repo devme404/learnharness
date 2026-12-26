@@ -10,16 +10,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { Sheet } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-
-export interface ReadingSummaryDrawerProps {
-	open: boolean;
-	onClose: () => void;
-	chatId?: string;
-	defaultNodeIds?: string[];
-	defaultCourseId?: string;
-}
 
 export interface ReadingSummaryEvaluation {
 	mode: "llm" | "deterministic";
@@ -65,7 +56,7 @@ export interface ReadingSummaryFormProps {
 
 /**
  * Reusable section-end recall summary form (`POST /api/reading/summarize`),
- * shared between `ReadingSummaryDrawer` and `SessionStudioPanel`.
+ * used by `SessionStudioPanel` and other recall surfaces.
  */
 export function ReadingSummaryForm({
 	chatId,
@@ -494,42 +485,5 @@ export function ReadingSummaryForm({
 				</Button>
 			</div>
 		</form>
-	);
-}
-
-/**
- * Reading Summary Drawer: captures a concise 30–60s recall summary,
- * optional comma-separated key points, and optional 1–5 confidence rating,
- * then posts to `POST /api/reading/summarize` to record `section_summary`
- * epistemic events.
- */
-export function ReadingSummaryDrawer({
-	open,
-	onClose,
-	chatId,
-	defaultNodeIds,
-	defaultCourseId,
-}: ReadingSummaryDrawerProps) {
-
-
-	if (!open) return null;
-
-	return (
-		<Sheet
-			open={open}
-			onClose={onClose}
-			title="Reading Summary"
-			width={512}
-			testid="reading-summary-drawer"
-			closeTestid="reading-summary-close-btn"
-			headerActions={<StatusBadge text="30–60s Recall" />}
-		>
-			<ReadingSummaryForm
-				chatId={chatId}
-				defaultNodeIds={defaultNodeIds}
-				defaultCourseId={defaultCourseId}
-				onClose={onClose}
-			/>
-		</Sheet>
 	);
 }

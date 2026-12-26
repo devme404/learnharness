@@ -71,10 +71,10 @@ type Root = import("react-dom/client").Root;
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
 const { PathnameContext } = await import("next/dist/shared/lib/hooks-client-context.shared-runtime.js");
-const { QuickDrillModal, computeDrillSessionStats } = await import(
-	"../components/harness/quick-drill-modal.tsx"
+const { computeDrillSessionStats } = await import(
+	"../components/harness/drill-session-stats.ts"
 );
-const { ReadingSummaryDrawer } = await import("../components/harness/reading-summary-drawer.tsx");
+const { ReadingSummaryForm } = await import("../components/harness/reading-summary-form.tsx");
 const { SidecarPromoteCard } = await import("../components/harness/sidecar-promote-card.tsx");
 type SidecarPromoteCandidate = import("../components/harness/sidecar-promote-card.tsx").SidecarPromoteCandidate;
 const { Chat } = await import("../components/chat.tsx");
@@ -86,7 +86,6 @@ const { SidebarProvider } = await import("../components/sidebar.tsx");
 const { ActivityProvider } = await import("../components/activity-dock.tsx");
 const { SettingsDialogProvider } = await import("../components/settings/settings-dialog.tsx");
 const { DEFAULT_THEME } = await import("../src/core/themes.ts");
-type CompiledDrillItem = import("../src/core").CompiledDrillItem;
 type LhMessage = import("../src/core").LhMessage;
 
 const originalFetch = globalThis.fetch;
@@ -102,34 +101,6 @@ afterEach(async () => {
 	host = null;
 	globalThis.fetch = originalFetch;
 });
-
-const SEEDED_DRILLS: CompiledDrillItem[] = [
-	{
-		drillId: "drill_1",
-		nodeId: "n_os_1",
-		courseId: "cs162",
-		questionType: "recall_mcq",
-		prompt: "Which condition breaks circular wait in lock acquisition?",
-		options: [
-			{ id: "opt_order", label: "Global total ordering of locks" },
-			{ id: "opt_spin", label: "Busy-waiting on trylock" },
-		],
-		correctAnswer: "opt_order",
-		expectedTimeLimitMs: 15_000,
-		verifiedBy: "manual",
-		createdAt: "2026-12-07T00:00:00.000Z",
-	},
-	{
-		drillId: "drill_2",
-		nodeId: "n_os_2",
-		courseId: "cs162",
-		questionType: "short_answer",
-		prompt: "Name the register that translates virtual to physical pages with a TLB.",
-		correctAnswer: "CR3",
-		verifiedBy: "manual",
-		createdAt: "2026-12-07T00:00:00.000Z",
-	},
-];
 
 async function mountNode(node: React.ReactNode) {
 	host = document.createElement("div");
@@ -193,7 +164,7 @@ function wrapChat(node: React.ReactNode, chatId: string) {
 	);
 }
 
-describe("QuickDrillModal — SSR rendering, stats helper, and interactive drill flow", () => {
+describe("Drill session stats — computeDrillSessionStats", () => {
 	it("computes session accuracy, streak, and median latency cleanly", () => {
 		assert.deepEqual(computeDrillSessionStats([]), {
 			answered: 0,
@@ -213,176 +184,18 @@ describe("QuickDrillModal — SSR rendering, stats helper, and interactive drill
 		assert.equal(stats.accuracyPct, 67);
 		assert.equal(stats.medianLatencyMs, 300);
 	});
-
-	it("renders closed, empty, and open seeded drills cleanly", async () => {
-		assert.equal(
-			renderToStaticMarkup(<QuickDrillModal open={false} onClose={() => {}} />),
-			"",
-		);
-
-		await mountNode(<QuickDrillModal open={true} onClose={() => {}} initialDrills={[]} />);
-		assert.ok(document.body.innerHTML.includes('data-testid="quick-drill-empty"'));
-
-		await act(async () => {
-			root?.unmount();
-		});
-		root = null;
-		host?.remove();
-		host = null;
-
-		await mountNode(
-			<QuickDrillModal
-				open={true}
-				onClose={() => {}}
-				courseId="cs162"
-				initialDrills={SEEDED_DRILLS}
-			/>,
-		);
-		const seededHtml = document.body.innerHTML;
-		assert.ok(seededHtml.includes('data-testid="quick-drill-modal"'));
-		assert.ok(seededHtml.includes("recall_mcq"));
-		assert.ok(seededHtml.includes("Global total ordering of locks"));
-		assert.ok(seededHtml.includes('data-testid="quick-drill-timer"'));
-	});
-
-	it("fetches drills on open, submits answer with confidence, displays feedback, and advances", async () => {
-		const postedPayloads: Array<Record<string, unknown>> = [];
-		let fetchedUrl = "";
-		globalThis.fetch = async (input, init) => {
-			const url = String(input);
-			if (url.startsWith("/api/drills") && (!init?.method || init.method === "GET")) {
-				fetchedUrl = url;
-				return Response.json({ drills: SEEDED_DRILLS, total: SEEDED_DRILLS.length });
-			}
-			if (url === "/api/drills" && init?.method === "POST") {
-				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-				postedPayloads.push(body);
-				return Response.json({
-					ok: true,
-					drillId: body.drillId,
-					correct: true,
-					expectedAnswer: body.drillId === "drill_1" ? "opt_order" : "CR3",
-					latencyMs: body.latencyMs,
-				});
-			}
-			return Response.json({});
-		};
-
-		await mountNode(<QuickDrillModal open={true} onClose={() => {}} courseId="cs162" />);
-		assert.equal(fetchedUrl, "/api/drills?courseId=cs162");
-		assert.ok(document.querySelector('[data-testid="quick-drill-option-opt_order"]'));
-
-		await clickEl('[data-testid="quick-drill-confidence-5"]');
-		await clickEl('[data-testid="quick-drill-option-opt_order"]');
-
-		assert.equal(postedPayloads.length, 1);
-		assert.equal(postedPayloads[0]!.drillId, "drill_1");
-		assert.equal(postedPayloads[0]!.answer, "opt_order");
-		assert.equal(postedPayloads[0]!.confidence, 1);
-		assert.equal(typeof postedPayloads[0]!.latencyMs, "number");
-
-		const feedbackText =
-			document.querySelector('[data-testid="quick-drill-feedback"]')?.textContent ?? "";
-		assert.ok(feedbackText.includes("Correct"));
-		assert.ok(feedbackText.includes("opt_order"));
-
-		await clickEl('[data-testid="quick-drill-next-btn"]');
-		assert.ok(document.querySelector('[data-testid="quick-drill-answer-input"]'));
-	});
-
-	it("shows ungraded retry feedback without recording attempts, then renders semantic rationale after retry", async () => {
-		const postedPayloads: Array<Record<string, unknown>> = [];
-		let postCount = 0;
-		globalThis.fetch = async (input, init) => {
-			const url = String(input);
-			if (url === "/api/drills" && init?.method === "POST") {
-				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-				postedPayloads.push(body);
-				postCount += 1;
-				if (postCount === 1) {
-					return Response.json({
-						ok: true,
-						drillId: body.drillId,
-						graded: false,
-						ungraded: true,
-						correct: null,
-						expectedAnswer: "",
-						rationale: "Model uncertain about this answer.",
-						latencyMs: body.latencyMs,
-						retry: true,
-						reason: "uncertain",
-					});
-				}
-				return Response.json({
-					ok: true,
-					drillId: body.drillId,
-					graded: true,
-					ungraded: false,
-					correct: true,
-					expectedAnswer: "CR3",
-					rationale: "Chinese/English equivalence accepted.",
-					matchedConcepts: ["CR3"],
-					latencyMs: body.latencyMs,
-				});
-			}
-			return Response.json({});
-		};
-
-		await mountNode(
-			<QuickDrillModal
-				open={true}
-				onClose={() => {}}
-				initialDrills={[SEEDED_DRILLS[1]!]}
-			/>,
-		);
-		await act(async () => {
-			setFieldValue('[data-testid="quick-drill-answer-input"]', "CR3 (maybe)");
-		});
-		await clickEl('[data-testid="quick-drill-submit-btn"]');
-
-		const ungradedFeedback =
-			document.querySelector('[data-testid="quick-drill-feedback"]')?.textContent ?? "";
-		assert.ok(ungradedFeedback.includes("Ungraded"));
-		assert.ok(ungradedFeedback.includes("no evidence"));
-		assert.ok(ungradedFeedback.includes("Model uncertain"));
-		assert.ok(document.querySelector('[data-testid="quick-drill-retry-btn"]'));
-		assert.equal(document.querySelector('[data-testid="quick-drill-next-btn"]'), null);
-
-		await clickEl('[data-testid="quick-drill-retry-btn"]');
-		assert.equal(document.querySelector('[data-testid="quick-drill-feedback"]'), null);
-		await act(async () => {
-			setFieldValue('[data-testid="quick-drill-answer-input"]', "CR3");
-		});
-		await clickEl('[data-testid="quick-drill-submit-btn"]');
-		const gradedFeedback =
-			document.querySelector('[data-testid="quick-drill-feedback"]')?.textContent ?? "";
-		assert.ok(gradedFeedback.includes("Correct"));
-		assert.ok(gradedFeedback.includes("Chinese/English equivalence accepted."));
-		assert.ok(document.querySelector('[data-testid="quick-drill-next-btn"]'));
-		assert.equal(postedPayloads.length, 2);
-		assert.equal(postedPayloads[0]!.answer, "CR3 (maybe)");
-		assert.equal(postedPayloads[1]!.answer, "CR3");
-	});
 });
 
-describe("ReadingSummaryDrawer — rendering and submission flow", () => {
-	it("renders closed and open states cleanly", async () => {
-		assert.equal(
-			renderToStaticMarkup(<ReadingSummaryDrawer open={false} onClose={() => {}} />),
-			"",
-		);
-
+describe("ReadingSummaryForm — rendering and submission flow", () => {
+	it("renders summary, key points, confidence, and default node IDs", async () => {
 		await mountNode(
-			<ReadingSummaryDrawer
-				open={true}
-				onClose={() => {}}
+			<ReadingSummaryForm
 				chatId="chat_teach_1"
 				defaultNodeIds={["n_1", "n_2"]}
 				defaultCourseId="cs162"
 			/>,
 		);
 		const openHtml = document.body.innerHTML;
-		assert.ok(openHtml.includes('data-testid="reading-summary-drawer"'));
 		assert.ok(openHtml.includes('data-testid="reading-summary-input"'));
 		assert.ok(openHtml.includes('data-testid="reading-summary-keypoints-input"'));
 		assert.ok(openHtml.includes('data-testid="reading-summary-confidence-3"'));
@@ -412,9 +225,7 @@ describe("ReadingSummaryDrawer — rendering and submission flow", () => {
 		};
 
 		await mountNode(
-			<ReadingSummaryDrawer
-				open={true}
-				onClose={() => {}}
+			<ReadingSummaryForm
 				chatId="chat_teach_1"
 				defaultNodeIds={["n_1", "n_2"]}
 				defaultCourseId="cs162"

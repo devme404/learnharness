@@ -8,11 +8,16 @@ and version policy.
 ## Today, sessions, and evidence
 
 - The Today desk opens with **Continue** when an unfinished session is waiting
-  for you on an unanswered check or an active problem. Otherwise it shows the
-  first queue item as **Up next**, followed by the rest of the agenda. The
-  learning summary exports the same choice as `nextAction`: `continue` from the
-  same real pending-question/problem signals, otherwise `activity` for the
-  first queue item carrying an opaque activity reference.
+  for you on an unanswered check or an active problem, deduplicating **Continue**
+  against **In progress**. Otherwise it shows the first queue item as **Up
+  next**, followed by the rest of the agenda. The learning summary exports the
+  same choice as `nextAction`: `continue` from the same real
+  pending-question/problem signals, otherwise `activity` for the first queue
+  item carrying an opaque activity reference.
+- Today folds budget, extend, lecture history, next-chapter, and continuation
+  controls by default. Automatic chapter preparation runs via the server-side
+  event watcher, and Today reads preparation status via
+  `GET /api/chapter-preparation`.
 - `dtudy://continue` is a revalidation link, not a saved session id. Dtudy
   re-checks its current Today Continue candidate and opens that existing session
   with the normal resume flow; when no candidate remains it returns to Today
@@ -33,12 +38,16 @@ and version policy.
   clearable (0 is a real value); clearing returns to the term default or the
   180-minute fallback, and saving refreshes the queue, forecasts and published
   summary.
-- **Whole-course diagnostic** works in batches. Return to Today to advance
-  through the course. Outline-only chapters can be probed before their graph
-  exists. Advancing alone earns no assessment credit. Use **Mixed cross-chapter
-  practice** to choose a method without a hint, or **Retest delayed errors**
-  for high-confidence misses after at least 24 hours. The method-choice
-  statistic uses identifiable practice outcomes as a proxy.
+- **Whole-course diagnostic** lives under **Courses → Knowledge** and works in
+  batches. It includes an extra chapter probe (outline-only chapters can be
+  probed before their graph exists), **Mixed cross-chapter practice** to choose
+  a method without a hint, **Retest delayed errors** for high-confidence misses
+  after at least 24 hours, and learning outcome stats. Advancing alone earns no
+  assessment credit. The method-choice statistic uses identifiable practice
+  outcomes as a proxy. Active diagnostic batches and due delayed retests are
+  surfaced lightly on Today, and completed diagnostic session banners offer
+  inline next-batch continuation. **Model effectiveness** lives under
+  **Settings → Agent → Diagnostics**.
 - Recent independent solutions let the teacher skip repeated explanations.
   Reading summaries provide clues for follow-up. Replaying mastery ignores
   those summaries and old mechanical drill scores while keeping the original
@@ -71,8 +80,9 @@ and version policy.
   summary. Only native graded quiz submissions count. Ask/explain answers,
   dismissed or ungraded records, plugin questions, and pending calls are ignored.
   "I don't know" counts as a missed check without inventing a confidence value.
-- **Finish session** saves the session and handles chapter handoff explicitly.
-  Finishing never marks a chapter done.
+- **Finish session** is a streamlined single-step save with an optional recall
+  summary; the summary step is skipped when a recall summary was already
+  submitted in Studio. Finishing never marks a chapter done.
 
 ## Practice rotation, budgets, and skipped answers
 
@@ -102,9 +112,13 @@ and version policy.
 
 Chapter state comes from separate stored facts. Sessions do not set it.
 
-- **Done** is personal completion set manually with **Mark done** or
-  **Complete & Next** on the course page, or through the finish-session handoff.
-  **Undo** reverses chapter completion and restores the chapter to the outline.
+- **Done** is personal completion. Chapters automatically mark done
+  (`completionSource: "auto"`) and advance `currentChapterId` when all
+  non-supporting, non-deferred, active chapter nodes are personally demonstrated
+  with no active misconceptions. Manual **Mark done** / **Complete & Next** still
+  work. **Undo** reverses chapter completion and restores the chapter to the
+  outline, recording `autoCompletionDismissedAt` so background sync pauses
+  automatic completion for that chapter.
 - **Lecture covered** means a lecture check-in was confirmed. **Confirm covered**
   records coverage and prompts a coverage probe without marking the chapter done
   or proving mastery. **Follow lecture** records classroom attendance only and

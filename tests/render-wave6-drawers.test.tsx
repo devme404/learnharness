@@ -42,11 +42,8 @@ installHostDialogShims(dom);
 
 const { createRoot } = await import("react-dom/client");
 type Root = import("react-dom/client").Root;
-const { renderToStaticMarkup } = await import("react-dom/server");
 const { InteractionLayersProvider } = await import("../components/interaction-layers.tsx");
-const { QuickDrillModal } = await import("../components/harness/quick-drill-modal.tsx");
-const { ReadingSummaryDrawer } = await import("../components/harness/reading-summary-drawer.tsx");
-type CompiledDrillItem = import("../src/core").CompiledDrillItem;
+const { ReadingSummaryForm } = await import("../components/harness/reading-summary-form.tsx");
 
 const originalFetch = globalThis.fetch;
 let root: Root | null = null;
@@ -71,14 +68,6 @@ async function mountNode(node: React.ReactNode) {
 	});
 }
 
-async function clickEl(selector: string) {
-	const el = document.querySelector<HTMLElement>(selector);
-	assert.ok(el, `expected element ${selector}`);
-	await act(async () => {
-		el.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
-	});
-}
-
 function setFieldValue(selector: string, value: string) {
 	const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
 	assert.ok(el, `expected field ${selector}`);
@@ -91,90 +80,7 @@ function setFieldValue(selector: string, value: string) {
 	el.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
 }
 
-describe("Wave 6B — QuickDrillModal empty-state Q6 generation", () => {
-	it("renders Precompile Timed Drills in empty state and explains when 0 drills are created", async () => {
-		const maintenancePosts: Array<Record<string, unknown>> = [];
-		globalThis.fetch = async (input, init) => {
-			const url = String(input);
-			if (url.startsWith("/api/drills") && (!init?.method || init.method === "GET")) {
-				return Response.json({ drills: [], total: 0 });
-			}
-			if (url === "/api/maintenance" && init?.method === "POST") {
-				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-				maintenancePosts.push(body);
-				return Response.json({
-					ok: true,
-					kind: "drill_precompile",
-					result: { attempted: 0, accepted: [], rejected: [], appendedCount: 0 },
-				});
-			}
-			return Response.json({});
-		};
-
-		await mountNode(<QuickDrillModal open={true} onClose={() => {}} courseId="cs162" />);
-
-		const genBtn = document.querySelector('[data-testid="quick-drill-generate-btn"]');
-		assert.ok(genBtn, "expected Precompile Timed Drills button");
-		assert.ok(genBtn.textContent?.includes("Precompile Timed Drills"));
-
-		await clickEl('[data-testid="quick-drill-generate-btn"]');
-
-		assert.equal(maintenancePosts.length, 1);
-		assert.deepEqual(maintenancePosts[0], {
-			action: "run",
-			kind: "drill_precompile",
-			deterministic: true,
-			courseId: "cs162",
-		});
-
-		const msg = document.querySelector('[data-testid="quick-drill-generate-message"]')?.textContent ?? "";
-		assert.ok(msg.includes("Scoped concepts in the knowledge graph are needed first"));
-	});
-
-	it("reloads GET /api/drills when Precompile Timed Drills creates drills", async () => {
-		let drillFetchCount = 0;
-		const generatedDrill: CompiledDrillItem = {
-			drillId: "drill_gen_1",
-			nodeId: "n_lti",
-			courseId: "ee201",
-			questionType: "short_answer",
-			prompt: "What defines a linear time-invariant system?",
-			correctAnswer: "Superposition and time invariance",
-			verifiedBy: "manual",
-			createdAt: "2026-12-08T00:00:00.000Z",
-		};
-
-		globalThis.fetch = async (input, init) => {
-			const url = String(input);
-			if (url.startsWith("/api/drills") && (!init?.method || init.method === "GET")) {
-				drillFetchCount += 1;
-				return Response.json({
-					drills: drillFetchCount === 1 ? [] : [generatedDrill],
-					total: drillFetchCount === 1 ? 0 : 1,
-				});
-			}
-			if (url === "/api/maintenance" && init?.method === "POST") {
-				return Response.json({
-					ok: true,
-					kind: "drill_precompile",
-					result: { attempted: 1, accepted: [generatedDrill], rejected: [], appendedCount: 1 },
-				});
-			}
-			return Response.json({});
-		};
-
-		await mountNode(<QuickDrillModal open={true} onClose={() => {}} />);
-		assert.ok(document.querySelector('[data-testid="quick-drill-empty"]'));
-
-		await clickEl('[data-testid="quick-drill-generate-btn"]');
-
-		assert.equal(drillFetchCount, 2);
-		const promptText = document.querySelector('[data-testid="quick-drill-prompt"]')?.textContent ?? "";
-		assert.ok(promptText.includes("What defines a linear time-invariant system?"));
-	});
-});
-
-describe("Wave 6B — ReadingSummaryDrawer evaluation display", () => {
+describe("Wave 6B — ReadingSummaryForm evaluation display", () => {
 	it("renders LLM Evaluation badge, coveredPoints, missedPoints, and followUpPrompt", async () => {
 		globalThis.fetch = async (input, init) => {
 			if (String(input) === "/api/reading/summarize" && init?.method === "POST") {
@@ -196,12 +102,7 @@ describe("Wave 6B — ReadingSummaryDrawer evaluation display", () => {
 		};
 
 		await mountNode(
-			<ReadingSummaryDrawer
-				open={true}
-				onClose={() => {}}
-				defaultNodeIds={["n_conv"]}
-				defaultCourseId="ee201"
-			/>,
+			<ReadingSummaryForm defaultNodeIds={["n_conv"]} defaultCourseId="ee201" />,
 		);
 
 		await act(async () => {
@@ -250,9 +151,7 @@ describe("Wave 6B — ReadingSummaryDrawer evaluation display", () => {
 			return Response.json({});
 		};
 
-		await mountNode(
-			<ReadingSummaryDrawer open={true} onClose={() => {}} defaultNodeIds={["n_1"]} />,
-		);
+		await mountNode(<ReadingSummaryForm defaultNodeIds={["n_1"]} />);
 
 		await act(async () => {
 			setFieldValue('[data-testid="reading-summary-input"]', "Total order breaks circular wait.");

@@ -1,4 +1,4 @@
-import type { LocalProjectsOverviewData } from "@/components/harness/local-projects-drawer";
+import type { LocalProjectsOverviewData } from "@/components/harness/local-projects-types";
 import { CodeWorkspace } from "@/components/workspace/code-workspace";
 import { getLocalProjectsOverview } from "@/src/server";
 

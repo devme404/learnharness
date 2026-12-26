@@ -1,17 +1,10 @@
 {
-	"components/harness/local-projects-drawer.tsx": {
-		"font-mono": 7
-	},
 	"components/harness/parsons-order-card.tsx": {
 		"font-mono": 8,
 		"uppercase": 3,
 		"surface-alpha": 7
 	},
-	"components/harness/quick-drill-modal.tsx": {
-		"font-mono": 8,
-		"surface-alpha": 4
-	},
-	"components/harness/reading-summary-drawer.tsx": {
+	"components/harness/reading-summary-form.tsx": {
 		"font-mono": 5
 	},
 	"components/harness/schedule-negotiate-drawer.tsx": {

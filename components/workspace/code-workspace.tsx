@@ -18,7 +18,7 @@ import {
 	ShieldAlertIcon,
 	TerminalIcon,
 } from "lucide-react";
-import type { LocalProjectsOverviewData } from "@/components/harness/local-projects-drawer";
+import type { LocalProjectsOverviewData } from "@/components/harness/local-projects-types";
 import { useNotifyHub } from "@/components/server-events";
 import { useAppearance } from "@/components/settings/appearance";
 import { PageHeader } from "@/components/page-header";
