@@ -3,17 +3,7 @@ import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import type { AcpFrontendOptions } from "./antigravity/acp-agent.ts";
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
-import { providerEventNote, providerEventObserver } from "./provider-events.ts";
-import {
-	assessToolOutputPressure,
-	buildToolSchemaManifest,
-	groupToolsStable,
-	recycleToolOutputs,
-	toolOutputRecyclingEnabled,
-	toolSchemaGroupingEnabled,
-	type ToolContextManifest,
-	type ToolOutputRecycleManifest,
-} from "./tool-context.ts";
+import { providerEventObserver } from "./provider-events.ts";
 import {
 	createAssistantMessageEventStream,
 	type Api,
@@ -26,17 +16,12 @@ import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
 import { effectivePromptSegments, SAVED_SESSION_EVIDENCE_SEGMENT } from "./prompt-segments.ts";
-import type { PromptSegmentInfo } from "../core/prompt-segments.ts";
-import { applyToolGuidance, toolGuidanceEnabled } from "./tool-guidance.ts";
 import {
 	askUserQuestionTool,
-	createCodeDefenseTools,
-	createFreeExploreTools,
 	createProberTools,
 	createTeacherTools,
 	type ProbeDoneContext,
 	type ProberToolContext,
-	type SidecarToolContext,
 	type TeacherToolContext,
 } from "./tools.ts";
 import { practiceTools, createPracticeGate, type PracticeGate, type PracticeToolContext } from "./tools/practice.ts";
@@ -50,35 +35,19 @@ import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE }
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
-import type { PluginAgentKind, PluginToolContext } from "../core/plugins.ts";
-import { activeProblemOf, toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL, type LhMessage } from "../core/native-messages.ts";
+import type { PluginToolContext } from "../core/plugins.ts";
+import { DTUDY_CONVERSATION_POSTLUDE, DTUDY_CONVERSATION_PRELUDE, dtudyAgentExtension, dtudyComposeInstructions, dtudyModelRole, dtudyPluginAgent, dtudyPracticeAgentOptions, dtudyPreparePrompt, dtudySidecarAgent, type DtudyAgentBuildOptions, type DtudyPracticeAgentOptions, type RequestFootprintContext, type SidecarToolContext } from "./dtudy-agent-extensions.ts";
+import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
-import { measureRequestFootprint, type RequestFootprintContext } from "../core/request-footprint.ts";
-import { estimateContextTokens } from "../core/compaction.ts";
-import { createRequestObserver, type BeginObservation, type ObservationToken } from "./usage-observation.ts";
-import {
-	buildContextPrefix,
-	contextPrefixEnabled,
-	contextPrefixManifest,
-	type ContextPrefixManifest,
-	type ContextPrefixPart,
-	type ContextPrefixResult,
-} from "./context-prefix.ts";
-import {
-	composeInstructionsWithRules,
-	promptRulesEnabled,
-	type PracticeGateContext,
-	type PromptRuleManifest,
-} from "./prompt-rules.ts";
-import { isChapterProbeGoal, isStudyBlockGoal, isValidBudgetMinutes } from "../core/learning-activity.ts";
 
 /**
- * The two teaching-side agents (the probe→teach split): the PROBER and the
- * TEACHER. Same transcript, different prompts and tool sets; the chat-handler
- * constructs ONE per request off the transcript's seam (probe_done = teacher)
- * — the STATELESS per-turn engine: the persisted record is the source of truth, the
+ * The two teaching-side agents (docs/archive/probe-teach-split.md): the PROBER and
+ * the TEACHER. Same transcript, different prompts and tool sets; the
+ * chat-handler constructs ONE per request off the transcript's seam
+ * (probe_done = teacher) — the STATELESS per-turn engine (docs/
+ * docs/archive/pi-engine-swap.md §2): the persisted record is the source of truth, the
  * agent is rebuilt from it every POST and discarded at turn end.
  *
  * Engines are injectable so tests can pass a scripted faux engine and drive
@@ -98,9 +67,7 @@ import { isChapterProbeGoal, isStudyBlockGoal, isValidBudgetMinutes } from "../c
  */
 
 /** Which agent's prompt directory to compose. Practice (2026-10-04)
- *  composes ONLY its own directory — see prompt-segments.ts.
- *  Sidecar roles (`code_defense`, `free_explore`) reuse base + shared
- *  instructions with dedicated role appendices without altering prompt-segments.ts. */
+ *  composes ONLY its own directory — see prompt-segments.ts. */
 export type AgentKind = "prober" | "teacher" | "practice" | "code_defense" | "free_explore";
 
 /** Reserve conversation builtins even when role/mechanics/settings gates hide them.
@@ -108,33 +75,8 @@ export type AgentKind = "prober" | "teacher" | "practice" | "code_defense" | "fr
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, QUERY_SESSIONS_TOOL, GREP_SESSIONS_TOOL, "probe_done", "read", "ls", "find", "grep",
 	"plan_init", "list_sessions", "list_propositions",
-	"query_learner_anchors", "query_misconception_history", "promote_session_candidates",
-	"problem", "conclude", "run_lab_probe", sendToUserTool.name,
+	...DTUDY_CONVERSATION_PRELUDE, "problem", "conclude", ...DTUDY_CONVERSATION_POSTLUDE, sendToUserTool.name,
 ] as const);
-
-const SIDECAR_BASE_SEGMENT_PATHS = new Set([
-	"system-prompt.md",
-	"shared/10-voice.md",
-	"shared/15-accuracy.md",
-	"shared/16-mental-model.md",
-	"shared/30-learner-files.md",
-	"shared/40-formatting.md",
-]);
-
-const CODE_DEFENSE_ROLE_INSTRUCTIONS =
-	"# Code Defense (<= 5 min Oral Verification)\n\n" +
-	"You are running a focused, zero-disk-write Code Defense session over a learner's local project snapshot.\n" +
-	"- Focus on ONE selected hotspot symbol at a time: ask 1 primary question + at most 1 follow-up.\n" +
-	"- Use counterfactual mutation, concurrency/timing interleaving traces, uncovered boundary inputs, or design-constraint defense.\n" +
-	"- Never accept green tests or vague hand-waving as proof of understanding; require concrete invariant/input evidence.\n" +
-	"- Never modify user files or push new review cards into Today Queue mid-session. At session end, use `promote_session_candidates` to propose 1–3 candidate concepts for explicit learner confirmation.";
-
-const FREE_EXPLORE_ROLE_INSTRUCTIONS =
-	"# Free Explore (Sidecar Sandbox)\n\n" +
-	"You are running a sidecar Free Explore session decoupled from the Today Queue.\n" +
-	"- Explore the learner's question deeply while keeping the persistent Today Queue isolated.\n" +
-	"- You may inspect consolidated cross-course anchors (`query_learner_anchors`) and misconception history (`query_misconception_history`) read-only when graph context is available.\n" +
-	"- Never push new review tasks into Today Queue mid-conversation. At session end, use `promote_session_candidates` to propose 1–3 candidate propositions for explicit learner confirmation.";
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
 // canonical place now — src/store/prompt-overrides.ts (listSourceSegments
@@ -142,57 +84,28 @@ const FREE_EXPLORE_ROLE_INSTRUCTIONS =
 // the static-file seam; the local fragment discovery helpers are retired.
 
 /** Compose source/override segments in discovery order. Tool-gated doctrine
- * follows actual registration, including any override at that segment key.
- * Phase 2 source gating is opt-in via LH_CONTEXT_TOOL_GUIDANCE=1 and only
- * applies to source fragments (enabled overrides stay verbatim). */
-export function composeInstructions(
-	kind: AgentKind,
-	switches?: Record<string, boolean>,
-	hasSessionMemory = false,
-	registeredTools?: readonly string[],
-): string {
-	const guidance = registeredTools && toolGuidanceEnabled()
-		? {
-				agent: kind === "prober" ? ("prober" as const) : kind === "practice" ? ("practice" as const) : ("teacher" as const),
-				tools: new Set(registeredTools),
-			}
-		: undefined;
-	const effectiveText = (segment: PromptSegmentInfo): string => {
-		if (segment.enabled) return segment.overrideText!;
-		return guidance ? applyToolGuidance(segment.path, segment.sourceText, guidance) : segment.sourceText;
-	};
-	const composeOptions = { readDisabledOverrides: false };
-	if (kind === "code_defense" || kind === "free_explore") {
-		const baseSegments = effectivePromptSegments("teacher", switches ?? {}, composeOptions).filter((s) =>
-			SIDECAR_BASE_SEGMENT_PATHS.has(s.path),
-		);
-		const roleText =
-			kind === "code_defense" ? CODE_DEFENSE_ROLE_INSTRUCTIONS : FREE_EXPLORE_ROLE_INSTRUCTIONS;
-		return [
-			...baseSegments.map((s) => effectiveText(s).trim()).filter(Boolean),
-			roleText,
-		].join("\n\n---\n\n");
-	}
-	const segments = effectivePromptSegments(kind, switches ?? {}, composeOptions);
+ * follows actual registration, including any override at that segment key. */
+export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>, hasSessionMemory = false, registeredTools?: readonly string[]): string {
+	const dtudy = dtudyComposeInstructions(kind, switches, hasSessionMemory, registeredTools);
+	if (dtudy !== undefined) return dtudy;
+	const segments = effectivePromptSegments(kind as "prober" | "teacher" | "practice", switches ?? {}, { readDisabledOverrides: false });
 	return segments
 		.filter(segment => hasSessionMemory || segment.path !== SAVED_SESSION_EVIDENCE_SEGMENT)
-		.map(effectiveText)
+		.map((s) => (s.enabled ? s.overrideText! : s.sourceText))
 		.map((t) => t.trim())
 		.filter(Boolean)
 		.join("\n\n---\n\n");
 }
 
-// Cache bare source composition per kind lazily (keeping module import inert
-// in builds). Live turns re-read override files; any agent with the session
-// memory tools also composes the gated fragment.
-const composedInstructions = new Map<AgentKind, string>();
-function bareComposedInstructions(kind: AgentKind): string {
-	const cached = composedInstructions.get(kind);
-	if (cached !== undefined) return cached;
-	const composed = composeInstructions(kind);
-	composedInstructions.set(kind, composed);
-	return composed;
-}
+// Cache bare source composition per kind. Live turns re-read override files;
+// any agent with the session memory tools also composes the gated fragment.
+const composedInstructions: Record<AgentKind, string> = {
+	prober: composeInstructions("prober"),
+	teacher: composeInstructions("teacher"),
+	practice: composeInstructions("practice"),
+	code_defense: composeInstructions("code_defense"),
+	free_explore: composeInstructions("free_explore"),
+};
 
 // Money channel (wave 4): the chat-handler passes a per-turn collector;
 // every model call's usage lands in the chat record's turns log
@@ -200,7 +113,7 @@ function bareComposedInstructions(kind: AgentKind): string {
 export type StepUsageCollector = (usage: Usage) => void;
 
 /** Per-request construction options (the handler wires all of these). */
-export interface AgentBuildOptions {
+export interface AgentBuildOptions extends DtudyAgentBuildOptions {
 	/** Model + stream function — tests inject a scripted faux engine. */
 	engine?: PiEngine;
 	callPurpose?: { background: boolean };
@@ -244,9 +157,6 @@ export interface AgentBuildOptions {
 	 *  fresh per turn, honoring enabled overrides (switch on + file
 	 *  exists); absent → the cached pure-source composition. */
 	promptSwitches?: Record<string, boolean>;
-	/** Optional live turn-level context note (e.g., DAG-CAT probe hint or
-	 *  assessment allocator hint) appended to the base composed system prompt. */
-	dynamicContextNote?: string;
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents.
 	 * Debug: when set AND LH_PROVIDER_EVENTS=1, raw provider stream events
@@ -254,28 +164,10 @@ export interface AgentBuildOptions {
 	 *  <chatId>.jsonl via providerEventObserver — the GLM-truncation /
 	 *  DeepSeek-id incident layer. Absent or env-off → no observer. */
 	chatId?: string;
-	/** Stable per-turn anchor for the env-gated shadow usage observation
-	 *  (LH_USAGE_OBSERVATION=1). Never persisted or sent to the provider. */
-	observationAnchor?: string;
-	/** Existing compaction gate's system-prompt estimate (chars/4), recorded
-	 *  beside the shadow footprint when observation is enabled. */
-	legacySystemPromptTokens?: number;
-	/** Existing compaction gate's optional reasoning-aware model. */
-	legacyEstimateModel?: PiEngine["model"];
-	/** Phase 6 tool-context manifest sink (schema groups + per-request output
-	 * recycling decisions). Contains fixed enums/numbers and recovery handles,
-	 * never learner content. Independent of the default-off env switches. */
-	onToolContextManifest?: (manifest: ToolContextManifest) => void;
-	/** Phase 5 rule-ledger composition manifest (only when LH_CONTEXT_RULES=1).
-	 * Fixed enums/counts/ids only; never source prose or override text. */
-	onPromptRuleManifest?: (manifest: PromptRuleManifest) => void;
-	/** Phase 8 stable-prefix manifest (only when LH_CONTEXT_PREFIX=1).
-	 * Fixed enums/counts/hash/usage only; never prompt text or identifiers. */
-	onContextPrefixManifest?: (manifest: ContextPrefixManifest) => void;
 }
 
 /**
- * The turn's question-stop rule (Wave A
+ * The turn's question-stop rule (docs/archive/pi-engine-swap.md §2; Wave A
  * 2026-09-26, owner Option A): a question tool call (quiz /
  * ask_user_question) that RESOLVED — its synthetic "question posed" result
  * is not an error — ends the run: the learner's answer arrives as the next
@@ -425,84 +317,13 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 	};
 }
 
-/** Derive Practice capability gates from the real ctx/record/messages.
- * Unknown stays undefined so the rule ledger conservatively preserves rules. */
-function practicePromptGates(
-	ctx: PracticeToolContext,
-	messages?: readonly AgentMessage[],
-): PracticeGateContext {
-	type PracticeRecord = {
-		messages?: LhMessage[];
-		learningContext?: { goal?: unknown; budgetMinutes?: unknown };
-	};
-	let record: PracticeRecord | null = null;
-	try {
-		record = ctx.chatStore.getChat(ctx.chatId) as PracticeRecord | null;
-	} catch {
-		record = null;
-	}
-	const gates: PracticeGateContext = {};
-	const ctxBudgetValid = isValidBudgetMinutes(ctx.budgetMinutes);
-	const recordBudget = record?.learningContext?.budgetMinutes;
-	const recordBudgetValid = isValidBudgetMinutes(recordBudget);
-	if (ctxBudgetValid || recordBudgetValid) {
-		gates.timedBudget = true;
-	} else if (
-		record &&
-		ctx.budgetMinutes === undefined &&
-		recordBudget === undefined
-	) {
-		gates.timedBudget = false;
-	}
-	const goal = record?.learningContext?.goal;
-	if (typeof goal === "string") {
-		gates.chapterProbe = isChapterProbeGoal(goal);
-		gates.groupedBlock = isStudyBlockGoal(goal);
-	}
-	const effectiveMessages = messages && messages.length > 0 ? messages : record?.messages;
-	if (effectiveMessages) {
-		const lh = effectiveMessages as unknown as LhMessage[];
-		const active = activeProblemOf(lh) !== null;
-		const hadPose = effectiveMessages.some((message) => {
-			const entry = message as unknown as { role?: unknown; content?: unknown };
-			if (entry.role !== "assistant" || !Array.isArray(entry.content)) return false;
-			return entry.content.some((block) => {
-				if (!block || typeof block !== "object") return false;
-				const item = block as { type?: unknown; name?: unknown };
-				return item.type === "toolCall" && item.name === "problem";
-			});
-		});
-		gates.phase = active || hadPose ? "execution" : "planning";
-	}
-	return gates;
-}
-
-/** Strip record/private identifiers before writing Phase 6 manifest to debug logs. */
-function toolContextManifestForLog(manifest: ToolContextManifest): Record<string, unknown> {
-	if (!manifest.output) return manifest as unknown as Record<string, unknown>;
-	return {
-		...manifest,
-		output: {
-			...manifest.output,
-			entries: manifest.output.entries.map((entry) => ({
-				toolName: entry.toolName,
-				reason: entry.reason,
-				originalChars: entry.originalChars,
-				sourceIndex: entry.recoveryHandle.sourceIndex,
-				verification: entry.verification,
-			})),
-		},
-	};
-}
-
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
-	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"]; budgetMinutes?: number; promptGates?: PracticeGateContext }) {
+	practice?: DtudyPracticeAgentOptions & { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }) {
 	// Practice never reaches the role fallback (the handler ALWAYS injects
 	// the session's conversation engine — practice rides the same
 	// conversation-spec resolution as teaching); the cast keeps AgentKind
 	// ("practice" is not a ModelRole) honest about that.
-	const modelRole: "prober" | "teacher" = kind === "prober" ? "prober" : "teacher";
-	const engine = opts.engine ?? piEngineFor(modelRole);
+	const engine = opts.engine ?? piEngineFor(dtudyModelRole(kind));
 	const stopper = makeQuestionStopper(kind);
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
@@ -519,169 +340,27 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			: []),
 		...(memory ? [createQuerySessionsTool(memory.query), createGrepSessionsTool(memory.grep)] : []),
 	];
-	const builtinToolNames = builtinTools.map((tool) => tool.name);
-	let composedPrompt: string;
-	if (promptRulesEnabled()) {
-		const roleText =
-			kind === "code_defense"
-				? CODE_DEFENSE_ROLE_INSTRUCTIONS
-				: kind === "free_explore"
-					? FREE_EXPLORE_ROLE_INSTRUCTIONS
-					: undefined;
-		const result = composeInstructionsWithRules({
-			agent: kind === "prober" ? "prober" : kind === "practice" ? "practice" : "teacher",
-			switches: opts.promptSwitches,
-			hasSessionMemory: !!memory,
-			registeredTools: builtinToolNames,
-			...(practice?.promptGates ? { practice: practice.promptGates } : {}),
-			...(roleText
-				? {
-						segments: effectivePromptSegments("teacher", opts.promptSwitches ?? {}, {
-							readDisabledOverrides: false,
-						}).filter((segment) => SIDECAR_BASE_SEGMENT_PATHS.has(segment.path)),
-					}
-				: {}),
-		});
-		composedPrompt = roleText
-			? [result.text, roleText].filter(Boolean).join("\n\n---\n\n")
-			: result.text;
-		try { opts.onPromptRuleManifest?.(result.manifest); } catch { /* observation only */ }
-		if (opts.chatId) {
-			providerEventNote(opts.chatId, kind, `prompt-rule-manifest ${JSON.stringify(result.manifest)}`);
-		}
-	} else {
-		composedPrompt = toolGuidanceEnabled()
-			? composeInstructions(kind, opts.promptSwitches, !!memory, builtinToolNames)
-			: opts.promptSwitches || memory
-				? composeInstructions(kind, opts.promptSwitches, !!memory)
-				: bareComposedInstructions(kind);
-	}
-	const dynamicNote = opts.dynamicContextNote?.trim();
-	const promptWithDynamicNote = dynamicNote
-		? `${composedPrompt}\n\n---\n\n${dynamicNote}`
-		: composedPrompt;
-	const builtinPrompt = narrationGuard ? `${promptWithDynamicNote}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : promptWithDynamicNote;
-	const pluginAgent: PluginAgentKind =
-		kind === "prober" || kind === "teacher" || kind === "practice" ? kind : "teacher";
+	const promptState = dtudyPreparePrompt(kind, opts, !!memory, builtinTools.map((tool) => tool.name), practice?.promptGates, composeInstructions, composedInstructions[kind]!, narrationGuard);
+	const builtinPrompt = promptState.builtinPrompt;
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
-		? opts.pluginContributions({ chatId: opts.chatId, agent: pluginAgent }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)])
+		? opts.pluginContributions({ chatId: opts.chatId, agent: dtudyPluginAgent(kind) }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)])
 		: undefined;
 	const questionLedger = contributions?.questionTypes?.length && opts.chatId
 		? new PluginQuestionLedger(contributions.questionTypes, opts.chatId, nodeExists) : undefined;
 	const problemTools = kind === "practice" && practice && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes, practice.budgetMinutes) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
-	const pluginInstructions = contributions?.instructions ?? [];
-	const baselineSystemPrompt = pluginInstructions.length
-		? [builtinPrompt, ...pluginInstructions].join("\n\n---\n\n")
+	let systemPrompt = contributions?.instructions.length
+		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
 		: builtinPrompt;
-	let systemPrompt = baselineSystemPrompt;
-	let contextPrefix: ContextPrefixResult | undefined;
-	const reportContextPrefix = (stage: "assembly" | "usage", usage?: unknown) => {
-		if (!contextPrefix) return;
-		try {
-			const manifest = contextPrefixManifest(contextPrefix, { stage, usage });
-			opts.onContextPrefixManifest?.(manifest);
-			if (opts.chatId) {
-				providerEventNote(opts.chatId, kind, `context-prefix-${stage} ${JSON.stringify(manifest)}`);
-			}
-		} catch { /* observation only */ }
-	};
-	if (contextPrefixEnabled()) {
-		try {
-			const parts: ContextPrefixPart[] = [];
-			if (composedPrompt) parts.push({ kind: "rules", text: composedPrompt });
-			if (dynamicNote) parts.push({ kind: "evidence", text: dynamicNote });
-			if (narrationGuard) parts.push({ kind: "runtime", text: SEND_TO_USER_DELIVERY_RULE });
-			for (const instruction of pluginInstructions) {
-				if (instruction) parts.push({ kind: "plugin", text: instruction });
-			}
-			const result = buildContextPrefix({ provider: engine.model.provider, parts });
-			// Conservative: only adopt the layout when it is byte-identical to
-			// the existing composed system prompt. Never rewrite prompt text.
-			if (result.text === baselineSystemPrompt) {
-				contextPrefix = result;
-				systemPrompt = result.text;
-				reportContextPrefix("assembly");
-			}
-		} catch { /* keep the original system prompt */ }
-	}
+	const dtudyExt = dtudyAgentExtension(kind, opts, engine, systemPrompt, builtinTools, contributions, questionLedger, problemTools, promptState, narrationGuard);
+	systemPrompt = dtudyExt.systemPrompt;
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).
 	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, kind) : undefined;
-	let observer: ReturnType<typeof createRequestObserver>;
-	try { observer = createRequestObserver(opts.observationAnchor); }
-	catch { observer = undefined; }
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
-	let pendingNonAcpObservation: ObservationToken | null = null;
-	let pendingAcpObservation: BeginObservation | null = null;
-	// Phase 6 (default off): stable schema grouping changes ORDER only — every
-	// tool object, description, constraint and example stays byte-identical.
-	// Output recycling is a pure per-request view, never a state mutation.
-	const rawTools = contributions
-		? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools]
-		: builtinTools;
-	const schemaGrouped = toolSchemaGroupingEnabled();
-	const finalTools = schemaGrouped ? groupToolsStable(rawTools) : rawTools;
-	const schemaManifest = schemaGrouped ? buildToolSchemaManifest(finalTools) : null;
-	const reportToolContextManifest = (output: ToolOutputRecycleManifest | null) => {
-		const manifest: ToolContextManifest = { version: 1, schema: schemaManifest, output };
-		try { opts.onToolContextManifest?.(manifest); } catch { /* observation only */ }
-		if (opts.chatId) {
-			providerEventNote(
-				opts.chatId,
-				kind,
-				`tool-context-manifest ${JSON.stringify(toolContextManifestForLog(manifest))}`,
-			);
-		}
-	};
-	if (schemaManifest) reportToolContextManifest(null);
-	const contributionToolNames = new Set<string>([
-		...(contributions?.tools ?? []).map((tool) => tool.name),
-		...(questionLedger?.tools ?? []).map((tool) => tool.name),
-		...problemTools.map((tool) => tool.name),
-	]);
-	const rawToolCounts = new Map<string, number>();
-	for (const tool of rawTools) rawToolCounts.set(tool.name, (rawToolCounts.get(tool.name) ?? 0) + 1);
-	const recyclableToolNames = opts.tools !== undefined
-		? []
-		: ["read", "ls", "find", "grep"].filter((name) =>
-			rawToolCounts.get(name) === 1 &&
-			!contributionToolNames.has(name) &&
-			builtinTools.some((tool) => tool.name === name));
-	const transformContext = toolOutputRecyclingEnabled()
-		? async (messages: AgentMessage[]): Promise<AgentMessage[]> => {
-			try {
-				const estimate = estimateContextTokens(messages, engine.model);
-				const pressure = assessToolOutputPressure(engine.model, estimate.tokens);
-				const result = recycleToolOutputs(messages, {
-					pressure,
-					provider: engine.model.provider,
-					allowedToolNames: recyclableToolNames,
-				});
-				reportToolContextManifest(result.manifest);
-				return result.messages;
-			} catch {
-				try {
-					reportToolContextManifest({
-						version: 1,
-						status: "fallback",
-						reason: "internal_error",
-						pressure: "unknown",
-						inputMessages: messages.length,
-						outputMessages: messages.length,
-						recycledCount: 0,
-						originalChars: 0,
-						projectedChars: 0,
-						entries: [],
-					});
-				} catch { /* observation only */ }
-				return messages;
-			}
-		}
-		: undefined;
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
 		sessionId: opts.chatId,
@@ -689,11 +368,11 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			systemPrompt,
 			model: engine.model,
 			thinkingLevel: engine.level,
-			tools: finalTools,
+			tools: dtudyExt.tools,
 			messages: opts.messages ?? [],
 		},
 		streamFn: guardEmptyLengthStream(engine.streamFn),
-		...(transformContext ? { transformContext } : {}),
+		...(dtudyExt.transformContext ? { transformContext: dtudyExt.transformContext } : {}),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// Both policies share the SDK hook: preserve delivered-prose tracking
 		// and exact plugin occurrence binding rather than overwriting either.
@@ -753,69 +432,14 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 				opts.requestCycle?.rejectLocalRequest();
 				throw error;
 			}
-			if (observer) {
-				try {
-					const live = request.context.messages.filter((message) => (message as { role?: string }).role !== "system");
-					const legacy = estimateContextTokens(live, opts.legacyEstimateModel);
-					const observation: BeginObservation = {
-						role: kind,
-						model: `${request.model.provider}:${request.model.id}`,
-						provider: request.model.provider,
-						footprint: measureRequestFootprint(request.context, { role: kind }),
-						legacyEstimateTokens: legacy.lastUsageIndex !== null
-							? legacy.tokens
-							: legacy.tokens + (opts.legacySystemPromptTokens ?? 0),
-					};
-					if (nativeAcp) {
-						// ACP prepares steering turns before proving a prompt will be
-						// dispatched; begin only from the actual dispatch callback.
-						pendingAcpObservation = observation;
-					} else {
-						// Close any stale unpaired request explicitly instead of letting
-						// a later response inherit its slot.
-						if (pendingNonAcpObservation) {
-							try { observer.finish({ status: "no_response", usageAvailable: false }, pendingNonAcpObservation); }
-							catch { /* shadow only */ }
-							pendingNonAcpObservation = null;
-						}
-						pendingNonAcpObservation = observer.begin(observation);
-					}
-				} catch {
-					// Request estimation/observation failures must never interrupt
-					// the real teaching request or its existing usage accounting.
-					if (nativeAcp) pendingAcpObservation = null;
-					else pendingNonAcpObservation = null;
-				}
-			}
+			dtudyExt.prepareRequest(request);
 		},
 	}, {
-		chatId: opts.chatId,
-		// Native ACP reports aggregate usage through this callback. It is not a
-		// per-window measurement, so the shadow observer never pairs it with a
-		// pending request; the real onUsage path is passed through unchanged.
-		onUsage: observer && !nativeAcp
-			? (usage: Usage) => {
-				try { observer.finish({ status: "acp", usage, usageAvailable: true }); }
-				catch { /* shadow only */ }
-				opts.onUsage?.(usage);
-			}
-			: opts.onUsage,
-		runAcp: opts.runAcp,
-		...opts.acpResume,
+		chatId: opts.chatId, onUsage: dtudyExt.onUsage(opts.onUsage), runAcp: opts.runAcp, ...opts.acpResume,
 		// Main tutoring/practice turns must actually reply or call a LearnHarness
 		// tool. Background and worker adapters have independent completion rules.
 		requireVisibleReply: nativeAcp && !!opts.chatId,
-		onPromptDispatched: observer && nativeAcp
-			? (messages) => {
-				const observation = pendingAcpObservation;
-				pendingAcpObservation = null;
-				if (observation) {
-					try { observer.begin(observation); }
-					catch { /* shadow only */ }
-				}
-				opts.onNativePromptDispatched?.(messages);
-			}
-			: opts.onNativePromptDispatched,
+		onPromptDispatched: dtudyExt.onPromptDispatched(opts.onNativePromptDispatched),
 		...(questionLedger ? {
 			annotatedQuestionToolNames: questionLedger.tools.map(tool => tool.name),
 			attestAnnotatedQuestionAck: (assistant, call, result) => questionLedger.attestNativeAck(assistant, call, result),
@@ -823,54 +447,16 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		normalizeAssistant: (message) => normalizeEmptyLengthResponse(message, engine.model),
 	});
 	questionLedger?.bind(agent);
+	dtudyExt.subscribe(agent);
 	// ACP reports aggregate prompt usage after streamed tool-call snapshots
 	// have settled; its dedicated callback, not each snapshot, owns billing.
-	if ((opts.onUsage || observer || contextPrefix) && !nativeAcp) {
+	if (opts.onUsage && !nativeAcp) {
 		agent.subscribe((event: AgentEvent) => {
-			if (event.type !== "message_end" || event.message.role !== "assistant") return;
-			const message = event.message as AssistantMessage;
-			const admitted = message.stopReason !== "aborted" && usageWasAdmitted(message.usage) && (!opts.requestCycle || opts.requestCycle.acceptsUsage(message));
-			const observationToken = pendingNonAcpObservation;
-			pendingNonAcpObservation = null;
-			if (observer && observationToken) {
-				try {
-					const measured = admitted && "usage" in message && (message.stopReason === "stop" || message.stopReason === "length" || message.stopReason === "toolUse");
-					observer.finish({
-						status: message.stopReason ?? "unknown",
-						usage: (message as { usage?: unknown }).usage,
-						usageAvailable: measured,
-						message: { stopReason: message.stopReason, content: message.content },
-					}, observationToken);
-				} catch {
-					// Shadow observation must never block onUsage below.
-				}
-			}
-			if (contextPrefix) {
-				const measured = admitted && "usage" in message && (message.stopReason === "stop" || message.stopReason === "length" || message.stopReason === "toolUse");
-				reportContextPrefix("usage", measured ? (message as { usage?: unknown }).usage : undefined);
-			}
-			// A cancelled call is not a billed step (partial/estimated
-			// usage on an aborted message is not money spent).
-			if (opts.onUsage && admitted && "usage" in message) opts.onUsage(message.usage);
-		});
-	}
-	if (observer) {
-		agent.subscribe((event: AgentEvent) => {
-			if (event.type !== "agent_end") return;
-			try {
-				if (nativeAcp) {
-					// ACP prompt usage is aggregate and responses can be superseded
-					// or arrive out of order. Never FIFO-pair it to a request window:
-					// close each actually dispatched request as explicitly missing
-					// and uncalibratable for window calibration.
-					pendingAcpObservation = null;
-					observer.finishPending("acp_aggregate_usage");
-				} else {
-					pendingNonAcpObservation = null;
-					observer.finishPending();
-				}
-			} catch {
-				// Shadow observation must never affect run settlement.
+			if (event.type === "message_end" && event.message.role === "assistant" && "usage" in event.message) {
+				// A cancelled call is not a billed step (partial/estimated
+				// usage on an aborted message is not money spent).
+				if (event.message.stopReason === "aborted" || !usageWasAdmitted(event.message.usage) || (opts.requestCycle && !opts.requestCycle.acceptsUsage(event.message))) return;
+				opts.onUsage!(event.message.usage);
 			}
 		});
 	}
@@ -953,32 +539,11 @@ export function createPracticeAgent(ctx: PracticeToolContext, opts: AgentBuildOp
 	// Explicit test registries bypass all builtin construction and contributions.
 	if (opts.tools !== undefined) return baseAgentOptions("practice", opts, Object.values(opts.tools));
 	const gate = createPracticeGate(ctx);
-	return baseAgentOptions("practice", opts, Object.values(practiceTools(ctx, gate)), undefined, {
-		gate,
-		graphNodes: ctx.graphNodes,
-		budgetMinutes: ctx.budgetMinutes,
-		...(promptRulesEnabled() ? { promptGates: practicePromptGates(ctx, opts.messages) } : {}),
-	});
+	return baseAgentOptions("practice", opts, Object.values(practiceTools(ctx, gate)), undefined, dtudyPracticeAgentOptions(ctx, opts, gate));
 }
 
-/**
- * Sidecar CODE DEFENSE agent (<= 5 min oral verification over local snapshots).
- * Bound to the `strong` model slot with read-only tools + `promote_session_candidates`.
- */
-export function createCodeDefenseAgent(ctx: SidecarToolContext = {}, opts: AgentBuildOptions = {}) {
-	const tools = opts.tools ?? createCodeDefenseTools(ctx, opts.toolToggles);
-	return baseAgentOptions("code_defense", opts, Object.values(tools));
-}
-
-/**
- * Sidecar FREE EXPLORE agent (sandbox exploration isolated from Today Queue).
- * Bound to the `strong` model slot with read-only tools + `promote_session_candidates`.
- */
-export function createFreeExploreAgent(ctx: SidecarToolContext = {}, opts: AgentBuildOptions = {}) {
-	const tools = opts.tools ?? createFreeExploreTools(ctx, opts.toolToggles);
-	return baseAgentOptions("free_explore", opts, Object.values(tools));
-}
-
+export const createCodeDefenseAgent = (ctx: SidecarToolContext = {}, opts: AgentBuildOptions = {}) => dtudySidecarAgent("code_defense", ctx, opts, baseAgentOptions);
+export const createFreeExploreAgent = (ctx: SidecarToolContext = {}, opts: AgentBuildOptions = {}) => dtudySidecarAgent("free_explore", ctx, opts, baseAgentOptions);
 export type ProberAgent = ReturnType<typeof createProberAgent>;
 export type TeacherAgent = ReturnType<typeof createTeacherAgent>;
 export type PracticeAgent = ReturnType<typeof createPracticeAgent>;

@@ -6,12 +6,10 @@ import {
 	askOptionProblems,
 	explainInputBase,
 	explainInputObject,
-	explainInputObjectFor,
 	explainInputProblems,
 	parseOptionsIfString,
 	probeQuizInputSchema,
 	quizInputObject,
-	quizInputObjectFor,
 	quizInputProblems,
 } from "../core/question-core.ts";
 import { filterEnabledTools, type EnabledTools } from "../core/pending.ts";
@@ -20,13 +18,7 @@ import type { JobStore } from "../core/ports.ts";
 import { jobTools, type DemoInput, type PdfInput, type ResearchInput, type VisualInput } from "./tools/jobs.ts";
 import { planTools, type PlanToolContext } from "./tools/plan.ts";
 import { probeDoneTool, type ProbeDoneContext } from "./tools/probe.ts";
-import {
-	proberGraphTools,
-	promoteSessionCandidatesTool,
-	teacherGraphTools,
-	type PromoteCandidatesContext,
-	type TeacherGraphToolContext,
-} from "./tools/graph.ts";
+import { proberGraphTools } from "./tools/graph.ts";
 import { readTool } from "./tools/read.ts";
 import { lsTool } from "./tools/ls.ts";
 import { findTool } from "./tools/find.ts";
@@ -34,13 +26,14 @@ import { grepTool } from "./tools/grep.ts";
 import { createShowImageTool } from "./tools/show-image.ts";
 import { healToolRecord } from "./tools/heal.ts";
 import type { GraphStore } from "../core/ports.ts";
-import type { ToolScope } from "../core/session-scope.ts";
+import { dtudyExplainParameters, dtudyGraphNodeIdProblem, dtudyProberTools, dtudyQuizParameters, dtudyScopedQuestionDescription, dtudyTeacherTools, type DtudyProberToolContext, type DtudyTeacherToolContext, type TeachQuestionContext } from "./tools/dtudy-tools.ts";
+export { createCodeDefenseTools, createFreeExploreTools, type SidecarToolContext, type TeachQuestionContext } from "./tools/dtudy-tools.ts";
 
 export { jobTools };
 export type { ProbeDoneContext } from "./tools/probe.ts";
 
 /**
- * The agent-split tool composition: the
+ * The agent-split tool composition (docs/archive/probe-teach-split.md §1): the
  * PROBER and the TEACHER are different agents with different tool sets.
  * The question tools share a NAME but are genuinely DIFFERENT tools —
  * the prober's quiz has NO nodeId field at all (its declaration is built
@@ -167,10 +160,7 @@ function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types
 			? "Every call declares `type` — the question's role in the teaching cycle; the field's own description says when each kind fires. "
 			: "") +
 		(delta.nodeId
-			? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. " +
-				"When this session is scoped to multiple allowed graph targets, also set `graphNodeId` (required there) to the single exact " +
-				"allowed graph target id this question assesses — validated at call time; missing, invalid or out-of-scope ids are rejected for retry. " +
-				"For off-map checks use ask_user_question. "
+			? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. " + dtudyScopedQuestionDescription() + "For off-map checks use ask_user_question. "
 			: "");
 	// Phase-correct shape: the teach example LEADS with the required pair
 	// (type, nodeId — the 2026-10-09 drop-order ruling); the probe example
@@ -200,10 +190,7 @@ function explainDescription(name: "explain" | "recall", nodeId: boolean): string
 		"sees the question. When his answer returns, grade it strictly against the commitment — never revise it " +
 		"after seeing his words. He sees the committed answer on submit. " +
 		(nodeId
-			? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. " +
-				"When this session is scoped to multiple allowed graph targets, also set `graphNodeId` (required there) to the single " +
-				"exact allowed graph target id this question assesses — validated at call time; missing, invalid or out-of-scope ids " +
-				"are rejected for retry. "
+			? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. " + dtudyScopedQuestionDescription()
 			: "")
 	);
 }
@@ -230,72 +217,6 @@ export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
 	},
 };
 
-/** The teacher's question tools close over the live plan record AND the
- *  fixed session scope, so a multi-target scoped session can force one exact
- *  assessed graph target at the same call boundary as the plan nodeId. */
-export type TeachQuestionContext = Pick<PlanToolContext, "chatId" | "chatStore"> & {
-	toolScope?: ToolScope;
-};
-
-function requiresExplicitGraphNodeId(ctx: TeachQuestionContext): boolean {
-	const allowed = ctx.toolScope?.allowedNodeIds;
-	return Boolean(allowed && allowed.size > 1);
-}
-
-function allowedGraphList(ids: readonly string[]): string {
-	const shown = ids.slice(0, 12).join(", ");
-	return `${shown}${ids.length > 12 ? ", …" : ""}`;
-}
-
-/** Validate the single assessed primary graph target. In a multi-target
- *  scoped session it is mandatory; in a single-target session omitting it is
- *  the preserved legacy behavior, while an explicit id must still match that
- *  sole allowed target. Free conversations (allowedNodeIds === null) keep
- *  their unrestricted legacy behavior; the extraction layer validates any
- *  explicit id against the live graph there. */
-function graphNodeIdProblem(ctx: TeachQuestionContext, graphNodeId: string | undefined): string | null {
-	const scope = ctx.toolScope;
-	if (!scope) return null;
-	if (scope.status === "restricted" || !scope.graphReadable || !scope.graphWritable) {
-		return graphNodeId === undefined
-			? null
-			: `graphNodeId "${graphNodeId}" cannot be bound: this session's graph scope is read-only or unavailable.`;
-	}
-	const allowed = scope.allowedNodeIds;
-	if (allowed === null) return null;
-	const ids = [...allowed].sort();
-	const list = allowedGraphList(ids);
-	if (ids.length > 1) {
-		if (graphNodeId === undefined) {
-			return (
-				"graphNodeId is required when this session is scoped to multiple allowed graph targets. " +
-				`Set it to the single exact graph node id this question assesses (allowed: ${list}). ` +
-				"nodeId remains the local plan-tree node id."
-			);
-		}
-		if (!allowed.has(graphNodeId)) {
-			return (
-				`graphNodeId "${graphNodeId}" is not an allowed graph target for this session. ` +
-				`Copy one exact id from the Session Scope allowed target nodes (${list}) — never a title or plan nodeId.`
-			);
-		}
-		return null;
-	}
-	if (ids.length === 1) {
-		if (graphNodeId !== undefined && !allowed.has(graphNodeId)) {
-			return (
-				`graphNodeId "${graphNodeId}" is not an allowed graph target for this session. ` +
-				`The only allowed target is "${ids[0]}" — omit graphNodeId or copy that exact id.`
-			);
-		}
-		return null;
-	}
-	if (graphNodeId !== undefined) {
-		return `graphNodeId "${graphNodeId}" cannot be bound: this session has no allowed graph target for evidence.`;
-	}
-	return null;
-}
-
 /** The teacher's free-recall variant (nodeId-validated, same seam as the
  *  teach quiz — phases/plan recognize BOTH tool names). */
 export function teachExplainToolFor(
@@ -305,14 +226,14 @@ export function teachExplainToolFor(
 		name: "explain",
 		label: "explain",
 		description: explainDescription("explain", true),
-		parameters: explainInputObjectFor(requiresExplicitGraphNodeId(ctx)),
+		parameters: dtudyExplainParameters(ctx),
 		prepareArguments: prepareQuestionArguments,
 		executionMode: "sequential",
 		execute: async (_toolCallId, input) => {
 			const problems = [...explainInputProblems(input)];
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
-			const graphProblem = graphNodeIdProblem(ctx, input.graphNodeId);
+			const graphProblem = dtudyGraphNodeIdProblem(ctx, input.graphNodeId);
 			if (graphProblem) problems.push(graphProblem);
 			if (problems.length > 0) return invalidInputResult("explain", problems);
 			return questionResult();
@@ -345,7 +266,7 @@ export const probeExplainTool: AgentTool<typeof explainInputBase> = {
 /** The prober's registry context: the probe's own needs (probe_done —
  *  ProbeDoneContext) PLUS the job-dispatch wiring, since the owner ruling
  *  (2026-09-20) puts research + pdf in the probe phase's registry too. */
-export interface ProberToolContext extends ProbeDoneContext {
+export interface ProberToolContext extends ProbeDoneContext, DtudyProberToolContext {
 	/** Creates the job record (deduped by toolCallId). */
 	jobStore: JobStore;
 	/** Fire the background runner for a freshly created job. */
@@ -358,8 +279,6 @@ export interface ProberToolContext extends ProbeDoneContext {
 	 *  master switch AND the agent.graphTools toggle (settings-resolution).
 	 *  Absent = the gate is closed, no map tools (tests drive this seam). */
 	graphStore?: GraphStore;
-	/** Uniform session scope for map/job/file tools; absent preserves free mode. */
-	toolScope?: ToolScope;
 }
 
 /** The prober's tool set: probe quiz (no nodeId) + ask + the learner-fs
@@ -375,20 +294,14 @@ export function createProberTools(
 	// probe_done is re-added AFTER the filter, always-on by construction — it
 	// is how the phase ENDS; a prober that can never conclude is a lockout.
 	const done = probeDoneTool(ctx);
-	const narrow = Boolean(
-		ctx.toolScope &&
-			(ctx.toolScope.materialOnly || ctx.toolScope.status === "restricted"),
-	);
 	// The job tools build over the SAME context/gates as the teacher's
 	// (one builder, one gating semantic); the prober carries a SUBSET:
-	const jobs = narrow
-		? undefined
-		: jobTools({
-				chatId: ctx.chatId,
-				jobStore: ctx.jobStore,
-				spawn: ctx.spawn,
-				searchAvailable: ctx.searchAvailable,
-			});
+	const jobs = jobTools({
+		chatId: ctx.chatId,
+		jobStore: ctx.jobStore,
+		spawn: ctx.spawn,
+		searchAvailable: ctx.searchAvailable,
+	});
 	// Quizzing mechanics (owner 2026-09-27): free-recall swaps the probe
 	// quiz for the probe explain — one quizzing tool at a time, whichever
 	// the settings arm. ask stays always-on. The registry keys are the
@@ -404,32 +317,30 @@ export function createProberTools(
 	// healToolRecord (owner, 2026-10-09 — the whitehead generalization):
 	// the standard argument heal over the WHOLE registry — every tool,
 	// not just the one the latest wobble incident landed on.
-	return healToolRecord({
+	const tools = healToolRecord({
 		...filterEnabledTools(
 			{
 				...quizzing,
 				ask_user_question: askUserQuestionTool,
-				// The learner-filesystem set is always-on for free/normal sessions;
-				// material/restricted sessions narrow it away entirely.
-				...(!narrow
-					? {
-							read: readTool,
-							ls: lsTool,
-							find: findTool,
-							grep: grepTool,
-							// Job dispatch in the probe phase (research + pdf).
-							...(jobs?.research ? { research: jobs.research } : {}),
-							...(jobs?.pdf ? { pdf: jobs.pdf } : {}),
-						}
-					: {}),
+				// The learner-filesystem set is always-on (user-decided 2026-09,
+				// sources v1): the prober inspects and LOCATES learner-referenced
+				// files while assessing the edge. Read-only by construction.
+				read: readTool,
+				ls: lsTool,
+				find: findTool,
+				grep: grepTool,
+				// Job dispatch in the probe phase (owner ruling, 2026-09-20):
+				// research + pdf are ALWAYS available in every phase — the
+				// prober can verify facts or read learner PDFs while assessing.
+				// demo/visual stay teach-phase-only (they need the lesson's plan
+				// context). Same user-toggle filtering as the teacher; research
+				// remains available without a search-provider key.
+				...(jobs.research ? { research: jobs.research } : {}),
+				pdf: jobs.pdf!,
 				// The map reader (wave 7): present only when the settings gate
-				// opened; scoped sessions get only same-scope results.
-				...(!narrow && ctx.graphStore
-					? proberGraphTools({
-							chatStore: ctx.chatStore,
-							graphStore: ctx.graphStore,
-							...(ctx.toolScope ? { scope: ctx.toolScope } : {}),
-						})
+				// opened.
+				...(ctx.graphStore
+					? proberGraphTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore })
 					: {}),
 				...done,
 			},
@@ -437,6 +348,7 @@ export function createProberTools(
 			),
 			...done,
 		});
+	return dtudyProberTools(ctx, tools);
 }
 
 // ─── the teacher's question tools (quiz carries the position field) ──────────
@@ -469,14 +381,14 @@ export function teachQuizToolFor(ctx: TeachQuestionContext): AgentTool<typeof qu
 		name: "quiz",
 		label: "quiz",
 		description: quizDescription({ name: "quiz", nodeId: true, types: true }),
-		parameters: quizInputObjectFor(requiresExplicitGraphNodeId(ctx)),
+		parameters: dtudyQuizParameters(ctx),
 		prepareArguments: prepareQuestionArguments,
 		executionMode: "sequential",
 		execute: async (_toolCallId, input) => {
 			const problems = [...quizInputProblems(input)];
 			const nodeIdProblemText = nodeIdProblem(ctx, input.nodeId);
 			if (nodeIdProblemText) problems.push(nodeIdProblemText);
-			const graphProblem = graphNodeIdProblem(ctx, input.graphNodeId);
+			const graphProblem = dtudyGraphNodeIdProblem(ctx, input.graphNodeId);
 			if (graphProblem) problems.push(graphProblem);
 			if (problems.length > 0) return invalidInputResult("quiz", problems);
 			return questionResult();
@@ -484,7 +396,7 @@ export function teachQuizToolFor(ctx: TeachQuestionContext): AgentTool<typeof qu
 	};
 }
 
-export interface TeacherToolContext extends PlanToolContext {
+export interface TeacherToolContext extends PlanToolContext, DtudyTeacherToolContext {
 	/** Job-tool wiring (sub-agent dispatch): the job store + the runner's
 	 *  spawn seam. The composition root injects both. */
 	jobStore: JobStore;
@@ -494,11 +406,6 @@ export interface TeacherToolContext extends PlanToolContext {
 	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput) => void;
 	/** Retained search-status seam; research dispatch is available keylessly. */
 	searchAvailable?: () => boolean;
-	/** Optional controlled read-only hypergraph + epistemic context for
-	 *  `query_learner_anchors` and `query_misconception_history`. */
-	graph?: TeacherGraphToolContext;
-	/** Uniform session scope; material/restricted removes fs/job tools. */
-	toolScope?: ToolScope;
 }
 
 /**
@@ -542,104 +449,28 @@ export function createTeacherTools(
 	// two differently-typed literals collapses into an unusable union type.
 	const quizzing: Record<string, AgentTool<any>> =
 		mechanics === "free" ? { explain: teachExplainToolFor(ctx) } : { quiz: teachQuizToolFor(ctx) };
-	const narrow = Boolean(
-		ctx.toolScope &&
-			(ctx.toolScope.materialOnly || ctx.toolScope.status === "restricted"),
-	);
 	// healToolRecord — same standard as the prober's registry (above).
-	return healToolRecord(
+	const tools = healToolRecord(
 		filterEnabledTools(
 			{
 			...quizzing,
 			ask_user_question: askUserQuestionTool,
-			// The learner-filesystem set is always-on for free/normal sessions;
-			// material/restricted sessions narrow it away entirely.
-			...(!narrow
-				? {
-						read: readTool,
-						ls: lsTool,
-						find: findTool,
-						grep: grepTool,
-						show_image: createShowImageTool(ctx),
-						...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
-					}
-				: {}),
+			// The learner-filesystem set is always-on (user-decided 2026-09,
+			// sources v1): the teacher locates and reads learner-referenced
+			// files on its own terms — nothing auto-injects. Read-only by
+			// construction (fs-shared.ts).
+			read: readTool,
+			ls: lsTool,
+			find: findTool,
+			grep: grepTool,
+			// The learner-image display twin of read (issue #363), shared
+			// with practice and always on — it shows the learner their own file.
+			show_image: createShowImageTool(ctx),
 			...planTools(ctx),
-			...(ctx.graph ? teacherGraphTools(ctx.graph) : {}),
+			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
 		},
 		withoutMechanics(enabled),
 		),
 	);
-}
-
-export interface SidecarToolContext {
-	graph?: TeacherGraphToolContext;
-	promote?: PromoteCandidatesContext;
-	toolScope?: ToolScope;
-}
-
-/**
- * Toolset for `code_defense` sidecar sessions: read-only workspace inspection,
- * controlled read-only graph queries (when wired), ask, and end-of-session
- * `promote_session_candidates`. Zero disk-write tools by construction.
- */
-export function createCodeDefenseTools(
-	ctx: SidecarToolContext = {},
-	enabled?: EnabledTools,
-): Record<string, AgentTool<any>> {
-	const narrow = Boolean(
-		ctx.toolScope &&
-			(ctx.toolScope.materialOnly || ctx.toolScope.status === "restricted"),
-	);
-	return healToolRecord(
-		filterEnabledTools(
-			{
-				ask_user_question: askUserQuestionTool,
-				...(!narrow
-					? {
-							read: readTool,
-							ls: lsTool,
-							find: findTool,
-							grep: grepTool,
-						}
-					: {}),
-				...(!narrow && ctx.graph ? teacherGraphTools(ctx.graph) : {}),
-				promote_session_candidates: promoteSessionCandidatesTool(ctx.promote),
-			},
-			withoutMechanics(enabled),
-		),
-	);
-}
-
-/**
- * Toolset for `free_explore` sidecar sessions: read-only exploration,
- * controlled read-only graph queries (when wired), ask, and end-of-session
- * `promote_session_candidates` for explicit learner confirmation.
- */
-export function createFreeExploreTools(
-	ctx: SidecarToolContext = {},
-	enabled?: EnabledTools,
-): Record<string, AgentTool<any>> {
-	const narrow = Boolean(
-		ctx.toolScope &&
-			(ctx.toolScope.materialOnly || ctx.toolScope.status === "restricted"),
-	);
-	return healToolRecord(
-		filterEnabledTools(
-			{
-				ask_user_question: askUserQuestionTool,
-				...(!narrow
-					? {
-							read: readTool,
-							ls: lsTool,
-							find: findTool,
-							grep: grepTool,
-						}
-					: {}),
-				...(!narrow && ctx.graph ? teacherGraphTools(ctx.graph) : {}),
-				promote_session_candidates: promoteSessionCandidatesTool(ctx.promote),
-			},
-			withoutMechanics(enabled),
-		),
-	);
+	return dtudyTeacherTools(ctx, tools);
 }
