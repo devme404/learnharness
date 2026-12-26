@@ -71,9 +71,8 @@ import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImpo
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
-import { BookOpenIcon, FileTextIcon, ListTreeIcon, Loader2Icon, PlayIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
-import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphNodeTelemetry, type GraphSnapshot } from "@/src/core";
-import { SessionStarter } from "@/components/start-session";
+import { FileTextIcon, ListTreeIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
 import { useAppearance } from "@/components/settings/appearance";
@@ -86,6 +85,8 @@ import { useInteractionLayers } from "@/components/interaction-layers";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { DeleteNodeDialog } from "@/components/delete-node-dialog.tsx";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
+import { DtudyGraphEmptyState, DtudyGraphToolbar, DtudyNodeCardExtension, applyCourseNodeFilter, installDtudyGraphLensOverlay, useDtudyGraphColorLens, useDtudyGraphLensRepaint, useDtudyGraphOnSnapshot, type DtudyGraphViewExtProps } from "./harness/dtudy-graph-ext";
+export type { GraphColorLens } from "./harness/dtudy-graph-ext";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Hint } from "@/components/ui/hint";
 import {
@@ -953,49 +954,6 @@ export function observeNodeCardPosition(card: HTMLDivElement, container: HTMLDiv
 	return () => observer?.disconnect();
 }
 
-export type GraphColorLens = "clusters" | "memory" | "frontier";
-
-function memoryLensColor(telemetry: GraphNodeTelemetry | undefined): string {
-	if (!telemetry || telemetry.grounding === "unseen" || telemetry.grounding === "imported_only") {
-		return "#64708a";
-	}
-	if (telemetry.retrievability >= 0.8) return "#3ecf8e";
-	if (telemetry.retrievability >= 0.55) return "#7c8cff";
-	if (telemetry.retrievability >= 0.3) return "#f2b84b";
-	return "#f06470";
-}
-
-function memoryStrengthMeta(telemetry: GraphNodeTelemetry): {
-	label: string;
-	percent: number;
-	color: string;
-	unseen: boolean;
-} {
-	if (telemetry.grounding === "unseen" || telemetry.grounding === "imported_only") {
-		return {
-			label: telemetry.isOuterFringe ? "Ready to learn" : "Unseen",
-			percent: 0,
-			color: telemetry.isOuterFringe ? "#7c8cff" : "#64708a",
-			unseen: true,
-		};
-	}
-	const percent = Math.max(0, Math.min(100, Math.round(telemetry.retrievability * 100)));
-	const label =
-		telemetry.retrievability >= 0.8
-			? "Strong"
-			: telemetry.retrievability >= 0.55
-				? "Steady"
-				: telemetry.retrievability >= 0.3
-					? "Fading"
-					: "Critical";
-	return {
-		label,
-		percent,
-		color: memoryLensColor(telemetry),
-		unseen: false,
-	};
-}
-
 export function GraphView({
 	chainSelectOpen = false,
 	practiceSelection,
@@ -1013,10 +971,6 @@ export function GraphView({
 	/** Where the folder filter control portals: the home header's top-left
 	 *  chrome, after the sidebar toggle. Absent → no folder filter control. */
 	folderFilterSlot?: HTMLElement | null;
-	/** Workspace-owned canvas controls (sidebar toggle, view mode, lens,
-	 *  folder filter slot). Rendered in the same wrapping toolbar row as the
-	 *  graph actions so the two groups can never overlap. */
-	leftControls?: React.ReactNode;
 	/** PRACTICE SELECT (owner vision, 2026-10-04): the LIFTED, persistent
 	 *  pick set — every check/clear in the chain table (however opened)
 	 *  reports the full node list up immediately; the composer-side chip
@@ -1026,21 +980,7 @@ export function GraphView({
 	practiceSelection?: ReadonlySet<string>;
 	onPracticeSelectionChange?: (nodes: { id: string; name: string; statement: string }[]) => void;
 	onChainSelectClose?: () => void;
-	/** Active canvas coloring lens ("clusters" | "memory" | "frontier"). */
-	colorLens?: GraphColorLens;
-	/** Optional callback invoked whenever the latest GraphSnapshot is fetched. */
-	onSnapshot?: (snapshot: GraphSnapshot | null) => void;
-	/** Optional CTAs in the empty-graph state (the workspace's import/start). */
-	emptyActions?: React.ReactNode;
-	/** Optional handler for node detail card Practice / Teach actions. */
-	onStartNodeSession?: (node: GraphNode, mode: "practice" | "teach") => void | Promise<void>;
-	/** Disables node detail quick-start buttons while a session is launching. */
-	startingSession?: boolean;
-	/** Courses → Knowledge: show only the nodes linked to this course's
-	 *  chapters. Shared nodes stay visible because chapter membership is the
-	 *  filter, not node ownership; edges follow the visible set. */
-	courseNodeIds?: ReadonlySet<string> | null;
-}) {
+} & DtudyGraphViewExtProps) {
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const interactions = useInteractionLayers();
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1050,16 +990,12 @@ export function GraphView({
 	// Until the first successful /api/graph answer, the graph is unknown, not empty.
 	const [loadFailed, setLoadFailed] = useState(false);
 	const [selected, setSelected] = useState<Selection | null>(null);
-	const [localStarting, setLocalStarting] = useState(false);
-	const starterRef = useRef<SessionStarter | null>(null);
 	// The latest snapshot for the renderer's click callbacks (they are
 	// constructed once, so they read through this ref, never a closure).
 	const snapshotRef = useRef<GraphSnapshot | null>(null);
 	snapshotRef.current = snapshot;
-	const colorLensRef = useRef<GraphColorLens>(colorLens);
-	colorLensRef.current = colorLens;
-	const onSnapshotRef = useRef(onSnapshot);
-	onSnapshotRef.current = onSnapshot;
+	const colorLensRef = useDtudyGraphColorLens(colorLens);
+	const onSnapshotRef = useDtudyGraphOnSnapshot(onSnapshot);
 
 	// Search panel state: the query text + the settings section toggle.
 	const [query, setQuery] = useState("");
@@ -1156,12 +1092,8 @@ export function GraphView({
 	const filtering = query.trim() !== "" || folderVisibleIds !== null || courseNodeIds !== null;
 	// The id set that survives the current search AND folder filter —
 	// consumed by the visibility feed and the "no matches" hint.
-	const visibleIds = useMemo(() => {
-		if (!snapshot) return new Set<string>();
-		const base = graphVisibleIds(snapshot, query, folderVisibleIds);
-		if (!courseNodeIds) return base;
-		return new Set([...base].filter((id) => courseNodeIds.has(id)));
-	}, [snapshot, query, folderVisibleIds, courseNodeIds]);
+	const visibleIds = useMemo(() => snapshot ? applyCourseNodeFilter(graphVisibleIds(snapshot, query, folderVisibleIds), courseNodeIds) : new Set<string>(),
+		[snapshot, query, folderVisibleIds, courseNodeIds]);
 
 	// Fetch the derived graph. Re-runs when a background pipeline run
 	// finishes (refreshTick) — its merges just landed in the ledger.
@@ -1189,10 +1121,7 @@ export function GraphView({
 				return res.json() as Promise<GraphSnapshot>;
 			})
 			.then((data) => {
-				if (!cancelled) {
-					setSnapshot(data); setLoadFailed(false);
-					onSnapshotRef.current?.(data);
-				}
+				if (!cancelled) { setSnapshot(data); setLoadFailed(false); onSnapshotRef.current?.(data); }
 			})
 			.catch((err) => {
 				console.error("[graph] fetch failed:", err);
@@ -1495,68 +1424,7 @@ export function GraphView({
 			},
 			initialCamera,
 		);
-		type RendererInternals = {
-			draw: () => void;
-			markDirty: () => void;
-			ctx: CanvasRenderingContext2D;
-			data: { nodes: { id: string; x: number; y: number }[] } | null;
-			transform: { x: number; y: number; k: number };
-			world: { nodeR: number };
-			visible: ReadonlySet<string> | null;
-		};
-		const internals = renderer as unknown as RendererInternals;
-		const baseDraw = internals.draw.bind(renderer);
-		internals.draw = () => {
-			baseDraw();
-			const lens = colorLensRef.current;
-			const snap = snapshotRef.current;
-			if (lens === "clusters" || !snap) return;
-			const data = internals.data;
-			const ctx = internals.ctx;
-			if (!data || !ctx) return;
-			const { x: tx, y: ty, k } = internals.transform;
-			const nodeR = internals.world.nodeR;
-			if (!nodeR || !k) return;
-			const dpr = window.devicePixelRatio || 1;
-			const visible = internals.visible;
-			const coverR = nodeR + 0.5 / k;
-
-			ctx.save();
-			ctx.setTransform(dpr * k, 0, 0, dpr * k, dpr * tx, dpr * ty);
-			for (const n of data.nodes) {
-				if (n.id.startsWith("arg_")) continue;
-				if (visible && !visible.has(n.id)) continue;
-				const telemetry = snap.nodeTelemetry?.[n.id];
-				if (lens === "memory") {
-					ctx.fillStyle = memoryLensColor(telemetry);
-					ctx.beginPath();
-					ctx.arc(n.x, n.y, coverR, 0, Math.PI * 2);
-					ctx.fill();
-				} else if (lens === "frontier") {
-					if (telemetry?.isOuterFringe) {
-						const haloOuter = nodeR * 2.25;
-						const halo = ctx.createRadialGradient(n.x, n.y, nodeR * 0.75, n.x, n.y, haloOuter);
-						halo.addColorStop(0, "rgba(124, 140, 255, 0.42)");
-						halo.addColorStop(1, "rgba(124, 140, 255, 0)");
-						ctx.fillStyle = halo;
-						ctx.beginPath();
-						ctx.arc(n.x, n.y, haloOuter, 0, Math.PI * 2);
-						ctx.fill();
-
-						ctx.fillStyle = "#7c8cff";
-						ctx.beginPath();
-						ctx.arc(n.x, n.y, coverR, 0, Math.PI * 2);
-						ctx.fill();
-					} else {
-						ctx.fillStyle = "#484c56";
-						ctx.beginPath();
-						ctx.arc(n.x, n.y, coverR, 0, Math.PI * 2);
-						ctx.fill();
-					}
-				}
-			}
-			ctx.restore();
-		};
+		installDtudyGraphLensOverlay(renderer, colorLensRef, snapshotRef);
 		rendererRef.current = renderer;
 		return () => {
 			rendererRef.current = null;
@@ -1646,39 +1514,7 @@ export function GraphView({
 		physicsRendererRef.current = renderer;
 	}, [physicsTuning, isEmpty]);
 
-	// Feed #6 — color lens repaint without rebuilding simulation or camera.
-	useEffect(() => {
-		colorLensRef.current = colorLens;
-		const internals = rendererRef.current as unknown as { markDirty?: () => void } | null;
-		internals?.markDirty?.();
-	}, [colorLens, snapshot, isEmpty]);
-
-	const triggerNodeSession = useCallback(async (node: GraphNode, mode: "practice" | "teach") => {
-		if (onStartNodeSession) {
-			await onStartNodeSession(node, mode);
-			return;
-		}
-		if (localStarting) return;
-		setLocalStarting(true);
-		const fallbackHref = mode === "practice" ? "/chat/new?mode=practice" : "/chat/new";
-		try {
-			starterRef.current ??= new SessionStarter();
-			const target = await starterRef.current.start(
-				{
-					title: mode === "practice" ? `Practice: ${node.name}` : `Learn: ${node.name}`,
-					...(mode === "practice" ? { kind: "practice" as const } : {}),
-					graphContext: {
-						propositions: [{ id: node.id, name: node.name, statement: node.statement }],
-					},
-				},
-				fetch,
-			);
-			window.location.assign(target);
-		} catch {
-			setLocalStarting(false);
-			window.location.assign(fallbackHref);
-		}
-	}, [onStartNodeSession, localStarting]);
+	useDtudyGraphLensRepaint(rendererRef, colorLens, snapshot, isEmpty);
 
 	// Position the detail card: below the clicked node, flipped above near
 	// the bottom edge, clamped horizontally. Measure before paint, then keep
@@ -1706,20 +1542,7 @@ export function GraphView({
 					Unable to load knowledge graph.
 				</div>
 			) : isEmpty ? (
-				// The empty graph keeps the first action clear without zero-valued statistics.
-				<div className="flex h-full w-full items-center justify-center px-4">
-					<div className="flex flex-col items-center gap-3 text-center text-muted-foreground">
-						<span className="flex size-9 items-center justify-center rounded-full border border-border-subtle text-ink-tertiary">
-							<WaypointsIcon className="size-4" strokeWidth={1.6} />
-						</span>
-						<div className="text-base font-medium text-ink-primary">Knowledge graph</div>
-						<div className="max-w-sm text-sm leading-relaxed text-ink-secondary">
-							<p>Start a session to begin learning.</p>
-							<p className="mt-1 text-xs">Attach your material with the paperclip or drag and drop.</p>
-						</div>
-						{emptyActions && <div className="mt-2 flex flex-wrap items-center justify-center gap-2">{emptyActions}</div>}
-					</div>
-				</div>
+				<DtudyGraphEmptyState emptyActions={emptyActions} />
 			) : (
 				<div ref={containerRef} className="relative h-full w-full">
 					{/* THE single canvas: every layer (hulls, edges, nodes, both
@@ -1785,180 +1608,81 @@ export function GraphView({
 			<PluginGraphActions folderFilterVisible={folderFilter !== null} />
 
 			{/* Legend + filters: search box and per-state toggle rows. */}
-			{/* One wrapping top toolbar for BOTH the workspace controls
-			    (sidebar toggle, view/lens switches, folder filter) and the
-			    graph actions (search, chains, extract, settings), plus the
-			    right-aligned cost/pipeline tail below the actions. Flow layout
-			    means the two groups wrap onto a new line instead of overlapping
-			    when the actual graph pane (after sidebar width) is too narrow;
-			    wide panes keep the original single row. pointer-events-none on
-			    the empty rail keeps the canvas pannable between groups; each
-			    group opts back in. lh-no-drag (2026-09-17): home.tsx's
-			    floating drag strip underlays this row — Electron's drag mask
-			    ignores z-index, so the control groups keep an explicit
-			    carve-out. */}
-			<div
-				data-graph-top-toolbar=""
-				className="pointer-events-none absolute inset-x-0 top-2 z-20 flex flex-wrap items-start justify-between gap-x-3 gap-y-2 pl-3 pr-2"
-			>
-				{leftControls ? (
-					<div
-						data-testid="graph-top-left-controls"
-						className="lh-no-drag pointer-events-auto flex min-w-0 max-w-full flex-wrap items-center gap-2"
-					>
-						{leftControls}
-					</div>
-				) : null}
-				{/* Right clearance mirrors lh-wco-floating: 0.5rem base (parent
-				    pr-2), plus native overlay + companion-reveal offsets
-				    (the custom properties are defined on this element). */}
+			<DtudyGraphToolbar
+				leftControls={leftControls}
+				folderFilter={folderFilter}
+				chromeRow={
+					<GraphChromeRow
+						isEmpty={isEmpty}
+						query={query}
+						onQuery={setQuery}
+						noMatch={snapshot !== null && visibleIds.size === 0 && query.trim() !== ""}
+						importing={importing}
+						searchInputRef={searchInputRef}
+						onImportFiles={onImportFiles}
+						settings={settings}
+						changeSettings={changeSettings}
+						onOpenChains={() => setChainsOpen(true)}
+					/>
+				}
+				notesErrors={<NotesImportErrors errors={notesImport.errors} />}
+				notesNotices={<NotesImportNotices notices={notesImport.notices} />}
+				costControl={costs && costs.runs.length > 0 ? <GraphCostControl costs={costs} /> : null}
+				pipelineRuns={pipelineRuns}
+			/>
+			{selected && !isEmpty && (
 				<div
-					data-graph-right-chrome=""
-					className="lh-no-drag pointer-events-auto ml-auto flex w-max min-w-0 max-w-[calc(100%_-_var(--lh-wco-right,0px)_-_var(--lh-panel-reveal-offset,0px))] shrink flex-col items-end gap-2 mr-[calc(var(--lh-wco-right,0px)_+_var(--lh-panel-reveal-offset,0px))]"
+					ref={cardRef}
+					// Positioned imperatively in the layout effect above; hidden
+					// until placed so the flip never flashes in the wrong spot.
+					style={{ visibility: "hidden", left: 0, top: 0 }}
+					// lh-no-drag: the card is placed anywhere on the canvas —
+					// when it lands in the top strip it must stay interactive
+					// over home.tsx's drag surface (2026-09-17).
+					className="lh-no-drag absolute z-10 w-80 max-w-[calc(100%-1rem)] rounded-card border border-border-subtle bg-surface-elevated p-4 text-left shadow-[var(--shadow-popover)]"
 				>
-					{/* z-20 (2026-09-20): the row paints above the cost number below
-					    it — without this, the later-in-DOM cost control layered over
-					    the settings/coverage dropdowns (owner report), still hoverable
-					    and clickable on top of them. The row is a stacking context, so
-					    its open dropdowns cover the number; clicks land on the panel. */}
-					<div className="relative z-20 flex w-full min-w-0 flex-wrap items-start justify-end gap-2">
-						{/* The actions row (empty-graph chrome wave, owner 2026-09-25):
-						    Import Notes always — the empty graph's entry point; search +
-						    settings only when nodes exist, fading in on their mount. */}
-						{folderFilter}
-						<GraphChromeRow
-							isEmpty={isEmpty}
-							query={query}
-							onQuery={setQuery}
-							noMatch={snapshot !== null && visibleIds.size === 0 && query.trim() !== ""}
-							importing={importing}
-							searchInputRef={searchInputRef}
-							onImportFiles={onImportFiles}
-							settings={settings}
-							changeSettings={changeSettings}
-							onOpenChains={() => setChainsOpen(true)}
-						/>
-					</div>
-
-					<NotesImportErrors errors={notesImport.errors} />
-					<NotesImportNotices notices={notesImport.notices} />
-					{/* Top-right tail (owner, 2026-09-20): the pipeline cost number —
-					    just a number, hover-highlighted, dropdown breakdown — then
-					    the running-pipeline pills under it. Lives BELOW the actions
-					    row so narrow windows can never push it over the composer
-					    the way the old bottom-left stack did; the whole top-right
-					    cluster is one column, right-aligned. */}
-					{costs && costs.runs.length > 0 && <GraphCostControl costs={costs} />}
-					{pipelineRuns.map((run) => (
-						<div
-							key={run.id}
-							className="flex items-center gap-2 rounded-full border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs text-ink-secondary shadow-[var(--shadow-popover)]"
-						>
-							<Loader2Icon className="size-3.5 shrink-0 animate-spin" />
-							<span className="capitalize">{run.phase}</span>
-							<span className="max-w-48 truncate text-foreground">{run.title}</span>
-							<span className="tabular-nums">{Math.max(0, Math.round((Date.now() - run.startedAt) / 1000))}s</span>
-						</div>
-					))}
-				</div>
-			</div>
-
-			{selected && !isEmpty && (() => {
-				const telemetry = snapshot?.nodeTelemetry?.[selected.node.id];
-				const memory = telemetry ? memoryStrengthMeta(telemetry) : null;
-				const actionBusy = startingSession || localStarting;
-				return (
-					<div
-						ref={cardRef}
-						// Positioned imperatively in the layout effect above; hidden
-						// until placed so the flip never flashes in the wrong spot.
-						style={{ visibility: "hidden", left: 0, top: 0 }}
-						// lh-no-drag: the card is placed anywhere on the canvas —
-						// when it lands in the top strip it must stay interactive
-						// over home.tsx's drag surface (2026-09-17).
-						className="lh-no-drag absolute z-10 w-80 max-w-[calc(100%-1rem)] rounded-card border border-border-subtle bg-surface-elevated p-4 text-left shadow-[var(--shadow-popover)]"
-					>
-						<NodeCardText name={selected.node.name} statement={selected.node.statement} />
-						{memory && telemetry && (
-							<div data-testid="node-card-memory" className="mt-3 rounded-card border border-border/60 bg-background/60 px-2.5 py-2">
-								<div className="flex items-center justify-between gap-2 text-xs">
-									<span className="font-medium text-muted-foreground">Memory Strength</span>
-									<span className="inline-flex items-center gap-1.5 font-medium tabular-nums text-foreground">
-										<span className="size-1.5 rounded-full" style={{ backgroundColor: memory.color }} />
-										{memory.unseen ? memory.label : `${memory.percent}% · ${memory.label}`}
-									</span>
-								</div>
-								<div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-									<div
-										className="h-full rounded-full transition-all"
-										style={{ width: `${memory.unseen ? 0 : memory.percent}%`, backgroundColor: memory.color }}
-									/>
-								</div>
-								{!memory.unseen && telemetry.stability > 0 && (
-									<div className="mt-1 text-xs tabular-nums text-muted-foreground">
-										Stability {telemetry.stability.toFixed(1)}d
-									</div>
-								)}
-							</div>
-						)}
-						<div className="mt-3 flex items-center gap-2">
-							<button
-								type="button"
-								data-testid="node-card-practice"
-								disabled={actionBusy}
-								onClick={() => void triggerNodeSession(selected.node, "practice")}
-								className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-card bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/85 disabled:opacity-50"
-							>
-								<PlayIcon className="size-3" />
-								Practice
-							</button>
-							<button
-								type="button"
-								data-testid="node-card-teach"
-								disabled={actionBusy}
-								onClick={() => void triggerNodeSession(selected.node, "teach")}
-								className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-card border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
-							>
-								<BookOpenIcon className="size-3" />
-								Teach
-							</button>
-						</div>
-						{selected.sourceIds.length > 0 ? (
-							<div className="mt-3 flex flex-col gap-1">
-								<div className="text-xs text-muted-foreground">Sessions</div>
-								{selected.sourceIds.map((sourceId) => {
-									// An imported-notes file: a STATIC entry — the path,
-									// plain text, never a link (no session to open).
-									if (snapshot?.fileSources?.[sourceId] !== undefined) {
-										return (
-											<div key={sourceId} className="flex items-center gap-1.5">
-												<FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-												<span className="min-w-0 flex-1 truncate px-2 py-1.5 text-sm text-muted-foreground">
-													{snapshot.fileSources[sourceId]}
-												</span>
-											</div>
-										);
-									}
-									// A real session: deep-linkable provenance.
+					<NodeCardText name={selected.node.name} statement={selected.node.statement} />
+					<DtudyNodeCardExtension
+						node={selected.node}
+						telemetry={snapshot?.nodeTelemetry?.[selected.node.id]}
+						onStartNodeSession={onStartNodeSession}
+						startingSession={startingSession}
+					/>
+					{selected.sourceIds.length > 0 ? (
+						<div className="mt-3 flex flex-col gap-1">
+							<div className="text-xs text-muted-foreground">Sessions</div>
+							{selected.sourceIds.map((sourceId) => {
+								// An imported-notes file: a STATIC entry — the path,
+								// plain text, never a link (no session to open).
+								if (snapshot?.fileSources?.[sourceId] !== undefined) {
 									return (
 										<div key={sourceId} className="flex items-center gap-1.5">
-											<Link
-												href={propositionSessionHref(selected.node, sourceId)}
-												scroll={false}
-												className="min-w-0 flex-1 truncate rounded-control px-2 py-1.5 text-sm text-foreground transition-colors hover:bg-accent"
-											>
-												{snapshot?.sessions[sourceId] ?? sourceId}
-											</Link>
+											<FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+											<span className="min-w-0 flex-1 truncate px-2 py-1.5 text-sm text-muted-foreground">
+												{snapshot.fileSources[sourceId]}
+											</span>
 										</div>
 									);
-								})}
-							</div>
-						) : (
-							<div className="mt-3 text-xs text-muted-foreground">No sessions recorded.</div>
-						)}
-					</div>
-				);
-			})()}
+								}
+								// A real session: deep-linkable provenance.
+								return (
+									<div key={sourceId} className="flex items-center gap-1.5">
+										<Link
+											href={propositionSessionHref(selected.node, sourceId)}
+											scroll={false}
+											className="min-w-0 flex-1 truncate rounded-control px-2 py-1.5 text-sm text-foreground transition-colors hover:bg-accent"
+										>
+											{snapshot?.sessions[sourceId] ?? sourceId}
+										</Link>
+									</div>
+								);
+							})}
+						</div>
+					) : (
+						<div className="mt-3 text-xs text-muted-foreground">No sessions recorded.</div>
+					)}
+				</div>
+			)}
 			{/* The chain table overlay (chains-overlay plan, 2026-09-29):
 			    ABSOLUTE INSIDE the graph area (the session-overlay idiom —
 			    never a body portal) so the app chrome stays sharp and

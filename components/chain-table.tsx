@@ -54,7 +54,7 @@
  * Read-only toward the graph.
  */
 
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	ChevronDownIcon,
 	ChevronUpIcon,
@@ -65,17 +65,23 @@ import {
 	ListTreeIcon,
 	SearchIcon,
 } from "lucide-react";
-import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
-import type { GraphChain, GraphNode, GraphNodeTelemetry, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection } from "@/src/core";
+import { chainsForSelection, chainSourceDirectory, folderEntryCheck, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
+import type { GraphChain, GraphNode, GraphNodeTelemetry, SourceDirectory } from "@/src/core";
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
 import { chainRow, useChainNavigation } from "./chain-navigation";
-import { useServerEvent, useServerResync } from "./server-events";
 import { TopBar } from "@/components/top-bar";
-import { InteractionLayerOwner } from "./interaction-layers";
-import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
 import { HostCloseButton } from "./host-close-button";
-import { DeleteSourceDialog } from "@/components/delete-source-dialog";
 import { LatexGlyph } from "@/components/latex-glyph";
+import {
+	ChainMemoryDot,
+	ChainTablePracticeActions,
+	DtudyChainTableOverlay,
+	DtudyKnowledgeTableContent,
+	PropMemoryCell,
+	type ChainTableOverlayProps,
+	type KnowledgeTableContentProps,
+} from "./harness/dtudy-graph-ext";
+export type { KnowledgeTableContentProps } from "./harness/dtudy-graph-ext";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { TreeCell, TreeCheckbox, TreeDisclosure, TreeGuide, TreeHeader, TreeSelectionSpacer, TreeSeparator, treeBranchLayout, treeColumnLayout, treeRowLayout } from "./tree-presentation";
 
@@ -97,27 +103,6 @@ interface ClusterGroup {
 	chains: ReturnType<typeof chainsForSelection>;
 	nodeIds: string[];
 	newestCreatedAt: string;
-}
-
-function memoryStrengthBadge(telemetry: GraphNodeTelemetry | undefined): {
-	label: string;
-	color: string;
-} {
-	if (!telemetry || telemetry.grounding === "unseen" || telemetry.grounding === "imported_only") {
-		return telemetry?.isOuterFringe
-			? { label: "Ready", color: "var(--accent-solid)" }
-			: { label: "Unseen", color: "var(--ink-tertiary)" };
-	}
-	const pct = Math.round(telemetry.retrievability * 100);
-	const color =
-		telemetry.retrievability >= 0.8
-			? "var(--success-fg)"
-			: telemetry.retrievability >= 0.55
-				? "var(--accent-solid)"
-				: telemetry.retrievability >= 0.3
-					? "var(--warning-fg)"
-					: "var(--danger-fg)";
-	return { label: `${pct}%`, color };
 }
 
 /** The table's pure body — exported for SSR pins (the render-suite
@@ -535,7 +520,6 @@ export function ChainTableBody({
 												<span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-0.5 gap-y-1 text-sm leading-tight">
 													{memberIds.map((id, i) => {
 														const isConclusion = i === memberIds.length - 1;
-														const badge = nodeTelemetry ? memoryStrengthBadge(nodeTelemetry[id]) : null;
 														return (
 															<span key={id} className="flex items-center">
 																{i > 0 && (isConclusion ? (
@@ -557,14 +541,7 @@ export function ChainTableBody({
 																>
 																	{nameOf(id)}
 																</span>
-																{badge && (
-																	<span
-																		aria-hidden="true"
-																		title={`Memory strength: ${badge.label}`}
-																		className="ml-1 inline-block size-1.5 shrink-0 rounded-full"
-																		style={{ backgroundColor: badge.color }}
-																	/>
-																)}
+																<ChainMemoryDot telemetry={nodeTelemetry?.[id]} />
 															</span>
 														);
 													})}
@@ -586,7 +563,6 @@ export function ChainTableBody({
 												memberIds.map((id) => {
 													const node = byId.get(id);
 													if (!node) return null;
-													const badge = nodeTelemetry ? memoryStrengthBadge(nodeTelemetry[id]) : null;
 													return (
 														<div
 															key={id}
@@ -608,19 +584,7 @@ export function ChainTableBody({
 																{node.statement}
 															</ToolContentResponse>
 															<TreeCell widthClassName="w-14" />
-															{badge ? (
-																<TreeCell widthClassName="w-20" align="right">
-																	<span
-																		data-testid={`prop-memory-${id}`}
-																		className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-card/70 px-1.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground"
-																	>
-																		<span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: badge.color }} />
-																		<span>{badge.label}</span>
-																	</span>
-																</TreeCell>
-															) : (
-																<TreeCell widthClassName="w-20" />
-															)}
+															<PropMemoryCell nodeId={id} telemetry={nodeTelemetry?.[id]} />
 														</div>
 													);
 												})}
@@ -656,40 +620,13 @@ export function ChainTableBody({
 						</button>
 						{selectMode ? (
 							onPracticeSelected || onTeachSelected ? (
-								<div className="flex items-center gap-1.5">
-									{onPracticeSelected && (
-										<button
-											type="button"
-											data-testid="chain-practice-selected"
-											disabled={sessionLaunching}
-											onClick={() => {
-												const picked = [...selection]
-													.map((id) => byId.get(id))
-													.filter((n): n is GraphNode => n !== undefined);
-												onPracticeSelected(picked);
-											}}
-											className="flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/80 disabled:opacity-50"
-										>
-											Practice Selected ({selection.size})
-										</button>
-									)}
-									{onTeachSelected && (
-										<button
-											type="button"
-											data-testid="chain-teach-selected"
-											disabled={sessionLaunching}
-											onClick={() => {
-												const picked = [...selection]
-													.map((id) => byId.get(id))
-													.filter((n): n is GraphNode => n !== undefined);
-												onTeachSelected(picked);
-											}}
-											className="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
-										>
-											Teach Selected ({selection.size})
-										</button>
-									)}
-								</div>
+								<ChainTablePracticeActions
+									selection={selection}
+									byId={byId}
+									onPracticeSelected={onPracticeSelected}
+									onTeachSelected={onTeachSelected}
+									sessionLaunching={sessionLaunching}
+								/>
 							) : (
 								<button
 									type="button"
@@ -756,306 +693,12 @@ function RowCheckbox({
 	);
 }
 
-export interface KnowledgeTableContentProps {
-	nodes: GraphNode[];
-	chains: GraphChain[];
-	sessions: Record<string, string>;
-	fileSources: Record<string, string>;
-	nodeTelemetry?: Record<string, GraphNodeTelemetry>;
-	/** Active flag pauses directory reads/subscriptions when embedded in a closed overlay. */
-	active?: boolean;
-	/** Inline workspace mode removes the Close button and renders inside the page flow. */
-	inline?: boolean;
-	/** Optional leading controls placed inside the TopBar (e.g. view mode switch). */
-	leadingBarControls?: React.ReactNode;
-	onClose?: () => void;
-	selectMode?: boolean;
-	controlledSelection?: ReadonlySet<string>;
-	onSelectionChange?: (next: ReadonlySet<string>) => void;
-	onPracticeSelected?: (selectedNodes: GraphNode[]) => void;
-	onTeachSelected?: (selectedNodes: GraphNode[]) => void;
-	sessionLaunching?: boolean;
-	keyboardActive?: boolean;
-	pickerChrome?: boolean;
+/** Dtudy shared table seam: calls inject ChainTableBody so module deps stay acyclic. */
+export function KnowledgeTableContent(props: KnowledgeTableContentProps) {
+	return <DtudyKnowledgeTableContent {...props} Body={ChainTableBody} />;
 }
 
-/**
- * Shared stateful Knowledge Table view (used both inline on `/graph` Table mode
- * and inside `ChainTableOverlay` on canvas/picker surfaces).
- */
-export function KnowledgeTableContent({
-	nodes,
-	chains: storedChains,
-	sessions,
-	fileSources,
-	nodeTelemetry,
-	active = true,
-	inline = false,
-	leadingBarControls,
-	onClose = () => {},
-	selectMode,
-	controlledSelection,
-	onSelectionChange,
-	onPracticeSelected,
-	onTeachSelected,
-	sessionLaunching = false,
-	keyboardActive = true,
-	pickerChrome = false,
-}: KnowledgeTableContentProps) {
-	const [query, setQuery] = useState("");
-	const [sort, setSort] = useState<ChainSort>({ col: "name", dir: 1 });
-	const [internalSelection, setInternalSelection] = useState<ReadonlySet<string>>(() => new Set());
-	const [expandedClusters, setExpandedClusters] = useState<ReadonlySet<string>>(() => new Set());
-	const [expandedChains, setExpandedChains] = useState<ReadonlySet<string>>(() => new Set());
-	const [deletion, setDeletion] = useState<{ sources: SourceEntry[]; folders: SourceFolder[] } | null>(null);
-	const deleteOpen = deletion !== null;
-	const [directory, setDirectory] = useState<SourceDirectory>();
-	const [directoryPending, setDirectoryPending] = useState(true);
-	const visibleDirectory = useMemo(() => directory && chainSourceDirectory(directory), [directory]);
-	const [directoryFailure, setDirectoryFailure] = useState("");
-	const [entrySelection, setEntrySelection] = useState<SourceEntrySelection>(() => ({ sources: new Set(), folders: new Set() }));
-	useEffect(() => {
-		if (!visibleDirectory) return;
-		setEntrySelection((previous) => {
-			const sources = new Set([...previous.sources].filter((id) => visibleDirectory.sources.some((s) => s.id === id)));
-			const folders = new Set([...previous.folders].filter((id) => visibleDirectory.organization.folders.some((f) => f.id === id)));
-			return sources.size === previous.sources.size && folders.size === previous.folders.size ? previous : { sources, folders };
-		});
-	}, [visibleDirectory]);
-	const requestVersion = useRef(0);
-	const directoryOpening = useRef(0);
-	const directoryRequest = useRef<AbortController | null>(null);
-	const mutationTail = useRef<Promise<unknown>>(Promise.resolve());
-	const readDirectory = useCallback(async () => {
-		const version = ++requestVersion.current;
-		directoryRequest.current?.abort();
-		const request = new AbortController();
-		directoryRequest.current = request;
-		try {
-			const response = await fetch("/api/graph/sources", { cache: "no-store", signal: request.signal });
-			if (!response.ok) throw new Error("Could not read source organization.");
-			const body = await response.json() as SourceDirectory;
-			if (!request.signal.aborted && version === requestVersion.current) { setDirectory(body); setDirectoryPending(false); setDirectoryFailure(""); }
-		} catch (error) { if (!request.signal.aborted && version === requestVersion.current) setDirectoryFailure(error instanceof Error ? error.message : String(error)); }
-	}, []);
-	useEffect(() => {
-		if (active) void readDirectory();
-		return () => {
-			requestVersion.current++;
-			directoryOpening.current++;
-			directoryRequest.current?.abort();
-			directoryRequest.current = null;
-			// Keep cached organization, but require fresh source kinds on EACH opening.
-			setDirectoryPending(true);
-		};
-	}, [active, readDirectory]);
-	useServerEvent("sources-changed", () => { if (active) void readDirectory(); });
-	useServerEvent("chats-changed", () => { if (active) void readDirectory(); });
-	useServerResync(() => { if (active) void readDirectory(); });
-	const changeOrganization: OrganizationChange = (action) => {
-		const opening = directoryOpening.current;
-		// Serialize this page's edits, and invalidate older notify-then-fetch reads.
-		const operation = mutationTail.current.catch(() => {}).then(async () => {
-			try {
-				const response = await fetch("/api/graph/sources", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(action) });
-				const body = await response.json();
-				if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : "Could not save source organization.");
-				if (opening === directoryOpening.current) {
-					requestVersion.current++;
-					setDirectory(body as SourceDirectory); setDirectoryPending(false); setDirectoryFailure("");
-				}
-				if (action.action === "rename-source") {
-					const entry = (body as SourceDirectory).sources.find((s) => s.id === action.id);
-					window.dispatchEvent(new CustomEvent(entry?.kind === "chat" ? "lh:chat-renamed" : "lh:source-renamed", { detail: { id: action.id, title: action.name } }));
-				}
-				return typeof body.createdFolderId === "string" ? body.createdFolderId : undefined;
-			} catch (error) { setDirectoryFailure(error instanceof Error ? error.message : String(error)); throw error; }
-		});
-		mutationTail.current = operation;
-		return operation;
-	};
-	const selectedSources = new Set([...entrySelection.sources].filter((id) => visibleDirectory?.sources.some((s) => s.id === id)));
-	const selectedFolders = new Set([...entrySelection.folders].filter((id) => directory?.organization.folders.some((f) => f.id === id)));
-	const fullySelectedFolders = new Set([...selectedFolders].filter((id) => visibleDirectory && folderEntryCheck(visibleDirectory, id, { sources: selectedSources, folders: selectedFolders }).checked));
-	const toggleEntries = (kind: "source" | "folder", id: string, checked: boolean) => {
-		if (visibleDirectory) setEntrySelection((previous) => toggleSourceEntries(visibleDirectory, previous, kind, id, checked));
-	};
-
-	// Controlled when the caller lifts the selection (the practice pick
-	// set); internal (uncontrolled) otherwise — the delete flow's own.
-	const selection = controlledSelection ?? internalSelection;
-	const applySelection = (next: ReadonlySet<string>) => {
-		if (onSelectionChange) onSelectionChange(next);
-		else setInternalSelection(next);
-	};
-
-	const toggleNodes = (ids: string[], next: boolean) => {
-		const s = new Set(selection);
-		for (const id of ids) {
-			if (next) s.add(id);
-			else s.delete(id);
-		}
-		applySelection(s);
-	};
-	const toggleIn = (set: ReadonlySet<string>, id: string) => {
-		const s = new Set(set);
-		if (s.has(id)) s.delete(id);
-		else s.add(id);
-		return s;
-	};
-
-	return (
-		<>
-			{directoryFailure && <p role="alert" className="px-3 py-1 text-xs text-error">{directoryFailure}</p>}
-			<ChainTableBody
-				inline={inline}
-				leadingBarControls={leadingBarControls}
-				pickerChrome={pickerChrome}
-				keyboardActive={keyboardActive && !deleteOpen}
-				directory={directory}
-				onOrganizationChange={directory ? changeOrganization : undefined}
-				selectedFolders={selectedFolders}
-				selectedSources={selectedSources}
-				onToggleSource={(id, next) => toggleEntries("source", id, next)}
-				onToggleFolder={(id, next) => toggleEntries("folder", id, next)}
-				sourceInventoryPending={directoryPending}
-				nodes={nodes}
-				chains={storedChains}
-				sessions={sessions}
-				fileSources={fileSources}
-				nodeTelemetry={nodeTelemetry}
-				query={query}
-				onQuery={setQuery}
-				sort={sort}
-				onSort={(col) =>
-					setSort((prev) =>
-						prev.col === col
-							? { col, dir: prev.dir === 1 ? -1 : 1 }
-							: { col, dir: col === "name" ? 1 : -1 },
-					)
-				}
-				selection={selection}
-				expandedClusters={expandedClusters}
-				expandedChains={expandedChains}
-				onToggleCluster={(key, open) => setExpandedClusters((prev) =>
-					open !== undefined && prev.has(key) === open ? prev : toggleIn(prev, key))}
-				onToggleChain={(id) => setExpandedChains((prev) => toggleIn(prev, id))}
-				onToggleNodes={toggleNodes}
-				onClear={() => { if (selectMode) applySelection(new Set()); else setEntrySelection({ sources: new Set(), folders: new Set() }); }}
-				onDelete={() => setDeletion({
-					sources: directory?.sources.filter((s) => selectedSources.has(s.id)) ?? [],
-					folders: directory?.organization.folders.filter((f) => fullySelectedFolders.has(f.id)) ?? [],
-				})}
-				onClose={onClose}
-				selectMode={selectMode}
-				onSelect={onClose}
-				onPracticeSelected={onPracticeSelected}
-				onTeachSelected={onTeachSelected}
-				sessionLaunching={sessionLaunching}
-			/>
-			{!selectMode && <DeleteSourceDialog open={deleteOpen}
-				sources={deletion?.sources ?? []}
-				folders={deletion?.folders ?? []}
-				onClose={() => setDeletion(null)}
-				onDelete={(deleteSessions) => {
-					const opening = directoryOpening.current;
-					const operation = mutationTail.current.catch(() => {}).then(async () => {
-						let graphRevision: number | undefined;
-						try {
-							const response = await fetch("/api/graph/sources", { method: "DELETE", headers: { "Content-Type": "application/json" },
-								body: JSON.stringify({ sourceIds: deletion?.sources.map((s) => s.id) ?? [], folderIds: deletion?.folders.map((f) => f.id) ?? [], deleteSessions }) });
-							const body = await response.json();
-							if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : "Could not delete sources.");
-							graphRevision = body.graphRevision;
-							if (opening === directoryOpening.current) {
-								requestVersion.current++; setDirectory(body as SourceDirectory); setDirectoryPending(false); setDirectoryFailure("");
-							}
-							setEntrySelection({ sources: new Set(), folders: new Set() });
-						} finally {
-							// A failed response can still follow partial disk writes.
-							// Refresh graph content as well as the directory, in both home modes.
-							void readDirectory();
-							window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { graphRevision } }));
-						}
-					});
-					mutationTail.current = operation; return operation;
-				}}
-			/>}
-		</>
-	);
-}
-
-/** The graph view's overlay wrapper: owns query + sort + selection +
- *  expansion; mounts ABSOLUTE INSIDE the
- *  graph area, full-bleed (owner ruling: the translucent blurred surface
- *  IS the overlay — no inner card). Esc + the top-bar X dismiss (there
- *  is no backdrop margin to click anymore). Read-only toward the graph. */
-export function ChainTableOverlay({
-	open,
-	nodes,
-	chains: storedChains,
-	sessions,
-	fileSources,
-	nodeTelemetry,
-	onClose,
-	/** PRACTICE SELECT (owner vision, 2026-10-04): the selection is
-	 *  PERSISTENT and caller-owned — when these props are present the
-	 *  table is CONTROLLED (every check/clear/delete-prune reports up
-	 *  immediately; the composer-side chip reflects it live). selectMode
-	 *  only changes the floating bar: Done instead of the delete fence
-	 *  (deleting while picking is a footgun). */
-	selectMode,
-	controlledSelection,
-	onSelectionChange,
-	keyboardActive = true,
-	registerInteraction = true,
-	pickerChrome = false,
-}: {
-	open: boolean;
-	/** Host knowledge picker has clearance, but no sidebar-reopen action. */
-	pickerChrome?: boolean;
-	/** A host knowledge picker registers once through its pane or modal shell. */
-	registerInteraction?: boolean;
-	/** Internal host ownership; ordinary practice keeps the existing default. */
-	keyboardActive?: boolean;
-	nodes: GraphNode[];
-	chains: GraphChain[];
-	sessions: Record<string, string>;
-	fileSources: Record<string, string>;
-	nodeTelemetry?: Record<string, GraphNodeTelemetry>;
-	onClose: () => void;
-	selectMode?: boolean;
-	controlledSelection?: ReadonlySet<string>;
-	onSelectionChange?: (next: ReadonlySet<string>) => void;
-}) {
-	const rootRef = useRef<HTMLDivElement>(null);
-	const inheritedOwner = useContext(InteractionLayerOwner);
-	const layer = usePageSurfaceLayer({
-		enabled: open && keyboardActive && registerInteraction, rootRef,
-		onClose: () => { onClose(); return "closed"; },
-	});
-
-	if (!open) return null;
-
-	return (
-		<InteractionLayerOwner.Provider value={registerInteraction && keyboardActive ? layer.id : inheritedOwner}>
-			<PageSurfaceFrame ref={rootRef} data-testid="chain-table-overlay"
-				zIndex={registerInteraction ? layer.zIndex : undefined}>
-				<KnowledgeTableContent
-					active={open}
-					nodes={nodes}
-					chains={storedChains}
-					sessions={sessions}
-					fileSources={fileSources}
-					nodeTelemetry={nodeTelemetry}
-					onClose={onClose}
-					selectMode={selectMode}
-					controlledSelection={controlledSelection}
-					onSelectionChange={onSelectionChange}
-					keyboardActive={keyboardActive}
-					pickerChrome={pickerChrome}
-				/>
-			</PageSurfaceFrame>
-		</InteractionLayerOwner.Provider>
-	);
+/** The graph view's overlay wrapper (Dtudy seam over KnowledgeTableContent). */
+export function ChainTableOverlay(props: ChainTableOverlayProps) {
+	return <DtudyChainTableOverlay {...props} Body={ChainTableBody} />;
 }
