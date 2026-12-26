@@ -166,6 +166,37 @@ or ports for cross-layer needs and avoid compatibility shims to silence a
 conflict. Host plugin infrastructure stays separate from individual plugin
 behavior.
 
+## Thin-seam maintenance rules
+
+Keep Dtudy-specific behavior in sibling `dtudy-*` modules and leave stock
+upstream files as close to upstream as possible. The thin seams established
+for the 0.9.2 sync are:
+
+- **Styles:** `app/dtudy-theme.css` imported from `app/globals.css` (+4
+  lines: comment and import). Keep `scripts/check-ui-tokens.mjs` scoped to
+  Dtudy-owned UI directories rather than rewriting stock upstream JSX classes.
+- **Barrels and composition root:** `src/core/dtudy-ports.ts` (including
+  module augmentation), `src/core/dtudy-index.ts`,
+  `src/server/dtudy-index.ts`, and `src/server/dtudy-stores.ts`.
+- **Storage and caches:** `src/store/dtudy-chats-cache.ts`,
+  `src/store/dtudy-graph-store.ts`, `src/store/dtudy-jobs-store.ts`, and
+  `src/store/dtudy-plugin-record-store.ts`.
+- **Server engine hooks:** `src/server/dtudy-turn-hooks.ts`,
+  `src/server/dtudy-compaction.ts`, `src/server/dtudy-jobs.ts`, and
+  `src/server/dtudy-graph.ts`.
+- **Agent, tools and extraction:** `src/agent/dtudy-agent-extensions.ts`,
+  `src/agent/tools/dtudy-{graph,practice,tools}.ts`, and
+  `src/agent/subagents/dtudy-extraction.ts`.
+- **Core messages:** `src/core/dtudy-native-messages.ts`.
+- **Frontend shell and slots:**
+  `components/harness/dtudy-{home,sidebar,chat-slots,practice-dock-ext,question-dock-ext,graph-ext}.tsx`.
+- **Core plugins:** `plugins/flashcards/src/dtudy-candidates.cjs` and
+  `plugins/rich-code-blocks/src/dtudy-tex-{repair,backend,source}.ts`.
+
+New Dtudy logic goes in a `dtudy-*` sibling module with at most a minimal
+1–10 line hook or re-export in the upstream file. Never split or reformat stock
+upstream files in place; that turns future upstream merges into large conflicts.
+
 ## Isolated validation
 
 Never validate a sync against real learner data, personal profiles, credentials,
