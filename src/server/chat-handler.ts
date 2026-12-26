@@ -1,15 +1,11 @@
 import type { Usage } from "@earendil-works/pi-ai";
 import {
-	createCodeDefenseAgent,
-	createFreeExploreAgent,
 	createPracticeAgent,
 	createProberAgent,
 	createTeacherAgent,
 	type AgentBuildOptions,
-	type AgentKind,
 	type TeachingAgent,
 } from "../agent/teacher-agent.ts";
-import type { SidecarToolContext } from "../agent/tools.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { connectionBackgroundAllowed as subscriptionBackgroundAllowed, connectionScopeCurrent, isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import { nativeSubscriptionError } from "../agent/subscription-stream.ts";
@@ -37,22 +33,7 @@ import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
 import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
-import { activeLockRegistry, effectiveSettings, stores } from "./stores.ts";
-import {
-	buildDynamicScopeNote,
-	checkChatMaterial,
-	resolveActiveChatScope,
-	resolveChatScope,
-	scopedGraphChainsForSession,
-	scopedGraphNodesForSession,
-} from "./session-scope.ts";
-import {
-	filterNodesForToolScope,
-	toolScopeFromResolved,
-	type ResolvedSessionScope,
-	type ToolScope,
-} from "../core/session-scope.ts";
-import { syncChatEpistemicEvents } from "./epistemic-sync.ts";
+import { effectiveSettings, stores } from "./stores.ts";
 import { getPluginAgentContributions, getPluginHost } from "./plugins.ts";
 import { preparePluginQuestionSubmission, reconcilePluginQuestionCompatibility, type QuestionTypeResolver } from "./plugin-questions.ts";
 import { searchAvailable, searchProvider } from "./search.ts";
@@ -68,36 +49,22 @@ import {
 	graphToolsEnabled,
 	resolveConversationSpec,
 	resolveRoleSpec,
-	resolveTeachingPace,
 } from "../core/settings-resolution.ts";
-import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing, type TeachingPace } from "../core/settings.ts";
+import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { savedSessionMemory } from "./session-query/evidence.ts";
-import { buildRecentEvidenceNote, recentEvidenceOptimizationEnabled, type CollectRecentEvidenceOptions } from "./recent-evidence.ts";
-import { buildTurnScopeContext, evidenceVisibleMessagesForCurrentModel, scopeAllowsGraphRead } from "./turn-context.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
-import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf, activeProblemOf } from "../core/native-messages.ts";
+import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
-import { practiceBudgetPromptNote, practiceMemberBudgetMinutes } from "../core/learning-activity.ts";
-import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight, getCapacityReport } from "./compaction.ts";
+import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
-import { measureRequestFootprint, type RequestFootprintContext } from "../core/request-footprint.ts";
-import {
-	capacityOverloadMessage,
-	capacityReportFromPlan,
-	contextCapacityEnabled,
-	estimateCapacityTokens,
-	planContextCapacity,
-	resolveCapacityLimits,
-	type CapacityReport,
-} from "../core/context-capacity.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
 import { settledTurnResponse } from "./turn-runs.ts";
@@ -114,21 +81,9 @@ import {
 	type TurnInput,
 } from "../core/input-events.ts";
 import { steerDelivered } from "../core/contracts.ts";
-import type {
-	CallUsage,
-	ChatRecord,
-	CrossScopeEdge,
-	DerivedNodeState,
-	ErrorKind,
-	GraphNode,
-	ScopedGraphNode,
-	TombstoneEntry,
-} from "../core/contracts.ts";
-import { rankProbeCandidates, type DagCatEdge } from "../core/prober/dag-cat.ts";
-import { allocateQuestionType, QUESTION_TYPE_CATALOG } from "../core/assessment/allocator.ts";
-import { createInitialDerivedNodeState, replayEpistemicState } from "../core/epistemic/replay.ts";
-import { upgradeLegacyGraphNode } from "../core/hypergraph/projection.ts";
-import { collectRetiredNodeIds, resolveTombstoneChain } from "../core/hypergraph/tombstones.ts";
+import type {CallUsage} from "../core/contracts.ts";
+import * as dtudy from "./dtudy-turn-hooks.ts";
+export { extractCurrentEvidenceTargetIds, confusableNodeIdsForTargets, buildTeachingPaceNote, selectDagCatCandidateIds } from "./dtudy-turn-hooks.ts";
 
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
@@ -157,446 +112,6 @@ function connectionBackgroundAllowed(provider: string): boolean {
 
 function settlementErrorText(error: unknown): string {
 	return error instanceof TurnPersistenceError || error instanceof NativePoseSettlementError ? error.message : "An error occurred.";
-}
-
-function compactionAgentKind(kind: ChatRecord["kind"]): AgentKind {
-	if (kind === "practice") return "practice";
-	if (kind === "code_defense") return "code_defense";
-	if (kind === "free_explore") return "free_explore";
-	return "teacher";
-}
-
-function compactionPromptKind(kind: ChatRecord["kind"], messages: readonly LhMessage[]): "teach" | "practice" | "probe" {
-	if (kind === "practice") return "practice";
-	if (kind === "code_defense" || kind === "free_explore") return "teach";
-	return hasProbeDone(messages) ? "teach" : "probe";
-}
-
-function capacityOverloadEnvelope(report: CapacityReport): Record<string, unknown> {
-	return {
-		code: "context-capacity-overload",
-		error: capacityOverloadMessage(report),
-		capacity: report,
-	};
-}
-
-function readTombstonesSafe(): TombstoneEntry[] {
-	const gs = stores.graphStore as { readTombstones?: () => TombstoneEntry[] };
-	return typeof gs.readTombstones === "function" ? gs.readTombstones() : [];
-}
-
-function readCrossEdgesSafe(): CrossScopeEdge[] {
-	const gs = stores.graphStore as { readCrossEdges?: () => CrossScopeEdge[] };
-	return typeof gs.readCrossEdges === "function" ? gs.readCrossEdges() : [];
-}
-
-function readScopedNodesSafe(): ScopedGraphNode[] {
-	const gs = stores.graphStore as {
-		readScopedNodes?: () => ScopedGraphNode[];
-		readNodes: () => GraphNode[];
-	};
-	if (typeof gs.readScopedNodes === "function") return gs.readScopedNodes();
-	return gs.readNodes().map((n) => upgradeLegacyGraphNode(n));
-}
-
-function extractGraphContextNodeIds(messages: readonly LhMessage[]): string[] {
-	const ids: string[] = [];
-	for (const msg of messages) {
-		if (msg.role !== "custom" || msg.customType !== "graph-context") continue;
-		const props = (msg.details as { propositions?: unknown } | null | undefined)?.propositions;
-		if (!Array.isArray(props)) continue;
-		for (const item of props) {
-			const id = (item as { id?: unknown } | null)?.id;
-			if (typeof id === "string" && id.trim().length > 0) ids.push(id.trim());
-		}
-	}
-	return ids;
-}
-
-function cleanToolResultNames(messages: readonly LhMessage[]): Map<string, string | null> {
-	const names = new Map<string, string | null>();
-	for (const message of messages) {
-		if (message.role !== "toolResult" || message.isError === true) continue;
-		if (typeof message.toolCallId !== "string" || typeof message.toolName !== "string") continue;
-		const existing = names.get(message.toolCallId);
-		if (existing === undefined) names.set(message.toolCallId, message.toolName);
-		else if (existing !== message.toolName) names.set(message.toolCallId, null);
-	}
-	return names;
-}
-
-function isVerifiedAssistantCall(
-	message: Extract<LhMessage, { role: "assistant" }>,
-	block: Extract<Extract<LhMessage, { role: "assistant" }>["content"][number], { type: "toolCall" }>,
-	cleanResults: ReadonlyMap<string, string | null>,
-): boolean {
-	if (message.stopReason === "error" || message.stopReason === "aborted" || message.stopReason === "pending") return false;
-	if ((block as { argumentsError?: unknown }).argumentsError) return false;
-	return cleanResults.get(block.id) === block.name;
-}
-
-export function extractCurrentEvidenceTargetIds(
-	messages: readonly LhMessage[],
-	scope: ResolvedSessionScope,
-	kind: ChatRecord["kind"],
-	resolve: (id: string) => string,
-): string[] {
-	if (!scopeAllowsGraphRead(scope)) return [];
-	const allowedSet = scope.allowedNodeIds;
-	const allowed = (raw: string): string | undefined => {
-		const resolved = resolve(raw);
-		return allowedSet.has(resolved) ? resolved : undefined;
-	};
-	const add = (out: string[], id: unknown) => {
-		if (typeof id !== "string" || !id.trim()) return;
-		const resolved = allowed(id.trim());
-		if (resolved && !out.includes(resolved)) out.push(resolved);
-	};
-	if (kind === "practice") {
-		const practiceTargets: string[] = [];
-		for (const id of extractPracticeTargetNodeIds(messages)) add(practiceTargets, id);
-		if (practiceTargets.length > 0) return practiceTargets;
-	} else {
-		const targetIds = new Set(scope.targetNodes.map(node => resolve(node.id)));
-		const cleanQuestionResults = cleanToolResultNames(messages);
-		let ambiguous = false;
-		for (let i = messages.length - 1; i >= 0 && !ambiguous; i--) {
-			const message = messages[i]!;
-			if (message.role !== "assistant") continue;
-			for (let j = message.content.length - 1; j >= 0; j--) {
-				const block = message.content[j]!;
-				if (block.type !== "toolCall") continue;
-				if (!(QUESTION_TOOLS as readonly string[]).includes(block.name)) continue;
-				if (!isVerifiedAssistantCall(message, block, cleanQuestionResults)) continue;
-				const args = block.arguments as { graphNodeId?: unknown } | null | undefined;
-				if (typeof args?.graphNodeId !== "string" || !args.graphNodeId.trim()) continue;
-				const graphNodeId = allowed(args.graphNodeId.trim());
-				if (graphNodeId && (targetIds.has(graphNodeId) || targetIds.size === 0)) return [graphNodeId];
-				ambiguous = true;
-				break;
-			}
-		}
-		if (!ambiguous) {
-			const picks: string[] = [];
-			for (const id of extractGraphContextNodeIds(messages)) add(picks, id);
-			if (picks.length > 0) return picks;
-		}
-	}
-	if (scope.targetNodes.length === 1) {
-		const only = allowed(scope.targetNodes[0]!.id);
-		if (only) return [only];
-	}
-	return [];
-}
-
-export function confusableNodeIdsForTargets(
-	targetIds: readonly string[],
-	scope: ResolvedSessionScope,
-	resolve: (id: string) => string,
-): string[] {
-	if (targetIds.length === 0 || !scopeAllowsGraphRead(scope) || !scope.courseId) return [];
-	const allowedSet = scope.allowedNodeIds;
-	const targets = new Set(targetIds.map(resolve));
-	const out: string[] = [];
-	for (const edge of readCrossEdgesSafe()) {
-		if (edge.kind !== "confusable_with" && edge.kind !== "homonym_conflict") continue;
-		const from = resolve(edge.fromNodeId);
-		const to = resolve(edge.toNodeId);
-		const neighbor = targets.has(from) ? to : targets.has(to) ? from : undefined;
-		if (!neighbor || targets.has(neighbor) || !allowedSet.has(neighbor) || !allowedSet.has(from) || !allowedSet.has(to)) continue;
-		if (!out.includes(neighbor)) out.push(neighbor);
-	}
-	return out;
-}
-
-function extractPracticeTargetNodeIds(messages: readonly LhMessage[]): string[] {
-	const cleanResults = cleanToolResultNames(messages);
-	const targetsFromInput = (input: unknown): string[] => {
-		const raw = (input as { target?: unknown } | null | undefined)?.target;
-		return Array.isArray(raw)
-			? raw.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
-			: [];
-	};
-	const active = activeProblemOf(messages);
-	if (active) {
-		let activeVerified = false;
-		for (const message of messages) {
-			if (message.role !== "assistant") continue;
-			for (const block of message.content) {
-				if (block.type !== "toolCall" || block.id !== active.toolCallId) continue;
-				if (isVerifiedAssistantCall(message, block, cleanResults)) activeVerified = true;
-			}
-		}
-		if (activeVerified) {
-			const activeTargets = targetsFromInput(active.input);
-			if (activeTargets.length > 0) return activeTargets;
-		}
-	}
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const msg = messages[i]!;
-		if (msg.role !== "assistant") continue;
-		for (let j = msg.content.length - 1; j >= 0; j--) {
-			const block = msg.content[j]!;
-			if (block.type !== "toolCall" || block.name !== "problem") continue;
-			if (!isVerifiedAssistantCall(msg, block, cleanResults)) continue;
-			const targets = targetsFromInput(block.arguments);
-			if (targets.length > 0) return targets;
-		}
-	}
-	return extractGraphContextNodeIds(messages);
-}
-
-function beliefFromDerivedState(state: DerivedNodeState | undefined): number {
-	if (!state) return 0.5;
-	let prior = 0.5;
-	if (state.grounding === "multiply_grounded") prior = 0.9;
-	else if (state.grounding === "derived_once") prior = 0.75;
-	else if (state.grounding === "externally_covered") prior = 0.65;
-	if (state.activeMisconceptions.length > 0) {
-		return Math.min(prior, 0.45);
-	}
-	if (state.fsrs.lapses > 0) {
-		return Math.max(0.25, prior - 0.15);
-	}
-	return prior;
-}
-
-/** The pace note injected into a Teacher turn's dynamic context (owner,
- *  2026-12-12): one switch on the system prompt's method — how much
- *  explanation lands per turn and how often a question interrupts it. Kept
- *  out of the static prompt so the learner can flip it mid-session. */
-export function buildTeachingPaceNote(pace: TeachingPace): string {
-	switch (pace) {
-		case "concise":
-			return (
-				"[Teaching Pace: concise]\n" +
-				"Optimize for high signal per minute. Cover one full plan node (core intuition, key formula/mechanism, and applicability regime) in a single tight, clear explanation. Skip `type: \"predict\"` questions. End each node with ONE sharp applied `type: \"check\"` question; once answered correctly, advance directly to the next node without extra filler."
-			);
-		case "deep":
-			return (
-				"[Teaching Pace: deep]\n" +
-				"Use the full fine-grained `predict → teach → check` cycle one reasoning step at a time, verifying every foundation and derivation step individually until it lands as self-evident."
-			);
-		case "standard":
-		default:
-			return (
-				"[Teaching Pace: standard]\n" +
-				"Teach in coherent concept chunks (roughly one plan node or one self-contained mechanism per turn) rather than micro-stepping every sentence. End each chunk with ONE diagnostic `type: \"check\"` question. Do NOT fire `type: \"predict\"` routinely on every step — reserve `type: \"predict\"` only for genuinely counter-intuitive twists or critical branching derivations where guessing exposes a live misconception."
-			);
-	}
-}
-
-/** The DAG-CAT candidate scope (owner, 2026-12-13): from the learner's
- *  picks, only DIRECT unmastered prerequisites may join — never the
- *  downstream nodes a pick would unlock, never an already-mastered
- *  neighbour hijacking the session's direction, never a `supporting`
- *  extraction node. With no picks, supporting nodes are excluded too.
- *  Pure; the hint builder supplies the graph facts. */
-export function selectDagCatCandidateIds(input: {
-	nodeIds: ReadonlyArray<string>;
-	supportingNodeIds: ReadonlySet<string>;
-	edges: ReadonlyArray<DagCatEdge>;
-	pickedIds: ReadonlyArray<string>;
-	beliefs: Readonly<Record<string, number>>;
-	masteryThreshold?: number;
-}): string[] {
-	const masteryThreshold = input.masteryThreshold ?? 0.75;
-	// No explicit candidates -> no graph hint. Never fall back to the whole
-	// graph (or an activeNodes[0] default); the current scoped goal continues.
-	if (input.pickedIds.length === 0) return [];
-	const pickedSet = new Set(input.pickedIds);
-	const candidates = new Set<string>(input.pickedIds);
-	for (const edge of input.edges) {
-		if (!pickedSet.has(edge.to) || edge.from === edge.to) continue;
-		if (input.supportingNodeIds.has(edge.from)) continue;
-		if ((input.beliefs[edge.from] ?? 0.5) >= masteryThreshold) continue;
-		candidates.add(edge.from);
-	}
-	return [...candidates];
-}
-
-function scopeReplayOptions(scope?: ResolvedSessionScope): { courseId?: string; allowedNodeIds?: ReadonlySet<string> } {
-	if (!scope) return {};
-	if (scope.courseId) return { courseId: scope.courseId };
-	if (scope.allowedNodeIds !== null) return { allowedNodeIds: scope.allowedNodeIds };
-	return {};
-}
-
-function buildProberDagCatHint(messages: readonly LhMessage[], scope?: ResolvedSessionScope): string | undefined {
-	try {
-		if (scope && (scope.status === "restricted" || scope.source === "material" || !scope.graphReadable || (scope.allowedNodeIds && scope.allowedNodeIds.size === 0))) return undefined;
-		const rawNodes = readScopedNodesSafe();
-		if (rawNodes.length === 0) return undefined;
-		const tombstones = readTombstonesSafe();
-		const allCrossEdges = readCrossEdgesSafe();
-		const retired = collectRetiredNodeIds(tombstones);
-		const nodeById = new Map<string, ScopedGraphNode>();
-		// A node is supporting only when EVERY active row for its resolved id
-		// says so; one concept row keeps it eligible. First row wins for the
-		// display identity — the same rule getGraph() applies.
-		const supportingNodeIds = new Set<string>();
-		const nonSupportingNodeIds = new Set<string>();
-		for (const node of rawNodes) {
-			if (retired.has(node.id)) continue;
-			const resolvedId = resolveTombstoneChain(node.id, tombstones);
-			if (scope?.allowedNodeIds && !scope.allowedNodeIds.has(resolvedId)) continue;
-			if (!nodeById.has(resolvedId)) nodeById.set(resolvedId, node);
-			if (node.nodeRole === "supporting") supportingNodeIds.add(resolvedId);
-			else nonSupportingNodeIds.add(resolvedId);
-		}
-		for (const id of nonSupportingNodeIds) supportingNodeIds.delete(id);
-		if (nodeById.size === 0) return undefined;
-		const allowedEdge = (id: string) => !scope?.allowedNodeIds || scope.allowedNodeIds.has(id);
-		const crossEdges = scope?.allowedNodeIds
-			? allCrossEdges.filter(
-					(edge) =>
-						allowedEdge(resolveTombstoneChain(edge.fromNodeId, tombstones)) &&
-						allowedEdge(resolveTombstoneChain(edge.toNodeId, tombstones)),
-				)
-			: allCrossEdges;
-
-		const chains = stores.graphStore.readChains();
-		const edges: DagCatEdge[] = [];
-		for (const chain of chains) {
-			const to = resolveTombstoneChain(chain.conclusion, tombstones);
-			if (!nodeById.has(to)) continue;
-			for (const premise of chain.premises) {
-				const from = resolveTombstoneChain(premise, tombstones);
-				if (from !== to && nodeById.has(from) && allowedEdge(from)) edges.push({ from, to });
-			}
-		}
-
-		let pickedIds = extractGraphContextNodeIds(messages)
-			.map((id) => resolveTombstoneChain(id, tombstones))
-			.filter((id) => nodeById.has(id));
-		if (pickedIds.length === 0 && scope?.targetNodes.length) {
-			pickedIds = scope.targetNodes.map((node) => node.id).filter((id) => nodeById.has(id));
-		}
-		if (pickedIds.length === 0) return undefined;
-
-		const epistemicStore = (stores as Partial<typeof stores>).epistemicStore;
-		const beliefs: Record<string, number> = {};
-		if (epistemicStore) {
-			const events = epistemicStore.readEvents();
-			if (events.length > 0) {
-				const states = replayEpistemicState(events, tombstones, crossEdges, Date.now(), scopeReplayOptions(scope));
-				for (const id of nodeById.keys()) {
-					beliefs[id] = beliefFromDerivedState(states.get(id));
-				}
-			}
-		}
-
-		const candidateIds = selectDagCatCandidateIds({
-			nodeIds: [...nodeById.keys()],
-			supportingNodeIds,
-			edges,
-			pickedIds,
-			beliefs,
-		});
-
-		const ranked = rankProbeCandidates({ nodes: candidateIds, edges }, beliefs);
-		const top = ranked[0];
-		if (!top) return undefined;
-		const node = nodeById.get(top.nodeId);
-		const label = node ? `${node.name} (${top.nodeId})` : top.nodeId;
-		return `[DAG-CAT Probe Hint] Recommended next probe target: ${label} (infoGain=${top.score.toFixed(3)}).`;
-	} catch {
-		return undefined;
-	}
-}
-
-function buildPracticeAllocatorHint(messages: readonly LhMessage[], scope?: ResolvedSessionScope): string | undefined {
-	try {
-		if (scope && (scope.status === "restricted" || scope.source === "material" || !scope.graphReadable || (scope.allowedNodeIds && scope.allowedNodeIds.size === 0))) return undefined;
-		const rawScoped = readScopedNodesSafe();
-		if (rawScoped.length === 0) return undefined;
-		const tombstones = readTombstonesSafe();
-		const allCrossEdges = readCrossEdgesSafe();
-		const retired = collectRetiredNodeIds(tombstones);
-		const activeNodes: ScopedGraphNode[] = [];
-		const nodeById = new Map<string, ScopedGraphNode>();
-		for (const node of rawScoped) {
-			if (retired.has(node.id)) continue;
-			const resolvedId = resolveTombstoneChain(node.id, tombstones);
-			if (scope?.allowedNodeIds && !scope.allowedNodeIds.has(resolvedId)) continue;
-			if (!nodeById.has(resolvedId) || node.id === resolvedId) {
-				nodeById.set(resolvedId, node);
-			}
-		}
-		for (const node of nodeById.values()) activeNodes.push(node);
-		if (activeNodes.length === 0) return undefined;
-		const crossEdges = scope?.allowedNodeIds
-			? allCrossEdges.filter(
-					(edge) =>
-						scope.allowedNodeIds!.has(resolveTombstoneChain(edge.fromNodeId, tombstones)) &&
-						scope.allowedNodeIds!.has(resolveTombstoneChain(edge.toNodeId, tombstones)),
-				)
-			: allCrossEdges;
-
-		let requestedIds = extractPracticeTargetNodeIds(messages).map((id) =>
-			resolveTombstoneChain(id, tombstones),
-		);
-		if (requestedIds.length === 0 && scope?.targetNodes.length === 1) {
-			requestedIds = [scope.targetNodes[0]!.id];
-		}
-		const targetNode = requestedIds
-			.map((id) => nodeById.get(id))
-			.find((n): n is ScopedGraphNode => n !== undefined);
-		if (!targetNode) return undefined;
-
-		const epistemicStore = (stores as Partial<typeof stores>).epistemicStore;
-		const events = epistemicStore ? epistemicStore.readEvents() : [];
-		const scopedEvents = scope?.courseId
-			? events.filter((event) => event.courseId === scope.courseId)
-			: events;
-		const states =
-			scopedEvents.length > 0
-				? replayEpistemicState(scopedEvents, tombstones, crossEdges, Date.now(), scopeReplayOptions(scope))
-				: new Map<string, DerivedNodeState>();
-		const state = states.get(targetNode.id) ?? createInitialDerivedNodeState(targetNode.id);
-
-		let lastErrorKind: ErrorKind | undefined;
-		for (let i = scopedEvents.length - 1; i >= 0; i--) {
-			const ev = scopedEvents[i]!;
-			if (resolveTombstoneChain(ev.nodeId, tombstones) !== targetNode.id) continue;
-			if (ev.errorKind) {
-				lastErrorKind = ev.errorKind;
-				break;
-			}
-		}
-
-		const hasConfusablePeers = crossEdges.some((edge) => {
-			if (edge.kind !== "confusable_with" && edge.kind !== "homonym_conflict") return false;
-			const a = resolveTombstoneChain(edge.fromNodeId, tombstones);
-			const b = resolveTombstoneChain(edge.toNodeId, tombstones);
-			return a === targetNode.id || b === targetNode.id;
-		});
-		const drillBank = (stores as Partial<typeof stores>).drillBankStore;
-		const hasCompiledDrills = drillBank ? drillBank.readDrills({ nodeId: targetNode.id }).length > 0 : false;
-
-		const allocation = allocateQuestionType({
-			node: targetNode,
-			state,
-			lastErrorKind,
-			hasConfusablePeers,
-			hasCompiledDrills,
-		});
-		const spec = QUESTION_TYPE_CATALOG[allocation.selected];
-		return `[Assessment Allocation Hint] Target node: ${targetNode.name} (${targetNode.id}) | grounding=${state.grounding}, tier=${state.tier}${lastErrorKind ? `, lastError=${lastErrorKind}` : ""}. Recommended questionKind=${allocation.selected} (${spec.name}).`;
-	} catch {
-		return undefined;
-	}
-}
-
-function syncActiveProblemLock(chatId: string, messages: readonly LhMessage[]): void {
-	const active = activeProblemOf(messages);
-	const rawTarget = (active?.input as { target?: unknown } | null | undefined)?.target;
-	if (Array.isArray(rawTarget)) {
-		const targets = rawTarget.filter((id): id is string => typeof id === "string" && id.length > 0);
-		activeLockRegistry.setActiveProblemNodes(chatId, targets);
-		return;
-	}
-	activeLockRegistry.clearActiveProblemNodes(chatId);
 }
 
 /** A final learner result can wake a whole tool batch, not just its call.
@@ -675,7 +190,7 @@ const jobRunner = createJobRunner({
  *  (/api/graph/import) hit the same single-flight registry. */
 export const extraction = createExtractionPipeline({
 	...stores,
-	validateSessionMaterial: async (record) => (await checkChatMaterial(record))?.valid !== false,
+	validateSessionMaterial: dtudy.validateSessionMaterial,
 	getChunkTokens: () => effectiveSettings().graph.extractionChunkTokens,
 	stageProvider: (role) => resolveStageProvider(role),
 	prepareStages: () => {
@@ -940,20 +455,7 @@ export async function handleChatInput(
 	}
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
-	const capacityOn = contextCapacityEnabled();
-	const engineMaxTokens = conversationEngine.model.maxTokens;
-	const engineReserveTokens = Math.min(
-		COMPACTION_RESERVE_TOKENS,
-		typeof engineMaxTokens === "number" && Number.isFinite(engineMaxTokens) && engineMaxTokens > 0
-			? engineMaxTokens
-			: COMPACTION_RESERVE_TOKENS,
-	);
-	const capacityContextWindow = capacityOn && conversation.provider === CLAUDE_CODE_PROVIDER
-		? sideContextWindow(record.messages, conversationEngine.model, contextWindow, input.type === "retry")
-		: contextWindow;
-	const thresholdTokens = capacityOn
-		? effectiveThresholdTokens(effective.compaction?.thresholdTokens, capacityContextWindow, engineReserveTokens)
-		: effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
+	const thresholdTokens = dtudy.turnThresholdTokens(effective.compaction?.thresholdTokens, contextWindow, conversation.provider, conversationEngine.model, input.type === "retry", record.messages);
 	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher",
 		undefined, effective.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
@@ -971,7 +473,8 @@ export async function handleChatInput(
 		const proved = verifyAcpResumePrefix({ owner: chatId, reference, messages: live.slice(0, reference.messageCount), modelId, thinkingLevel: conversationEngine.level ?? "off" });
 		return nativeSideBudget(live, modelId, proved ? reference.messageCount : 0, false);
 	};
-	const requestWindowFor = (messages: readonly LhMessage[]) => {
+	const fitsSideContext = (messages: readonly LhMessage[]) => {
+		if (nativeConversation) return nativeBudget(messages) === "fits";
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
 		// Hard admission is not the compaction trigger. CLI capacity comes from
 		// this request's latest matching session report, never catalog placeholders.
@@ -982,63 +485,11 @@ export async function handleChatInput(
 		const saved = (conversation.provider === CLAUDE_CODE_PROVIDER || conversation.provider === ANTIGRAVITY_PROVIDER) ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
 		const savedIds = new Set(saved.map((message) => message.id));
 		const reportHistory = saved.length ? [...saved, ...live.filter((message) => !savedIds.has(message.id))] : live;
-		return sideContextWindow(reportHistory, conversationEngine.model, contextWindow, input.type === "retry");
-	};
-	const sideReserveTokens = capacityOn
-		? engineReserveTokens
-		: Math.min(COMPACTION_RESERVE_TOKENS, conversationEngine.model.maxTokens);
-	const fitsSideContext = (messages: readonly LhMessage[]) => {
-		if (nativeConversation) return nativeBudget(messages) === "fits";
-		const live = messages.filter((message) => (message as { role: string }).role !== "system");
-		const window = requestWindowFor(messages);
-		const budget = window === undefined ? thresholdTokens : Math.max(1, window - sideReserveTokens);
+		const window = sideContextWindow(reportHistory, conversationEngine.model, contextWindow, input.type === "retry");
+		const budget = window === undefined ? thresholdTokens : Math.max(1, window - dtudy.sideContextReserve(conversationEngine.model));
 		return projectedContextTokens(live, systemPromptTokens, estimateModel) <= budget;
 	};
-	const capacitySendFailure = (messages: readonly LhMessage[], requestContext?: RequestFootprintContext): CapacityReport | undefined => {
-		if (!capacityOn || nativeConversation) return undefined;
-		const live = messages.filter((message) => (message as { role: string }).role !== "system");
-		const window = requestWindowFor(messages);
-		const limits = resolveCapacityLimits({
-			configuredThresholdTokens: effective.compaction?.thresholdTokens,
-			contextWindowTokens: window,
-			reserveTokens: engineReserveTokens,
-			modelMaxTokens: conversationEngine.model.maxTokens,
-		});
-		if (limits.hardCapacityTokens === null) return undefined;
-		// The final admission estimate covers the REAL prepared request:
-		// effective prompt/overrides, plugin instructions, dynamic evidence/scope
-		// and actual tool declarations, not just a bare prompt length.
-		const footprint = measureRequestFootprint(
-			requestContext ?? { messages: messages as unknown as RequestFootprintContext["messages"] },
-		);
-		const nonMessageTokens =
-			footprint.system.estimatedTokens + footprint.tools.estimatedTokens +
-			footprint.scope.estimatedTokens + footprint.evidence.estimatedTokens;
-		const liveEstimate = estimateCapacityTokens(live, 0, estimateModel);
-		// Compare two complete estimates conservatively: the usage-anchored one
-		// already includes the original prompt/tools, while the full footprint
-		// covers current prompt/tools/messages. Never add both prompt terms.
-		const fullEstimateTokens = liveEstimate.usageAnchored
-			? Math.max(liveEstimate.totalTokens, footprint.total.estimatedTokens)
-			: Math.max(footprint.total.estimatedTokens, liveEstimate.totalTokens + nonMessageTokens);
-		if (fullEstimateTokens <= limits.hardCapacityTokens) return undefined;
-		const plan = planContextCapacity({
-			messages: live,
-			projectedMessages: live,
-			systemPromptTokens: nonMessageTokens,
-			configuredThresholdTokens: effective.compaction?.thresholdTokens,
-			contextWindowTokens: window,
-			reserveTokens: engineReserveTokens,
-			modelMaxTokens: conversationEngine.model.maxTokens,
-			model: estimateModel,
-		});
-		const report = capacityReportFromPlan(plan, {
-			status: "overload",
-			unresolvedReasons: ["actual-send-exceeds-hard-capacity"],
-		});
-		report.estimatedTokensBefore = fullEstimateTokens;
-		return report;
-	};
+	const capacitySendFailure = dtudy.bindCapacitySendFailure({ chatId, input, provider: conversation.provider, model: conversationEngine.model, estimateModel, configuredThresholdTokens: effective.compaction?.thresholdTokens, contextWindow, nativeConversation });
 	const sideBudgetError = () => new Error(nativeConversation ? ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR : SIDE_CONTEXT_BUDGET_ERROR);
 	const beforeCompaction = record.messages;
 	await ensureCompacted(
@@ -1047,15 +498,11 @@ export async function handleChatInput(
 			engine: compactionEngine,
 			canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(conversation.provider),
 			modelId: modelIdForCompaction,
-			kind: compactionPromptKind(record.kind, record.messages),
+			kind: dtudy.compactionPromptKindForChat(record.kind, record.messages),
 			includeReasoning: effective.compaction.includeReasoning,
 			thresholdTokens,
 			systemPromptTokens,
-			enableCapacity: capacityOn,
-			configuredThresholdTokens: effective.compaction?.thresholdTokens,
-			contextWindowTokens: capacityContextWindow,
-			reserveTokens: engineReserveTokens,
-			scopeNote: buildDynamicScopeNote(record, resolveChatScope(record), { includeHelper: false }),
+			...dtudy.compactionCapacityOptions(record, contextWindow, conversation.provider, conversationEngine.model, effective.compaction?.thresholdTokens, input.type === "retry"),
 			projectMessages: (current) => {
 				try {
 					if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") {
@@ -1090,20 +537,12 @@ export async function handleChatInput(
 		},
 		chatId,
 	);
-	if (capacityOn) {
-		const capacityReport = getCapacityReport(chatId);
-		if (capacityReport?.status === "overload") {
-			providerEventNote(chatId, "turn", `capacity-report ${JSON.stringify(capacityReport)}`);
-			return Response.json(capacityOverloadEnvelope(capacityReport), { status: 413 });
-		}
-	}
+	const capacityOverload = dtudy.capacityOverloadResponse(chatId);
+	if (capacityOverload) return capacityOverload;
 	const compactedRecord = stores.chatStore.getChat(chatId);
 	if (!compactedRecord) return Response.json({ error: "Unknown chat" }, { status: 404 });
 	record = compactedRecord;
-	const resolvedScope = await resolveActiveChatScope(record);
-	const toolScope = toolScopeFromResolved(resolvedScope);
-	const narrowScope =
-		resolvedScope.status === "restricted" || resolvedScope.source === "material";
+	const { resolvedScope, toolScope, narrowScope } = await dtudy.resolveTurnScope(record);
 	let pluginContributions: AgentBuildOptions["pluginContributions"];
 	if (!buildAgent && !narrowScope) {
 		try { pluginContributions = await getPluginAgentContributions(); }
@@ -1164,7 +603,7 @@ export async function handleChatInput(
 	const releaseOwnership = () => {
 		if (preparation) preparation.finish();
 		else { endTurn(chatId); unregisterTurn(chatId); }
-		activeLockRegistry.unregisterTurn(chatId);
+		dtudy.releaseTurnLock(chatId);
 	};
 	// The entire owned region includes grading, persistence and construction.
 	// Every pre-handoff exit closes waiting views and releases its own claim.
@@ -1189,8 +628,7 @@ export async function handleChatInput(
 				if (!claim) return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
 				preparation = claim;
 				turnClaimed = true;
-				activeLockRegistry.registerTurn(chatId);
-				syncActiveProblemLock(chatId, record.messages);
+				dtudy.registerTurnLock(chatId, record.messages);
 				const outcome = await work(preparation.signal);
 				// No captured history may be written after asynchronous plugin processing.
 				const current = stores.chatStore.getChat(chatId);
@@ -1229,9 +667,7 @@ export async function handleChatInput(
 			console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
 			return new Response("Your input could not be saved. Please try again.", { status: 500 });
 		}
-		// AUTO-REOPEN (session lifecycle): a learner who types into a finished
-		// session is continuing it — the stamp clears with the new message.
-		if (freshSubmission && record.completedAt) stores.chatStore.setChatCompleted(chatId, null);
+		dtudy.autoReopenIfCompleted(chatId, record, freshSubmission);
 		emit("record-changed", { chatId });
 		return settledTurnResponse(); // the cheap terminal — no beginTurn, no turn
 	}
@@ -1245,8 +681,7 @@ export async function handleChatInput(
 	}
 
 	turnClaimed = true;
-	activeLockRegistry.registerTurn(chatId);
-	syncActiveProblemLock(chatId, record.messages);
+	dtudy.registerTurnLock(chatId, record.messages);
 
 	// Write-ahead persistence: the input's native appends go on disk BEFORE
 	// the turn starts - the learner's answer is durable the instant the
@@ -1289,9 +724,7 @@ export async function handleChatInput(
 		if (!stagedAutomatic) {
 			stores.chatStore.saveMessages(chatId, merged, writeOptions);
 			inputSaved = true;
-			syncActiveProblemLock(chatId, merged);
-			// AUTO-REOPEN: sending into a completed session resumes it.
-			if (freshSubmission && record.completedAt) stores.chatStore.setChatCompleted(chatId, null);
+			dtudy.onInputPersisted(chatId, merged, record, freshSubmission);
 		}
 	} catch (err) {
 		console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
@@ -1322,7 +755,7 @@ export async function handleChatInput(
 		});
 	};
 
-	// AGENT CONSTRUCTION BRANCH: the transcript
+	// AGENT CONSTRUCTION BRANCH (docs/archive/probe-teach-split.md §2): the transcript
 	// is the seam — a probe_done call in the record means the probe is
 	// concluded: build the TEACHER (planning + the full toolset). Otherwise
 	// the session is still probing: build the PROBER (quiz/ask + probe_done).
@@ -1403,12 +836,9 @@ export async function handleChatInput(
 			// and already-drained steering have joined it. A pre-queue estimate
 			// cannot authorize this combined payload.
 			preparedSideIds = new Set(messages.map((message) => (message as LhMessage).id).filter((id) => tentativeSideIds.has(id)));
-			const capacityFailure = capacityOn && !nativeAcp ? capacitySendFailure(messages as readonly LhMessage[], requestContext) : undefined;
-			if (capacityFailure) providerEventNote(chatId, "turn", `capacity-report ${JSON.stringify(capacityFailure)}`);
+			const capacityFailure = capacitySendFailure(messages as readonly LhMessage[], requestContext);
 			if (pendingSideBudgetError || capacityFailure || (preparedSideIds.size > 0 && !fitsSideContext(messages as readonly LhMessage[]))) {
-				pendingSideBudgetError = capacityFailure
-					? new Error(capacityOverloadMessage(capacityFailure))
-					: pendingSideBudgetError ?? sideBudgetError();
+				pendingSideBudgetError = capacityFailure ? dtudy.capacityOverloadError(capacityFailure) : pendingSideBudgetError ?? sideBudgetError();
 				const rejected = new Set([...tentativeSideIds].filter((id) => !admittedSideIds.has(id)));
 				// Only unadmitted reference entries are withdrawn from transient
 				// loop state. No saved prefix, learner steer or completed tool is removed.
@@ -1447,9 +877,6 @@ export async function handleChatInput(
 			return asAgentMessages(updates);
 		},
 		onUsage: collectUsage,
-		observationAnchor: turnUsageId,
-		legacySystemPromptTokens: systemPromptTokens,
-		legacyEstimateModel: estimateModel,
 		toolToggles: effective.agent.tools,
 		sessionMemory: savedSessionMemory,
 		// Debug (owner, 2026-10-04): teacher/prober raw provider events under
@@ -1460,182 +887,75 @@ export async function handleChatInput(
 		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
 	};
-	const isTeachSession = !record.kind || record.kind === "teach";
-	const practiceBudgetMinutes = record.kind === "practice"
-		? practiceMemberBudgetMinutes({
-				activityRef: record.activityRef,
-				messages: agentMessages,
-				target: "next",
-				fallbackMinutes: record.learningContext?.budgetMinutes,
-			})
-		: record.learningContext?.budgetMinutes;
-	const dynamicNotes: string[] = [];
-	const evidenceOptimized = recentEvidenceOptimizationEnabled();
-	const scopeContext = buildTurnScopeContext(record, resolvedScope, {
-		optimized: evidenceOptimized,
-		messages: agentMessages,
-		provider: engine.model.provider || conversation.provider,
-		// Conservative lookup check: only the built-in agent path can confirm
-		// the map readers (injected buildAgent factories and graph/narrow-scope
-		// gates cannot), so anything unconfirmed falls back to full scope.
-		canLookup: !buildAgent && graphToolsEnabled(effective) && !narrowScope,
-	});
-	if (scopeContext.manifest) {
-		// Reuse the existing provider-event debug output (LH_PROVIDER_EVENTS=1);
-		// the manifest contains only enums/numbers and no user content.
-		providerEventNote(chatId, "turn", `scope-manifest ${JSON.stringify(scopeContext.manifest)}`);
-	}
-	const directPrerequisite = scopeContext.directPrerequisite;
-	if (scopeContext.note) dynamicNotes.push(scopeContext.note);
-	if (isTeachSession && !teaching) {
-		const probeHint = buildProberDagCatHint(agentMessages, resolvedScope);
-		if (probeHint) dynamicNotes.push(probeHint);
-	} else if (isTeachSession && teaching) {
-		// The pace gate (owner, 2026-12-12): the session's own override, then
-		// the learner's global default — read fresh each turn.
-		const pace = resolveTeachingPace(record.settings, effective.agent);
-		dynamicNotes.push(buildTeachingPaceNote(pace));
-	} else if (record.kind === "practice") {
-		const budgetNote = practiceBudgetPromptNote(practiceBudgetMinutes);
-		if (budgetNote) dynamicNotes.push(budgetNote);
-		const allocatorHint = buildPracticeAllocatorHint(agentMessages, resolvedScope);
-		if (allocatorHint) dynamicNotes.push(allocatorHint);
-	}
-	// Shared real recent evidence for all three conversation agents
-	// (probing, teaching and practice). Course-scoped and excerpted; a
-	// read failure never blocks the turn.
-	if (isTeachSession || record.kind === "practice") {
-		const legacyOptions: CollectRecentEvidenceOptions = {
-			courseIdRestricted: narrowScope || effective.agent.tools?.query_sessions === false,
-		};
-		let evidenceOptions: CollectRecentEvidenceOptions = legacyOptions;
-		if (evidenceOptimized) {
-			try {
-				let resolveNodeId: ((id: string) => string) | undefined;
-				let focusTargetIds: string[] = [];
-				let confusableNodeIds: string[] = [];
-				if (scopeAllowsGraphRead(resolvedScope)) {
-					const tombstones = readTombstonesSafe();
-					resolveNodeId = (id: string) => resolveTombstoneChain(id, tombstones);
-					focusTargetIds = extractCurrentEvidenceTargetIds(agentMessages, resolvedScope, record.kind, resolveNodeId);
-					confusableNodeIds = confusableNodeIdsForTargets(focusTargetIds, resolvedScope, resolveNodeId);
-				}
-				evidenceOptions = {
-					...legacyOptions,
-					optimized: true,
-					visibleMessages: evidenceVisibleMessagesForCurrentModel(engine.model.provider || conversation.provider, agentMessages),
-					targetNodeIds: focusTargetIds,
-					...(directPrerequisite ? { prerequisiteNodeIds: [directPrerequisite.id] } : {}),
-					...(confusableNodeIds.length ? { confusableNodeIds } : {}),
-					...(resolveNodeId ? { resolveNodeId } : {}),
-				};
-			} catch {
-				evidenceOptions = { ...legacyOptions, optimized: false };
-			}
-		}
-		try {
-			const recentEvidence = await buildRecentEvidenceNote(
-				{ ...record, messages: agentMessages },
-				resolvedScope,
-				evidenceOptions,
-			);
-			if (recentEvidence) dynamicNotes.push(recentEvidence);
-		} catch {
-			/* recent evidence is additive; never block a turn on it */
-		}
-	}
-	if (dynamicNotes.length > 0) agentOpts.dynamicContextNote = dynamicNotes.join("\n\n---\n\n");
-	const allowGraphTools = graphToolsEnabled(effective) && !narrowScope;
-	const sidecarCtx: SidecarToolContext = allowGraphTools
-		? {
-				graph: {
-					graphStore: stores.graphStore,
-					epistemicStore: (stores as Partial<typeof stores>).epistemicStore,
-					derivedIndex: (stores as Partial<typeof stores>).derivedIndex,
-					scope: toolScope,
-				},
-				toolScope,
-			}
-		: { toolScope };
-	// AGENT DISPATCH BRANCH: sidecar sessions (`code_defense`, `free_explore`)
-	// and `practice` build their dedicated agents from turn 1; teaching
-	// sessions split between prober and teacher across `probe_done`.
-	// `buildAgent` stays honored across all kinds for deterministic tests.
+	await dtudy.applyDynamicContext(agentOpts, { chatId, record, agentMessages, resolvedScope, narrowScope, effective, engine, provider: engine.model.provider || conversation.provider, hasBuildAgent: Boolean(buildAgent), teaching, turnUsageId, systemPromptTokens, estimateModel });
+	const { allowGraphTools, sidecarCtx } = dtudy.agentScopeContext(effective, resolvedScope, toolScope);
+	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
+	// session builds the practitioner from turn 1 — no prober→teacher
+	// split, no plan/question tools; problem + conclude and the practice
+	// side-tool registry. buildAgent stays honored (the test seam is
+	// uniform across kinds).
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching })
-		: record.kind === "code_defense"
-			? createCodeDefenseAgent(sidecarCtx, agentOpts)
-			: record.kind === "free_explore"
-				? createFreeExploreAgent(sidecarCtx, agentOpts)
-				: record.kind === "practice"
-					? createPracticeAgent(
-							{
-								chatId,
-								chatStore: stores.chatStore,
-								// Scoped target validation: the allowed list is the session scope,
-								// never the whole graph.
-								graphNodes: () => scopedGraphNodesForSession(resolvedScope),
-								graphChains: () => scopedGraphChainsForSession(resolvedScope),
-								toolScope,
-								budgetMinutes: practiceBudgetMinutes,
-								// THE RARELY-NEEDED SET (owner round 10): research + pdf jobs
-								// (same runner/gating as the teacher's — research honestly
-								// absent when no engine is live) and the map readers behind
-								// the SAME settings gate as the prober's.
-								jobs: {
-									chatId,
-									jobStore: stores.jobStore,
-									spawn: (job, input) => void jobRunner.runJob(job.id, input),
-									searchAvailable,
-								},
-								labRunner: (stores as Partial<typeof stores>).labRunner,
-								...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore, scope: toolScope } } : {}),
-							},
-							agentOpts,
-						)
-					: teaching
-						? createTeacherAgent(
-								{
-									chatId,
-									chatStore: stores.chatStore,
-									jobStore: stores.jobStore,
-									spawn: (job, input) => void jobRunner.runJob(job.id, input),
-									// The registry drop's signal (2026-09-20): no live engine
-									// = no research tool in the teacher's registry.
-									searchAvailable,
-									toolScope,
-									...(allowGraphTools
-										? {
-												graph: {
-													graphStore: stores.graphStore,
-													epistemicStore: (stores as Partial<typeof stores>).epistemicStore,
-													derivedIndex: (stores as Partial<typeof stores>).derivedIndex,
-													scope: toolScope,
-												},
-											}
-										: {}),
-								},
-								agentOpts,
-							)
-						: createProberAgent(
-								{
-									chatId,
-									chatStore: stores.chatStore,
-									deliver: (steer) => void deliverJobResult(steer),
-									// Fix wave (2026-09-20): the prober carries research + pdf
-									// dispatch (owner ruling — phase-omnipresent), so its ctx
-									// needs the same job wiring as the teacher's.
-									jobStore: stores.jobStore,
-									spawn: (job, input) => void jobRunner.runJob(job.id, input),
-									searchAvailable,
-									toolScope,
-									// The map reader (wave 7): the prober reads the learner's
-									// knowledge graph through tools when the gate opens —
-									// graph master switch AND the agent.graphTools toggle.
-									...(allowGraphTools ? { graphStore: stores.graphStore } : {}),
-								},
-								agentOpts,
-							);
+		: record.kind === "code_defense" || record.kind === "free_explore"
+			? dtudy.createSidecarAgent(record.kind, sidecarCtx, agentOpts)
+			: record.kind === "practice"
+			? createPracticeAgent(
+					{
+						chatId,
+						chatStore: stores.chatStore,
+						// Scoped target validation: the allowed list is the session scope,
+						// never the whole graph.
+						graphNodes: () => dtudy.scopedGraphNodesForSession(resolvedScope),
+						graphChains: () => dtudy.scopedGraphChainsForSession(resolvedScope),
+						toolScope,
+						budgetMinutes: dtudy.practiceBudgetMinutes(record, agentMessages),
+						// THE RARELY-NEEDED SET (owner round 10): research + pdf jobs
+						// (same runner/gating as the teacher's — research honestly
+						// absent when no engine is live) and the map readers behind
+						// the SAME settings gate as the prober's.
+						jobs: {
+							chatId,
+							jobStore: stores.jobStore,
+							spawn: (job, input) => void jobRunner.runJob(job.id, input),
+							searchAvailable,
+						},
+						labRunner: (stores as Partial<typeof stores>).labRunner,
+						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore, scope: toolScope } } : {}),
+					},
+					agentOpts,
+				)
+			: teaching
+			? createTeacherAgent(
+					{
+						chatId,
+						chatStore: stores.chatStore,
+						jobStore: stores.jobStore,
+						spawn: (job, input) => void jobRunner.runJob(job.id, input),
+						// The registry drop's signal (2026-09-20): no live engine
+						// = no research tool in the teacher's registry.
+						searchAvailable,
+						...dtudy.teacherAgentScope(toolScope, allowGraphTools),
+					},
+					agentOpts,
+				)
+			: createProberAgent(
+					{
+						chatId,
+						chatStore: stores.chatStore,
+						deliver: (steer) => void deliverJobResult(steer),
+						// Fix wave (2026-09-20): the prober carries research + pdf
+						// dispatch (owner ruling — phase-omnipresent), so its ctx
+						// needs the same job wiring as the teacher's.
+						jobStore: stores.jobStore,
+						spawn: (job, input) => void jobRunner.runJob(job.id, input),
+						searchAvailable,
+						// The map reader (wave 7): the prober reads the learner's
+						// knowledge graph through tools when the gate opens —
+						// graph master switch AND the agent.graphTools toggle.
+						...dtudy.proberAgentScope(toolScope, allowGraphTools),
+					},
+					agentOpts,
+				);
 
 	// A test-injected agent gets no usage collector (tests assert the
 	// transcript, not the money channel); when it's ours, usage flows through
@@ -1705,11 +1025,7 @@ export async function handleChatInput(
 				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error), nativeFailures);
 				try { applyParkedDismissal(stores.chatStore, chatId, writeOptions); }
 				catch (dismissalError) { console.error(`[chat ${chatId}] parked dismissal failed:`, dismissalError); }
-				finally {
-					releaseOwnership();
-					unregisterLiveAgent(chatId);
-					try { syncActiveProblemLock(chatId, stores.chatStore.getChat(chatId)?.messages ?? []); } catch { /* ignore */ }
-				}
+				finally { releaseOwnership(); unregisterLiveAgent(chatId); }
 				// The canonical save may have succeeded before later bookkeeping
 				// threw. Reconcile against actual durability, never replay input
 				// merely because usage/extraction/other settlement work failed.
@@ -1748,8 +1064,9 @@ export async function handleChatInput(
 				}
 				// GRAPH GATE (settings-storage wave, 2026-09-19): the write channel —
 				// extraction, its auditor — dies with the master switch.
-				// PRACTICE & SIDECARS: only teaching sessions trigger automatic
-				// extraction; practice, code_defense, and free_explore never do.
+				// PRACTICE (owner, 2026-10-04): practice sessions write nothing —
+				// no extraction, no graph, no coverage (v1: the session itself
+				// is the deliverable).
 				if ((!requestCycle || requestCycle.dispatched) && (!record.kind || record.kind === "teach") && extractionEnabled(effective.graph)) {
 					// Fresh per-turn read of the graph section's chunk budget
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
@@ -1769,21 +1086,7 @@ export async function handleChatInput(
 				if (nativeAcp) {
 					settleNativeResume(stores.chatStore, chatId, { modelId: engine.model.id, thinkingLevel: engine.level ?? "off" }, isAborted, stamped);
 				}
-				const latestMessages = stores.chatStore.getChat(chatId)?.messages ?? stamped;
-				syncActiveProblemLock(chatId, latestMessages);
-				if ((stores as Partial<typeof stores>).epistemicStore && (!requestCycle || requestCycle.dispatched)) {
-					void syncChatEpistemicEvents(
-						{
-							chatStore: stores.chatStore,
-							graphStore: stores.graphStore,
-							epistemicStore: (stores as Partial<typeof stores>).epistemicStore,
-							derivedIndex: (stores as Partial<typeof stores>).derivedIndex,
-						},
-						chatId,
-					).catch((err) => {
-						console.error(`[chat ${chatId}] epistemic sync failed:`, err);
-					});
-				}
+				dtudy.afterSettle(chatId, !requestCycle || requestCycle.dispatched, stamped);
 				// Any helper activity after the last model call stays pending;
 				// settlement never injects it behind the agent's context.
 				// LAST: a poller that sees not-in-flight must read an already-persisted
@@ -1819,32 +1122,14 @@ export async function handleChatInput(
 						const kickModelId = `${kickEngine.model.provider}:${kickEngine.model.id}`;
 						const freshRecord = stores.chatStore.getChat(chatId);
 						if (!freshRecord) return null;
-						const kickCapacityOn = contextCapacityEnabled();
-						const kickMaxTokens = kickEngine.model.maxTokens;
-						const kickReserve = Math.min(
-							COMPACTION_RESERVE_TOKENS,
-							typeof kickMaxTokens === "number" && Number.isFinite(kickMaxTokens) && kickMaxTokens > 0
-								? kickMaxTokens
-								: COMPACTION_RESERVE_TOKENS,
-						);
-						const kickCatalogWindow = catalogContextLimits().get(kickModelId);
-						const kickWindow = kickCapacityOn && spec.provider === CLAUDE_CODE_PROVIDER
-							? sideContextWindow(freshRecord.messages, kickEngine.model, kickCatalogWindow, false)
-							: kickCatalogWindow;
 						return {
 							chatStore: stores.chatStore,
 							engine: kickEngine,
 							canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(spec.provider),
 							modelId: kickModelId,
-							kind: compactionPromptKind(freshRecord.kind, freshRecord.messages),
+							kind: dtudy.compactionPromptKindForChat(freshRecord.kind, freshRecord.messages),
 							includeReasoning: fresh.compaction.includeReasoning,
-							enableCapacity: kickCapacityOn,
-							configuredThresholdTokens: fresh.compaction?.thresholdTokens,
-							contextWindowTokens: kickWindow,
-							reserveTokens: kickReserve,
-							thresholdTokens: kickCapacityOn
-								? effectiveThresholdTokens(fresh.compaction?.thresholdTokens, kickWindow, kickReserve)
-								: effectiveThresholdTokens(fresh.compaction?.thresholdTokens, kickCatalogWindow),
+							...dtudy.kickCompactionCapacity(fresh.compaction?.thresholdTokens, kickEngine.model, kickModelId, spec.provider, freshRecord.messages),
 							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher",
 								undefined, fresh.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4),
 						};
@@ -1904,7 +1189,6 @@ export async function handleChatInput(
 			finally {
 				if (!preparation || preparation.isCurrent()) unregisterLiveAgent(chatId);
 				releaseOwnership();
-				try { syncActiveProblemLock(chatId, stores.chatStore.getChat(chatId)?.messages ?? []); } catch { /* ignore */ }
 			}
 		}
 	}

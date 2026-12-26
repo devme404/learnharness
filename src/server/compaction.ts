@@ -45,22 +45,14 @@ import {
 	type LhMessage,
 	type LhMarkerMessage,
 } from "../core/index.ts";
-import {
-	capacityOverloadMessage,
-	capacityReportFromPlan,
-	contextCapacityEnabled,
-	estimateCapacityTokens,
-	planContextCapacity,
-	resolveCapacityLimits,
-	type CapacityPlan,
-	type CapacityReport,
-} from "../core/context-capacity.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
 import type { PiEngine } from "../agent/models.ts";
 import { runSubagent } from "../agent/subagents/pi-run.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
+import * as dtudy from "./dtudy-compaction.ts";
+export { getCapacityReport, clearCapacityReport } from "./dtudy-compaction.ts";
 
 /** The summarizer's system prompt — server-owned operational framing,
  *  not model-facing doctrine (buildCompactionPrompt carries the shape). */
@@ -133,55 +125,16 @@ export interface CompactionDeps {
 	projectMessages?: (record: ChatRecord) => readonly LhMessage[];
 	/** Injectable summarizer (tests); default = the sub-agent one-shot. */
 	summarize?: Summarizer;
-	/** Fixed scope prompt that must survive compaction. */
-	scopeNote?: string;
-	/** Opt-in Phase 9 dynamic capacity (default reads LH_CONTEXT_CAPACITY=1). */
-	enableCapacity?: boolean;
-	/** Configured trigger threshold before window clamping (Phase 9). */
-	configuredThresholdTokens?: number;
-	/** Known model context window W; absent keeps the setting + unknown marker. */
-	contextWindowTokens?: number;
-	/** Output/safety reserve R (defaults to COMPACTION_RESERVE_TOKENS). */
-	reserveTokens?: number;
-	/** Caller-supplied structural protected message ids (Phase 9). */
-	protectedMessageIds?: Iterable<string>;
-	/** Test/integration override for summary space reservation. */
-	summaryReserveTokens?: number;
 }
 
 // ─── the registry (module-global on globalThis, jobs.ts's pattern) ─────────
 
 interface CompactionState {
 	inFlight: Map<string, Promise<void>>;
-	capacityReports: Map<string, CapacityReport>;
-	summaryBlocks: Map<string, { key: string; reason: string }>;
 }
 const g = globalThis as typeof globalThis & { __lhCompaction?: CompactionState };
 function state(): CompactionState {
-	const current = (g.__lhCompaction ??= { inFlight: new Map(), capacityReports: new Map(), summaryBlocks: new Map() });
-	if (!current.capacityReports) current.capacityReports = new Map();
-	if (!current.summaryBlocks) current.summaryBlocks = new Map();
-	return current;
-}
-
-/** Latest Phase 9 capacity report for a chat (sanitized numbers/enums only).
- * Defined only while dynamic capacity is enabled. */
-export function getCapacityReport(chatId: string): CapacityReport | undefined {
-	return state().capacityReports.get(chatId);
-}
-
-export function clearCapacityReport(chatId: string): void {
-	state().capacityReports.delete(chatId);
-	state().summaryBlocks.delete(chatId);
-}
-
-function setCapacityReport(chatId: string, report: CapacityReport): void {
-	const reports = state().capacityReports;
-	if (!reports.has(chatId) && reports.size >= 256) {
-		const oldest = reports.keys().next().value;
-		if (oldest !== undefined) reports.delete(oldest);
-	}
-	reports.set(chatId, report);
+	return (g.__lhCompaction ??= { inFlight: new Map() });
 }
 
 /** Is a compaction running for this chat? (The client status event's
@@ -201,24 +154,8 @@ export async function awaitCompaction(chatId: string): Promise<void> {
 
 /** Resolve the effective trigger. Unknown window → the setting alone
  *  (honest: no fake window — the catalog-index precedent). */
-export function effectiveThresholdTokens(
-	settingTokens: number | undefined,
-	contextWindowTokens: number | undefined,
-	reserveTokens?: number,
-): number {
-	return resolveEffectiveThreshold(settingTokens, contextWindowTokens, reserveTokens);
-}
-
-function resolveEffectiveThreshold(
-	settingTokens: number | undefined,
-	contextWindowTokens: number | undefined,
-	reserveTokens?: number,
-): number {
-	return resolveCapacityLimits({
-		configuredThresholdTokens: settingTokens,
-		contextWindowTokens,
-		...(reserveTokens !== undefined ? { reserveTokens } : {}),
-	}).triggerThresholdTokens;
+export function effectiveThresholdTokens(settingTokens: number | undefined, contextWindowTokens: number | undefined, reserveTokens?: number): number {
+	return dtudy.effectiveThresholdTokensForReserve(settingTokens, contextWindowTokens, reserveTokens);
 }
 
 // ─── the estimate over the ACTIVE projection ────────────────────────────────
@@ -240,59 +177,6 @@ export function projectedContextTokens(messages: readonly LhMessage[], systemPro
 	return estimateTokens(toLlmMessages(messages as readonly AgentMessage[]) as unknown as readonly LhMessage[], model) + systemPromptTokens;
 }
 
-// ─── Phase 9 dynamic capacity helpers ───────────────────────────────────────
-
-function capacityEnabled(deps: CompactionDeps): boolean {
-	return deps.enableCapacity ?? contextCapacityEnabled();
-}
-
-function capacityPlanFor(deps: CompactionDeps, record: ChatRecord): CapacityPlan {
-	const projected = deps.projectMessages?.(record) ?? record.messages;
-	return planContextCapacity({
-		messages: record.messages,
-		projectedMessages: projected,
-		systemPromptTokens: deps.systemPromptTokens,
-		configuredThresholdTokens: deps.configuredThresholdTokens,
-		thresholdTokens: deps.thresholdTokens,
-		contextWindowTokens: deps.contextWindowTokens,
-		reserveTokens: deps.reserveTokens,
-		modelMaxTokens: deps.engine.model.maxTokens,
-		model: deps.includeReasoning ? deps.engine.model : undefined,
-		protectedMessageIds: deps.protectedMessageIds,
-		summaryReserveTokens: deps.summaryReserveTokens,
-	});
-}
-
-function logCapacityOverload(chatId: string, report: CapacityReport): void {
-	console.warn(`[chat ${chatId}] ${capacityOverloadMessage(report)}`);
-}
-
-function summaryAttemptKey(deps: CompactionDeps, record: ChatRecord): string {
-	const messages = record.messages;
-	const first = messages[0];
-	const last = messages.at(-1);
-	return [
-		messages.length,
-		first?.id ?? "",
-		last?.id ?? "",
-		last?.timestamp ?? "",
-		deps.thresholdTokens,
-		deps.configuredThresholdTokens ?? "",
-		deps.contextWindowTokens ?? "",
-		deps.reserveTokens ?? "",
-		deps.summaryReserveTokens ?? "",
-		deps.includeReasoning === true ? "r1" : "r0",
-	].join(":");
-}
-
-function capacityPromptNote(plan: CapacityPlan): string {
-	const categories = Object.entries(plan.protection.categories)
-		.filter(([, count]) => (count ?? 0) > 0)
-		.map(([category, count]) => `${category}:${count}`)
-		.join(", ");
-	return `Keep protected tail items verbatim and do not drop them (${plan.protection.indices.size} structural items${categories ? `; ${categories}` : ""}). The retained tail is not part of the transcript to summarize; do not duplicate it.`;
-}
-
 // ─── the compaction run ─────────────────────────────────────────────────────
 
 /** Run one compaction for the chat (the registry mutex is HELD by the
@@ -310,49 +194,11 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 	if (!record) return;
 	const messages = record.messages;
 	const model = deps.includeReasoning ? deps.engine.model : undefined;
-	const dynamicCapacity = capacityEnabled(deps);
-	let capacityPlan: CapacityPlan | undefined;
-	let tokensBefore: number;
-	let cut: number;
-	if (dynamicCapacity) {
-		capacityPlan = capacityPlanFor(deps, record);
-		tokensBefore = capacityPlan.before.totalTokens;
-		if (!capacityPlan.triggered) {
-			setCapacityReport(chatId, capacityReportFromPlan(capacityPlan, { status: "below-threshold" }));
-			return; // settled beneath while we waited
-		}
-		if (capacityPlan.overload || capacityPlan.noProgress) {
-			const report = capacityReportFromPlan(capacityPlan, {
-				status: capacityPlan.overload ? "overload" : "no-progress",
-				historySummaryOutcome: "blocked",
-				historySummaryReason: capacityPlan.overload ? "overload-before-summary" : "no-progress-cut",
-			});
-			setCapacityReport(chatId, report);
-			if (capacityPlan.overload) logCapacityOverload(chatId, report);
-			return;
-		}
-		const blocked = state().summaryBlocks.get(chatId);
-		if (blocked?.key === summaryAttemptKey(deps, record)) {
-			const report = capacityReportFromPlan(capacityPlan, {
-				status: "no-progress",
-				unresolvedReasons: [blocked.reason, "summary-blocked-awaiting-history-change"],
-				historySummaryOutcome: "blocked",
-				historySummaryReason: blocked.reason,
-			});
-			setCapacityReport(chatId, report);
-			return;
-		}
-		cut = capacityPlan.cutIndex;
-		if (cut <= 0 || cut >= messages.length) {
-			setCapacityReport(chatId, capacityReportFromPlan(capacityPlan, { status: "no-progress" }));
-			return;
-		}
-	} else {
-		tokensBefore = projectedContextTokens(deps.projectMessages?.(record) ?? messages, deps.systemPromptTokens, model);
-		if (tokensBefore <= deps.thresholdTokens) return; // settled beneath while we waited
-		cut = compactionCutIndex(messages, undefined, model);
-		if (cut <= 0 || cut >= messages.length) return; // no history can be dropped
-	}
+	const capacity = dtudy.beginCompactionCapacity(deps, record, chatId);
+	if (capacity?.abort) return;
+	const tokensBefore = capacity?.tokensBefore ?? projectedContextTokens(deps.projectMessages?.(record) ?? messages, deps.systemPromptTokens, model);
+	const cut = capacity?.cut ?? compactionCutIndex(messages, undefined, model);
+	if (!capacity && (tokensBefore <= deps.thresholdTokens || cut <= 0 || cut >= messages.length)) return; // settled beneath / no history can be dropped
 
 	// The previous compaction's kept boundary (chained compactions
 	// summarize the old summary + what rode after it).
@@ -365,13 +211,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 	// kept-tail + summary (a hand-edited record below the settings
 	// floor); skipping keeps the loop honest instead of churning.
 	if (previous && prevKept !== -1 && cut <= prevKept) {
-		if (capacityPlan) {
-			setCapacityReport(chatId, capacityReportFromPlan(capacityPlan, {
-				status: "no-progress",
-				historySummaryOutcome: "blocked",
-				historySummaryReason: "cut-did-not-advance",
-			}));
-		}
+		capacity?.onCutDidNotAdvance();
 		console.info(
 			`[chat ${chatId}] compaction skipped — the kept tail alone exceeds the threshold (raise it or shrink the tail)`,
 		);
@@ -401,8 +241,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 			spanText: fullSpan,
 			planTreeText: planTreeToText(record.tree, messages),
 			kind: deps.kind,
-			...(deps.scopeNote ? { scopeNote: deps.scopeNote } : {}),
-			...(capacityPlan ? { capacityNote: capacityPromptNote(capacityPlan) } : {}),
+			...dtudy.compactionPromptExtras(deps, capacity),
 		});
 	} catch (err) {
 		console.error(`[chat ${chatId}] compaction failed:`, err);
@@ -414,18 +253,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 		const summarize = deps.summarize ?? subagentSummarizer;
 		const { summary, usage } = await summarize(prompt, deps.engine);
 		const trimmed = summary.trim();
-		if (!trimmed) {
-			if (capacityPlan) {
-				state().summaryBlocks.set(chatId, { key: summaryAttemptKey(deps, record), reason: "empty-summary" });
-				setCapacityReport(chatId, capacityReportFromPlan(capacityPlan, {
-					status: "no-progress",
-					unresolvedReasons: ["empty-summary"],
-					historySummaryOutcome: "blocked",
-					historySummaryReason: "empty-summary",
-				}));
-			}
-			return; // an empty summary is a refusal artifact — leave the record honest
-		}
+		if (!trimmed) { capacity?.onEmptySummary(); return; } // an empty summary is a refusal artifact — leave the record honest
 
 		const firstKept = messages[cut]!;
 		const details: CompactionDetails = {
@@ -440,93 +268,10 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 		// matches compacting first and acting after (#518).
 		const current = deps.chatStore.getChat(chatId);
 		if (!current) throw new Error(`Chat not found: ${chatId}`);
-		const staleSnapshot = current.messages.length !== messages.length ||
-			current.messages.some((message, index) => message.id !== messages[index]!.id);
-		if (capacityPlan && staleSnapshot) {
-			if (capacityPlan) {
-				const report = capacityReportFromPlan(capacityPlan, {
-					status: "no-progress",
-					unresolvedReasons: ["stale-record-during-summary"],
-					historySummaryOutcome: "blocked",
-					historySummaryReason: "stale-record-during-summary",
-				});
-				setCapacityReport(chatId, report);
-			}
-			return; // never splice a stale cut or log usage for a superseded snapshot
-		}
+		if (capacity && !capacity.prepareCommit({ deps, current, messages, marker, cut, details, model })) return;
 		const end = messages.length;
-		let finalCapacityReport: CapacityReport | undefined;
-		if (capacityPlan) {
-			const currentIds = new Set(current.messages.map((message) => message.id));
-			const projective = deps.projectMessages?.(current) ?? current.messages;
-			const extras = projective.filter((message) => !currentIds.has(message.id));
-			const candidate = [...current.messages.slice(0, end), marker, ...current.messages.slice(end)];
-			const afterEstimate = estimateCapacityTokens([...candidate, ...extras], deps.systemPromptTokens, model);
-			const keptIds = new Set(current.messages.slice(cut).map((message) => message.id));
-			const droppedProtected = [...capacityPlan.protection.messageIds].filter((id) => !keptIds.has(id));
-			if (droppedProtected.length > 0) {
-				const report = capacityReportFromPlan(capacityPlan, {
-					status: "overload",
-					estimatedTokensAfter: afterEstimate.totalTokens,
-					unresolvedReasons: ["protected-item-would-be-dropped"],
-					historySummaryOutcome: "blocked",
-					historySummaryReason: "protected-preservation-check-failed",
-				});
-				state().summaryBlocks.set(chatId, { key: summaryAttemptKey(deps, record), reason: "protected-preservation-check-failed" });
-				setCapacityReport(chatId, report);
-				logCapacityOverload(chatId, report);
-				return;
-			}
-			const hardCapacity = capacityPlan.limits.hardCapacityTokens;
-			if (hardCapacity !== null && afterEstimate.totalTokens > hardCapacity) {
-				const report = capacityReportFromPlan(capacityPlan, {
-					status: "overload",
-					estimatedTokensAfter: afterEstimate.totalTokens,
-					tailTokens: estimateTokens(messages.slice(cut), model),
-					unknownMarkers: afterEstimate.unknownMarkers,
-					unresolvedReasons: ["post-compaction-exceeds-hard-capacity"],
-					historySummaryOutcome: "blocked",
-					historySummaryReason: "post-compaction-still-over-hard-capacity",
-				});
-				state().summaryBlocks.set(chatId, { key: summaryAttemptKey(deps, record), reason: "post-compaction-exceeds-hard-capacity" });
-				setCapacityReport(chatId, report);
-				logCapacityOverload(chatId, report);
-				return; // never commit a checkpoint that still cannot be sent safely
-			}
-			finalCapacityReport = capacityReportFromPlan(capacityPlan, {
-				status: "compacted",
-				estimatedTokensAfter: afterEstimate.totalTokens,
-				tailTokens: estimateTokens(messages.slice(cut), model),
-				unknownMarkers: afterEstimate.unknownMarkers,
-				unresolvedReasons: afterEstimate.totalTokens > capacityPlan.limits.triggerThresholdTokens
-					? ["retained-tail-above-trigger-within-hard-capacity"]
-					: [],
-				historySummaryOutcome: "applied",
-				historySummaryReason: "dynamic-legal-tail",
-			});
-			details.capacity = {
-				status: finalCapacityReport.status,
-				configuredThresholdTokens: finalCapacityReport.configuredThresholdTokens,
-				triggerThresholdTokens: finalCapacityReport.triggerThresholdTokens,
-				modelWindowTokens: finalCapacityReport.modelWindowTokens,
-				reserveTokens: finalCapacityReport.reserveTokens,
-				hardCapacityTokens: finalCapacityReport.hardCapacityTokens,
-				estimatedTokensBefore: finalCapacityReport.estimatedTokensBefore,
-				estimatedTokensAfter: afterEstimate.totalTokens,
-				protectedTokens: finalCapacityReport.protectedTokens,
-				tailTokens: finalCapacityReport.tailTokens,
-				summaryReserveTokens: finalCapacityReport.summaryReserveTokens,
-				recoverableBudgetTokens: finalCapacityReport.recoverableBudgetTokens,
-				windowKnown: finalCapacityReport.windowKnown,
-				usageAnchored: finalCapacityReport.usageAnchored,
-				unknownMarkers: finalCapacityReport.unknownMarkers,
-				unresolvedReasons: finalCapacityReport.unresolvedReasons,
-				cutAdvanced: finalCapacityReport.cutAdvanced,
-			};
-		}
 		deps.chatStore.saveMessages(chatId, [...current.messages.slice(0, end), marker, ...current.messages.slice(end)]);
-		state().summaryBlocks.delete(chatId);
-		if (finalCapacityReport) setCapacityReport(chatId, finalCapacityReport);
+		capacity?.afterCommit();
 		// The money channel: the summary is a real model call on the
 		// session's own engine — its usage keys to the marker (provenance:
 		// the transcript shows the compaction divider at the marker).
@@ -581,31 +326,11 @@ export async function ensureCompacted(deps: CompactionDeps, chatId: string): Pro
 	}
 	// AGY owns its native history and compaction. Preserve the structural
 	// wait above, but never generate a host summary or cut for this route.
-	if (deps.engine.model.provider === ANTIGRAVITY_PROVIDER) {
-		if (capacityEnabled(deps)) clearCapacityReport(chatId);
-		return;
-	}
-	if (deps.canStart?.() === false) return;
+	if (dtudy.antigravityCompactionGate(deps, chatId) || deps.canStart?.() === false) return;
 	const record = deps.chatStore.getChat(chatId);
 	if (!record) return;
 	const model = deps.includeReasoning ? deps.engine.model : undefined;
-	if (capacityEnabled(deps)) {
-		const plan = capacityPlanFor(deps, record);
-		if (!plan.triggered) {
-			setCapacityReport(chatId, capacityReportFromPlan(plan, { status: "below-threshold" }));
-			return;
-		}
-		if (plan.overload || plan.noProgress) {
-			const report = capacityReportFromPlan(plan, {
-				status: plan.overload ? "overload" : "no-progress",
-				historySummaryOutcome: "blocked",
-				historySummaryReason: plan.overload ? "overload-before-summary" : "no-progress-cut",
-			});
-			setCapacityReport(chatId, report);
-			if (plan.overload) logCapacityOverload(chatId, report);
-			return;
-		}
-	} else if (projectedContextTokens(deps.projectMessages?.(record) ?? record.messages, deps.systemPromptTokens, model) <= deps.thresholdTokens) return;
+	if (dtudy.shouldSkipEnsureCompaction(deps, record, chatId, model)) return;
 	const admitted = state().inFlight.get(chatId);
 	if (admitted) {
 		await admitted;
@@ -634,23 +359,7 @@ export function kickCompaction(buildDeps: () => CompactionDeps | null, chatId: s
 	if (!deps || deps.engine.model.provider === ANTIGRAVITY_PROVIDER || deps.canStart?.() === false) return;
 	const record = deps.chatStore.getChat(chatId);
 	if (!record) return;
-	if (capacityEnabled(deps)) {
-		const plan = capacityPlanFor(deps, record);
-		if (!plan.triggered) {
-			setCapacityReport(chatId, capacityReportFromPlan(plan, { status: "below-threshold" }));
-			return;
-		}
-		if (plan.overload || plan.noProgress) {
-			const report = capacityReportFromPlan(plan, {
-				status: plan.overload ? "overload" : "no-progress",
-				historySummaryOutcome: "blocked",
-				historySummaryReason: plan.overload ? "overload-before-summary" : "no-progress-cut",
-			});
-			setCapacityReport(chatId, report);
-			if (plan.overload) logCapacityOverload(chatId, report);
-			return;
-		}
-	} else if (projectedContextTokens(record.messages, deps.systemPromptTokens, deps.includeReasoning ? deps.engine.model : undefined) <= deps.thresholdTokens) return;
+	if (dtudy.shouldSkipKickCompaction(deps, record, chatId)) return;
 	const run = compact(deps, chatId);
 	state().inFlight.set(chatId, run);
 	void run.finally(() => {
