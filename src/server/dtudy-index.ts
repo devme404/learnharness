@@ -9,6 +9,7 @@ export * from "./daily-budget.ts";
 export * from "./learning-budget.ts";
 export * from "./chapter-preparation.ts";
 export * from "./chapter-progress.ts";
+export * from "./chapter-auto-complete.ts";
 export * from "./diagnostic.ts";
 export * from "./learning-summary.ts";
 export * from "./learning-date.ts";

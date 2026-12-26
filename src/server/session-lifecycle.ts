@@ -20,6 +20,12 @@ import type {
 	GraphNode,
 	TombstoneEntry,
 } from "../core/contracts.ts";
+import type {
+	AutoCompletedChapterInfo,
+	ChapterProgress,
+} from "../core/index.ts";
+import { reconcileAutoChapterCompletion } from "./chapter-auto-complete.ts";
+import { getChapterProgressOverview } from "./chapter-progress.ts";
 import { buildProbeHandoffSteer } from "../core/contracts.ts";
 import { emit } from "../core/events.ts";
 import { applyIncrementalEvent } from "../core/epistemic/incremental.ts";
@@ -90,6 +96,8 @@ export type CompleteChatSessionResult =
 			extractionStarted: boolean;
 			summaryRecordedEvents: number;
 			summaryEvaluation?: SubmitSectionReadingSummaryEvaluation;
+			chapterProgress?: ChapterProgress;
+			autoCompletedChapter?: AutoCompletedChapterInfo;
 	  }
 	| {
 			ok: false;
@@ -239,6 +247,49 @@ export async function completeChatSession(
 	chatStore.setChatCompleted(chatId, completedAt);
 	emit("record-changed", { chatId });
 
+	// 5b. Reconcile chapter auto-completion from the ledger. A failure here must
+	// never strand a finished session, so both steps stay defensive.
+	let chapterProgress: ChapterProgress | undefined;
+	let autoCompletedChapter: AutoCompletedChapterInfo | undefined;
+	const learningContext = record.learningContext;
+	if (learningContext?.courseId) {
+		const curriculumStore = deps.curriculumStore ?? stores.curriculumStore;
+		let autoCompleted: AutoCompletedChapterInfo[] = [];
+		try {
+			const reconciled = await reconcileAutoChapterCompletion(
+				{
+					courseId: learningContext.courseId,
+					...(learningContext.chapterId
+						? { chapterId: learningContext.chapterId }
+						: {}),
+					nowIso: completedAt,
+				},
+				{ curriculumStore, graphStore, epistemicStore },
+			);
+			autoCompleted = reconciled.autoCompleted;
+		} catch (err) {
+			console.error(`[chat ${chatId}] chapter auto-completion failed:`, err);
+		}
+		if (learningContext.chapterId) {
+			try {
+				const overview = getChapterProgressOverview(
+					{
+						courseId: learningContext.courseId,
+						nowMs: Date.parse(completedAt),
+					},
+					{ curriculumStore, graphStore, epistemicStore },
+				);
+				chapterProgress = overview.chapters[learningContext.chapterId];
+				autoCompletedChapter =
+					autoCompleted.find(
+						(info) => info.chapterId === learningContext.chapterId,
+					) ?? autoCompleted[0];
+			} catch (err) {
+				console.error(`[chat ${chatId}] chapter progress read failed:`, err);
+			}
+		}
+	}
+
 	// 6. The teaching tail: extract whatever the last stretch left uncovered
 	// (no chunk threshold). Background-only, never a completion gate.
 	let extractionStarted = false;
@@ -269,6 +320,8 @@ export async function completeChatSession(
 		extractionStarted,
 		summaryRecordedEvents,
 		...(summaryEvaluation ? { summaryEvaluation } : {}),
+		...(chapterProgress ? { chapterProgress } : {}),
+		...(autoCompletedChapter ? { autoCompletedChapter } : {}),
 	};
 }
 

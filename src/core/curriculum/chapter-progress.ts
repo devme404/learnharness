@@ -13,7 +13,16 @@
 import type { DerivedNodeState } from "../contracts/epistemic.ts";
 import type { NaturalChapter } from "../contracts/curriculum.ts";
 import type { TombstoneEntry } from "../contracts/hypergraph.ts";
+import type { ScopedGraphNode } from "../contracts/hypergraph.ts";
 import { resolveTombstoneChain } from "../hypergraph/tombstones.ts";
+
+export interface AutoCompletedChapterInfo {
+  courseId: string;
+  chapterId: string;
+  chapterTitle: string;
+  nextChapterId: string | null;
+  nextChapterTitle: string | null;
+}
 
 export type ChapterProgressReason =
   | "no_nodes"
@@ -42,6 +51,52 @@ export interface ChapterProgressInput {
   chapter: Pick<NaturalChapter, "chapterId" | "nodeIds">;
   states?: ChapterProgressStateLookup;
   tombstones?: ReadonlyArray<TombstoneEntry>;
+  /** Optional graph node metadata used to exclude supporting nodes and missing nodes. */
+  nodes?:
+    | ReadonlyMap<string, Pick<ScopedGraphNode, "id" | "nodeRole">>
+    | ReadonlyArray<Pick<ScopedGraphNode, "id" | "nodeRole">>;
+  /** Course-scoped triage-deferred node ids excluded from blocking progress. */
+  deferredNodeIds?: ReadonlySet<string> | ReadonlyArray<string>;
+}
+
+function buildNodeRoleLookup(
+  nodes: ChapterProgressInput["nodes"],
+  tombstones: ReadonlyArray<TombstoneEntry>,
+): Map<string, Pick<ScopedGraphNode, "id" | "nodeRole">> | null {
+  if (!nodes) return null;
+  const lookup = new Map<string, Pick<ScopedGraphNode, "id" | "nodeRole">>();
+  const add = (key: string, node: Pick<ScopedGraphNode, "id" | "nodeRole">) => {
+    lookup.set(key, node);
+    lookup.set(resolveTombstoneChain(node.id, tombstones), node);
+  };
+  if (!Array.isArray(nodes)) {
+    for (const [key, node] of nodes as ReadonlyMap<
+      string,
+      Pick<ScopedGraphNode, "id" | "nodeRole">
+    >) {
+      add(key, node);
+    }
+  } else {
+    for (const node of nodes) add(node.id, node);
+  }
+  return lookup;
+}
+
+function buildDeferredSet(
+  deferred: ChapterProgressInput["deferredNodeIds"],
+  tombstones: ReadonlyArray<TombstoneEntry>,
+): Set<string> {
+  const set = new Set<string>();
+  if (!deferred) return set;
+  for (const rawId of deferred) set.add(resolveTombstoneChain(rawId, tombstones));
+  return set;
+}
+
+function isNodeRetiredOrDormant(state: DerivedNodeState | undefined): boolean {
+  return (
+    state?.schedulingPolicy === "shadow_retired" ||
+    state?.schedulingPolicy === "dormant"
+  );
 }
 
 function lookupState(
@@ -74,6 +129,20 @@ export function deriveChapterProgress(input: ChapterProgressInput): ChapterProgr
       ),
     ),
   ];
+  const roleLookup = buildNodeRoleLookup(input.nodes, tombstones);
+  const deferredSet = buildDeferredSet(input.deferredNodeIds, tombstones);
+
+  const blockingNodeIds: string[] = [];
+  for (const nodeId of uniqueNodeIds) {
+    if (deferredSet.has(nodeId)) continue;
+    if (roleLookup) {
+      const node = roleLookup.get(nodeId);
+      if (!node) continue;
+      if (node.nodeRole === "supporting") continue;
+    }
+    if (isNodeRetiredOrDormant(lookupState(input.states, nodeId))) continue;
+    blockingNodeIds.push(nodeId);
+  }
 
   let demonstratedNodes = 0;
   let externallyCoveredOnlyNodes = 0;
@@ -81,7 +150,7 @@ export function deriveChapterProgress(input: ChapterProgressInput): ChapterProgr
   let unseenNodes = 0;
   let misconceptionNodes = 0;
 
-  for (const nodeId of uniqueNodeIds) {
+  for (const nodeId of blockingNodeIds) {
     const state = lookupState(input.states, nodeId);
     if (isDemonstrated(state)) {
       demonstratedNodes += 1;
@@ -104,7 +173,7 @@ export function deriveChapterProgress(input: ChapterProgressInput): ChapterProgr
     }
   }
 
-  const totalNodes = uniqueNodeIds.length;
+  const totalNodes = blockingNodeIds.length;
   const reasons: ChapterProgressReason[] = [];
   if (totalNodes === 0) reasons.push("no_nodes");
   if (unseenNodes > 0) reasons.push("unseen_nodes");

@@ -871,6 +871,7 @@ export function afterSettle(chatId: string, dispatched: boolean, stamped: readon
 				graphStore: stores.graphStore,
 				epistemicStore: (stores as Partial<typeof stores>).epistemicStore,
 				derivedIndex: (stores as Partial<typeof stores>).derivedIndex,
+				curriculumStore: stores.curriculumStore,
 			},
 			chatId,
 		).catch((err) => {

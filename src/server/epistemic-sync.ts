@@ -42,11 +42,13 @@ import { computeFireCreditWeight } from "../core/fire/virtual-anchor.ts";
 import { verifyExactQuotes, type ClaimAuditItem } from "../core/assessment/exact-quote.ts";
 import type {
 	ChatStore,
+	CurriculumStore,
 	DerivedIndexPort,
 	EpistemicStore,
 	GraphStore,
 	HypergraphStore,
 } from "../core/ports.ts";
+import { reconcileAutoChapterCompletion } from "./chapter-auto-complete.ts";
 import { withLedgerWriteLock } from "./stores.ts";
 import { resolveChatScope } from "./session-scope.ts";
 import type { ResolvedSessionScope } from "../core/session-scope.ts";
@@ -58,6 +60,10 @@ export interface EpistemicSyncDeps {
 	derivedIndex?: DerivedIndexPort;
 	/** Optional in-memory state cache (primarily for tests or hot cache callers). */
 	stateCache?: Map<string, DerivedNodeState>;
+	/** Curriculum store used to reconcile chapter auto-completion after new events land. */
+	curriculumStore?: CurriculumStore;
+	/** Set false to skip chapter auto-completion even when a curriculum store is wired. */
+	autoCompleteChapters?: boolean;
 }
 
 export interface ExtractedEpistemicArtifacts {
@@ -1063,6 +1069,26 @@ export async function syncChatEpistemicEvents(
 					await deps.derivedIndex.upsertNodeStateDelta(courseDeltas, scope.courseId);
 				}
 			}
+		}
+	}
+
+	if (
+		newlyAppendedEvents.length > 0 &&
+		scope.courseId &&
+		deps.curriculumStore &&
+		deps.autoCompleteChapters !== false
+	) {
+		try {
+			await reconcileAutoChapterCompletion(
+				{ courseId: scope.courseId },
+				{
+					curriculumStore: deps.curriculumStore,
+					graphStore: deps.graphStore,
+					epistemicStore,
+				},
+			);
+		} catch (err) {
+			console.error(`[chat ${chatId}] chapter auto-completion failed:`, err);
 		}
 	}
 

@@ -114,4 +114,100 @@ describe("deriveChapterProgress", () => {
     assert.equal(progress.demonstratedNodes, 1);
     assert.equal(progress.unseenNodes, 1);
   });
+
+  it("excludes supporting, deferred, retired and dormant nodes when node metadata is provided", () => {
+    const nodes = [
+      { id: "n_concept", nodeRole: "concept" as const },
+      { id: "n_support", nodeRole: "supporting" as const },
+      { id: "n_deferred", nodeRole: "concept" as const },
+      { id: "n_retired", nodeRole: "concept" as const },
+      { id: "n_dormant", nodeRole: "concept" as const },
+    ];
+    const states = new Map<string, DerivedNodeState>([
+      ["n_concept", state("n_concept", { grounding: "derived_once" })],
+      ["n_support", state("n_support")],
+      ["n_deferred", state("n_deferred")],
+      [
+        "n_retired",
+        state("n_retired", {
+          grounding: "derived_once",
+          schedulingPolicy: "shadow_retired",
+        }),
+      ],
+      [
+        "n_dormant",
+        state("n_dormant", {
+          grounding: "derived_once",
+          schedulingPolicy: "dormant",
+        }),
+      ],
+    ]);
+    const progress = deriveChapterProgress({
+      chapter: {
+        chapterId: "ch_filtered",
+        nodeIds: ["n_concept", "n_support", "n_deferred", "n_retired", "n_dormant"],
+      },
+      states,
+      nodes,
+      deferredNodeIds: new Set(["n_deferred"]),
+    });
+    assert.equal(progress.totalNodes, 1);
+    assert.equal(progress.demonstratedNodes, 1);
+    assert.equal(progress.unseenNodes, 0);
+    assert.equal(progress.misconceptionNodes, 0);
+    assert.equal(progress.readyToMarkDone, true);
+    assert.deepEqual(progress.reasons, []);
+  });
+
+  it("never marks an all-supporting or all-deferred chapter ready", () => {
+    const states = new Map<string, DerivedNodeState>([
+      ["n_support", state("n_support", { grounding: "derived_once" })],
+      ["n_deferred", state("n_deferred", { grounding: "derived_once" })],
+    ]);
+    const supportingOnly = deriveChapterProgress({
+      chapter: { chapterId: "ch_support", nodeIds: ["n_support"] },
+      states,
+      nodes: [{ id: "n_support", nodeRole: "supporting" }],
+    });
+    assert.equal(supportingOnly.totalNodes, 0);
+    assert.equal(supportingOnly.readyToMarkDone, false);
+    assert.deepEqual(supportingOnly.reasons, ["no_nodes"]);
+
+    const deferredOnly = deriveChapterProgress({
+      chapter: { chapterId: "ch_deferred", nodeIds: ["n_deferred"] },
+      states,
+      nodes: [{ id: "n_deferred", nodeRole: "concept" }],
+      deferredNodeIds: ["n_deferred"],
+    });
+    assert.equal(deferredOnly.totalNodes, 0);
+    assert.equal(deferredOnly.readyToMarkDone, false);
+    assert.deepEqual(deferredOnly.reasons, ["no_nodes"]);
+  });
+
+  it("skips nodes missing from provided metadata instead of counting them as unseen", () => {
+    const progress = deriveChapterProgress({
+      chapter: { chapterId: "ch_missing_meta", nodeIds: ["n_present", "n_missing"] },
+      states: new Map<string, DerivedNodeState>([
+        ["n_present", state("n_present", { grounding: "derived_once" })],
+      ]),
+      nodes: [{ id: "n_present", nodeRole: "concept" }],
+    });
+    assert.equal(progress.totalNodes, 1);
+    assert.equal(progress.demonstratedNodes, 1);
+    assert.equal(progress.readyToMarkDone, true);
+  });
+
+  it("never counts externally_covered as personal demonstration", () => {
+    const progress = deriveChapterProgress({
+      chapter: { chapterId: "ch_external", nodeIds: ["n_ext"] },
+      states: new Map<string, DerivedNodeState>([
+        ["n_ext", state("n_ext", { grounding: "externally_covered" })],
+      ]),
+      nodes: [{ id: "n_ext", nodeRole: "concept" }],
+    });
+    assert.equal(progress.demonstratedNodes, 0);
+    assert.equal(progress.externallyCoveredOnlyNodes, 1);
+    assert.equal(progress.readyToMarkDone, false);
+    assert.deepEqual(progress.reasons, ["external_coverage_only"]);
+  });
 });

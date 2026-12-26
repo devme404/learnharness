@@ -852,9 +852,13 @@ function completeChapterAction(
 	const chapter = findChapter(state, course.courseId, action.chapterId);
 	if (action.completed) {
 		if (!chapter.completedAt) chapter.completedAt = ctx.nowIso;
+		chapter.completionSource = "manual";
+		delete chapter.autoCompletionDismissedAt;
 		if (course.currentChapterId === chapter.chapterId) delete course.currentChapterId;
 	} else {
 		delete chapter.completedAt;
+		delete chapter.completionSource;
+		chapter.autoCompletionDismissedAt = ctx.nowIso;
 	}
 	return { state, files: ["courses"], value: { chapter, courseId: course.courseId } };
 }
@@ -878,6 +882,8 @@ function completeAndAdvanceAction(
 		);
 	}
 	if (!chapter.completedAt) chapter.completedAt = ctx.nowIso;
+	chapter.completionSource = "manual";
+	delete chapter.autoCompletionDismissedAt;
 	const next = state.chapters
 		.filter((candidate) => candidate.courseId === course.courseId)
 		.sort((a, b) => a.order - b.order)
@@ -1152,6 +1158,7 @@ export function assertValidCurriculumState(state: CurriculumState): void {
 		for (const key of [
 			"targetDate",
 			"completedAt",
+			"autoCompletionDismissedAt",
 			"externallyCoveredAt",
 			"lectureFollowAt",
 			"lectureCoverageRevertedAt",
@@ -1160,6 +1167,13 @@ export function assertValidCurriculumState(state: CurriculumState): void {
 			if (value !== undefined && !Number.isFinite(Date.parse(value))) {
 				fail(`Chapter ${chapter.chapterId} has an invalid ${key}`);
 			}
+		}
+		if (
+			chapter.completionSource !== undefined &&
+			chapter.completionSource !== "auto" &&
+			chapter.completionSource !== "manual"
+		) {
+			fail(`Chapter ${chapter.chapterId} has an invalid completionSource`);
 		}
 	}
 

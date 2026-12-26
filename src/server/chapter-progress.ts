@@ -10,6 +10,12 @@ import {
 	deriveChapterProgress,
 	type ChapterProgress,
 } from "../core/index.ts";
+import type {
+	CurriculumStore,
+	EpistemicStore,
+	GraphStore,
+	HypergraphStore,
+} from "../core/ports.ts";
 import { stores } from "./stores.ts";
 import {
 	buildCourseScopedStates,
@@ -26,15 +32,24 @@ export interface GetChapterProgressOptions {
 	nowMs?: number;
 }
 
+export interface ChapterProgressReadDeps {
+	curriculumStore?: CurriculumStore;
+	graphStore?: HypergraphStore | GraphStore;
+	epistemicStore?: EpistemicStore;
+}
+
 export function getChapterProgressOverview(
 	options: GetChapterProgressOptions = {},
+	deps: ChapterProgressReadDeps = {},
 ): ChapterProgressOverview {
 	const nowMs = options.nowMs ?? Date.now();
-	const state = stores.curriculumStore.readState();
+	const curriculumStore = deps.curriculumStore ?? stores.curriculumStore;
+	const graphStore = deps.graphStore ?? stores.graphStore;
+	const epistemicStore = deps.epistemicStore ?? stores.epistemicStore;
+	const state = curriculumStore.readState();
 	const courseId = options.courseId?.trim() || undefined;
-	const { nodes, crossEdges, tombstones } =
-		readHypergraphData(stores.graphStore);
-	const events = stores.epistemicStore.readEvents();
+	const { nodes, crossEdges, tombstones } = readHypergraphData(graphStore);
+	const events = epistemicStore.readEvents();
 	const courses = courseId
 		? state.courses.filter((course) => course.courseId === courseId)
 		: state.courses;
@@ -56,6 +71,8 @@ export function getChapterProgressOverview(
 			chapter,
 			states,
 			tombstones,
+			nodes,
+			deferredNodeIds: state.deferredNodeIdsByCourse?.[chapter.courseId],
 		});
 	}
 	return {

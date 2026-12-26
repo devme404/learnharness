@@ -33,6 +33,8 @@ import {
 	resolveSettings,
 	dismissedAnswer,
 	toolQuestionKind,
+	type AutoCompletedChapterInfo,
+	type ChapterProgress,
 	type ChatSettings,
 	type LearningContext,
 	type LhMessage,
@@ -167,7 +169,12 @@ export function useDtudySessionLifecycle({
 	const [defaultTeachingPace, setDefaultTeachingPace] = useState<TeachingPace>("standard");
 	const [finishOpen, setFinishOpen] = useState(false);
 	const [skippingProbe, setSkippingProbe] = useState(false);
-	const [completionNotice, setCompletionNotice] = useState<{ settledNodeIds: string[]; extractionStarted: boolean } | null>(null);
+	const [completionNotice, setCompletionNotice] = useState<{
+		settledNodeIds: string[];
+		extractionStarted: boolean;
+		chapterProgress?: ChapterProgress | null;
+		autoCompletedChapter?: AutoCompletedChapterInfo | null;
+	} | null>(null);
 	const practiceTimerRef = useRef<PracticeStopwatchController | null>(null);
 
 	useEffect(() => {
@@ -265,10 +272,21 @@ export function useDtudySessionLifecycle({
 	}, [callbacks, chatId]);
 
 	const handleFinishCompleted = useCallback(
-		(result: { completedAt: string; settledNodeIds: string[]; extractionStarted: boolean }) => {
+		(result: {
+			completedAt: string;
+			settledNodeIds: string[];
+			extractionStarted: boolean;
+			chapterProgress?: ChapterProgress | null;
+			autoCompletedChapter?: AutoCompletedChapterInfo | null;
+		}) => {
 			practiceTimerRef.current?.stop();
 			setCompletedAt(result.completedAt);
-			setCompletionNotice({ settledNodeIds: result.settledNodeIds, extractionStarted: result.extractionStarted });
+			setCompletionNotice({
+				settledNodeIds: result.settledNodeIds,
+				extractionStarted: result.extractionStarted,
+				chapterProgress: result.chapterProgress ?? null,
+				autoCompletedChapter: result.autoCompletedChapter ?? null,
+			});
 			void callbacks.current.syncFromServer();
 		},
 		[callbacks],
@@ -793,7 +811,51 @@ export function DtudyCompletedSessionBanner({
 	onBackToToday: () => void;
 }) {
 	const { completedAt, completionNotice } = lifecycle;
+	const [undoneChapterId, setUndoneChapterId] = useState<string | null>(null);
+	const [undoingAutoComplete, setUndoingAutoComplete] = useState(false);
+	const [undoError, setUndoError] = useState<string | null>(null);
+	useEffect(() => {
+		setUndoneChapterId(null);
+		setUndoingAutoComplete(false);
+		setUndoError(null);
+	}, [completedAt, completionNotice]);
 	if (!completedAt) return null;
+	const auto = completionNotice?.autoCompletedChapter ?? null;
+	const progress = completionNotice?.chapterProgress ?? null;
+	const autoUndone = auto ? undoneChapterId === auto.chapterId : false;
+
+	const undoAutoComplete = async () => {
+		if (!auto || undoingAutoComplete) return;
+		setUndoingAutoComplete(true);
+		setUndoError(null);
+		try {
+			const res = await fetch("/api/curriculum", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					action: "completeChapter",
+					courseId: auto.courseId,
+					chapterId: auto.chapterId,
+					completed: false,
+				}),
+			});
+			if (!res.ok) {
+				const payload = (await res.json().catch(() => ({}))) as { error?: string };
+				setUndoError(
+					typeof payload.error === "string" && payload.error.trim()
+						? payload.error
+						: "Could not undo automatic completion.",
+				);
+				return;
+			}
+			setUndoneChapterId(auto.chapterId);
+		} catch {
+			setUndoError("Could not reach the server — try again.");
+		} finally {
+			setUndoingAutoComplete(false);
+		}
+	};
+
 	return (
 		<div
 			data-testid="session-completed-banner"
@@ -821,6 +883,46 @@ export function DtudyCompletedSessionBanner({
 						: ""}
 					{completionNotice.settledNodeIds.length > 0 && completionNotice.extractionStarted ? " " : ""}
 					{completionNotice.extractionStarted ? "The session's last stretch is being extracted into your map." : ""}
+				</p>
+			)}
+			{auto && (
+				<div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border-subtle bg-surface-elevated px-3 py-2">
+					{autoUndone ? (
+						<p data-testid="banner-auto-complete-undone" className="text-xs text-ink-secondary">
+							Chapter marked incomplete — automatic completion paused for this chapter.
+						</p>
+					) : (
+						<>
+							<p data-testid="banner-auto-complete-notice" className="text-xs text-ink-secondary">
+								{auto.nextChapterTitle
+									? `Chapter "${auto.chapterTitle}" mastered — marked done and advanced to "${auto.nextChapterTitle}".`
+									: `Chapter "${auto.chapterTitle}" mastered — marked done.`}
+							</p>
+							<Button
+								type="button"
+								variant="outline"
+								size="xs"
+								data-testid="banner-undo-auto-complete"
+								disabled={undoingAutoComplete}
+								onClick={() => void undoAutoComplete()}
+							>
+								{undoingAutoComplete ? "Undoing…" : "Undo"}
+							</Button>
+						</>
+					)}
+				</div>
+			)}
+			{auto && undoError && (
+				<p role="alert" className="text-xs text-danger-fg">
+					{undoError}
+				</p>
+			)}
+			{!auto && progress && progress.totalNodes > 0 && (
+				<p data-testid="banner-chapter-progress" className="text-xs text-ink-tertiary">
+					{`Chapter progress: ${progress.demonstratedNodes}/${progress.totalNodes} concepts demonstrated`}
+					{progress.misconceptionNodes > 0
+						? ` · ${progress.misconceptionNodes} misconception${progress.misconceptionNodes === 1 ? "" : "s"} to repair`
+						: ""}
 				</p>
 			)}
 			<p className="text-xs text-ink-tertiary">

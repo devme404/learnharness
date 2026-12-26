@@ -58,6 +58,10 @@ export interface NaturalChapter {
 	targetDate?: string;
 	/** Personal completion (UTC ISO). Never inferred from sessions or nodes. */
 	completedAt?: string;
+	/** How completion was recorded: background mastery reconciliation or an explicit learner action. */
+	completionSource?: "auto" | "manual";
+	/** Set when the learner explicitly undoes completion so background sync never silently re-completes the chapter (UTC ISO). */
+	autoCompletionDismissedAt?: string;
 	/** The lecture covered it (UTC ISO). Distinct from personal completion. */
 	externallyCoveredAt?: string;
 	/** Lecture attended/followed while the chapter is still studied normally (UTC ISO). */

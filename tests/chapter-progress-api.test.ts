@@ -57,6 +57,15 @@ before(() => {
         assessmentProfile: { formats: [] },
         targetRetentionBand: [0.8, 0.9],
       },
+      {
+        courseId: "course_c",
+        title: "Course C",
+        memoryPoolId: "formal_derivation",
+        lifecycle: "active",
+        prerequisiteCourseIds: [],
+        assessmentProfile: { formats: [] },
+        targetRetentionBand: [0.8, 0.9],
+      },
     ],
     chapters: [
       {
@@ -75,13 +84,28 @@ before(() => {
         materializationStatus: "materialized",
         nodeIds: ["n_shared", "n_b"],
       },
+      {
+        chapterId: "ch_c",
+        courseId: "course_c",
+        order: 1,
+        title: "C1",
+        materializationStatus: "materialized",
+        nodeIds: ["n_c_main", "n_c_support", "n_c_deferred"],
+      },
     ],
     milestones: [],
     constraints: [],
+    deferredNodeIdsByCourse: { course_c: ["n_c_deferred"] },
   });
   stores.graphStore.appendScopedNode(node("n_shared", ["course_a", "course_b"]));
   stores.graphStore.appendScopedNode(node("n_a", ["course_a"]));
   stores.graphStore.appendScopedNode(node("n_b", ["course_b"]));
+  stores.graphStore.appendScopedNode(node("n_c_main", ["course_c"]));
+  stores.graphStore.appendScopedNode({
+    ...node("n_c_support", ["course_c"]),
+    nodeRole: "supporting",
+  });
+  stores.graphStore.appendScopedNode(node("n_c_deferred", ["course_c"]));
   stores.epistemicStore.appendEvents([
     {
       eventId: "ev_a_shared",
@@ -103,6 +127,17 @@ before(() => {
       status: "slipped",
       tierEvaluated: 0,
       directAttempt: false,
+      hintRung: 0,
+    },
+    {
+      eventId: "ev_c_main",
+      timestamp: "2026-12-02T00:00:00.000Z",
+      courseId: "course_c",
+      sourceKind: "practice",
+      nodeId: "n_c_main",
+      status: "demonstrated",
+      tierEvaluated: 2,
+      directAttempt: true,
       hintRung: 0,
     },
   ]);
@@ -150,5 +185,20 @@ describe("GET /api/curriculum/progress", () => {
     assert.equal(stores.epistemicStore.readEvents().length, beforeEvents);
     const afterCourses = stores.curriculumStore.readState();
     assert.deepEqual(afterCourses, beforeCourses);
+  });
+
+  it("excludes supporting and deferred nodes from progress counts through the API", async () => {
+    const res = await route.GET(
+      new Request("http://localhost/api/curriculum/progress?courseId=course_c"),
+    );
+    assert.equal(res.status, 200);
+    const payload = (await res.json()) as {
+      chapters: Record<string, Record<string, unknown>>;
+    };
+    const chapter = payload.chapters.ch_c!;
+    assert.equal(chapter.totalNodes, 1);
+    assert.equal(chapter.demonstratedNodes, 1);
+    assert.equal(chapter.unseenNodes, 0);
+    assert.equal(chapter.readyToMarkDone, true);
   });
 });

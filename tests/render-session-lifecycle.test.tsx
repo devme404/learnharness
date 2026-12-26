@@ -21,6 +21,7 @@ import { SessionHeader } from "../components/session/session-header.tsx";
 import { SessionRow } from "../components/sidebar-session-rows.tsx";
 import { SessionContextMenu } from "../components/sidebar-session-menus.tsx";
 import { FinishSessionDialog } from "../components/session/finish-session-dialog.tsx";
+import { DtudyCompletedSessionBanner } from "../components/harness/dtudy-chat-slots.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import type { ChatListItem, QuestionAnswerData } from "../src/core/index.ts";
@@ -385,151 +386,7 @@ describe("FinishSessionDialog", () => {
 	});
 });
 
-describe("FinishSessionDialog — next steps", () => {
-	const curriculum = {
-		courses: [
-			{
-				courseId: "MATH1207",
-				title: "Probability",
-				currentChapterId: "ch_1",
-			},
-		],
-		chapters: [
-			{ chapterId: "ch_1", courseId: "MATH1207", order: 1, title: "Conditioning" },
-			{ chapterId: "ch_2", courseId: "MATH1207", order: 2, title: "Expectation" },
-		],
-	};
-
-	it("offers practice, advance and later after finishing a chapter session", async () => {
-		const posts: Array<Record<string, unknown>> = [];
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-			const url = String(input);
-			if (url.startsWith("/api/curriculum") && (!init?.method || init.method === "GET")) {
-				return Response.json(curriculum);
-			}
-			if (url.startsWith("/api/chats/") && url.endsWith("/complete")) {
-				return Response.json({
-					completedAt: "2026-12-13T10:00:00.000Z",
-					settledNodeIds: [],
-					extractionStarted: false,
-				});
-			}
-			if (url.startsWith("/api/curriculum") && init?.method === "POST") {
-				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-				posts.push(body);
-				return Response.json({ ok: true, curriculum: { ...curriculum, courses: [] } });
-			}
-			return Response.json({});
-		}) as typeof fetch;
-
-		const pushed: string[] = [];
-		const handle = await mount(
-			<FinishSessionDialog
-				open
-				onClose={() => {}}
-				chatId="c_lifecycle"
-				kind="teach"
-				targetNodes={[{ id: "n1", name: "Conditioning" }]}
-				sidecarCandidateCount={0}
-				learningContext={{ courseId: "MATH1207", chapterId: "ch_1" }}
-				onCompleted={() => {}}
-			/>,
-			pushed,
-		);
-		try {
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 0));
-			});
-			await act(async () => {
-				document
-					.querySelector('[data-testid="finish-session-confirm"]')!
-					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
-			});
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			});
-			assert.ok(document.querySelector('[data-testid="finish-next-steps"]'));
-			assert.ok(document.querySelector('[data-testid="finish-next-practice"]'));
-			assert.ok(document.querySelector('[data-testid="finish-next-advance"]'));
-			assert.ok(document.querySelector('[data-testid="finish-next-later"]'));
-
-			await act(async () => {
-				document
-					.querySelector('[data-testid="finish-next-advance"]')!
-					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
-			});
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			});
-			assert.deepEqual(posts, [
-				{
-					action: "completeAndAdvance",
-					courseId: "MATH1207",
-					chapterId: "ch_1",
-				},
-			]);
-			assert.deepEqual(pushed, ["/courses?course=MATH1207"]);
-		} finally {
-			await unmount(handle);
-		}
-	});
-
-	it("does not offer advancing once the chapter is no longer current", async () => {
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-			const url = String(input);
-			if (url.startsWith("/api/curriculum") && (!init?.method || init.method === "GET")) {
-				return Response.json({
-					...curriculum,
-					courses: [{ ...curriculum.courses[0], currentChapterId: "ch_2" }],
-				});
-			}
-			if (url.startsWith("/api/chats/") && url.endsWith("/complete")) {
-				return Response.json({
-					completedAt: "2026-12-13T10:00:00.000Z",
-					settledNodeIds: [],
-					extractionStarted: false,
-				});
-			}
-			return Response.json({});
-		}) as typeof fetch;
-
-		const handle = await mount(
-			<FinishSessionDialog
-				open
-				onClose={() => {}}
-				chatId="c_lifecycle"
-				kind="teach"
-				targetNodes={[{ id: "n1", name: "Conditioning" }]}
-				sidecarCandidateCount={0}
-				learningContext={{ courseId: "MATH1207", chapterId: "ch_1" }}
-				onCompleted={() => {}}
-			/>,
-		);
-		try {
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 0));
-			});
-			await act(async () => {
-				document
-					.querySelector('[data-testid="finish-session-confirm"]')!
-					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
-			});
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			});
-			assert.equal(document.querySelector('[data-testid="finish-next-advance"]'), null);
-			assert.ok(document.querySelector('[data-testid="finish-next-later"]'));
-			assert.match(
-				document.body.textContent ?? "",
-				/The course pointer moved, so advance it from the course page./,
-			);
-		} finally {
-			await unmount(handle);
-		}
-	});
-});
-
-describe("FinishSessionDialog — handoff and recall opt-in", () => {
+describe("FinishSessionDialog — streamlined one-step finish", () => {
 	function setSummaryText(value: string) {
 		const textarea = document.querySelector<HTMLTextAreaElement>(
 			'[data-testid="finish-recall-textarea"]',
@@ -541,37 +398,64 @@ describe("FinishSessionDialog — handoff and recall opt-in", () => {
 		textarea.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
 	}
 
-	it("finishing with a blank recall summary sends no summary or confidence", async () => {
+	it("finishes in one click, closes immediately, and forwards chapter progress results", async () => {
 		const bodies: Array<Record<string, unknown>> = [];
+		const chapterProgress = {
+			chapterId: "ch_1",
+			totalNodes: 2,
+			demonstratedNodes: 2,
+			externallyCoveredOnlyNodes: 0,
+			groundedNodes: 2,
+			unseenNodes: 0,
+			misconceptionNodes: 0,
+			percentDemonstrated: 100,
+			readyToMarkDone: true,
+			reasons: [],
+		};
+		const autoCompletedChapter = {
+			courseId: "MATH1207",
+			chapterId: "ch_1",
+			chapterTitle: "Conditioning",
+			nextChapterId: "ch_2",
+			nextChapterTitle: "Expectation",
+		};
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-			if (String(input).includes("/complete")) {
+			const url = String(input);
+			if (url.includes("/complete")) {
 				bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
 				return Response.json({
 					completedAt: "2026-12-13T10:00:00.000Z",
-					settledNodeIds: [],
+					settledNodeIds: ["n1"],
 					extractionStarted: false,
+					chapterProgress,
+					autoCompletedChapter,
 				});
 			}
-			return Response.json({});
+			throw new Error(`unexpected fetch ${url}`);
 		}) as typeof fetch;
 
 		let closed = 0;
+		let completed: Record<string, unknown> | null = null;
 		const handle = await mount(
 			<FinishSessionDialog
 				open
 				onClose={() => (closed += 1)}
 				chatId="c_lifecycle"
 				kind="teach"
-				targetNodes={[{ id: "n1", name: "Chain rule" }]}
+				targetNodes={[{ id: "n1", name: "Conditioning" }]}
 				sidecarCandidateCount={0}
-				onCompleted={() => {}}
+				learningContext={{ courseId: "MATH1207", chapterId: "ch_1" }}
+				onCompleted={(result) => {
+					completed = result as unknown as Record<string, unknown>;
+				}}
 			/>,
 		);
 		try {
-			const confidence = document.querySelector<HTMLButtonElement>(
-				'[data-testid="finish-confidence-4"]',
-			)!;
-			assert.equal(confidence.disabled, true);
+			assert.match(document.body.textContent ?? "", /Save your progress and update Today\./);
+			assert.doesNotMatch(
+				document.body.textContent ?? "",
+				/Chapter completion is manual|Mark chapter done|Set as current|Continue practicing|Open course/,
+			);
 			await act(async () => {
 				document
 					.querySelector('[data-testid="finish-session-confirm"]')!
@@ -581,26 +465,26 @@ describe("FinishSessionDialog — handoff and recall opt-in", () => {
 				await new Promise((resolve) => setTimeout(resolve, 10));
 			});
 			assert.deepEqual(bodies, [{}]);
-			assert.equal(closed, 1);
+			assert.equal(closed, 1, "finishing closes the dialog immediately");
+			assert.deepEqual(completed, {
+				completedAt: "2026-12-13T10:00:00.000Z",
+				settledNodeIds: ["n1"],
+				extractionStarted: false,
+				chapterProgress,
+				autoCompletedChapter,
+			});
+			assert.equal(document.querySelector('[data-testid="finish-next-steps"]'), null);
+			assert.equal(document.querySelector('[data-testid="finish-next-advance"]'), null);
+			assert.doesNotMatch(document.body.textContent ?? "", /manual/i);
 		} finally {
 			await unmount(handle);
 		}
 	});
 
-	it("keeps recorded recall facts separate from chapter state and sends opted-in confidence", async () => {
+	it("sends opted-in recall summary and confidence, then closes without a manual handoff stage", async () => {
 		const bodies: Array<Record<string, unknown>> = [];
-		const curriculum = {
-			courses: [{ courseId: "MATH1207", title: "Probability", currentChapterId: "ch_1" }],
-			chapters: [
-				{ chapterId: "ch_1", courseId: "MATH1207", order: 1, title: "Conditioning" },
-				{ chapterId: "ch_2", courseId: "MATH1207", order: 2, title: "Expectation" },
-			],
-		};
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 			const url = String(input);
-			if (url.startsWith("/api/curriculum") && (!init?.method || init.method === "GET")) {
-				return Response.json(curriculum);
-			}
 			if (url.includes("/complete")) {
 				bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
 				return Response.json({
@@ -608,15 +492,28 @@ describe("FinishSessionDialog — handoff and recall opt-in", () => {
 					settledNodeIds: ["n1"],
 					extractionStarted: false,
 					summaryRecordedEvents: 2,
+					chapterProgress: {
+						chapterId: "ch_1",
+						totalNodes: 2,
+						demonstratedNodes: 1,
+						externallyCoveredOnlyNodes: 1,
+						groundedNodes: 2,
+						unseenNodes: 0,
+						misconceptionNodes: 0,
+						percentDemonstrated: 50,
+						readyToMarkDone: false,
+						reasons: ["external_coverage_only"],
+					},
 				});
 			}
-			return Response.json({});
+			throw new Error(`unexpected fetch ${url}`);
 		}) as typeof fetch;
 
+		let closed = 0;
 		const handle = await mount(
 			<FinishSessionDialog
 				open
-				onClose={() => {}}
+				onClose={() => (closed += 1)}
 				chatId="c_lifecycle"
 				kind="teach"
 				targetNodes={[{ id: "n1", name: "Conditioning" }]}
@@ -626,9 +523,6 @@ describe("FinishSessionDialog — handoff and recall opt-in", () => {
 			/>,
 		);
 		try {
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 0));
-			});
 			await act(async () => {
 				setSummaryText("  Conditioning updates belief in proportion to likelihood.  ");
 			});
@@ -656,379 +550,17 @@ describe("FinishSessionDialog — handoff and recall opt-in", () => {
 					confidence: 0.75,
 				},
 			]);
-			const facts = document.querySelector('[data-testid="finish-session-facts"]');
-			assert.ok(facts);
-			assert.match(facts!.textContent ?? "", /Recall summary saved/);
-			assert.match(facts!.textContent ?? "", /1 target concept/);
-			assert.doesNotMatch(facts!.textContent ?? "", /Manual|Pointer|Chapter marked/);
-			const chapter = document.querySelector('[data-testid="finish-next-steps"]');
-			assert.ok(chapter);
-			assert.match(chapter!.textContent ?? "", /Chapter completion is manual/);
-			assert.match(chapter!.textContent ?? "", /This is the current chapter/);
+			assert.equal(closed, 1);
+			assert.equal(document.querySelector('[data-testid="finish-session-facts"]'), null);
+			assert.equal(document.querySelector('[data-testid="finish-next-steps"]'), null);
 		} finally {
 			await unmount(handle);
 		}
 	});
 
-	it("offers manual completion and explicit set-current when no chapter pointer exists", async () => {
-		const posts: Array<Record<string, unknown>> = [];
-		type MutableCurriculum = {
-			courses: Array<{
-				courseId: string;
-				title: string;
-				currentChapterId?: string;
-			}>;
-			chapters: Array<{
-				chapterId: string;
-				courseId: string;
-				order: number;
-				title: string;
-				completedAt?: string;
-			}>;
-		};
-		let curriculum: MutableCurriculum = {
-			courses: [{ courseId: "MATH1207", title: "Probability" }],
-			chapters: [
-				{ chapterId: "ch_1", courseId: "MATH1207", order: 1, title: "Conditioning" },
-				{ chapterId: "ch_2", courseId: "MATH1207", order: 2, title: "Expectation" },
-			],
-		};
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-			const url = String(input);
-			if (url.startsWith("/api/curriculum") && (!init?.method || init.method === "GET")) {
-				return Response.json(curriculum);
-			}
-			if (url.includes("/complete")) {
-				return Response.json({
-					completedAt: "2026-12-13T10:00:00.000Z",
-					settledNodeIds: [],
-					extractionStarted: false,
-				});
-			}
-			if (url.startsWith("/api/curriculum") && init?.method === "POST") {
-				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-				posts.push(body);
-				if (body.action === "completeChapter") {
-					curriculum = {
-						...curriculum,
-						chapters: curriculum.chapters.map((chapter) =>
-							chapter.chapterId === body.chapterId
-								? { ...chapter, completedAt: "2026-12-13T10:05:00.000Z" }
-								: chapter,
-						),
-					};
-				}
-				if (body.action === "setCurrentChapter") {
-					curriculum = {
-						...curriculum,
-						courses: curriculum.courses.map((course) => ({
-							...course,
-							currentChapterId: String(body.chapterId),
-						})),
-					};
-				}
-				return Response.json({ ok: true, curriculum });
-			}
-			return Response.json({});
-		}) as typeof fetch;
-
-		const pushed: string[] = [];
-		const handle = await mount(
-			<FinishSessionDialog
-				open
-				onClose={() => {}}
-				chatId="c_lifecycle"
-				kind="teach"
-				targetNodes={[{ id: "n1", name: "Conditioning" }]}
-				sidecarCandidateCount={0}
-				learningContext={{ courseId: "MATH1207", chapterId: "ch_1" }}
-				onCompleted={() => {}}
-			/>,
-			pushed,
-		);
-		try {
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 0));
-			});
-			await act(async () => {
-				document
-					.querySelector('[data-testid="finish-session-confirm"]')!
-					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
-			});
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			});
-			const text = document.body.textContent ?? "";
-			assert.match(text, /No current chapter is set for this course/);
-			assert.doesNotMatch(text, /The course pointer moved/);
-			assert.equal(document.querySelector('[data-testid="finish-next-advance"]'), null);
-			assert.ok(document.querySelector('[data-testid="finish-next-complete"]'));
-			assert.ok(document.querySelector('[data-testid="finish-next-set-current"]'));
-			assert.ok(document.querySelector('[data-testid="finish-next-practice"]'));
-			assert.ok(document.querySelector('[data-testid="finish-next-later"]'));
-
-			await act(async () => {
-				document
-					.querySelector('[data-testid="finish-next-complete"]')!
-					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
-			});
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			});
-			assert.deepEqual(posts[0], {
-				action: "completeChapter",
-				courseId: "MATH1207",
-				chapterId: "ch_1",
-				completed: true,
-			});
-			assert.match(
-				document.querySelector('[data-testid="finish-next-status"]')!.textContent ?? "",
-				/Chapter marked done\. No current chapter is set/,
-			);
-			assert.equal(document.querySelector('[data-testid="finish-next-complete"]'), null);
-			assert.match(
-				document.querySelector('[data-testid="finish-next-set-current"]')!.textContent ?? "",
-				/Make next current/,
-			);
-
-			await act(async () => {
-				document
-					.querySelector('[data-testid="finish-next-set-current"]')!
-					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
-			});
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			});
-			assert.deepEqual(posts[1], {
-				action: "setCurrentChapter",
-				courseId: "MATH1207",
-				chapterId: "ch_2",
-				expectedCurrentChapterId: null,
-			});
-			assert.deepEqual(pushed, ["/courses?course=MATH1207"]);
-		} finally {
-			await unmount(handle);
-		}
-	});
-
-	it("refreshes to pointer-moved state when a stale advance is rejected", async () => {
-		const posts: Array<Record<string, unknown>> = [];
-		let currentChapterId = "ch_1";
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-			const url = String(input);
-			if (url.startsWith("/api/curriculum") && (!init?.method || init.method === "GET")) {
-				return Response.json({
-					courses: [
-						{ courseId: "MATH1207", title: "Probability", currentChapterId },
-					],
-					chapters: [
-						{ chapterId: "ch_1", courseId: "MATH1207", order: 1, title: "Conditioning" },
-						{ chapterId: "ch_2", courseId: "MATH1207", order: 2, title: "Expectation" },
-					],
-				});
-			}
-			if (url.includes("/complete")) {
-				return Response.json({
-					completedAt: "2026-12-13T10:00:00.000Z",
-					settledNodeIds: [],
-					extractionStarted: false,
-				});
-			}
-			if (url.startsWith("/api/curriculum") && init?.method === "POST") {
-				posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-				currentChapterId = "ch_2";
-				return Response.json(
-					{
-						error: "Only the current chapter can be completed and advanced",
-						code: "not_current_chapter",
-					},
-					{ status: 409 },
-				);
-			}
-			return Response.json({});
-		}) as typeof fetch;
-
-		const pushed: string[] = [];
-		const handle = await mount(
-			<FinishSessionDialog
-				open
-				onClose={() => {}}
-				chatId="c_lifecycle"
-				kind="teach"
-				targetNodes={[{ id: "n1", name: "Conditioning" }]}
-				sidecarCandidateCount={0}
-				learningContext={{ courseId: "MATH1207", chapterId: "ch_1" }}
-				onCompleted={() => {}}
-			/>,
-			pushed,
-		);
-		try {
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 0));
-			});
-			await act(async () => {
-				document
-					.querySelector('[data-testid="finish-session-confirm"]')!
-					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
-			});
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			});
-			await act(async () => {
-				document
-					.querySelector('[data-testid="finish-next-advance"]')!
-					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
-			});
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			});
-			assert.deepEqual(posts, [
-				{
-					action: "completeAndAdvance",
-					courseId: "MATH1207",
-					chapterId: "ch_1",
-				},
-			]);
-			assert.equal(document.querySelector('[data-testid="finish-next-advance"]'), null);
-			assert.match(
-				document.body.textContent ?? "",
-				/Only the current chapter can be completed and advanced/,
-			);
-			assert.match(
-				document.querySelector('[data-testid="finish-next-status"]')!.textContent ?? "",
-				/The course pointer moved, so advance it from the course page\./,
-			);
-			assert.match(
-				document.querySelector('[data-testid="finish-next-steps"]')!.textContent ?? "",
-				/Current chapter: “Expectation”/,
-			);
-			assert.deepEqual(pushed, []);
-		} finally {
-			await unmount(handle);
-		}
-	});
-
-	it("refuses to override a pointer moved after an absent-pointer snapshot", async () => {
-		const posts: Array<Record<string, unknown>> = [];
-		let currentChapterId: string | undefined;
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-			const url = String(input);
-			if (url.startsWith("/api/curriculum") && (!init?.method || init.method === "GET")) {
-				return Response.json({
-					courses: [
-						{ courseId: "MATH1207", title: "Probability", currentChapterId },
-					],
-					chapters: [
-						{ chapterId: "ch_1", courseId: "MATH1207", order: 1, title: "Conditioning" },
-						{ chapterId: "ch_2", courseId: "MATH1207", order: 2, title: "Expectation" },
-					],
-				});
-			}
-			if (url.includes("/complete")) {
-				return Response.json({
-					completedAt: "2026-12-13T10:00:00.000Z",
-					settledNodeIds: [],
-					extractionStarted: false,
-				});
-			}
-			if (url.startsWith("/api/curriculum") && init?.method === "POST") {
-				posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-				currentChapterId = "ch_2";
-				return Response.json(
-					{
-						error: "The current chapter changed; refresh and review it again",
-						code: "stale_current_chapter",
-					},
-					{ status: 409 },
-				);
-			}
-			return Response.json({});
-		}) as typeof fetch;
-
-		const handle = await mount(
-			<FinishSessionDialog
-				open
-				onClose={() => {}}
-				chatId="c_lifecycle"
-				kind="teach"
-				targetNodes={[{ id: "n1", name: "Conditioning" }]}
-				sidecarCandidateCount={0}
-				learningContext={{ courseId: "MATH1207", chapterId: "ch_1" }}
-				onCompleted={() => {}}
-			/>,
-		);
-		try {
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 0));
-			});
-			await act(async () => {
-				document
-					.querySelector('[data-testid="finish-session-confirm"]')!
-					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
-			});
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			});
-			await act(async () => {
-				document
-					.querySelector('[data-testid="finish-next-set-current"]')!
-					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
-			});
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			});
-			assert.deepEqual(posts, [
-				{
-					action: "setCurrentChapter",
-					courseId: "MATH1207",
-					chapterId: "ch_1",
-					expectedCurrentChapterId: null,
-				},
-			]);
-			assert.match(
-				document.body.textContent ?? "",
-				/The current chapter changed; refresh and review it again/,
-			);
-			assert.match(
-				document.querySelector('[data-testid="finish-next-status"]')!.textContent ?? "",
-				/The course pointer moved, so advance it from the course page\./,
-			);
-			assert.equal(document.querySelector('[data-testid="finish-next-set-current"]'), null);
-		} finally {
-			await unmount(handle);
-		}
-	});
-
-	it("labels the final chapter honestly and keeps practice and later available", async () => {
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-			const url = String(input);
-			if (url.startsWith("/api/curriculum") && (!init?.method || init.method === "GET")) {
-				return Response.json({
-					courses: [
-						{ courseId: "MATH1207", title: "Probability", currentChapterId: "ch_2" },
-					],
-					chapters: [
-						{
-							chapterId: "ch_1",
-							courseId: "MATH1207",
-							order: 1,
-							title: "Conditioning",
-							completedAt: "2026-12-12T10:00:00.000Z",
-						},
-						{ chapterId: "ch_2", courseId: "MATH1207", order: 2, title: "Expectation" },
-					],
-				});
-			}
-			if (url.includes("/complete")) {
-				return Response.json({
-					completedAt: "2026-12-13T10:00:00.000Z",
-					settledNodeIds: [],
-					extractionStarted: false,
-				});
-			}
-			return Response.json({});
-		}) as typeof fetch;
-
+	it("shows the server error and stays open when finishing fails", async () => {
+		globalThis.fetch = (async () =>
+			Response.json({ error: "A response is still running" }, { status: 409 })) as typeof fetch;
 		let closed = 0;
 		const handle = await mount(
 			<FinishSessionDialog
@@ -1036,16 +568,12 @@ describe("FinishSessionDialog — handoff and recall opt-in", () => {
 				onClose={() => (closed += 1)}
 				chatId="c_lifecycle"
 				kind="teach"
-				targetNodes={[{ id: "n2", name: "Expectation" }]}
+				targetNodes={[{ id: "n1", name: "Conditioning" }]}
 				sidecarCandidateCount={0}
-				learningContext={{ courseId: "MATH1207", chapterId: "ch_2" }}
 				onCompleted={() => {}}
 			/>,
 		);
 		try {
-			await act(async () => {
-				await new Promise((resolve) => setTimeout(resolve, 0));
-			});
 			await act(async () => {
 				document
 					.querySelector('[data-testid="finish-session-confirm"]')!
@@ -1054,22 +582,145 @@ describe("FinishSessionDialog — handoff and recall opt-in", () => {
 			await act(async () => {
 				await new Promise((resolve) => setTimeout(resolve, 10));
 			});
-			const advance = document.querySelector('[data-testid="finish-next-advance"]');
-			assert.ok(advance);
-			assert.match(advance!.textContent ?? "", /Mark done & finish outline/);
-			assert.equal(document.querySelector('[data-testid="finish-next-complete"]'), null);
+			assert.equal(closed, 0);
+			assert.match(document.body.textContent ?? "", /A response is still running/);
+		} finally {
+			await unmount(handle);
+		}
+	});
+});
+
+function bannerLifecycle(
+	completionNotice: React.ComponentProps<typeof DtudyCompletedSessionBanner>["lifecycle"]["completionNotice"] = null,
+) {
+	return {
+		completedAt: "2026-12-13T10:00:00.000Z",
+		completionNotice,
+		handleReopen: async () => {},
+	} as unknown as React.ComponentProps<typeof DtudyCompletedSessionBanner>["lifecycle"];
+}
+
+describe("DtudyCompletedSessionBanner — auto-completion and progress", () => {
+	it("shows the auto-completed chapter notice with Undo and advances to the paused state", async () => {
+		const posts: Array<Record<string, unknown>> = [];
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (String(input).startsWith("/api/curriculum") && init?.method === "POST") {
+				posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+				return Response.json({ ok: true });
+			}
+			return Response.json({});
+		}) as typeof fetch;
+
+		const handle = await mount(
+			<DtudyCompletedSessionBanner
+				lifecycle={bannerLifecycle({
+					settledNodeIds: ["n1"],
+					extractionStarted: false,
+					autoCompletedChapter: {
+						courseId: "MATH1207",
+						chapterId: "ch_1",
+						chapterTitle: "Conditioning",
+						nextChapterId: "ch_2",
+						nextChapterTitle: "Expectation",
+					},
+				})}
+				onBackToToday={() => {}}
+			/>,
+		);
+		try {
+			const notice = document.querySelector('[data-testid="banner-auto-complete-notice"]');
+			assert.ok(notice);
 			assert.match(
-				document.querySelector('[data-testid="finish-next-status"]')!.textContent ?? "",
-				/last remaining chapter/,
+				notice!.textContent ?? "",
+				/Chapter "Conditioning" mastered — marked done and advanced to "Expectation"\./,
 			);
-			assert.ok(document.querySelector('[data-testid="finish-next-practice"]'));
-			assert.ok(document.querySelector('[data-testid="finish-next-later"]'));
+			assert.ok(document.querySelector('[data-testid="banner-undo-auto-complete"]'));
+			assert.equal(document.querySelector('[data-testid="banner-chapter-progress"]'), null);
+
 			await act(async () => {
 				document
-					.querySelector('[data-testid="finish-next-later"]')!
+					.querySelector('[data-testid="banner-undo-auto-complete"]')!
 					.dispatchEvent(new dom.window.Event("click", { bubbles: true, cancelable: true }));
 			});
-			assert.equal(closed, 1);
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			});
+			assert.deepEqual(posts, [
+				{
+					action: "completeChapter",
+					courseId: "MATH1207",
+					chapterId: "ch_1",
+					completed: false,
+				},
+			]);
+			const undone = document.querySelector('[data-testid="banner-auto-complete-undone"]');
+			assert.ok(undone);
+			assert.match(
+				undone!.textContent ?? "",
+				/Chapter marked incomplete — automatic completion paused for this chapter\./,
+			);
+			assert.equal(document.querySelector('[data-testid="banner-undo-auto-complete"]'), null);
+		} finally {
+			await unmount(handle);
+		}
+	});
+
+	it("omits the advance phrase when no next chapter remains", async () => {
+		const handle = await mount(
+			<DtudyCompletedSessionBanner
+				lifecycle={bannerLifecycle({
+					settledNodeIds: [],
+					extractionStarted: false,
+					autoCompletedChapter: {
+						courseId: "MATH1207",
+						chapterId: "ch_2",
+						chapterTitle: "Expectation",
+						nextChapterId: null,
+						nextChapterTitle: null,
+					},
+				})}
+				onBackToToday={() => {}}
+			/>,
+		);
+		try {
+			const notice = document.querySelector('[data-testid="banner-auto-complete-notice"]');
+			assert.ok(notice);
+			assert.match(notice!.textContent ?? "", /Chapter "Expectation" mastered — marked done\./);
+			assert.doesNotMatch(notice!.textContent ?? "", /advanced to/);
+		} finally {
+			await unmount(handle);
+		}
+	});
+
+	it("shows a compact chapter progress line when no auto-completion occurred", async () => {
+		const handle = await mount(
+			<DtudyCompletedSessionBanner
+				lifecycle={bannerLifecycle({
+					settledNodeIds: [],
+					extractionStarted: false,
+					chapterProgress: {
+						chapterId: "ch_1",
+						totalNodes: 4,
+						demonstratedNodes: 2,
+						externallyCoveredOnlyNodes: 0,
+						groundedNodes: 2,
+						unseenNodes: 2,
+						misconceptionNodes: 1,
+						percentDemonstrated: 50,
+						readyToMarkDone: false,
+						reasons: ["unseen_nodes", "active_misconceptions"],
+					},
+				})}
+				onBackToToday={() => {}}
+			/>,
+		);
+		try {
+			const progress = document.querySelector('[data-testid="banner-chapter-progress"]');
+			assert.ok(progress);
+			assert.equal(
+				progress!.textContent,
+				"Chapter progress: 2/4 concepts demonstrated · 1 misconception to repair",
+			);
 		} finally {
 			await unmount(handle);
 		}

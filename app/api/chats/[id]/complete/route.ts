@@ -2,10 +2,10 @@
 // DELETE /api/chats/[id]/complete — reopen a finished session.
 //
 // The lifecycle seam (session-lifecycle.ts): completion settles dangling
-// questions/problems, records the optional recall summary (or the
-// idempotent session_complete demonstration for the bound nodes), stamps
-// `completedAt`, and hands the teaching tail to extraction. Reopening just
-// clears the stamp — the transcript and ledger are untouched.
+// questions/problems, records the optional recall summary, stamps
+// `completedAt`, reconciles evidence-backed chapter auto-completion, and hands
+// the teaching tail to extraction. Reopening just clears the stamp — the
+// transcript and ledger are untouched.
 import {
 	completeChatSession,
 	flushLearningSummary,
@@ -62,6 +62,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 		extractionStarted: result.extractionStarted,
 		summaryRecordedEvents: result.summaryRecordedEvents,
 		...(result.summaryEvaluation ? { summaryEvaluation: result.summaryEvaluation } : {}),
+		...(result.chapterProgress ? { chapterProgress: result.chapterProgress } : {}),
+		...(result.autoCompletedChapter
+			? { autoCompletedChapter: result.autoCompletedChapter }
+			: {}),
 	});
 }
 
