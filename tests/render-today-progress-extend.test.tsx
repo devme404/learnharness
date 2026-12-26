@@ -277,6 +277,8 @@ describe("Today progress and direct extension UI", () => {
     assert.ok(html.includes("Open session"));
     assert.ok(html.includes("12 min measured"));
 
+    assert.ok(html.includes('data-testid="today-progress-details"'));
+    assert.ok(html.includes("Details"));
     assert.match(
       html,
       /data-testid="today-progress-measured"[^>]*>12 min</,
@@ -288,10 +290,13 @@ describe("Today progress and direct extension UI", () => {
     assert.match(html, /data-testid="today-progress-used"[^>]*>20 min</);
     assert.match(html, /data-testid="today-progress-added"[^>]*>\+15 min</);
     assert.match(html, /data-testid="today-progress-remaining"[^>]*>25 min</);
-    assert.ok(html.includes("nothing is double-counted"));
+    assert.ok(!html.includes("nothing is double-counted"));
+    assert.ok(!html.includes('data-testid="today-progress-note"'));
     assert.ok(html.includes("Budget 60 min · Available 60 min"));
-    assert.ok(html.includes('data-testid="today-extend-plan"'));
-    assert.ok(html.includes('data-testid="today-budget-editor"'));
+    assert.ok(!html.includes('data-testid="today-extend-plan"'));
+    assert.ok(!html.includes('data-testid="today-budget-editor"'));
+    assert.ok(html.includes('data-testid="today-budget-editor-toggle"'));
+    assert.ok(html.includes('data-testid="today-extend-plan-toggle"'));
   });
 
   it("POSTs quick and custom extension with optional course/preference and refreshes, validating input", async () => {
@@ -323,6 +328,12 @@ describe("Today progress and direct extension UI", () => {
       />,
     );
 
+    assert.equal(document.querySelector('[data-testid="today-extend-plan"]'), null);
+    await clickEl('[data-testid="today-extend-plan-toggle"]');
+    assert.equal(
+      document.querySelector('[data-testid="today-extend-plan-toggle"]')?.getAttribute("aria-expanded"),
+      "true",
+    );
     await clickEl('[data-testid="today-queue-extend-15"]');
     await flush();
     assert.deepEqual(posts[0], { minutes: 15, preference: "auto" });
@@ -418,6 +429,7 @@ describe("Today progress and direct extension UI", () => {
     );
     assert.ok(document.querySelector('[data-testid="today-queue-pending-empty"]'));
 
+    await clickEl('[data-testid="today-extend-plan-toggle"]');
     await clickEl('[data-testid="today-queue-extend-30"]');
     await flush();
     assert.equal(refreshes, 0);

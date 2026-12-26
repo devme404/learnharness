@@ -110,19 +110,40 @@ function mount() {
 }
 
 describe("Today next chapters continuous preparation UI", () => {
-  it("preserves manual links and explains the model cost, status and opt-out", () => {
-    const html = renderToStaticMarkup(
-      <NextChapters
-        chapters={[sampleChapter()]}
-        courseName={() => "Signals & Systems"}
-      />,
-    );
-    const parsed = parseHTML(`<html><body>${html}</body></html>`);
-    const section = parsed.document.querySelector(
+  it("preserves manual links and explains the model cost, status and opt-out", async () => {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({ ok: true, status: statusPayload() }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as typeof fetch;
+    const container = mount();
+    await act(async () => {
+      root!.render(
+        <NextChapters
+          chapters={[sampleChapter()]}
+          courseName={() => "Signals & Systems"}
+          telemetry
+        />,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const section = container.querySelector(
       '[data-testid="today-next-chapters"]',
     );
     assert.ok(section);
-    assert.ok(section.textContent?.includes("Next chapters"));
+    assert.ok(section.textContent?.includes("Next chapters (1)"));
+    assert.ok(!section.textContent?.includes("Fourier Transform"));
+
+    const disclosure = section.querySelector<HTMLButtonElement>(
+      '[data-testid="today-next-chapters-toggle"]',
+    );
+    assert.ok(disclosure);
+    assert.equal(disclosure.getAttribute("aria-expanded"), "false");
+    await act(async () => {
+      disclosure.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+    });
+    assert.equal(disclosure.getAttribute("aria-expanded"), "true");
+
     assert.ok(section.textContent?.includes("Fourier Transform"));
     assert.ok(section.textContent?.includes("Signals & Systems"));
     assert.match(
@@ -188,6 +209,17 @@ describe("Today next chapters continuous preparation UI", () => {
     });
     assert.equal(requests.length, 2);
     assert.deepEqual(requests[1]!.body, { action: "run" });
+    assert.match(container.innerHTML, /Next chapters \(1\)/);
+    assert.doesNotMatch(container.innerHTML, /Fourier Transform/);
+    const disclosure = container.querySelector(
+      '[data-testid="today-next-chapters-toggle"]',
+    ) as HTMLButtonElement | null;
+    assert.ok(disclosure);
+    await act(async () => {
+      disclosure!.dispatchEvent(
+        new dom.window.Event("click", { bubbles: true }),
+      );
+    });
     assert.match(container.innerHTML, /Fourier Transform/);
     assert.match(container.innerHTML, /Prepare concepts/);
   });
@@ -290,6 +322,30 @@ describe("Today next chapters continuous preparation UI", () => {
     assert.deepEqual(requests[1]!.body, { action: "retry" });
   });
 
+  it("auto-expands on preparation errors so the failure notice and retry are immediately visible", async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: "Provider unavailable" }), {
+        status: 502,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch;
+    const container = mount();
+    await act(async () => {
+      root!.render(
+        <NextChapters
+          chapters={[sampleChapter()]}
+          courseName={() => "Signals"}
+        />,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const toggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="today-next-chapters-toggle"]',
+    );
+    assert.equal(toggle?.getAttribute("aria-expanded"), "true");
+    assert.ok(container.querySelector('[data-testid="chapter-preparation-error"]'));
+    assert.ok(container.querySelector('[data-testid="chapter-preparation-retry"]'));
+  });
+
   it("keeps a compact persisted control when status only has ready chapters and no outline frontier", async () => {
     const requests: Array<{ body: unknown }> = [];
     const readyChapters = [
@@ -348,8 +404,20 @@ describe("Today next chapters continuous preparation UI", () => {
       container.querySelector('[data-testid="today-next-chapters"]'),
       "compact section remains visible when status has ready chapters",
     );
-    assert.match(container.innerHTML, /Automatic prep: On/);
+    assert.match(container.innerHTML, /Automatic prep on/);
     assert.doesNotMatch(container.innerHTML, /Materialize their concepts/);
+    assert.doesNotMatch(container.innerHTML, /Automatic prep: On/);
+
+    const disclosure = container.querySelector(
+      '[data-testid="today-next-chapters-toggle"]',
+    ) as HTMLButtonElement | null;
+    assert.ok(disclosure);
+    await act(async () => {
+      disclosure!.dispatchEvent(
+        new dom.window.Event("click", { bubbles: true }),
+      );
+    });
+    assert.match(container.innerHTML, /Automatic prep: On/);
 
     const toggle = container.querySelector(
       '[data-testid="chapter-preparation-toggle"]',
@@ -394,6 +462,16 @@ describe("Today next chapters continuous preparation UI", () => {
     });
     assert.equal(pending.length, 1);
     assert.deepEqual(pending[0]!.body, { action: "run" });
+
+    const disclosure = container.querySelector(
+      '[data-testid="today-next-chapters-toggle"]',
+    ) as HTMLButtonElement | null;
+    assert.ok(disclosure);
+    await act(async () => {
+      disclosure!.dispatchEvent(
+        new dom.window.Event("click", { bubbles: true }),
+      );
+    });
 
     const clickToggle = async () => {
       const toggle = container.querySelector(

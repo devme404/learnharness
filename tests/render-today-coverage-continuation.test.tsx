@@ -71,6 +71,8 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const { TodayQueueHome } = await import("../components/harness/today-queue-home.tsx");
 type TodayQueueData = import("../components/harness/today-queue-home.tsx").TodayQueueData;
 const { InteractionLayersProvider } = await import("../components/interaction-layers.tsx");
+const { AppearanceProvider } = await import("../components/settings/appearance.tsx");
+const { DEFAULT_THEME } = await import("../src/core/themes.ts");
 const { learningDateIso } = await import("../src/core/learning-date.ts");
 
 const originalFetch = globalThis.fetch;
@@ -210,11 +212,14 @@ describe("Today lecture coverage choices", () => {
   it("renders the primary follow action, secondary test-first action, skip, defer, and concise distinctions", () => {
     const html = renderToStaticMarkup(<TodayQueueHome queue={sampleQueue()} />);
     assert.ok(html.includes('data-testid="external-sync-prompt"'));
-    assert.ok(html.includes("Coverage choices never mark the chapter done or demonstrate mastery."));
-    assert.ok(html.includes("Study with Dtudy still teaches and practices it normally."));
-    assert.ok(html.includes("Test first checks what you already know."));
-    assert.ok(html.includes("Not covered hides this prompt for today only and keeps the lesson."));
-    assert.ok(html.includes("Keep for later leaves it pending."));
+    assert.ok(html.includes("Confirm what class has covered to shape today"));
+    assert.ok(!html.includes("Coverage choices never mark the chapter done or demonstrate mastery."));
+    assert.ok(!html.includes("Study with Dtudy still teaches and practices it normally."));
+    assert.ok(!html.includes("Test first checks what you already know."));
+    assert.ok(!html.includes("Not covered hides this prompt for today only and keeps the lesson."));
+    assert.ok(!html.includes("Keep for later leaves it pending."));
+    assert.ok(html.includes('data-testid="external-note-toggle-ch_fourier"'));
+    assert.ok(!html.includes('data-testid="external-note-ch_fourier"'));
 
     const follow = html.match(
       /<button[^>]*data-testid="external-follow-ch_fourier"[^>]*>/,
@@ -361,7 +366,7 @@ describe("Today lecture coverage choices", () => {
     await flush();
 
     assert.ok(document.querySelector('[data-testid="external-sync-prompt"]'));
-    assert.ok(document.querySelector('[data-testid="external-choices-panel"]')?.hasAttribute("open"));
+    assert.ok(!document.querySelector('[data-testid="external-choices-panel"]')?.hasAttribute("open"));
     assert.equal(document.querySelector('[data-testid="external-chapter-ch_fourier"]'), null);
     assert.ok(
       document.querySelector('[data-testid="external-choice-ch_fourier"]')?.textContent?.includes(
@@ -408,6 +413,53 @@ describe("Today lecture coverage choices", () => {
   });
 });
 
+describe("Today telemetry-gated explanatory prose", () => {
+  it("keeps verbose coverage, continuation, and accounting notes gated behind telemetry mode", () => {
+    const queue = sampleQueue();
+    queue.progress = {
+      active: [],
+      completed: [],
+      measuredMinutes: 0,
+      estimatedMinutes: 10,
+      usedMinutes: 0,
+      addedMinutes: 0,
+      date: learningDateIso(),
+    };
+    queue.continuation = {
+      items: [
+        {
+          courseId: "ee201",
+          chapterId: "ch_laplace",
+          nodeId: "n_inverse",
+          title: "Inverse Laplace Transform",
+          estimatedMinutes: 20,
+          unlockAfter: "Laplace Transform Region of Convergence",
+        },
+      ],
+      totalMinutes: 20,
+      unallocatedMinutes: 0,
+      blockers: [],
+    };
+    const html = renderToStaticMarkup(
+      <AppearanceProvider
+        initialAppearance={{ telemetryMode: true }}
+        initialTheme={DEFAULT_THEME}
+      >
+        <TodayQueueHome queue={queue} />
+      </AppearanceProvider>,
+    );
+    assert.ok(html.includes("Coverage choices never mark the chapter done or demonstrate mastery."));
+    assert.ok(html.includes("Keep for later leaves it pending."));
+    assert.ok(
+      html.includes("Conditional continuation for after earlier work unlocks."),
+    );
+    assert.ok(html.includes("not counted in ready-now minutes"));
+    assert.ok(html.includes("Ready-now plan minutes are separate estimates."));
+    assert.ok(html.includes("Planned estimate — not measured."));
+    assert.ok(!html.includes('data-testid="today-progress-details"'));
+  });
+});
+
 describe("Today locked continuation preview and accounting distinctions", () => {
   it("renders a locked, nonclickable conditional schedule below the ready agenda with unallocated time and blockers", () => {
     const queue = sampleQueue();
@@ -444,14 +496,15 @@ describe("Today locked continuation preview and accounting distinctions", () => 
     const end = html.indexOf("</section>", start);
     const previewHtml = html.slice(start, end);
     assert.ok(previewHtml.includes('data-locked="true"'));
-    assert.ok(previewHtml.includes("Locked preview"));
+    assert.ok(previewHtml.includes('data-testid="today-continuation-details"'));
+    assert.ok(previewHtml.includes("Later today · 2 steps (~35 min)"));
     assert.ok(previewHtml.includes("Locked · not ready yet"));
     assert.ok(
-      previewHtml.includes(
+      !previewHtml.includes(
         "Conditional continuation for after earlier work unlocks.",
       ),
     );
-    assert.ok(previewHtml.includes("not counted in ready-now minutes"));
+    assert.ok(!previewHtml.includes("not counted in ready-now minutes"));
     assert.ok(previewHtml.includes('data-testid="today-continuation-item-n_inverse"'));
     assert.ok(previewHtml.includes("Inverse Laplace Transform"));
     assert.ok(previewHtml.includes("Unlocks after Laplace Transform Region of Convergence"));
@@ -554,12 +607,13 @@ describe("Today locked continuation preview and accounting distinctions", () => 
     assert.match(html, /data-testid="today-progress-remaining"[^>]*>15 min</);
     assert.ok(html.includes("Unallocated"));
     assert.ok(!html.includes("Left after used and ready plans"));
-    assert.ok(html.includes("Ready-now plan minutes are separate estimates."));
+    assert.ok(!html.includes("Ready-now plan minutes are separate estimates."));
     assert.ok(
-      html.includes(
+      !html.includes(
         "Locked conditional minutes are separate, not ready now or used.",
       ),
     );
+    assert.ok(html.includes('data-testid="today-progress-details"'));
     assert.ok(!html.includes("50 min left after used and ready plans"));
     assert.ok(!html.includes('data-testid="today-budget-ratio"'));
     assert.ok(!html.includes("30 / 100 min"));

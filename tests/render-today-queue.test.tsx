@@ -476,16 +476,18 @@ describe("TodayQueueHome — SSR & interactive actions", () => {
 		assert.ok(html.includes('data-testid="today-queue-adjust-schedule"'));
 		assert.ok(html.includes("Not yet encoded"), "unseen memory is labelled honestly");
 		assert.ok(!html.includes('aria-label="Memory strength"'), "unseen work renders no fake 4% memory bar");
-		assert.ok(html.includes("Coverage choices never mark the chapter done or demonstrate mastery."));
-		assert.ok(html.includes("Study with Dtudy still teaches and practices it normally."));
-		assert.ok(html.includes("Test first checks what you already know."));
-		assert.ok(html.includes("Not covered hides this prompt for today only and keeps the lesson."));
-		assert.ok(html.includes("Keep for later leaves it pending."));
+		assert.ok(html.includes("Confirm what class has covered to shape today"));
+		assert.ok(!html.includes("Coverage choices never mark the chapter done or demonstrate mastery."));
+		assert.ok(!html.includes("Study with Dtudy still teaches and practices it normally."));
+		assert.ok(!html.includes("Test first checks what you already know."));
+		assert.ok(!html.includes("Not covered hides this prompt for today only and keeps the lesson."));
+		assert.ok(!html.includes("Keep for later leaves it pending."));
 		assert.ok(html.includes("Covered · study with Dtudy"));
 		assert.ok(html.includes("Covered · test first"));
 		assert.ok(html.includes("Keep for later"));
 		assert.ok(html.includes("Not covered"));
-		assert.ok(html.includes("No review items in today"));
+		assert.ok(!html.includes('data-testid="today-review-rail"'));
+		assert.ok(!html.includes("No review items in today"));
 	});
 
 	it("renders nothing for diagnostics when none are ready and compact actionable rows when present", async () => {
@@ -629,9 +631,12 @@ describe("TodayQueueHome — SSR & interactive actions", () => {
 		);
 
 		const noteInput = document.querySelector<HTMLInputElement>('[data-testid="external-note-ch_fourier"]');
-		assert.ok(noteInput);
+		assert.equal(noteInput, null, "exception note stays hidden until requested");
+		await clickEl('[data-testid="external-note-toggle-ch_fourier"]');
+		const revealedNoteInput = document.querySelector<HTMLInputElement>('[data-testid="external-note-ch_fourier"]');
+		assert.ok(revealedNoteInput);
 		await act(async () => {
-			setTextareaValue(noteInput, "Professor skipped Gibb's proof");
+			setTextareaValue(revealedNoteInput, "Professor skipped Gibb's proof");
 		});
 		await clickEl('[data-testid="external-confirm-ch_fourier"]');
 
@@ -699,6 +704,64 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		const chapterLink = document.querySelector<HTMLAnchorElement>('[data-testid="today-continue-chapter"]');
 		assert.equal(chapterLink?.getAttribute("href"), "/courses?course=ee201&chapter=ch_laplace");
 		assert.equal(chapterLink?.textContent?.trim(), "Open chapter");
+	});
+
+	it("deduplicates the Continue session from In progress active sessions", async () => {
+		installTodayFetch((url) => {
+			if (url === "/api/chats") {
+				return Response.json({
+					chats: [
+						chatRow({
+							id: "chat_fresh_open",
+							title: "Convolution intuition",
+							pendingQuestion: true,
+							updatedAt: "2026-12-11T04:00:00.000Z",
+							learningContext: { courseId: "ee201", chapterId: "ch_laplace" },
+						}),
+					],
+				});
+			}
+			if (url === "/api/curriculum") return Response.json(curriculumFixture());
+			return null;
+		});
+		const queue = sampleQueue();
+		queue.progress = {
+			active: [
+				{
+					chatId: "chat_fresh_open",
+					title: "Convolution intuition",
+					activityRef: "ref_active",
+					courseId: "ee201",
+					minutes: 5,
+					measured: false,
+				},
+				{
+					chatId: "chat_other_active",
+					title: "Other active session",
+					activityRef: "ref_other",
+					courseId: "ee201",
+					minutes: 4,
+					measured: false,
+				},
+			],
+			completed: [],
+			measuredMinutes: 0,
+			estimatedMinutes: 9,
+			usedMinutes: 0,
+			addedMinutes: 0,
+			date: learningDateIso(),
+		};
+		await mountNode(<TodayQueueHome queue={queue} />);
+		await flush();
+		assert.ok(document.querySelector('[data-testid="today-continue-card"]'));
+		assert.equal(
+			document.querySelector('[data-testid="today-progress-active-chat_fresh_open"]'),
+			null,
+			"Continue session is not repeated in In progress",
+		);
+		assert.ok(
+			document.querySelector('[data-testid="today-progress-active-chat_other_active"]'),
+		);
 	});
 
 	it("omits the Continue card when no unfinished session is waiting, and labels a pending problem honestly", async () => {
@@ -846,7 +909,7 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		}
 	});
 
-	it("renders review items distinctly with real reasons while preserving solver order", () => {
+	it("renders review items in the agenda with real reasons while preserving solver order and without a duplicate review rail", () => {
 		const queue = sampleQueue();
 		queue.triageProposal = null;
 		queue.externalSyncPrompt = null;
@@ -883,19 +946,13 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 			},
 		];
 		const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
-		assert.ok(html.includes('data-testid="today-review-rail"'));
-		assert.ok(html.includes('data-testid="today-review-item-n_review_a"'));
-		assert.ok(html.includes('data-testid="today-review-item-n_review_b"'));
-		assert.ok(html.includes('data-testid="today-review-start-n_review_a"'));
+		assert.ok(!html.includes('data-testid="today-review-rail"'));
+		assert.ok(!html.includes('data-testid="today-review-item-n_review_a"'));
+		assert.ok(!html.includes('data-testid="today-review-item-n_review_b"'));
+		assert.ok(!html.includes("No review items in today"));
 		assert.ok(html.includes("Ideal review window"));
 		assert.ok(html.includes("Memory strength dipping below target"));
-		assert.ok(!html.includes("No review items in today"));
 		assert.ok(html.includes('data-review="true"'));
-		const reviewStart = html.indexOf('data-testid="today-review-item-n_review_a"');
-		const nextReviewStart = html.indexOf('data-testid="today-review-item-n_review_b"', reviewStart);
-		const reviewItemHtml = html.slice(reviewStart, nextReviewStart);
-		assert.ok(!reviewItemHtml.includes("truncate"), "review rail wraps full titles and metadata");
-		assert.ok(reviewItemHtml.includes("break-words"));
 		const listStart = html.indexOf('data-testid="today-queue-list"');
 		assert.ok(listStart >= 0);
 		assert.ok(
@@ -1076,6 +1133,8 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 	it("keeps budget editing available after the queue empties", () => {
 		const html = renderToStaticMarkup(<TodayQueueHome queue={{ ...sampleQueue(), items: [] }} />);
 		assert.ok(html.includes('data-testid="today-rail-budget"'));
+		assert.ok(html.includes('data-testid="today-budget-editor-toggle"'));
+		assert.ok(html.includes('data-testid="today-extend-plan-toggle"'));
 	});
 
 	it("renders a restrained first-run checklist with one primary setup CTA and no empty status or rail", () => {
@@ -1136,7 +1195,7 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		assert.ok(rail?.textContent?.includes("30 / 60 min"));
 		assert.ok(rail?.textContent?.includes("Budget 60 min · Available 60 min"));
 		assert.ok(rail?.textContent?.includes("30 min left after ready plans"));
-		assert.ok(rail?.textContent?.includes("Planned estimate — not measured."));
+		assert.ok(!rail?.textContent?.includes("Planned estimate — not measured."));
 		assert.equal(rail?.getAttribute("data-budget-raw"), "60");
 		assert.equal(rail?.getAttribute("data-budget-available"), "60");
 		assert.equal(rail?.getAttribute("data-budget-planned"), "30");
@@ -1370,26 +1429,60 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 });
 
 describe("Today budget editor — term default and today override", () => {
-	it("renders independent term and today controls with values or fallback", () => {
+	it("reveals independent term and today budget controls, plus extend controls, behind compact toggles", async () => {
 		const queue = sampleQueue();
 		queue.termDefaultMinutes = 180;
 		queue.termId = "term_fall";
 		queue.termName = "Fall 2026";
 		queue.todayOverrideMinutes = 45;
 		queue.fallbackBudgetMinutes = 180;
-		const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
-		assert.ok(html.includes('data-testid="today-budget-editor"'));
-		assert.ok(html.includes('data-testid="today-budget-term-input"'));
-		assert.ok(html.includes('data-testid="today-budget-today-input"'));
-		assert.ok(html.includes('data-testid="today-budget-term-save"'));
-		assert.ok(html.includes('data-testid="today-budget-term-clear"'));
-		assert.ok(html.includes('data-testid="today-budget-today-save"'));
-		assert.ok(html.includes('data-testid="today-budget-today-clear"'));
-		assert.ok(html.includes("Term default"));
-		assert.ok(html.includes("Fall 2026"));
-		assert.ok(html.includes("Today only"));
-		assert.match(html, /data-testid="today-budget-term-input"[^>]*value="180"/);
-		assert.match(html, /data-testid="today-budget-today-input"[^>]*value="45"/);
+		const initialHtml = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+		assert.ok(initialHtml.includes('data-testid="today-budget-editor-toggle"'));
+		assert.ok(initialHtml.includes('data-testid="today-extend-plan-toggle"'));
+		assert.ok(!initialHtml.includes('data-testid="today-budget-editor"'));
+		assert.ok(!initialHtml.includes('data-testid="today-extend-plan"'));
+
+		await mountNode(<TodayQueueHome queue={queue} />);
+		await clickEl('[data-testid="today-budget-editor-toggle"]');
+		assert.equal(
+			document.querySelector('[data-testid="today-budget-editor-toggle"]')?.getAttribute("aria-expanded"),
+			"true",
+		);
+		const editor = document.querySelector('[data-testid="today-budget-editor"]');
+		assert.ok(editor);
+		assert.ok(document.querySelector('[data-testid="today-budget-term-input"]'));
+		assert.ok(document.querySelector('[data-testid="today-budget-today-input"]'));
+		assert.ok(document.querySelector('[data-testid="today-budget-term-save"]'));
+		assert.ok(document.querySelector('[data-testid="today-budget-term-clear"]'));
+		assert.ok(document.querySelector('[data-testid="today-budget-today-save"]'));
+		assert.ok(document.querySelector('[data-testid="today-budget-today-clear"]'));
+		assert.ok(editor.textContent?.includes("Term default"));
+		assert.ok(editor.textContent?.includes("Fall 2026"));
+		assert.ok(editor.textContent?.includes("Today only"));
+		assert.equal(
+			document.querySelector<HTMLInputElement>('[data-testid="today-budget-term-input"]')?.value,
+			"180",
+		);
+		assert.equal(
+			document.querySelector<HTMLInputElement>('[data-testid="today-budget-today-input"]')?.value,
+			"45",
+		);
+
+		await clickEl('[data-testid="today-extend-plan-toggle"]');
+		assert.equal(
+			document.querySelector('[data-testid="today-extend-plan-toggle"]')?.getAttribute("aria-expanded"),
+			"true",
+		);
+		assert.ok(document.querySelector('[data-testid="today-extend-plan"]'));
+		assert.ok(document.querySelector('[data-testid="today-budget-editor"]'));
+
+		await clickEl('[data-testid="today-budget-editor-toggle"]');
+		assert.equal(
+			document.querySelector('[data-testid="today-budget-editor-toggle"]')?.getAttribute("aria-expanded"),
+			"false",
+		);
+		assert.equal(document.querySelector('[data-testid="today-budget-editor"]'), null);
+		assert.ok(document.querySelector('[data-testid="today-extend-plan"]'));
 	});
 
 	it("saves and clears each scope independently, validates local input, and refreshes the queue", async () => {
@@ -1438,6 +1531,7 @@ describe("Today budget editor — term default and today override", () => {
 				}}
 			/>,
 		);
+		await clickEl('[data-testid="today-budget-editor-toggle"]');
 
 		const termInput = document.querySelector<HTMLInputElement>(
 			'[data-testid="today-budget-term-input"]',
@@ -1513,6 +1607,7 @@ describe("Today budget editor — term default and today override", () => {
 		queue.todayOverrideMinutes = null;
 		queue.fallbackBudgetMinutes = 180;
 		await mountNode(<TodayQueueHome queue={queue} />);
+		await clickEl('[data-testid="today-budget-editor-toggle"]');
 		const termInput = document.querySelector<HTMLInputElement>(
 			'[data-testid="today-budget-term-input"]',
 		);

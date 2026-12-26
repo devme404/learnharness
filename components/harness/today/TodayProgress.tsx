@@ -158,10 +158,12 @@ export function ProgressAccounting({
   progress,
   remainingMinutes,
   unallocatedMinutes,
+  telemetry = false,
 }: {
   progress: TodayProgress;
   remainingMinutes: number;
   unallocatedMinutes?: number;
+  telemetry?: boolean;
 }) {
   const measured = minutesOf(progress.measuredMinutes);
   const estimated = minutesOf(progress.estimatedMinutes);
@@ -176,7 +178,7 @@ export function ProgressAccounting({
     <section
       data-testid="today-progress-accounting"
       aria-labelledby="today-progress-accounting-heading"
-      className="mt-3 border-t border-border-subtle pt-3"
+      className="min-w-0"
     >
       <h3
         id="today-progress-accounting-heading"
@@ -233,17 +235,19 @@ export function ProgressAccounting({
           </dd>
         </div>
       </dl>
-      <p
-        data-testid="today-progress-note"
-        className="mt-1.5 text-xs leading-4 text-ink-tertiary"
-      >
-        Measured and estimated are disjoint session buckets; used counts each
-        session once, so nothing is double-counted. Ready-now plan minutes are
-        separate estimates.
-        {hasUnallocated
-          ? " Locked conditional minutes are separate, not ready now or used."
-          : ""}
-      </p>
+      {telemetry && (
+        <p
+          data-testid="today-progress-note"
+          className="mt-1.5 text-xs leading-4 text-ink-tertiary"
+        >
+          Measured and estimated are disjoint session buckets; used counts each
+          session once, so nothing is double-counted. Ready-now plan minutes are
+          separate estimates.
+          {hasUnallocated
+            ? " Locked conditional minutes are separate, not ready now or used."
+            : ""}
+        </p>
+      )}
     </section>
   );
 }

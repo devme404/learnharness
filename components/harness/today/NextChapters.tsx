@@ -147,15 +147,18 @@ function statusLabel(candidate: PreparationCandidate | undefined): string | null
 export function NextChapters({
   chapters,
   courseName,
+  telemetry = false,
 }: {
   chapters: NextChapter[];
   courseName: (courseId?: string) => string;
+  telemetry?: boolean;
 }) {
   const notifyHub = useNotifyHub();
   const [status, setStatus] = useState<PreparationStatus | null>(null);
   const [manualEnabled, setManualEnabled] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const mountedRef = useRef(true);
   const inFlightRef = useRef<Promise<void> | null>(null);
   const rerunRef = useRef(false);
@@ -333,6 +336,10 @@ export function NextChapters({
   const extraFailures = failures.filter(
     (failure) => !chapterIds.has(failure.chapterId),
   );
+  const hasFailureState = failures.length > 0 || Boolean(error);
+  useEffect(() => {
+    if (hasFailureState) setExpanded(true);
+  }, [hasFailureState]);
 
   const handleRetry = (chapterId?: string) => {
     if (busy || inFlightRef.current) return;
@@ -379,72 +386,106 @@ export function NextChapters({
       : enabled
         ? "Automatic prep on"
         : "Automatic prep off";
+  const costNotice = status?.costNotice ?? DEFAULT_COST_NOTICE;
+  const heading =
+    chapters.length > 0
+      ? `Next chapters (${chapters.length})`
+      : "Next chapters";
+  const toggleLabel = expanded
+    ? chapters.length > 0
+      ? "Hide chapters"
+      : "Hide"
+    : chapters.length > 0
+      ? "Show chapters"
+      : "Details";
 
   return (
     <section
       data-testid="today-next-chapters"
       className="min-w-0 border-t border-border-subtle pt-5"
     >
-      <div
-        className={
-          compact
-            ? "flex flex-wrap items-center justify-between gap-2"
-            : "mb-1 flex flex-wrap items-baseline justify-between gap-2"
-        }
-      >
-        <h2 className="text-base font-semibold text-ink-primary">
-          Next chapters
-        </h2>
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h2 className="text-base font-semibold text-ink-primary">
+            {heading}
+          </h2>
           <StatusDot tone={statusTone} label={statusText} />
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            data-testid="chapter-preparation-toggle"
-            aria-pressed={enabled}
-            onClick={handleToggle}
-          >
-            {enabled ? "Automatic prep: On" : "Automatic prep: Off"}
-          </Button>
         </div>
-      </div>
-      {error && (
-        <p
-          role="alert"
-          data-testid="chapter-preparation-error"
-          className="mt-2 border-l-2 border-danger-fg bg-danger-subtle px-3 py-2 text-xs text-danger-fg"
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          data-testid="today-next-chapters-toggle"
+          aria-expanded={expanded}
+          aria-controls="today-next-chapters-panel"
+          onClick={() => setExpanded((open) => !open)}
         >
-          {error}
-        </p>
-      )}
-      {!compact && (
-        <p className="text-sm leading-relaxed text-ink-secondary">
-          Materialize their concepts before they can be scheduled.{" "}
-          {status?.costNotice ?? DEFAULT_COST_NOTICE}
-        </p>
-      )}
-      {!compact && failures.length > 0 && (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-l-2 border-warning-border bg-warning-subtle px-3 py-2 text-xs text-ink-secondary">
-          <span data-testid="chapter-preparation-failures">
-            {failures.length} chapter{failures.length === 1 ? "" : "s"} could not
-            be prepared yet. Automatic retry backs off; manual retry skips the
-            wait.
-          </span>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            data-testid="chapter-preparation-retry"
-            disabled={busy}
-            onClick={() => handleRetry()}
-          >
-            Retry preparation
-          </Button>
-        </div>
-      )}
-      {!compact && (
-      <ul className="mt-2 flex flex-col divide-y divide-border-subtle border-y border-border-subtle">
+          {toggleLabel}
+        </Button>
+      </div>
+      {expanded && (
+        <div
+          id="today-next-chapters-panel"
+          className="mt-2 min-w-0"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-testid="chapter-preparation-toggle"
+              aria-pressed={enabled}
+              onClick={handleToggle}
+            >
+              {enabled ? "Automatic prep: On" : "Automatic prep: Off"}
+            </Button>
+          </div>
+          {error && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-l-2 border-danger-fg bg-danger-subtle px-3 py-2 text-xs text-danger-fg">
+              <p role="alert" data-testid="chapter-preparation-error" className="m-0">
+                {error}
+              </p>
+              {failures.length === 0 && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  data-testid="chapter-preparation-retry"
+                  disabled={busy}
+                  onClick={() => handleRetry()}
+                >
+                  Retry preparation
+                </Button>
+              )}
+            </div>
+          )}
+          {!compact && (
+            <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
+              Materialize their concepts before they can be scheduled.
+              {telemetry ? ` ${costNotice}` : ""}
+            </p>
+          )}
+          {!compact && failures.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-l-2 border-warning-border bg-warning-subtle px-3 py-2 text-xs text-ink-secondary">
+              <span data-testid="chapter-preparation-failures">
+                {failures.length} chapter{failures.length === 1 ? "" : "s"} could not
+                be prepared yet. Automatic retry backs off; manual retry skips the
+                wait.
+              </span>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid="chapter-preparation-retry"
+                disabled={busy}
+                onClick={() => handleRetry()}
+              >
+                Retry preparation
+              </Button>
+            </div>
+          )}
+          {!compact && (
+          <ul className="mt-2 flex flex-col divide-y divide-border-subtle border-y border-border-subtle">
         {chapters.map((chapter) => {
           const candidate = statusByChapter.get(chapter.chapterId);
           const label = statusLabel(candidate);
@@ -526,6 +567,8 @@ export function NextChapters({
           </li>
         ))}
       </ul>
+          )}
+        </div>
       )}
     </section>
   );

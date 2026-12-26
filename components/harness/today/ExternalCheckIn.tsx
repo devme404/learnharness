@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type {
   ExternalChapterAction,
   ExternalSyncPrompt,
@@ -49,6 +50,7 @@ export function ExternalCheckIn({
   deferredChapterIds,
   onNoteChange,
   onAction,
+  telemetry = false,
 }: {
   pendingChapters: ExternalSyncPrompt["pendingChapters"];
   lectureChoices?: LectureChoice[];
@@ -59,7 +61,11 @@ export function ExternalCheckIn({
   deferredChapterIds: ReadonlySet<string>;
   onNoteChange: (chapterId: string, value: string) => void;
   onAction: (chapterId: string, action: ExternalChapterAction) => void;
+  telemetry?: boolean;
 }) {
+  const [openNoteIds, setOpenNoteIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const pending = Array.isArray(pendingChapters) ? pendingChapters : [];
   const choices = validChoices(lectureChoices);
   if (pending.length === 0 && choices.length === 0) return null;
@@ -72,6 +78,9 @@ export function ExternalCheckIn({
   const renderPendingRow = (chapter: ExternalSyncPrompt["pendingChapters"][number]) => {
     const due = dueState(chapter.targetDate ?? "");
     const deferred = deferredChapterIds.has(chapter.chapterId);
+    const noteOpen =
+      openNoteIds.has(chapter.chapterId) ||
+      Boolean(exceptionNotes[chapter.chapterId]?.trim());
     return (
       <li
         key={chapter.chapterId}
@@ -104,17 +113,19 @@ export function ExternalCheckIn({
             </p>
           </div>
         </div>
-        <input
-          type="text"
-          aria-label={`Exception note for ${chapter.title}`}
-          data-testid={`external-note-${chapter.chapterId}`}
-          value={exceptionNotes[chapter.chapterId] ?? ""}
-          onChange={(event) =>
-            onNoteChange(chapter.chapterId, event.target.value)
-          }
-          placeholder="Optional note (e.g. skipped proof)…"
-          className="h-7 w-full min-w-0 rounded-control border border-border-subtle bg-surface-canvas px-2 text-sm text-ink-primary outline-none focus:border-accent-border"
-        />
+        {noteOpen && (
+          <input
+            type="text"
+            aria-label={`Exception note for ${chapter.title}`}
+            data-testid={`external-note-${chapter.chapterId}`}
+            value={exceptionNotes[chapter.chapterId] ?? ""}
+            onChange={(event) =>
+              onNoteChange(chapter.chapterId, event.target.value)
+            }
+            placeholder="Optional note (e.g. skipped proof)…"
+            className="h-7 w-full min-w-0 rounded-control border border-border-subtle bg-surface-canvas px-2 text-sm text-ink-primary outline-none focus:border-accent-border"
+          />
+        )}
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
             type="button"
@@ -162,6 +173,27 @@ export function ExternalCheckIn({
             onClick={() => onAction(chapter.chapterId, "skip")}
           >
             Not covered
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="h-auto min-h-6 max-w-full whitespace-normal py-1 text-left"
+            data-testid={`external-note-toggle-${chapter.chapterId}`}
+            aria-expanded={noteOpen}
+            onClick={() =>
+              setOpenNoteIds((prev) => {
+                const next = new Set(prev);
+                if (next.has(chapter.chapterId)) {
+                  next.delete(chapter.chapterId);
+                } else {
+                  next.add(chapter.chapterId);
+                }
+                return next;
+              })
+            }
+          >
+            {openNoteIds.has(chapter.chapterId) ? "Hide note" : "Add note"}
           </Button>
         </div>
         {deferred && (
@@ -243,11 +275,9 @@ export function ExternalCheckIn({
         data-testid="external-coverage-guide"
         className="text-sm leading-relaxed text-ink-secondary"
       >
-        Coverage choices never mark the chapter done or demonstrate mastery.{" "}
-        Study with Dtudy still teaches and practices it normally.{" "}
-        Test first checks what you already know.{" "}
-        Not covered hides this prompt for today only and keeps the lesson.{" "}
-        Keep for later leaves it pending.
+        {telemetry
+          ? "Coverage choices never mark the chapter done or demonstrate mastery. Study with Dtudy still teaches and practices it normally. Test first checks what you already know. Not covered hides this prompt for today only and keeps the lesson. Keep for later leaves it pending."
+          : "Confirm what class has covered to shape today's plan."}
       </p>
       {pending.length > 0 && message && (
         <p className="mt-1 text-xs text-ink-tertiary">{message}</p>
@@ -278,7 +308,6 @@ export function ExternalCheckIn({
         >
           <details
             data-testid="external-choices-panel"
-            open={pending.length === 0}
             className="min-w-0"
           >
             <summary className="w-fit cursor-pointer text-sm font-medium text-ink-primary">

@@ -26,7 +26,6 @@ import { LessonGaps } from "@/components/harness/today/LessonGaps";
 import { ExternalCheckIn } from "@/components/harness/today/ExternalCheckIn";
 import { NextChapters } from "@/components/harness/today/NextChapters";
 import { TriageBanner } from "@/components/harness/today/TriageBanner";
-import { ReviewRail } from "@/components/harness/today/ReviewRail";
 import { TodayFlashcards } from "@/components/flashcards/today-flashcards";
 import { MilestoneRail } from "@/components/harness/today/MilestoneRail";
 import { WeekRail, weekHasItems } from "@/components/harness/today/WeekRail";
@@ -233,6 +232,8 @@ export function TodayQueueHome({
 
   const [fetchedQueue, setFetchedQueue] = useState<TodayQueueData | null>(null);
   const [energyChoice, setEnergyChoice] = useState<EnergyLevel>("normal");
+  const [budgetEditorOpen, setBudgetEditorOpen] = useState(false);
+  const [extendPlanOpen, setExtendPlanOpen] = useState(false);
   const [loading, setLoading] = useState(controlledQueue === undefined);
   const [busyChapterId, setBusyChapterId] = useState<string | null>(null);
   const [resolvedChapterDays, setResolvedChapterDays] = useState<
@@ -667,6 +668,9 @@ export function TodayQueueHome({
     () => findTodayContinueSession(chats ?? []),
     [chats],
   );
+  const activeSessions = continueChat
+    ? activeProgressRows.filter((row) => row.chatId !== continueChat.id)
+    : activeProgressRows;
   const continueCourseName = continueChat
     ? resolveCourseName(
         continueChat.learningContext?.courseId,
@@ -999,13 +1003,11 @@ export function TodayQueueHome({
   const showBudget = Boolean(activeQueue);
   const showEnergy = Boolean(activeQueue && hasItems);
   const showMilestones = milestones.length > 0 || forecastIncomplete;
-  const showReviews = hasItems;
   const showActions = showQuickAskAction || showScheduleAction;
   const showRail =
     showBudget ||
     showEnergy ||
     showMilestones ||
-    showReviews ||
     hasWeek ||
     showCodeDefense ||
     showActions;
@@ -1066,7 +1068,7 @@ export function TodayQueueHome({
 
           {!loading && progress && (
             <ActiveSessions
-              active={activeProgressRows}
+              active={activeSessions}
               courseName={courseName}
             />
           )}
@@ -1181,6 +1183,7 @@ export function TodayQueueHome({
             <ContinuationPreview
               continuation={activeQueue?.continuation}
               courseName={courseName}
+              telemetry={telemetry}
             />
           )}
 
@@ -1195,6 +1198,7 @@ export function TodayQueueHome({
             <NextChapters
               chapters={activeQueue?.nextChapters ?? []}
               courseName={courseName}
+              telemetry={telemetry}
             />
           )}
 
@@ -1213,6 +1217,7 @@ export function TodayQueueHome({
               onAction={(chapterId, action) =>
                 void handleExternalAction(chapterId, action)
               }
+              telemetry={telemetry}
             />
           )}
 
@@ -1335,35 +1340,85 @@ export function TodayQueueHome({
                     {budgetExplanation}
                   </p>
                 )}
-                {progress && (
-                  <ProgressAccounting
-                    progress={progress}
-                    remainingMinutes={remainingAfterPlans}
-                    unallocatedMinutes={
-                      hasContinuationBudget
-                        ? continuationUnallocatedMinutes
-                        : undefined
-                    }
+                {progress &&
+                  (telemetry ? (
+                    <div className="mt-3 border-t border-border-subtle pt-3">
+                      <ProgressAccounting
+                        progress={progress}
+                        remainingMinutes={remainingAfterPlans}
+                        unallocatedMinutes={
+                          hasContinuationBudget
+                            ? continuationUnallocatedMinutes
+                            : undefined
+                        }
+                        telemetry
+                      />
+                    </div>
+                  ) : (
+                    <details
+                      data-testid="today-progress-details"
+                      className="mt-3 border-t border-border-subtle pt-3"
+                    >
+                      <summary className="w-fit cursor-pointer text-xs font-medium text-ink-secondary">
+                        Details
+                      </summary>
+                      <ProgressAccounting
+                        progress={progress}
+                        remainingMinutes={remainingAfterPlans}
+                        unallocatedMinutes={
+                          hasContinuationBudget
+                            ? continuationUnallocatedMinutes
+                            : undefined
+                        }
+                      />
+                    </details>
+                  ))}
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    data-testid="today-budget-editor-toggle"
+                    aria-expanded={budgetEditorOpen}
+                    onClick={() => setBudgetEditorOpen((open) => !open)}
+                  >
+                    Edit budget
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    data-testid="today-extend-plan-toggle"
+                    aria-expanded={extendPlanOpen}
+                    onClick={() => setExtendPlanOpen((open) => !open)}
+                  >
+                    + Add time
+                  </Button>
+                </div>
+                {budgetEditorOpen && (
+                  <BudgetEditor
+                    termDefaultMinutes={termDefaultMinutes}
+                    termId={budgetTermId}
+                    termName={budgetTermName}
+                    todayOverrideMinutes={todayOverrideMinutes}
+                    fallbackBudgetMinutes={fallbackBudgetMinutes}
+                    onSave={handleBudgetSave}
                   />
                 )}
-                <BudgetEditor
-                  termDefaultMinutes={termDefaultMinutes}
-                  termId={budgetTermId}
-                  termName={budgetTermName}
-                  todayOverrideMinutes={todayOverrideMinutes}
-                  fallbackBudgetMinutes={fallbackBudgetMinutes}
-                  onSave={handleBudgetSave}
-                />
-                <p className="mt-2 text-xs text-ink-tertiary">
-                  Planned estimate — not measured.
-                </p>
-                <ExtendPlan
-                  courseOptions={courseOptions}
-                  initialCourseId={progress?.courseId}
-                  initialPreference={progress?.preference}
-                  pendingItemCount={items.length}
-                  onApplied={refreshAfterExtend}
-                />
+                {telemetry && (
+                  <p className="mt-2 text-xs text-ink-tertiary">
+                    Planned estimate — not measured.
+                  </p>
+                )}
+                {extendPlanOpen && (
+                  <ExtendPlan
+                    courseOptions={courseOptions}
+                    initialCourseId={progress?.courseId}
+                    initialPreference={progress?.preference}
+                    pendingItemCount={items.length}
+                    onApplied={refreshAfterExtend}
+                  />
+                )}
               </section>
             )}
 
@@ -1408,16 +1463,6 @@ export function TodayQueueHome({
                 telemetry={telemetry}
                 forecastIncomplete={forecastIncomplete}
                 onOpenNegotiate={onOpenNegotiate}
-              />
-            )}
-
-            {showReviews && (
-              <ReviewRail
-                items={items}
-                courseName={courseName}
-                chapterName={chapterName}
-                telemetry={telemetry}
-                onStartItem={onStartItem}
               />
             )}
 
