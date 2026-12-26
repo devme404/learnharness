@@ -15,8 +15,8 @@ import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
  * the chat view's overlay, so the shell can later morph chat → question
  * without remounting).
  *
- * Corner-radius math (concentric with the shell): shell rounded-overlay (16px) −
- * row padding p-1.5 (6px) = button rounded-card = 25% of the 40px button.
+ * Corner-radius math (concentric with the shell): shell rounded-2xl (16px) −
+ * row padding p-1.5 (6px) = button rounded-[10px] = 25% of the 40px button.
  */
 /** What one Enter press does, in precedence order: stop a busy stream,
  *  otherwise send the message, otherwise — practice sessions only — fire
@@ -221,7 +221,7 @@ export function Composer({
 				}}
 				placeholder={placeholder}
 				autoFocus={autoFocus}
-				className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 font-ui outline-none placeholder:text-muted-foreground"
+				className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 			/>
 			<AttachFilesButton editorRef={editorRef} />
 			{/* The button follows the text (owner report 2026-10-03): while
@@ -243,7 +243,7 @@ export function Composer({
 						type="submit"
 						data-testid="next-problem-button"
 						aria-label="Next problem"
-						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-card bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
+						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
 					>
 						Next problem
 						<ArrowRightIcon className="size-4" />
@@ -254,10 +254,10 @@ export function Composer({
 						aria-label={busy && !canSend ? "Stop" : sendLabel}
 						disabled={starting || (!busy && !canSend)}
 						className={cn(
-							"flex size-10 shrink-0 items-center justify-center rounded-card transition-colors",
+							"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
 							busy && !canSend
-								? "bg-surface-hover text-ink-primary hover:bg-surface-active"
-								: "bg-primary text-primary-foreground hover:opacity-90 disabled:bg-surface-hover disabled:text-ink-tertiary disabled:opacity-100",
+								? "bg-secondary text-foreground hover:bg-accent"
+								: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
 						)}
 					>
 						{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
