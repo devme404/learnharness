@@ -523,7 +523,7 @@ export function CoursesChapterList({
                         }`
                       : ""}
                   </span>
-                  {progress.readyToMarkDone ? (
+                  {!isCompleted && progress.readyToMarkDone ? (
                     <span data-testid={`chapter-ready-${chapter.chapterId}`}>
                       <StatusDot tone="success" label="Ready to mark done" />
                     </span>

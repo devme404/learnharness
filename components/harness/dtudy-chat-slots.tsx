@@ -187,25 +187,21 @@ export function useDtudySessionLifecycle({
 	}, []);
 
 	// `section_summary` writes epistemic events keyed by chat id (not a chat
-	// message marker). Hydrate the dedup flag from the recent-summaries API so a
+	// message marker). Hydrate the dedup flag from the exact per-chat check so a
 	// reloaded session does not ask for the same recall summary twice.
 	useEffect(() => {
+		if (kind !== "teach" && kind !== "practice") return;
 		let cancelled = false;
 		const checkExistingSummary = async () => {
 			try {
-				const res = await fetch("/api/reading/summarize?limit=200", { cache: "no-store" });
+				const res = await fetch(
+					`/api/reading/summarize?chatId=${encodeURIComponent(chatId)}`,
+					{ cache: "no-store" },
+				);
 				if (!res.ok) return;
-				const body = (await res.json()) as { summaries?: Array<{ eventId?: unknown }> };
-				if (cancelled || !Array.isArray(body.summaries)) return;
-				const prefix = `section_summary:${chatId}:`;
-				if (
-					body.summaries.some(
-						(entry) =>
-							typeof entry?.eventId === "string" && entry.eventId.startsWith(prefix),
-					)
-				) {
-					setRecallSummarySubmitted(true);
-				}
+				const body = (await res.json()) as { submitted?: unknown };
+				if (cancelled) return;
+				if (body.submitted === true) setRecallSummarySubmitted(true);
 			} catch {
 				/* keep the local submission state */
 			}
@@ -214,7 +210,7 @@ export function useDtudySessionLifecycle({
 		return () => {
 			cancelled = true;
 		};
-	}, [chatId]);
+	}, [chatId, kind]);
 
 	// On a reloaded completed practice session, ask whether it belongs to an
 	// active diagnostic run so the banner can offer the next batch.

@@ -872,3 +872,64 @@ describe("DtudyCompletedSessionBanner — auto-completion and progress", () => {
 		}
 	});
 });
+
+describe("recall summary exact per-chat hydration", () => {
+	it("finds a chat summary beyond 200 events and serves GET ?chatId=", async () => {
+		const { stores } = await import("../src/server/stores.ts");
+		const { hasReadingSummaryForChat } = await import(
+			"../src/server/queue-service.ts"
+		);
+		const readingRoute = await import(
+			"../app/api/reading/summarize/route.ts"
+		);
+		try {
+			const chatId = "chat_recall_beyond_200";
+			assert.equal(hasReadingSummaryForChat(chatId), false);
+			const filler = Array.from({ length: 220 }, (_, index) => ({
+				eventId: `section_summary:other_${index}:n_${index}:2026-01-01`,
+				timestamp: "2026-01-01T00:00:00.000Z",
+				courseId: "course_recall",
+				sourceKind: "section_summary" as const,
+				nodeId: `n_other_${index}`,
+				status: "demonstrated" as const,
+				tierEvaluated: 1 as const,
+				directAttempt: true,
+				hintRung: 0 as const,
+			}));
+			stores.epistemicStore.appendEvents([
+				...filler,
+				{
+					eventId: `section_summary:${chatId}:n_target:2026-01-02`,
+					timestamp: "2026-01-02T00:00:00.000Z",
+					courseId: "course_recall",
+					sourceKind: "section_summary",
+					nodeId: "n_target",
+					status: "demonstrated",
+					tierEvaluated: 1,
+					directAttempt: true,
+					hintRung: 0 as const,
+				},
+			]);
+			assert.equal(hasReadingSummaryForChat(chatId), true);
+			assert.equal(hasReadingSummaryForChat("chat_missing"), false);
+
+			const foundRes = await readingRoute.GET(
+				new Request(
+					`http://test/api/reading/summarize?chatId=${encodeURIComponent(chatId)}`,
+				),
+			);
+			assert.equal(foundRes.status, 200);
+			assert.deepEqual(await foundRes.json(), { submitted: true });
+
+			const missingRes = await readingRoute.GET(
+				new Request(
+					"http://test/api/reading/summarize?chatId=chat_missing",
+				),
+			);
+			assert.equal(missingRes.status, 200);
+			assert.deepEqual(await missingRes.json(), { submitted: false });
+		} finally {
+			await stores.derivedIndex.close();
+		}
+	});
+});

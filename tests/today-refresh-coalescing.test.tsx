@@ -452,6 +452,52 @@ describe("Today/Home refresh coalescing", () => {
     assert.doesNotMatch(container.textContent ?? "", /HOME_STALE/);
   });
 
+  it("preserves the selected energy scope across Home refreshes", async () => {
+    const { queueRequests, allQueueUrls } = installQueueFetch();
+    const events = makeEventSource();
+    const container = await mount(
+      wrapHome(<Home initialConfigured initialQueue={queueWith("SEED") as never} />, events),
+    );
+    await flush(5);
+    assert.equal(allQueueUrls.length, 0, "seeded Home waits for an event or action");
+
+    const low = container.querySelector(
+      '[data-testid="energy-low"]',
+    ) as HTMLButtonElement | null;
+    assert.ok(low);
+    await act(async () => {
+      low!.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+    await flush();
+    assert.equal(allQueueUrls.length, 1, "energy change issues exactly one queue request");
+    assert.match(allQueueUrls[0]!, /energyLevel=low/);
+    await act(async () => {
+      queueRequests.shift()!.resolve(Response.json(queueWith("LOW_SCOPE")));
+      await Promise.resolve();
+    });
+    await flush();
+    assert.match(container.textContent ?? "", /LOW_SCOPE/);
+
+    await act(async () => {
+      events.emit("queue-changed", {});
+      await Promise.resolve();
+    });
+    await flush();
+    assert.equal(allQueueUrls.length, 2, "SSE refresh issues one queue request");
+    assert.match(
+      allQueueUrls[1]!,
+      /energyLevel=low/,
+      "SSE refresh preserves the selected energy scope",
+    );
+    await act(async () => {
+      queueRequests.shift()!.resolve(Response.json(queueWith("LOW_REFRESH")));
+      await Promise.resolve();
+    });
+    await flush();
+    assert.match(container.textContent ?? "", /LOW_REFRESH/);
+  });
+
   it("coalesces NextChapters event bursts and performs one trailing read", async () => {
     const requests: Array<{
       method?: string;

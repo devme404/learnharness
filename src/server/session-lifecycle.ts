@@ -291,6 +291,44 @@ export async function completeChatSession(
 					autoCompleted.find(
 						(info) => info.chapterId === learningContext.chapterId,
 					) ?? autoCompleted[0];
+				if (!autoCompletedChapter) {
+					const state = curriculumStore.readState();
+					const chapter = state.chapters.find(
+						(candidate) =>
+							candidate.courseId === learningContext.courseId &&
+							candidate.chapterId === learningContext.chapterId,
+					);
+					const course = state.courses.find(
+						(candidate) => candidate.courseId === learningContext.courseId,
+					);
+					const completedAtMs = chapter?.completedAt
+						? Date.parse(chapter.completedAt)
+						: Number.NaN;
+					const sessionCreatedMs = Date.parse(record.createdAt);
+					if (
+						chapter &&
+						chapter.completionSource === "auto" &&
+						Number.isFinite(completedAtMs) &&
+						Number.isFinite(sessionCreatedMs) &&
+						completedAtMs >= sessionCreatedMs
+					) {
+						const nextChapter = course?.currentChapterId
+							? state.chapters.find(
+									(candidate) =>
+										candidate.courseId === course.courseId &&
+										candidate.chapterId === course.currentChapterId &&
+										candidate.order > chapter.order,
+								)
+							: undefined;
+						autoCompletedChapter = {
+							courseId: chapter.courseId,
+							chapterId: chapter.chapterId,
+							chapterTitle: chapter.title,
+							nextChapterId: nextChapter?.chapterId ?? null,
+							nextChapterTitle: nextChapter?.title ?? null,
+						};
+					}
+				}
 			} catch (err) {
 				console.error(`[chat ${chatId}] chapter progress read failed:`, err);
 			}

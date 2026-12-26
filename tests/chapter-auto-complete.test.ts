@@ -367,4 +367,104 @@ describe("reconcileAutoChapterCompletion", () => {
 			undefined,
 		);
 	});
+	it("preserves autoCompletedChapter in completeChatSession when turn-time sync already completed the chapter", async () => {
+		const courseId = uid("course_sync_complete");
+		const ch1 = uid("ch1");
+		const ch2 = uid("ch2");
+		const n1 = uid("n1");
+		const n2 = uid("n2");
+		seedCourse({
+			courseId,
+			currentChapterId: ch1,
+			chapters: [
+				chapter(courseId, ch1, 1, [n1]),
+				chapter(courseId, ch2, 2, [n2]),
+			],
+			nodes: [scopedNode(n1, [courseId]), scopedNode(n2, [courseId])],
+		});
+
+		const chat = stores.chatStore.createChat("Sync then complete", undefined, {
+			courseId,
+			chapterId: ch1,
+			targetNodeIds: [n1],
+			source: "chapter",
+		});
+		const messages: LhMessage[] = [
+			newGraphContextMessage(
+				[{ id: n1, name: `Node ${n1}`, statement: `Statement ${n1}` }],
+				[],
+			) as LhMessage,
+			{
+				id: "m_quiz",
+				role: "assistant",
+				content: [
+					{
+						type: "toolCall",
+						id: "call_quiz",
+						name: "quiz",
+						arguments: { question: "Apply it?", type: "apply", nodeId: n1 },
+					},
+				],
+				timestamp: Date.now(),
+				stopReason: "toolUse",
+				api: "faux",
+				provider: "synthetic",
+				model: "synthetic-test",
+				usage: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				},
+			} as LhMessage,
+			{
+				id: "m_result",
+				role: "toolResult",
+				toolCallId: "call_quiz",
+				toolName: "quiz",
+				content: [{ type: "text", text: "{}" }],
+				details: { correct: true, confidence: 100 },
+				isError: false,
+				timestamp: Date.now(),
+			} as LhMessage,
+		];
+		stores.chatStore.saveMessages(chat.id, messages);
+
+		const sync = await syncChatEpistemicEvents(
+			{
+				chatStore: stores.chatStore,
+				graphStore: stores.graphStore,
+				epistemicStore: stores.epistemicStore,
+				curriculumStore: stores.curriculumStore,
+			},
+			chat.id,
+		);
+		assert.ok(sync.appendedEvents >= 1, "the quiz event was appended");
+		const syncedState = stores.curriculumStore.readState();
+		assert.equal(
+			syncedState.chapters.find((ch) => ch.chapterId === ch1)!.completionSource,
+			"auto",
+		);
+		assert.equal(
+			syncedState.courses.find((c) => c.courseId === courseId)!.currentChapterId,
+			ch2,
+		);
+
+		const result = await completeChatSession(chat.id, {
+			nowIso: new Date().toISOString(),
+			skipExtraction: true,
+		});
+		assert.equal(result.ok, true);
+		if (!result.ok) return;
+		assert.deepEqual(result.autoCompletedChapter, {
+			courseId,
+			chapterId: ch1,
+			chapterTitle: `Chapter ${ch1}`,
+			nextChapterId: ch2,
+			nextChapterTitle: `Chapter ${ch2}`,
+		});
+	});
+
 });

@@ -8,6 +8,7 @@
  */
 
 import {
+	buildDiagnosticEvidenceSummary,
 	buildExternalCoverageEvents,
 	applySchedulePatch,
 	DEFAULT_DAILY_BUDGET_MINUTES,
@@ -69,6 +70,7 @@ import type {
 	HypergraphStore,
 	SettingsStore,
 } from "../core/ports.ts";
+import type { DiagnosticStore } from "../store/diagnostics.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import {
@@ -148,6 +150,7 @@ export interface QueueServiceDeps {
 	readPracticeTiming?: (
 		chatId: string,
 	) => ReadonlyArray<{ activeMs: number; submitted: boolean }>;
+	diagnosticStore?: DiagnosticStore;
 	timeInputLoader?: (nowMs: number) => Promise<{
 		status: "ready" | "unavailable";
 		followConfirmed: boolean;
@@ -374,59 +377,85 @@ function resolveDeps(deps: QueueServiceDeps = {}) {
 		runSubagentFn: deps.runSubagentFn,
 		evaluateReadingSummaryFn: deps.evaluateReadingSummaryFn,
 		readPracticeTiming: deps.readPracticeTiming ?? readPracticeTiming,
+		diagnosticStore:
+			deps.diagnosticStore ??
+			(stores as Partial<typeof stores>).diagnosticStore,
 		timeInputLoader: deps.timeInputLoader,
 	};
 }
 
-async function buildTodayDiagnosticPrompts(
-	activeCourses: ReadonlyArray<{ courseId: string }>,
+function buildTodayDiagnosticPrompts(
+	activeCourses: ReadonlyArray<{ courseId: string; title?: string }>,
+	loaded: {
+		chapters: ReadonlyArray<NaturalChapter>;
+		nodes: ReadonlyArray<ScopedGraphNode>;
+		tombstones: ReadonlyArray<TombstoneEntry>;
+		events: ReadonlyArray<EpistemicEvent>;
+	},
 	resolved: ReturnType<typeof resolveDeps>,
 	nowMs: number,
-): Promise<TodayDiagnosticPrompt[]> {
+): TodayDiagnosticPrompt[] {
 	const prompts: TodayDiagnosticPrompt[] = [];
 	if (activeCourses.length === 0) return prompts;
-	let getDiagnosticOverview: typeof import("./diagnostic.ts").getDiagnosticOverview;
+	let diagnosticState: ReturnType<DiagnosticStore["read"]> | null = null;
 	try {
-		({ getDiagnosticOverview } = await import("./diagnostic.ts"));
+		const diagnosticStore =
+			resolved.diagnosticStore ??
+			(stores as Partial<typeof stores>).diagnosticStore;
+		diagnosticState = diagnosticStore?.read() ?? null;
 	} catch {
-		// An unavailable diagnostic service never blocks Today's queue.
-		return prompts;
+		// An unavailable diagnostic store skips active-batch prompts only.
+		diagnosticState = null;
 	}
 	for (const course of activeCourses) {
 		try {
-			const response = getDiagnosticOverview(
-				{ courseId: course.courseId, nowMs },
-				{
-					curriculumStore: resolved.curriculumStore,
-					graphStore: resolved.graphStore,
-					epistemicStore: resolved.epistemicStore,
-					chatStore: resolved.chatStore,
-				},
-			);
-			const overview = response.overview;
-			if (!overview) continue;
-			const run = overview.run;
-			if (run?.status === "active" && run.currentBatchIndex !== null) {
-				const batch = run.batches[run.currentBatchIndex];
+			const courseTitle = course.title?.trim() || course.courseId;
+			const courseState = diagnosticState?.courses[course.courseId];
+			const activeRun = courseState?.activeRunId
+				? courseState.runs.find(
+						(run) =>
+							run.runId === courseState.activeRunId && run.status === "active",
+					)
+				: undefined;
+			const batchIndex = activeRun?.currentBatchIndex ?? -1;
+			if (
+				activeRun &&
+				batchIndex >= 0 &&
+				batchIndex < activeRun.batches.length
+			) {
+				const batch = activeRun.batches[batchIndex];
 				if (batch && batch.status !== "completed" && batch.status !== "skipped") {
 					prompts.push({
 						kind: "active_batch",
-						courseId: overview.courseId,
-						courseTitle: overview.courseTitle,
+						courseId: course.courseId,
+						courseTitle,
 						label: "Resume diagnostic batch",
-						detail: `Batch ${run.currentBatchIndex + 1} of ${run.totalBatches}`,
+						detail: `Batch ${batchIndex + 1} of ${activeRun.batches.length}`,
 						...(batch.chatId ? { chatId: batch.chatId } : {}),
-						batchIndex: run.currentBatchIndex,
-						totalBatches: run.totalBatches,
+						batchIndex,
+						totalBatches: activeRun.batches.length,
 					});
 				}
 			}
-			const dueCount = overview.delayedRetestEntries.length;
+			const courseChapters = loaded.chapters.filter(
+				(chapter) => chapter.courseId === course.courseId,
+			);
+			const { delayedRetestEntries } = buildDiagnosticEvidenceSummary({
+				courseId: course.courseId,
+				chapters: courseChapters,
+				nodes: loaded.nodes,
+				events: loaded.events,
+				chats: [],
+				tombstones: loaded.tombstones,
+				skippedNodeIds: [],
+				nowMs,
+			});
+			const dueCount = delayedRetestEntries.length;
 			if (dueCount > 0) {
 				prompts.push({
 					kind: "delayed_retest",
-					courseId: overview.courseId,
-					courseTitle: overview.courseTitle,
+					courseId: course.courseId,
+					courseTitle,
 					label: "Retest delayed errors",
 					detail: `${dueCount} high-confidence miss${dueCount === 1 ? "" : "es"} ready`,
 					dueCount,
@@ -1690,8 +1719,14 @@ async function computeTodayQueue(
 		message: null,
 	};
 
-	const diagnosticPrompts = await buildTodayDiagnosticPrompts(
+	const diagnosticPrompts = buildTodayDiagnosticPrompts(
 		state.courses.filter((course) => course.lifecycle === "active"),
+		{
+			chapters: state.chapters,
+			nodes,
+			tombstones,
+			events,
+		},
 		resolved,
 		nowMs,
 	);
@@ -2961,4 +2996,18 @@ export function getRecentReadingSummaries(
 		.filter((ev) => ev.sourceKind === "section_summary")
 		.slice(-maxItems)
 		.reverse();
+}
+
+/** Exact per-chat recall-summary check for `GET /api/reading/summarize?chatId=`. */
+export function hasReadingSummaryForChat(
+	chatId: string,
+	deps: QueueServiceDeps = {},
+): boolean {
+	const trimmed = chatId.trim();
+	if (!trimmed) return false;
+	const { epistemicStore } = resolveDeps(deps);
+	const prefix = `section_summary:${trimmed}:`;
+	return epistemicStore
+		.readEvents()
+		.some((ev) => ev.sourceKind === "section_summary" && ev.eventId.startsWith(prefix));
 }

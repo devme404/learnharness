@@ -1,5 +1,6 @@
 import {
 	getRecentReadingSummaries,
+	hasReadingSummaryForChat,
 	QueueServiceError,
 	submitSectionReadingSummary,
 } from "@/src/server";
@@ -51,6 +52,10 @@ function optionalStringArray(
 
 export async function GET(req: Request) {
 	const url = new URL(req.url);
+	const chatId = url.searchParams.get("chatId")?.trim();
+	if (chatId) {
+		return Response.json({ submitted: hasReadingSummaryForChat(chatId) });
+	}
 	const rawLimit = Number(url.searchParams.get("limit"));
 	const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 20;
 	return Response.json({ summaries: getRecentReadingSummaries(limit) });

@@ -1271,4 +1271,92 @@ describe("Editorial Overhaul — CoursesWorkspace batch materialization", () => 
 		);
 		assert.deepEqual(nonReadRequests, [], "progress read writes nothing");
 	});
+	it("omits the ready badge on completed chapters while keeping it on incomplete ones", async () => {
+		const chapters = [
+			...cliChapters().map((chapter) =>
+				chapter.chapterId === "ch_batch_ready"
+					? {
+							...chapter,
+							completedAt: "2026-12-20T00:00:00.000Z",
+							completionSource: "auto" as const,
+						}
+					: chapter,
+			),
+			{
+				chapterId: "ch_batch_open",
+				courseId: "ee201",
+				order: 5,
+				title: "05 · Still open",
+				targetDate: "2026-12-18",
+				materializationStatus: "materialized" as const,
+				nodeIds: ["n_open"],
+				keyPoints: [],
+			},
+		];
+		const curriculum = batchCurriculum(chapters);
+		installBatchFetch(curriculum, {
+			progressChapters: {
+				ch_batch_ready: {
+					chapterId: "ch_batch_ready",
+					totalNodes: 2,
+					demonstratedNodes: 2,
+					externallyCoveredOnlyNodes: 0,
+					groundedNodes: 2,
+					unseenNodes: 0,
+					misconceptionNodes: 0,
+					percentDemonstrated: 100,
+					readyToMarkDone: true,
+					reasons: [],
+				},
+				ch_batch_open: {
+					chapterId: "ch_batch_open",
+					totalNodes: 2,
+					demonstratedNodes: 2,
+					externallyCoveredOnlyNodes: 0,
+					groundedNodes: 2,
+					unseenNodes: 0,
+					misconceptionNodes: 0,
+					percentDemonstrated: 100,
+					readyToMarkDone: true,
+					reasons: [],
+				},
+			},
+		});
+		await mountNode(
+			wrapApp(<CoursesWorkspace initialCurriculum={curriculum} />, {
+				telemetryMode: false,
+			}),
+		);
+		await flushAsync(4);
+		assert.ok(
+			document.querySelector('[data-testid="chapter-ready-ch_batch_open"]'),
+			"an incomplete chapter still shows the ready badge",
+		);
+		assert.equal(
+			document.querySelector('[data-testid="workspace-chapter-ch_batch_ready"]'),
+			null,
+			"completed chapters start hidden behind Show completed",
+		);
+
+		await clickEl('[data-testid="course-toggle-completed"]');
+		await flushAsync(4);
+		assert.ok(
+			document.querySelector('[data-testid="workspace-chapter-ch_batch_ready"]'),
+			"completed chapter is shown after toggling",
+		);
+		assert.ok(
+			document.querySelector('[data-testid="chapter-progress-ch_batch_ready"]'),
+			"completed chapter still renders its progress readout",
+		);
+		assert.equal(
+			document.querySelector('[data-testid="chapter-ready-ch_batch_ready"]'),
+			null,
+			"a completed chapter does not show Ready to mark done",
+		);
+		assert.ok(
+			document.querySelector('[data-testid="chapter-ready-ch_batch_open"]'),
+			"the incomplete chapter keeps its ready badge",
+		);
+	});
+
 });

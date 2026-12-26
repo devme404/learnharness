@@ -78,6 +78,10 @@ export function useTodayQueue(options: UseTodayQueueOptions): UseTodayQueueResul
 	const refreshScheduledRef = useRef(false);
 	const onQueueDataRef = useRef(onQueueData);
 	onQueueDataRef.current = onQueueData;
+	const activeEnergyRef = useRef<EnergyLevel | undefined>(energy);
+	useEffect(() => {
+		activeEnergyRef.current = energy;
+	}, [energy]);
 
 	const performQueueFetch = useCallback(
 		async (request: QueueRequest): Promise<boolean> => {
@@ -168,9 +172,10 @@ export function useTodayQueue(options: UseTodayQueueOptions): UseTodayQueueResul
 			if (initialQueue !== undefined && !expectedDay && !force) {
 				return Promise.resolve(true);
 			}
+			const requestEnergy = activeEnergyRef.current ?? energy;
 			return runQueueRequest({
 				expectedDay,
-				...(energy !== undefined ? { energy } : {}),
+				...(requestEnergy !== undefined ? { energy: requestEnergy } : {}),
 				throwOnError: true,
 			});
 		},
@@ -186,19 +191,22 @@ export function useTodayQueue(options: UseTodayQueueOptions): UseTodayQueueResul
 	}, [fetchQueue]);
 
 	const fetchQueueForEnergy = useCallback(
-		(nextEnergy: EnergyLevel): Promise<boolean> =>
-			runQueueRequest({
+		(nextEnergy: EnergyLevel): Promise<boolean> => {
+			activeEnergyRef.current = nextEnergy;
+			return runQueueRequest({
 				energy: nextEnergy,
 				throwOnError: false,
-			}),
+			});
+		},
 		[runQueueRequest],
 	);
 
 	const rolloverFetchQueue = useCallback(
 		async (expectedDay: string): Promise<void> => {
+			const requestEnergy = activeEnergyRef.current ?? energy;
 			await runQueueRequest({
 				expectedDay,
-				...(energy !== undefined ? { energy } : {}),
+				...(requestEnergy !== undefined ? { energy: requestEnergy } : {}),
 				throwOnError: true,
 			});
 		},
