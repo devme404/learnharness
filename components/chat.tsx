@@ -39,7 +39,6 @@ import { Separator } from "@/components/ui/separator";
 import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
-import { ChatSessionComposer } from "@/components/composer";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
@@ -77,30 +76,13 @@ import {
 	type ModelSlotName,
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
-import { timeAgo } from "@/components/sidebar-session-rows";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { FinishSessionDialog } from "@/components/session/finish-session-dialog";
-import { RecoverSkippedAnswer } from "@/components/session/recover-skipped-answer";
-import { SessionResumeCue, type SessionResumeTarget } from "@/components/session/session-resume-cue";
-import { onSettingsSaved } from "@/components/settings-signal";
-import { ArrowRightIcon, BookOpenIcon, CheckCircle2Icon, Code2Icon, DumbbellIcon, LockIcon, MessageCircleQuestionIcon, PanelRightIcon, SparklesIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
-import { ExamSimulationBar, type ExamItemTiming } from "@/components/harness/exam-simulation-bar";
-import {
-	SidecarPromoteCard,
-	extractPromoteCandidatesFromMessages,
-	type SidecarPromoteCandidate,
-} from "@/components/harness/sidecar-promote-card";
-import {
-	CodeDefenseDiffPane,
-	type CodeDefenseContext,
-} from "@/components/workspace/code-defense-diff-pane";
-import {
-	SessionStudioPanel,
-	type StudioTab,
-} from "@/components/workspace/session-studio-panel";
+import type { CodeDefenseContext } from "@/components/workspace/code-defense-diff-pane";
+import { useDtudySessionLifecycle, useDtudyExamSimulation, DtudyExamSimulationBar, useDtudyPracticeTimer, useDtudySidecar, useDtudyWorkspace, DtudyCodeDefensePane, DtudyStudioPanel, DtudySidecarSlots, DtudySkippedAnswerRecovery, DtudyCompletedSessionBanner, DtudyFinishSessionDialog, DtudyResumeCue, useDtudySkipControls, DtudyProblemSkipUndo, buildDtudyResumeTarget, useDtudySkippedAnswerRecovery, dtudyAssistantPartNode, DtudySessionHeader, DtudyComposerDock } from "@/components/harness/dtudy-chat-slots";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDockContent } from "./plugin-question-dock";
 import { PluginQuestionPart, pluginQuestionTranscript } from "./plugin-question-part";
@@ -127,7 +109,6 @@ import { PluginProblemSubmitted } from "./plugin-problem-submitted";
 import { readPluginProblemSubmission, pluginProblemById } from "@/src/core";
 import { ThinkingCard, ProblemCard, type PracticeThinkingData } from "@/components/practice-cards";
 import { GraphContextCard, type GraphContextData } from "@/components/graph-context-card";
-import { PageHeader } from "@/components/page-header";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginPageActionContext, type PluginSessionViewInput } from "@/src/core";
@@ -136,7 +117,6 @@ import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsag
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
 import { transcriptStepDividers, type TranscriptPartDisplay } from "./transcript-step-dividers";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
-import { SessionHeader } from "@/components/session/session-header";
 import { PendingTurnIndicator, SystemLine, TranscriptElementReporter, TranscriptStream } from "@/components/session/transcript-stream";
 import { DockOverlay, probeArrivalExpanded, revealArrival, shouldStampGeometryMute } from "@/components/session/composer-dock";
 import {
@@ -149,12 +129,10 @@ import { Button } from "@/components/ui/button";
 import {
 	activeProblemOf,
 	pendingQuestionOf,
-	problemDismissalUndoTargetOf,
 	malformedQuestionsOf,
 	dismissedAnswer,
 	endsInFailedTurn,
 	findPendingToolCall,
-	gradedQuizAnswersFromView,
 	phaseAt3,
 	phaseTimeline,
 	teachStepIndex,
@@ -162,10 +140,7 @@ import {
 	questionNeedsReveal,
 } from "@/src/core";
 import { ReadingThinkingField } from "@/components/reading-thinking";
-import { readPracticeBudgetMinutes, usePracticeStopwatch, type PracticeStopwatchController } from "@/components/practice-timer";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
-import { practiceMemberBudgetMinutes } from "@/src/core";
-import { buildPracticeReasoningCandidates } from "@/components/flashcards/candidate-source";
 
 /**
  * Width tokens (wave-5 reskin, owner decision): the teaching PROSE spans the
@@ -273,79 +248,6 @@ export function retryFailedResponse(
 
 /** useLayoutEffect that is silent during SSR (client components still render on the server in Next). */
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
-
-/** Plain learner text, never a custom marker or an image-bearing turn. */
-function plainLearnerAnswerText(message: LhMessage): string | null {
-	if ((message as { role?: string }).role !== "user") return null;
-	const content = (message as { content?: unknown }).content;
-	if (typeof content === "string") return content;
-	if (!Array.isArray(content)) return null;
-	let text = "";
-	for (const block of content) {
-		if (!block || typeof block !== "object") return null;
-		const part = block as { type?: unknown; text?: unknown };
-		if (part.type !== "text" || typeof part.text !== "string") return null;
-		text += part.text;
-	}
-	return text;
-}
-
-/** Host-side mount gate for historical recovery: a dismissed native problem
- * followed by non-empty plain learner text, not retracted by an Undo Skip. */
-function hasRecoverableSkippedAnswerText(messages: readonly LhMessage[]): boolean {
-	let awaitingProblemCallId: string | null = null;
-	for (const message of messages) {
-		const role = (message as { role?: string }).role;
-		if (role === "custom") {
-			const marker = message as { customType?: unknown; details?: unknown };
-			const details =
-				marker.details && typeof marker.details === "object"
-					? (marker.details as { problemCallId?: unknown })
-					: undefined;
-			const problemCallId =
-				typeof details?.problemCallId === "string" ? details.problemCallId : null;
-			if (marker.customType === "problem-dismissed") {
-				awaitingProblemCallId = problemCallId;
-			} else if (
-				marker.customType === "problem-dismissal-undone" &&
-				problemCallId !== null &&
-				problemCallId === awaitingProblemCallId
-			) {
-				awaitingProblemCallId = null;
-			}
-			continue;
-		}
-		if (role === "assistant" && awaitingProblemCallId !== null) {
-			const content = (message as { content?: unknown }).content;
-			if (!Array.isArray(content)) continue;
-			for (const block of content) {
-				if (!block || typeof block !== "object") continue;
-				const call = block as { type?: unknown; name?: unknown; arguments?: unknown };
-				if (call.type !== "toolCall") continue;
-				if (call.name === "problem") {
-					awaitingProblemCallId = null;
-					break;
-				}
-				if (call.name === "conclude") {
-					const outcome =
-						call.arguments && typeof call.arguments === "object"
-							? (call.arguments as { outcome?: unknown }).outcome
-							: undefined;
-					if (outcome !== "dismissed") {
-						awaitingProblemCallId = null;
-						break;
-					}
-				}
-			}
-			continue;
-		}
-		if (role === "user" && awaitingProblemCallId !== null) {
-			const text = plainLearnerAnswerText(message);
-			if (text !== null && text.trim().length > 0) return true;
-		}
-	}
-	return false;
-}
 
 /**
  * The teaching session. All chat state lives in useChat; the server persists
@@ -499,69 +401,12 @@ export function Chat({
 	// record poll that adopts at settle if the stream can't attach.
 	const [turnInFlight, setTurnInFlight] = useState(initiallyInFlight ?? false);
 
-	// SESSION LIFECYCLE (owner, 2026-12-12): the completion stamp, the
-	// session's own settings (pace override), the learner's global pace,
-	// and the finish dialog's state. `syncFromServer` keeps the first two
-	// honest with the record; the agent section's save signal refreshes
-	// the global pace.
-	const [completedAt, setCompletedAt] = useState<string | null>(initialCompletedAt ?? null);
-	// Live completion seeds come from the current native history, so a practice
-	// session finished in this tab surfaces its saved reviewCard without a
-	// reload (the server page only computes the initial mount seed). Pure scan:
-	// no extra model requests; exam/restricted gates stay at the transcript edge.
-	const resolvedKeyConditions = useMemo(() => {
-		if (kind !== "practice" || !completedAt) return keyConditions;
-		const liveSeeds = buildPracticeReasoningCandidates(nativeMessages, { sessionId: chatId });
-		return liveSeeds.length > 0 ? liveSeeds : keyConditions;
-	}, [keyConditions, kind, completedAt, nativeMessages, chatId]);
-	const [chatSettings, setChatSettings] = useState<ChatSettings>(initialSettings ?? {});
-	const [defaultTeachingPace, setDefaultTeachingPace] = useState<TeachingPace>("standard");
-	const [finishOpen, setFinishOpen] = useState(false);
-	const [skippingProbe, setSkippingProbe] = useState(false);
-	const [completionNotice, setCompletionNotice] = useState<{ settledNodeIds: string[]; extractionStarted: boolean } | null>(null);
-	useEffect(() => {
-		let cancelled = false;
-		const readPace = async () => {
-			try {
-				const res = await fetch("/api/settings", { cache: "no-store" });
-				const body = (await res.json()) as { settings?: UserSettings | null };
-				if (cancelled) return;
-				setDefaultTeachingPace(resolveSettings(body.settings ?? null).agent.teachingPace);
-			} catch {
-				/* keep the factory default */
-			}
-		};
-		void readPace();
-		const unsubscribe = onSettingsSaved((section) => {
-			if (section === "agent") void readPace();
-		});
-		return () => {
-			cancelled = true;
-			unsubscribe();
-		};
-	}, []);
-	// The optimistic half of auto-reopen: a turn starting on a finished
-	// session clears the banner at once (the server clears the stamp in the
-	// same write-ahead that persists the message).
-	useEffect(() => {
-		if (status === "submitted" || status === "streaming") {
-			setCompletedAt((current) => (current === null ? current : null));
-			setCompletionNotice(null);
-		}
-	}, [status]);
-
-	// Cognitive Harness 2.0: Closed-book exam simulation & per-item timing.
-	const [examActive, setExamActive] = useState(false);
-	const [examSubmitted, setExamSubmitted] = useState(false);
-	const [examDurationMinutes, setExamDurationMinutes] = useState(30);
-	const [examStartedAtMs, setExamStartedAtMs] = useState<number | null>(null);
-	const [examTimings, setExamTimings] = useState<ExamItemTiming[]>([]);
-	const activeExamItemRef = useRef<{ id: string; label: string; startedAtMs: number } | null>(null);
-	const examShieldActive = examActive && !examSubmitted;
-	const [diffOpen, setDiffOpen] = useState(() => Boolean(codeDefenseContext));
-	const [diffUserToggled, setDiffUserToggled] = useState(false);
-	const [studioOpen, setStudioOpen] = useState(false);
-	const [studioTab, setStudioTab] = useState<StudioTab>("plan");
+	const dtudyCallbacks = useRef({ syncFromServer: async () => {}, attachToRunningTurn: () => {} });
+	const dtudyLifecycle = useDtudySessionLifecycle({
+		chatId, kind, messages, nativeMessages, status,
+		initialCompletedAt, initialSettings, keyConditions, callbacks: dtudyCallbacks,
+	});
+	const { completedAt, resolvedKeyConditions, finishOpen, setFinishOpen, skippingProbe, effectiveTeachingPace, handleChangePace, handleSkipProbe, handleReopen, practiceTimerRef, adoptRecord } = dtudyLifecycle;
 
 	// Session title: click-to-rename (owner, 2026-09-17). Clicking the header
 	// title opens edit mode with everything selected — typing replaces, arrows
@@ -664,7 +509,6 @@ export function Chat({
 	const [abortAsk, setAbortAsk] = useState<AbortMode | null>(null);
 	const abortAskRef = useRef<AbortMode | null>(null);
 	abortAskRef.current = abortAsk;
-	const practiceTimerRef = useRef<PracticeStopwatchController | null>(null);
 	const pluginAbortTarget = useRef<PluginQuestionDismissalTarget | null>(null);
 	const pluginDismissal = useRef({ canonicalMessages, reconciliation, stop, dismissPluginQuestion });
 	pluginDismissal.current = { canonicalMessages, reconciliation, stop, dismissPluginQuestion };
@@ -782,65 +626,15 @@ export function Chat({
 	// the gate the tools themselves read), not the projected view.
 	const activeProblem = activeProblemOf(nativeMessages);
 	const activeProblemOccurrence = activeProblemOccurrenceOf(nativeMessages);
-	/** A standard practice problem whose skip is still undoable (before the
-	 *  learner's next input, including after reload from the saved record). */
-	const skippedProblemUndo = problemDismissalUndoTargetOf(nativeMessages);
-	const [undoingSkippedProblem, setUndoingSkippedProblem] = useState(false);
 	const activeProblemRef = useRef(activeProblem);
 	activeProblemRef.current = activeProblem;
-	// The manual stopwatch is scoped to an exact native practice problem
-	// occurrence; plugin problems, exam simulation and completed sessions get
-	// no timer. Other learning-budget logic owns learningContext.budgetMinutes.
-	const practiceTimer = usePracticeStopwatch({
-		chatId,
-		problemCallId:
-			!examShieldActive && !completedAt && activeProblem && !activeProblem.pluginProblem
-				? activeProblem.toolCallId
-				: null,
-		budgetMinutes: practiceMemberBudgetMinutes({
-			activityRef,
-			messages: nativeMessages,
-			target: "active",
-			fallbackMinutes: readPracticeBudgetMinutes(learningContext),
-		}),
-	});
-	practiceTimerRef.current = practiceTimer;
+	const dtudyExam = useDtudyExamSimulation({ activeProblem, pending });
+	const { examActive, examShieldActive, handleToggleExam } = dtudyExam;
+	const practiceTimer = useDtudyPracticeTimer({ chatId, activeProblem, examShieldActive, completedAt, activityRef, nativeMessages, learningContext, practiceTimerRef });
 	// The real open loop: a pending question or active problem, in the same
 	// precedence the dock uses. The under-header cue only reveals itself when
 	// that dock is collapsed, obscured, or being read past.
-	const resumeTarget: SessionResumeTarget | null = pendingPlugin
-		? {
-			kind: "question",
-			key: `plugin:${pluginQuestionOccurrenceKey(pendingPlugin.occurrence)}`,
-			label: pendingPlugin.variant === "teach" && pendingPlugin.input.type === "check"
-				? "Unanswered check · waiting for you"
-				: "Unanswered question · waiting for you",
-			actionLabel: "Jump to question",
-		}
-		: unreadablePlugin
-			? {
-				kind: "question",
-				key: `plugin:${pluginQuestionOccurrenceKey(unreadablePlugin.occurrence)}`,
-				label: "Unanswered question · waiting for you",
-				actionLabel: "Jump to question",
-			}
-			: pending
-				? {
-					kind: "question",
-					key: `question:${pending.key}`,
-					label: pending.tool === "ask_user_question"
-						? "Unanswered question · waiting for you"
-						: "Unanswered check · waiting for you",
-					actionLabel: "Jump to question",
-				}
-				: activeProblem
-					? {
-						kind: "problem",
-						key: `problem:${activeProblem.pluginProblem?.problemId ?? activeProblem.toolCallId}`,
-						label: "Problem in progress · waiting for you",
-						actionLabel: "Jump to problem",
-					}
-					: null;
+	const resumeTarget = buildDtudyResumeTarget({ pendingPlugin, unreadablePlugin, pending, activeProblem });
 
 	const localStream = status === "submitted" || status === "streaming";
 	const busy = localStream || turnInFlight || reconciliation !== "ready";
@@ -868,6 +662,7 @@ export function Chat({
 		setTurnInFlight(true);
 		void resumeStream();
 	}, [resumeStream]);
+	dtudyCallbacks.current.attachToRunningTurn = attachToRunningTurn;
 
 	// The practice dock's send (ONE lane, owner 2026-10-05): POSTs the
 	// thinking against the ACTIVE problem — whether it claims an answer is
@@ -886,147 +681,8 @@ export function Chat({
 		[send],
 	);
 
-	// Track active exam item timing & sidecar candidate proposals.
-	const sidecarCandidates = useMemo(() => extractPromoteCandidatesFromMessages(messages), [messages]);
-	const sidecarKind: "free_explore" | "code_defense" | null =
-		kind === "free_explore" || kind === "code_defense"
-			? kind
-			: titleText.startsWith("Code Defense:")
-				? "code_defense"
-				: sidecarCandidates.length > 0
-					? "free_explore"
-					: null;
-
-	const readingDefaultNodeIds = useMemo(() => {
-		const ids = new Set<string>();
-		for (const msg of messages) {
-			for (const part of msg.parts) {
-				if (part.type === "data-graph-context" && part.data && typeof part.data === "object") {
-					const props = (part.data as { propositions?: Array<{ id?: unknown }> }).propositions;
-					if (Array.isArray(props)) {
-						for (const prop of props) {
-							if (typeof prop?.id === "string" && prop.id.trim()) ids.add(prop.id.trim());
-						}
-					}
-				} else if (part.type === "tool-quiz" && part.input && typeof part.input === "object") {
-					const nodeId = (part.input as { nodeId?: unknown }).nodeId;
-					if (typeof nodeId === "string" && nodeId.trim()) ids.add(nodeId.trim());
-				}
-			}
-		}
-		return [...ids];
-	}, [messages]);
-
-	const handleSidecarPromote = useCallback(
-		async (selected: SidecarPromoteCandidate[]) => {
-			if (!sidecarKind) return;
-			const res = await fetch("/api/graph/promote", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					chatId,
-					sessionKind: sidecarKind,
-					candidates: selected,
-				}),
-			});
-			if (!res.ok) {
-				const payload = (await res.json().catch(() => ({}))) as { error?: string };
-				throw new Error(payload.error || `Promotion failed (${res.status})`);
-			}
-		},
-		[chatId, sidecarKind],
-	);
-
-	const handleSidecarKeepAsRecord = useCallback(async () => {
-		// Local-only acknowledgment; knowledge graph remains unchanged.
-	}, []);
-
-	const currentExamItemKey = activeProblem
-		? activeProblem.toolCallId
-		: pending
-			? pending.toolCallId
-			: null;
-	const currentExamItemLabel = activeProblem
-		? ((activeProblem.input as { statement?: string })?.statement?.slice(0, 60) || "Practice problem")
-		: pending
-			? ((pending.input as { question?: string })?.question?.slice(0, 60) || "Question")
-			: null;
-
-	useEffect(() => {
-		if (!examShieldActive) return;
-		const now = Date.now();
-		const prev = activeExamItemRef.current;
-		if (prev && prev.id !== currentExamItemKey) {
-			const delta = Math.max(0, now - prev.startedAtMs);
-			setExamTimings((list) => {
-				const existingIdx = list.findIndex((x) => x.id === prev.id);
-				if (existingIdx !== -1) {
-					return list.map((x, idx) =>
-						idx === existingIdx ? { ...x, elapsedMs: x.elapsedMs + delta } : x,
-					);
-				}
-				return [...list, { id: prev.id, label: prev.label, elapsedMs: delta }];
-			});
-			activeExamItemRef.current = null;
-		}
-		if (currentExamItemKey && currentExamItemLabel && activeExamItemRef.current?.id !== currentExamItemKey) {
-			activeExamItemRef.current = {
-				id: currentExamItemKey,
-				label: currentExamItemLabel,
-				startedAtMs: now,
-			};
-		}
-	}, [examShieldActive, currentExamItemKey, currentExamItemLabel]);
-
-	const handleToggleExam = useCallback(
-		(next: boolean) => {
-			if (next) {
-				const now = Date.now();
-				setExamActive(true);
-				setExamSubmitted(false);
-				setExamStartedAtMs(now);
-				setExamTimings([]);
-				activeExamItemRef.current =
-					currentExamItemKey && currentExamItemLabel
-						? { id: currentExamItemKey, label: currentExamItemLabel, startedAtMs: now }
-						: null;
-			} else {
-				setExamActive(false);
-				setExamSubmitted(false);
-				setExamStartedAtMs(null);
-				setExamTimings([]);
-				activeExamItemRef.current = null;
-			}
-		},
-		[currentExamItemKey, currentExamItemLabel],
-	);
-
-	const handleSubmitExam = useCallback(() => {
-		const now = Date.now();
-		const prev = activeExamItemRef.current;
-		if (prev) {
-			const delta = Math.max(0, now - prev.startedAtMs);
-			setExamTimings((list) => {
-				const existingIdx = list.findIndex((x) => x.id === prev.id);
-				if (existingIdx !== -1) {
-					return list.map((x, idx) =>
-						idx === existingIdx ? { ...x, elapsedMs: x.elapsedMs + delta } : x,
-					);
-				}
-				return [...list, { id: prev.id, label: prev.label, elapsedMs: delta }];
-			});
-			activeExamItemRef.current = null;
-		}
-		setExamSubmitted(true);
-	}, []);
-
-	const handleResetExam = useCallback(() => {
-		setExamActive(false);
-		setExamSubmitted(false);
-		setExamStartedAtMs(null);
-		setExamTimings([]);
-		activeExamItemRef.current = null;
-	}, []);
+	const dtudySidecar = useDtudySidecar({ chatId, kind, titleText, messages });
+	const { sidecarKind } = dtudySidecar;
 
 	// Teach-phase checks: an OPTIONAL reveal gate (owner, 2026-12-12 —
 	// default OFF, so teach checks arrive open; Appearance → "Collapse
@@ -1403,43 +1059,6 @@ export function Chat({
 	// The shell stays mounted through composer, quiz and practice variants.
 	const sideDockAnchor = useCallback(() => sessionFindScopeRef.current?.querySelector<HTMLElement>("[data-attachment-composer]") ?? null, []);
 
-	/* THE DOCK SKIP (owner, 2026-12-12): "Skip & reply" / "Skip problem"
-	 * are the explicit, one-click exits the docs promised. They do exactly
-	 * what the Esc path does (silent dismissal of the question / problem;
-	 * mid-turn the running turn is also stopped), minus the confirmation —
-	 * Esc keeps its AbortTurnDialog as the anti-mis-touch rail. Focus moves
-	 * to the bare composer on the next frame so the learner can type at once. */
-	const skipPendingQuestion = useCallback(() => {
-		const p = pendingRef.current;
-		if (!p) return;
-		const question = (p.input as { question?: string } | null)?.question ?? "";
-		const reading = readingThinkingRef.current.trim() || undefined;
-		clearReadingThinking();
-		void closeSideThreadRef.current(); // its note lands after the skip
-		const answer = dismissedAnswer(toolQuestionKind(p.tool), question);
-		void dismissQuestion(p.toolCallId, reading ? { ...answer, readingThinking: reading } : answer, p.key);
-		if (busyRef.current) abortInFlightTurn();
-		requestAnimationFrame(() => composerInputRef.current?.focus());
-	}, [abortInFlightTurn, clearReadingThinking, dismissQuestion]);
-	const skipActiveProblem = useCallback(() => {
-		const problem = activeProblemRef.current;
-		if (!problem) return;
-		practiceTimerRef.current?.stop();
-		void dismissProblem(problem.toolCallId);
-		if (busyRef.current) abortInFlightTurn();
-		requestAnimationFrame(() => composerInputRef.current?.focus());
-	}, [abortInFlightTurn, dismissProblem]);
-	const undoSkipProblem = useCallback(async () => {
-		const target = skippedProblemUndo;
-		if (!target || undoingSkippedProblem) return;
-		setUndoingSkippedProblem(true);
-		try {
-			await undoProblemDismissal(target.problemCallId);
-		} finally {
-			setUndoingSkippedProblem(false);
-		}
-	}, [skippedProblemUndo, undoingSkippedProblem, undoProblemDismissal]);
-
 	// CITE (2026-10-31): selected tutor text → a citation chip in the
 	// composer, then its comment popover. The transcript's scroll element
 	// arrives late (StickToBottom attaches it), so it is reported up.
@@ -1563,6 +1182,8 @@ export function Chat({
 	sideThreadOpenRef.current = sideThread.state !== null;
 	const closeSideThreadRef = useRef(closeSideThread);
 	closeSideThreadRef.current = closeSideThread;
+	const dtudySkip = useDtudySkipControls({ nativeMessages, undoProblemDismissal, pendingRef, readingThinkingRef, clearReadingThinking, closeSideThreadRef, dismissQuestion, dismissProblem, busyRef, abortInFlightTurn, activeProblemRef, composerInputRef, practiceTimerRef });
+	const { skippedProblemUndo, skipPendingQuestion, skipActiveProblem } = dtudySkip;
 	const toggleQuestionThread = useCallback(() => {
 		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
 		if (revealDockedSideThread()) return;
@@ -1674,10 +1295,7 @@ export function Chat({
 		if (!record) return;
 		if (Array.isArray(record.turns)) setTurns(record.turns);
 		setPricing(record.pricing);
-		// Lifecycle truth rides the same read: the completion stamp and the
-		// session's own settings (a reopen, a pace write, a finish).
-		setCompletedAt(record.completedAt ?? null);
-		setChatSettings(record.settings ?? {});
+		adoptRecord(record);
 		// The continuation seam (contracts.ts protocol §4): a job result
 		// landing in the record leaves the agent owing a continuation — the
 		// record ENDS on un-consumed results, the dock owns no question, and
@@ -1686,98 +1304,8 @@ export function Chat({
 		// Current model truth also guards retained/live failures: canonical
 		// sync must never automatically replace a reply that failed to save.
 		continueIfOwed(record.messages);
-	}, [readRecord, continueIfOwed]);
-
-	// ── Session lifecycle handlers (owner, 2026-12-12) ─────────────────────
-	const effectiveTeachingPace: TeachingPace = chatSettings.teachingPace ?? defaultTeachingPace;
-
-	/** The pace write is PACE-ONLY (review fix): PATCH merges the one field
-	 *  into the saved settings, so it can never revert a model/thinking
-	 *  choice made in the composer's picker from a stale local snapshot. */
-	const handleChangePace = useCallback(
-		async (nextPace: TeachingPace) => {
-			const previous = chatSettings;
-			setChatSettings({ ...chatSettings, teachingPace: nextPace });
-			try {
-				const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/settings`, {
-					method: "PATCH",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ teachingPace: nextPace }),
-				});
-				if (!res.ok) {
-					setChatSettings(previous);
-					return;
-				}
-				const body = (await res.json().catch(() => null)) as { settings?: ChatSettings } | null;
-				if (body?.settings) setChatSettings(body.settings);
-			} catch {
-				setChatSettings(previous);
-			}
-		},
-		[chatId, chatSettings],
-	);
-
-	const handleSkipProbe = useCallback(async () => {
-		if (skippingProbe) return;
-		setSkippingProbe(true);
-		try {
-			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/skip-probe`, { method: "POST" });
-			if (!res.ok) return;
-			await syncFromServer();
-			// The server queued the handoff wake: attach to the teacher's turn.
-			attachToRunningTurn();
-		} catch {
-			/* the seam stays pending; a plain message still reaches the teacher */
-		} finally {
-			setSkippingProbe(false);
-		}
-	}, [attachToRunningTurn, chatId, skippingProbe, syncFromServer]);
-
-	const handleReopen = useCallback(async () => {
-		try {
-			const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/complete`, { method: "DELETE" });
-			if (!res.ok) return;
-			setCompletedAt(null);
-			setCompletionNotice(null);
-			await syncFromServer();
-		} catch {
-			/* transient */
-		}
-	}, [chatId, syncFromServer]);
-
-	const handleFinishCompleted = useCallback(
-		(result: { completedAt: string; settledNodeIds: string[]; extractionStarted: boolean }) => {
-			practiceTimerRef.current?.stop();
-			setCompletedAt(result.completedAt);
-			setCompletionNotice({ settledNodeIds: result.settledNodeIds, extractionStarted: result.extractionStarted });
-			void syncFromServer();
-		},
-		[syncFromServer],
-	);
-
-	/** The session's REAL graph targets, by readable name (the finish card). */
-	const targetGraphNodes = useMemo(() => {
-		const nodes = new Map<string, { id: string; name: string }>();
-		for (const message of messages) {
-			for (const part of message.parts) {
-				if (part.type !== "data-graph-context" || !part.data || typeof part.data !== "object") continue;
-				const propositions = (part.data as { propositions?: Array<{ id?: unknown; name?: unknown; statement?: unknown }> }).propositions;
-				if (!Array.isArray(propositions)) continue;
-				for (const proposition of propositions) {
-					if (typeof proposition?.id !== "string") continue;
-					if (nodes.has(proposition.id)) continue;
-					nodes.set(proposition.id, {
-						id: proposition.id,
-						name: typeof proposition.name === "string" && proposition.name.trim() ? proposition.name : proposition.id,
-					});
-				}
-			}
-		}
-		return [...nodes.values()];
-	}, [messages]);
-
-	/** Submitted native graded quiz answers from the projected transcript. */
-	const finishEvidenceAnswers = useMemo(() => gradedQuizAnswersFromView(messages), [messages]);
+	}, [readRecord, continueIfOwed, adoptRecord]);
+	dtudyCallbacks.current.syncFromServer = syncFromServer;
 
 	// The settled terminal's other half (stream-reattach wave): the
 	// transport resolved turn-settled — no turn running, the record is
@@ -1887,17 +1415,8 @@ export function Chat({
 	// The session's live plan (drives the top-bar chip; the marginalia
 	// derives its own from the same transcript).
 	const planTree = useMemo(() => latestTree(messages), [messages]);
-	const availableStudioTabs = useMemo<StudioTab[]>(() => {
-		const tabs: StudioTab[] = [];
-		if (hasPlan) tabs.push("plan");
-		if (!sidecarKind && kind !== "practice") tabs.push("recall");
-		if (sidecarKind === "free_explore" || sidecarKind === "code_defense") tabs.push("promote");
-		return tabs;
-	}, [hasPlan, sidecarKind, kind]);
-	const effectiveStudioTab: StudioTab = availableStudioTabs.includes(studioTab)
-		? studioTab
-		: (availableStudioTabs[0] ?? "recall");
-	const studioHasIndicator = Boolean(planTree || sidecarCandidates.length > 0);
+	const dtudyWorkspace = useDtudyWorkspace({ codeDefenseContext, hasPlan, planTree, sidecarKind, kind, sidecarCandidates: dtudySidecar.sidecarCandidates });
+	const { studioOpen, setStudioOpen, effectiveStudioTab, setStudioTab, studioHasIndicator, diffOpen, setDiffOpen, diffUserToggled, setDiffUserToggled } = dtudyWorkspace;
 	const planTeachingSteps = useMemo(() => planOpen ? firstTeachingStepByNode(messages) : null, [planOpen, messages]);
 	const planNodeLink = (nodeId: string) => {
 		const step = planTeachingSteps?.get(nodeId);
@@ -2327,6 +1846,8 @@ export function Chat({
 			if (part.state === "output-error" && part.type.startsWith("tool-") && part.errorText !== "Operation aborted") {
 				return rendered(<SystemLine key={`retry-${pi}`} testId="tool-retry">Retrying…</SystemLine>, "plain-tool");
 			}
+			const dtudyNode = dtudyAssistantPartNode(part, pi, examShieldActive);
+			if (dtudyNode) return rendered(dtudyNode);
 			switch (part.type) {
 				case "text": {
 					const sourceId = textPartMessageId(part.id);
@@ -2364,53 +1885,13 @@ export function Chat({
 							void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
 						}} />);
 					// Pending/streaming questions live in the dock; answered ones
-					// render as graded records unless closed-book exam mode is active.
+					// appear inline as graded records.
 					if (part.state === "output-available") {
-						if (examShieldActive) {
-							const ans = part.output as QuestionAnswerData | undefined;
-							return rendered(
-								<div
-									key={pi}
-									data-testid="exam-recorded-answer"
-									className="rounded-card border border-border-subtle bg-surface-elevated p-4 text-sm text-ink-secondary"
-								>
-									<div className="mb-1 text-xs font-medium text-ink-secondary">
-										Closed-book response recorded
-									</div>
-									<div className="font-medium text-foreground">
-										{ans?.questionText ?? "Response recorded"}
-									</div>
-									<p className="mt-1 text-xs">
-										Correctness, R0–R5 hints, and explanations are hidden until exam submission.
-									</p>
-								</div>,
-							);
-						}
 						return rendered(<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />);
 					}
 					return rendered(null, "plain-tool");
 				}
 				default:
-					if (part.type === "tool-promote_session_candidates") {
-						const rawCandidates = (part.input as { candidates?: unknown } | undefined)?.candidates;
-						const count = Array.isArray(rawCandidates) ? rawCandidates.length : 0;
-						return rendered(
-							<SystemLine key={pi} testId="sidecar-candidates-proposed">
-								Proposed {count || "candidate"} concept(s) below for confirmation.
-							</SystemLine>,
-						);
-					}
-					if (part.type === "tool-conclude" && examShieldActive) {
-						return rendered(
-							<div
-								key={pi}
-								data-testid="exam-recorded-conclude"
-								className="my-1 rounded-card border bg-card p-4 text-sm text-muted-foreground"
-							>
-								Solution recorded — verdict, R0–R5 rung metadata, and model solution will be revealed after exam submission.
-							</div>,
-						);
-					}
 					if (part.type.startsWith("tool-")) return rendered(<ToolPartRenderer key={pi} part={part} />, transcriptToolDisplay(part, pluginSnapshot.toolRenderers, jobs));
 					return rendered(null, "plain-tool");
 			}
@@ -2428,28 +1909,10 @@ export function Chat({
 		});
 	};
 
-	const latestUserMessageId = useMemo(() => {
-		for (let i = nativeMessages.length - 1; i >= 0; i--) {
-			const message = nativeMessages[i]!;
-			if (message.role === "user") return message.id;
-		}
-		return null;
-	}, [nativeMessages]);
-	const canRecoverSkippedAnswer =
-		kind === "practice" &&
-		!scopeRestricted &&
-		!examActive &&
-		!examShieldActive &&
-		!busy &&
-		!compacting &&
-		(status === "ready" || status === "error") &&
-		reconciliation === "ready" &&
-		!pending &&
-		!activeProblem &&
-		!pluginOwnsDock &&
-		malformedQuestions.length === 0 &&
-		latestUserMessageId !== null &&
-		hasRecoverableSkippedAnswerText(nativeMessages);
+	const dtudyRecovery = useDtudySkippedAnswerRecovery({
+		kind, scopeRestricted, examActive, examShieldActive, busy, compacting, status, reconciliation,
+		pending, activeProblem, pluginOwnsDock, malformedQuestionsCount: malformedQuestions.length, nativeMessages,
+	});
 
 	return (
 		<ChatActionsContext.Provider
@@ -2497,83 +1960,26 @@ export function Chat({
 				    60px is an ALIGNMENT, not just a size: it equals the sidebar's
 				    LH wordmark band, so the header's border-b continues that
 				    band's bottom edge as one line across the app (owner, round 6). */}
-				<SessionHeader
-					chatId={chatId}
-					renaming={renaming}
-					titleDraft={titleDraft}
-					setTitleDraft={setTitleDraft}
-					titleInputRef={titleInputRef}
-					titleText={titleText}
-					setRenaming={setRenaming}
-					commitRename={(next) => void commitRename(next)}
-					controller={controller}
-					kind={kind}
-					sidecarKind={sidecarKind}
-					planTree={planTree}
-					planOpen={planOpen}
-					setPlanOpen={setPlanOpen}
-					coverageTick={coverageTick}
-					phases={phases}
-					studioOpen={studioOpen}
-					setStudioOpen={setStudioOpen}
-					effectiveStudioTab={effectiveStudioTab}
-					setStudioTab={setStudioTab}
-					examActive={examActive}
-					handleToggleExam={handleToggleExam}
-					codeDefenseContext={codeDefenseContext}
-					diffOpen={diffOpen}
-					setDiffOpen={setDiffOpen}
-					setDiffUserToggled={setDiffUserToggled}
-					studioHasIndicator={studioHasIndicator}
-					actionContext={actionContext}
-					captureActionContext={captureActionContext}
-					refreshPluginActions={refreshPluginActions}
-					completedAt={completedAt}
-					canSkipProbe={(!kind || kind === "teach") && !sidecarKind && phases.at(-1) === "probe" && !completedAt}
-					skippingProbe={skippingProbe}
-					onSkipProbe={() => void handleSkipProbe()}
-					teachingPace={effectiveTeachingPace}
-					scopeLabel={scopeLabel}
-					scopeRestricted={scopeRestricted}
-					scopeRestrictedReason={scopeRestrictedReason}
-					onChangePace={(pace) => void handleChangePace(pace)}
-					canFinish={messages.length > 0 && !completedAt}
-					busy={busy}
-					onOpenFinish={() => setFinishOpen(true)}
-					onReopen={() => void handleReopen()}
-					companionReveal={<RightPanelRevealButton target={surfaceTarget} />}
-				/>
+				<DtudySessionHeader {...{
+					chatId, renaming, titleDraft, setTitleDraft, titleInputRef, titleText, setRenaming,
+					commitRename: (next: string) => void commitRename(next), controller, kind, sidecarKind, planTree,
+					planOpen, setPlanOpen, coverageTick, phases, studioOpen, setStudioOpen, effectiveStudioTab, setStudioTab,
+					examActive, handleToggleExam, codeDefenseContext, diffOpen, setDiffOpen, setDiffUserToggled,
+					studioHasIndicator, actionContext, captureActionContext, refreshPluginActions, completedAt,
+					canSkipProbe: (!kind || kind === "teach") && !sidecarKind && phases.at(-1) === "probe" && !completedAt,
+					skippingProbe, onSkipProbe: () => void handleSkipProbe(), teachingPace: effectiveTeachingPace,
+					scopeLabel, scopeRestricted, scopeRestrictedReason, onChangePace: (pace) => void handleChangePace(pace),
+					canFinish: messages.length > 0 && !completedAt, busy,
+					onOpenFinish: () => setFinishOpen(true), onReopen: () => void handleReopen(),
+					companionReveal: <RightPanelRevealButton target={surfaceTarget} />,
+				}} />
 
-				<ExamSimulationBar
-					active={examActive}
-					submitted={examSubmitted}
-					durationMinutes={examDurationMinutes}
-					startedAtMs={examStartedAtMs}
-					itemTimings={examTimings}
-					onDurationChange={setExamDurationMinutes}
-					onToggleActive={handleToggleExam}
-					onSubmitExam={handleSubmitExam}
-					onResetExam={handleResetExam}
-				/>
+				<DtudyExamSimulationBar simulation={dtudyExam} />
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="relative flex min-h-0 flex-1">
-				<SessionResumeCue
-					target={resumeTarget}
-					scopeRef={sessionFindScopeRef}
-					scrollElement={transcriptElement}
-					scrollContextRef={scrollContextRef}
-				/>
-				{codeDefenseContext && diffOpen && (
-					<CodeDefenseDiffPane
-						context={codeDefenseContext}
-						mobileOpen={diffUserToggled}
-						onClose={() => {
-							setDiffOpen(false);
-							setDiffUserToggled(false);
-						}}
-					/>
-				)}
+				<DtudyResumeCue target={resumeTarget} scopeRef={sessionFindScopeRef} scrollElement={transcriptElement} scrollContextRef={scrollContextRef} />
+				<DtudyCodeDefensePane workspace={dtudyWorkspace} context={codeDefenseContext} />
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
@@ -2746,83 +2152,9 @@ export function Chat({
 								)}
 							</div>
 						)}
-						{sidecarKind &&
-							sidecarCandidates.length > 0 &&
-							!busy &&
-							!(studioOpen && effectiveStudioTab === "promote") && (
-							<SidecarPromoteCard
-								chatId={chatId}
-								sessionKind={sidecarKind}
-								candidates={sidecarCandidates}
-								onPromote={handleSidecarPromote}
-								onKeepAsRecord={handleSidecarKeepAsRecord}
-							/>
-						)}
-						{(kind === "free_explore" || kind === "code_defense") &&
-							sidecarCandidates.length === 0 &&
-							messages.length > 0 &&
-							!busy && (
-								<div className="flex items-center justify-between gap-3 rounded-card border border-dashed border-border-subtle bg-surface-subtle px-4 py-2.5 text-xs text-ink-secondary">
-									<span>
-										Sidecar {kind === "code_defense" ? "code defense" : "exploration"} active —
-										wrap up when ready to review concepts for graph promotion.
-									</span>
-									<Button
-										type="button"
-										variant="outline"
-										size="xs"
-										data-testid="sidecar-wrap-btn"
-										onClick={() =>
-											void send({
-												type: "text",
-												text: "Wrap up this session and call promote_session_candidates with 1-3 key concepts for my review.",
-											})
-										}
-									>
-										Finish &amp; Review Candidates
-									</Button>
-								</div>
-							)}
-						{canRecoverSkippedAnswer && (
-							<RecoverSkippedAnswer
-								key={`${chatId}:${latestUserMessageId}`}
-								chatId={chatId}
-							/>
-						)}
-						{completedAt && (
-							<div
-								data-testid="session-completed-banner"
-								className="mt-2 flex flex-col gap-2 rounded-card border border-border-subtle bg-surface-subtle px-4 py-3"
-							>
-								<div className="flex flex-wrap items-center justify-between gap-3">
-									<div className="flex min-w-0 items-center gap-2 text-sm">
-										<CheckCircle2Icon className="size-4 shrink-0 text-ink-secondary" aria-hidden />
-										<span className="font-medium text-ink-primary">Session completed</span>
-										<span className="text-ink-tertiary">· {timeAgo(completedAt)}</span>
-									</div>
-									<div className="flex items-center gap-2">
-										<Button type="button" variant="outline" size="xs" onClick={() => router.push("/")}>
-											Back to Today
-										</Button>
-										<Button type="button" variant="outline" size="xs" data-testid="banner-reopen-btn" onClick={() => void handleReopen()}>
-											Reopen
-										</Button>
-									</div>
-								</div>
-								{completionNotice && (completionNotice.settledNodeIds.length > 0 || completionNotice.extractionStarted) && (
-									<p className="text-xs text-ink-tertiary">
-										{completionNotice.settledNodeIds.length > 0
-											? `${completionNotice.settledNodeIds.length} concept${completionNotice.settledNodeIds.length === 1 ? "" : "s"} settled into your learning progress.`
-											: ""}
-										{completionNotice.settledNodeIds.length > 0 && completionNotice.extractionStarted ? " " : ""}
-										{completionNotice.extractionStarted ? "The session's last stretch is being extracted into your map." : ""}
-									</p>
-								)}
-								<p className="text-xs text-ink-tertiary">
-									Send a new message to keep going — the session reopens automatically.
-								</p>
-							</div>
-						)}
+						<DtudySidecarSlots sidecar={dtudySidecar} chatId={chatId} kind={kind} busy={busy} hasMessages={messages.length > 0} studioOpen={studioOpen} effectiveStudioTab={effectiveStudioTab} onSendText={(text) => void send({ type: "text", text })} />
+						<DtudySkippedAnswerRecovery chatId={chatId} recover={dtudyRecovery} />
+						<DtudyCompletedSessionBanner lifecycle={dtudyLifecycle} onBackToToday={() => router.push("/")} />
 					</TranscriptStream>
 				{/* The dock: an overlay sibling of the scroller (the
 				    use-stick-to-bottom pattern). The scroll-down button lives
@@ -2913,51 +2245,32 @@ export function Chat({
 						)
 					}
 					composer={
-						<>
-							{skippedProblemUndo && !activeProblem && !pending && !pluginOwnsDock && (
-								<div
-									data-testid="problem-skip-undo"
-									role="status"
-									className="flex items-center justify-between gap-2 border-b border-border-subtle px-4 py-2 text-xs text-ink-secondary"
-								>
-									<span>Problem skipped.</span>
-									<Button
-										type="button"
-										variant="outline"
-										size="xs"
-										data-testid="problem-skip-undo-btn"
-										disabled={undoingSkippedProblem}
-										onClick={() => void undoSkipProblem()}
-									>
-										{undoingSkippedProblem ? "Undoing…" : "Undo"}
-									</Button>
-								</div>
-							)}
-							<ChatSessionComposer
-								// Stop aborts ANY in-flight turn (stream-reattach wave): the
-								// square renders while a reattached/wake turn runs too — the
-								// abort channel kills it server-side; stop() alone would
-								// only detach our view.
-								busy={busy}
-								value={textRef.current}
-								pendingInput={pendingTextInput}
-								clipboard={composerClipboard}
-								revision={composerDraftRevision}
-								onChange={recordComposerText}
-								inputRef={composerInputRef}
-								onSend={onSend}
-								onStop={abortInFlightTurn}
-								sendAllowed={sendAllowed}
-								dictationActive={dictation.active}
-								onEscape={dictation.active ? dictation.cancel : undefined}
-								// The pause affordance (owner round 16): the placeholder
-								// IS the hint — empty state, exactly where Enter-on-empty
-								// applies.
-								nextProblem={nextReady}
-								onNext={sendNext}
-								placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
-							/>
-						</>
+						<DtudyComposerDock
+							controls={dtudySkip}
+							visible={Boolean(skippedProblemUndo && !activeProblem && !pending && !pluginOwnsDock)}
+							// Stop aborts ANY in-flight turn (stream-reattach wave): the
+							// square renders while a reattached/wake turn runs too — the
+							// abort channel kills it server-side; stop() alone would
+							// only detach our view.
+							busy={busy}
+							value={textRef.current}
+							pendingInput={pendingTextInput}
+							clipboard={composerClipboard}
+							revision={composerDraftRevision}
+							onChange={recordComposerText}
+							inputRef={composerInputRef}
+							onSend={onSend}
+							onStop={abortInFlightTurn}
+							sendAllowed={sendAllowed}
+							dictationActive={dictation.active}
+							onEscape={dictation.active ? dictation.cancel : undefined}
+							// The pause affordance (owner round 16): the placeholder
+							// IS the hint — empty state, exactly where Enter-on-empty
+							// applies.
+							nextProblem={nextReady}
+							onNext={sendNext}
+							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
+						/>
 					}
 					onSubmitAnswer={(output) => {
 						if (!pending) return;
@@ -3000,23 +2313,7 @@ export function Chat({
 					/>
 				)}
 
-				<SessionStudioPanel
-					open={studioOpen}
-					activeTab={effectiveStudioTab}
-					onTabChange={setStudioTab}
-					onClose={() => setStudioOpen(false)}
-					chatId={chatId}
-					sessionKind={kind}
-					sidecarKind={sidecarKind}
-					planTree={planTree}
-					messages={messages}
-					onOpenPlan={() => setPlanOpen(true)}
-					readingDefaultNodeIds={readingDefaultNodeIds}
-					sidecarCandidates={sidecarCandidates}
-					onPromote={handleSidecarPromote}
-					onKeepAsRecord={handleSidecarKeepAsRecord}
-					completed={Boolean(completedAt)}
-				/>
+				<DtudyStudioPanel workspace={dtudyWorkspace} sidecar={dtudySidecar} chatId={chatId} kind={kind} planTree={planTree} messages={messages} completed={Boolean(completedAt)} onOpenPlan={() => setPlanOpen(true)} />
 
 				{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
 				    INSIDE the session area — absolute inset-0 siblings of the scroller,
@@ -3050,21 +2347,7 @@ export function Chat({
 				)}
 				</SurfaceRegion>
 				<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
-				<FinishSessionDialog
-					open={finishOpen}
-					onClose={() => setFinishOpen(false)}
-					chatId={chatId}
-					kind={kind}
-					learningContext={learningContext}
-					evidenceAnswers={finishEvidenceAnswers}
-					targetNodes={targetGraphNodes}
-					sidecarCandidateCount={sidecarCandidates.length}
-					onOpenPromote={() => {
-						setStudioTab("promote");
-						setStudioOpen(true);
-					}}
-					onCompleted={handleFinishCompleted}
-				/>
+				<DtudyFinishSessionDialog lifecycle={dtudyLifecycle} workspace={dtudyWorkspace} chatId={chatId} kind={kind} learningContext={learningContext} sidecarCandidateCount={dtudySidecar.sidecarCandidates.length} />
 				</div>
 			</div>
 			<RightPanelRegion regionRef={rightPanelRef} onNativeClose={closeSideThread} onNativeFloat={floatSideThread} nativeTarget={surfaceTarget}
