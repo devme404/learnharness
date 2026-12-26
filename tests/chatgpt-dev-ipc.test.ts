@@ -117,8 +117,8 @@ test("desktop catalog GET settles repeated discovery failures, preserves status 
 			assert.match(provider(failed).catalogError ?? "", /model catalog is unavailable/);
 			assert.equal(provider(failed).catalogError, chatGPTStatus().catalogError);
 			assert.ok(!failed.models.some((m) => m.provider === "chatgpt"));
-			// Even with a discovery error, the public plugin catalog remains unchanged in shape.
-			assert.deepEqual((await plugin.catalog()).providers.find((p) => p.id === "chatgpt"), { id: "chatgpt", envVar: "", keyPresent: true });
+			// Even with a discovery error, the public plugin catalog keeps the provider row shape (no catalogError).
+			assert.deepEqual((await plugin.catalog()).providers.find((p) => p.id === "chatgpt"), { id: "chatgpt", envVar: "", keyPresent: true, backgroundAllowed: true });
 		}
 		// The HTTP POST snapshot shares the UI projection; it must not run another account discovery.
 		delete process.env.OPENAI_API_KEY;

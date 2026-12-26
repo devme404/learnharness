@@ -549,9 +549,16 @@ export function deriveView(graph: DerivedGraph): {
 
 // ─── the /api/graph payload ──────────────────────────────────────────────────
 
-/** Everything the home graph view needs, in one fetch (shape: contracts). */
-export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<string, string>> = {}): GraphSnapshot {
-	const graph = getGraph(deps.graphStore);
+/** Everything the home graph view needs, in one fetch (shape: contracts).
+ *  Server callers may pass a revision-validated derived graph; default callers
+ *  keep deriving fresh from the store. Provenance labels join against the
+ *  validated chat summaries, never full transcript reads. */
+export function graphSnapshot(
+	deps: GraphDeps,
+	sourceNames: Readonly<Record<string, string>> = {},
+	options?: { graph?: DerivedGraph },
+): GraphSnapshot {
+	const graph = options?.graph ?? getGraph(deps.graphStore);
 	// The canvas-facing lossy image: propositions + derived implication
 	// nodes, untyped arrows. `chains` (the stored truth) ride along for
 	// the chain table — it reads the truth, never the derived fan-out,
@@ -581,13 +588,25 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 	const sessions: Record<string, string> = {};
 	const fileSources: Record<string, string> = {};
 	// One read of the sources map per snapshot: readSources() re-reads and
-	// re-parses sources.json on every call.
+	// re-parses sources.json on every call. Chat provenance resolves through
+	// the bounded summary list instead of opening every full transcript.
 	const sourcePaths = new Map(deps.graphStore.readSources().map((s) => [s.id, s.filePath]));
+	const chatSummaries = sourceIds.size === 0
+		? new Map<string, { title?: string }>()
+		: new Map(deps.chatStore.listChats().map((chat) => [chat.id, chat]));
 	for (const id of sourceIds) {
-		const chat = deps.chatStore.getChat(id);
-		if (chat) {
-			sessions[id] = chat.title;
+		const summary = chatSummaries.get(id);
+		if (summary && typeof summary.title === "string") {
+			sessions[id] = summary.title;
 			continue;
+		}
+		if (summary) {
+			// Incomplete test/fake summaries keep the old full-record fallback.
+			const chat = deps.chatStore.getChat(id);
+			if (chat) {
+				sessions[id] = chat.title;
+				continue;
+			}
 		}
 		const filePath = sourcePaths.get(id);
 		if (filePath !== undefined) fileSources[id] = filePath;

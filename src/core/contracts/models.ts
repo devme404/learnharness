@@ -88,4 +88,10 @@ export interface CatalogProvider {
 	/** Host credential/connection availability flag, not a remote health check.
 	 * Custom keyless connections can be available without an API key. */
 	keyPresent: boolean;
+	/** Host connection policy permits background-purpose inference on this
+	 * provider. False when a subscription's background-use consent is off or
+	 * its connection is unavailable; ordinary API providers without a consent
+	 * gate are true. Absent in older/synthetic catalogs means no explicit
+	 * denial, so consumers skip only an explicit false. */
+	backgroundAllowed?: boolean;
 }

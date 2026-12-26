@@ -23,6 +23,7 @@ import type {
 import { createFallbackDriver } from "./fallback-driver.ts";
 import {
 	createSqliteDriver,
+	isSqliteContentionError,
 	loadNodeSqlite,
 	type DerivedIndexDriver,
 } from "./sqlite-driver.ts";
@@ -70,14 +71,27 @@ async function initDriver(config: DerivedIndexWorkerConfig): Promise<DerivedInde
 		return createSqliteDriver(sqliteMod, config.derivedSqlite, {
 			forceLevel: config.forceLevel === 2 ? 2 : undefined,
 		});
-	} catch {
+	} catch (error) {
+		// Contention is transient. Surface it without falling back to a possibly
+		// stale/empty Level 3 state, and retry opening on the next request.
+		if (isSqliteContentionError(error)) throw error;
 		return createFallbackDriver(config.indexDir);
 	}
 }
 
 const config = (workerData ?? {}) as DerivedIndexWorkerConfig;
-const driverPromise = initDriver(config);
+let driverPromise: Promise<DerivedIndexDriver> | null = null;
 let queue: Promise<void> = Promise.resolve();
+
+function getDriver(): Promise<DerivedIndexDriver> {
+	if (!driverPromise) {
+		driverPromise = initDriver(config).catch((error) => {
+			driverPromise = null;
+			throw error;
+		});
+	}
+	return driverPromise;
+}
 
 function handleRequest(driver: DerivedIndexDriver, req: DerivedIndexWorkerRequest): unknown {
 	switch (req.method) {
@@ -118,7 +132,7 @@ if (parentPort) {
 	port.on("message", (msg: DerivedIndexWorkerRequest) => {
 		queue = queue.then(async () => {
 			try {
-				const driver = await driverPromise;
+				const driver = await getDriver();
 				const result = handleRequest(driver, msg);
 				const response: DerivedIndexWorkerResponse = {
 					id: msg.id,

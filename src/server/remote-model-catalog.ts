@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { hasApi, type Api, type Model } from "@earendil-works/pi-ai";
 import { z } from "zod";
-import { PATHS } from "../../config.ts";
+import { PATHS, isBuildInert } from "../../config.ts";
 import { setModelCatalogOverlay } from "../agent/models.ts";
 import { AUTH_PROVIDER_KEYS } from "../core/auth-keys.ts";
 import type { ModelCatalogRefreshOutcome } from "../core/contracts/models.ts";
@@ -197,6 +197,7 @@ function restoreSnapshot(): Catalog {
 
 /** Local file only. Next's server startup restores without checking pi.dev. */
 export function initializeModelCatalog(): void {
+	if (isBuildInert()) return;
 	if (catalogGlobal[STATE_KEY]) return;
 	const snapshot = restoreSnapshot();
 	catalogGlobal[STATE_KEY] = { snapshot };

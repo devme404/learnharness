@@ -20,6 +20,7 @@ import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { Type, type Static } from "typebox";
 import { practiceProblemInputSchema } from "../../core/practice-problems.ts";
+import { parsonsAdmissionProblems } from "../../core/assessment/parsons.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { LabExecutionSpec, LabLanguage } from "../../core/contracts/lab.ts";
 import type { LabRunnerPort } from "../../core/ports.ts";
@@ -137,12 +138,15 @@ export const problemInputObject = Type.Object({
 	parsonsItems: Type.Optional(
 		Type.Array(
 			Type.Object({
-				id: Type.String({ minLength: 1 }),
-				text: Type.String({ minLength: 1 }),
-				isDistractor: Type.Optional(Type.Boolean()),
-				orderIndex: Type.Optional(Type.Number()),
+				id: Type.String({ minLength: 1, description: "Unique step id within this problem." }),
+				text: Type.String({ minLength: 1, description: "Learner-visible step text (never the hidden modelSolution)." }),
+				isDistractor: Type.Optional(Type.Boolean({ description: "True for an irrelevant decoy step; distractors need no orderIndex." })),
+				orderIndex: Type.Optional(Type.Number({ description: "REQUIRED on every non-distractor step: explicit unique non-negative integer solution position. Never omit or duplicate it." })),
 			}),
-			{ description: "Optional Q4 Parsons problem steps and distractor items." },
+			{
+				description:
+					"Required for Q4 Parsons ordering. Provide at least 2 non-distractor steps with unique ids/texts, an explicit unique non-negative integer orderIndex on every required step, and optional isDistractor decoys. Supply the array in shuffled order (never the solution order): it is the learner's initial order and grading sorts required steps by orderIndex.",
+			},
 		),
 	),
 });
@@ -211,6 +215,8 @@ export function admitPracticeProblem(
 		targetChainId?: string;
 		statement?: unknown;
 		modelSolution?: unknown;
+		questionKind?: unknown;
+		parsonsItems?: unknown;
 	},
 	graphNodes?: PracticeToolContext["graphNodes"],
 	toolName = "problem",
@@ -233,6 +239,8 @@ export function admitPracticeProblem(
 			]);
 		}
 	}
+	const parsonsProblems = parsonsAdmissionProblems(input);
+	if (parsonsProblems.length) return invalidInputResult(toolName, parsonsProblems);
 	const budgetProblems = practiceProblemBudgetProblems(input, budgetMinutes);
 	if (budgetProblems.length) return invalidInputResult(toolName, budgetProblems);
 	gate.problemActive = true;

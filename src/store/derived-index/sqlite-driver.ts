@@ -37,6 +37,25 @@ import { tokenizeMultilingual } from "../../core/search/tokenize.ts";
 /** Bump when mastery-evidence projection rules change so cached node states are invalidated. */
 const MASTERY_PROJECTION_VERSION = "2";
 
+/**
+ * Bounded storage/contention settings for derived SQLite connections.
+ *
+ * The derived index is rebuildable from authoritative ledgers. `busyTimeoutMs`
+ * lets short lock contention resolve inside the worker without touching the UI
+ * event loop; checkpoints never wait (see `checkpointNonBlocking`).
+ */
+export const DERIVED_INDEX_STORAGE_LIMITS = {
+	busyTimeoutMs: 250,
+	walAutoCheckpointPages: 1000,
+	journalSizeLimitBytes: 4 * 1024 * 1024,
+	checkpointWriteThreshold: 256,
+} as const;
+
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+const SQLITE_CORRUPT = 11;
+const SQLITE_NOTADB = 26;
+
 export interface DerivedIndexDriver {
 	readonly level: DerivedIndexDriverLevel;
 	getStatus(): DerivedIndexStatus;
@@ -69,6 +88,10 @@ interface NodeRow {
 	retired: number;
 }
 
+interface NodeDbRow extends NodeRow {
+	tokens_text: string;
+}
+
 interface PassageRow {
 	id: string;
 	course_id: string;
@@ -80,10 +103,27 @@ interface PassageRow {
 	updated_at: string;
 }
 
+interface PassageDbRow extends PassageRow {
+	tokens_text: string;
+}
+
+interface WatermarkDbRow {
+	ledger_name: string;
+	byte_offset: number;
+	line_count: number;
+	mtime_ms: number;
+	updated_at: string;
+}
+
 interface VectorBlobRow {
 	id: string;
 	dims: number;
 	vector: Uint8Array;
+}
+
+interface StoredVectorRow extends VectorBlobRow {
+	model: string;
+	text_hash: string;
 }
 
 function buildNodeSearchVariants(node: IndexedNodeRecord): string[] {
@@ -160,7 +200,82 @@ function parseJsonArray(raw: string | null): string[] {
 	}
 }
 
-function deleteSqliteFiles(dbPath: string): void {
+function sqlitePrimaryErrorCode(error: unknown): number | null {
+	const errcode = (error as { errcode?: unknown } | null)?.errcode;
+	if (typeof errcode !== "number" || !Number.isFinite(errcode)) return null;
+	return errcode & 0xff;
+}
+
+function isSqliteCorruptionError(error: unknown): boolean {
+	const code = sqlitePrimaryErrorCode(error);
+	return code === SQLITE_CORRUPT || code === SQLITE_NOTADB;
+}
+
+export function isSqliteContentionError(error: unknown): boolean {
+	const code = sqlitePrimaryErrorCode(error);
+	return code === SQLITE_BUSY || code === SQLITE_LOCKED;
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+	if (a.byteLength !== b.byteLength) return false;
+	return Buffer.compare(
+		Buffer.from(a.buffer, a.byteOffset, a.byteLength),
+		Buffer.from(b.buffer, b.byteOffset, b.byteLength),
+	) === 0;
+}
+
+function nodeRowMatches(
+	row: NodeDbRow,
+	node: IndexedNodeRecord,
+	tokens: string,
+): boolean {
+	return (
+		row.name === node.name &&
+		row.statement === node.statement &&
+		row.aliases_json === JSON.stringify(node.aliases) &&
+		row.course_ids_json === JSON.stringify(node.courseIds) &&
+		(row.canonical_key ?? null) === (node.canonicalKey ?? null) &&
+		(row.bearer_entity ?? null) === (node.bearerEntity ?? null) &&
+		row.regime_json === JSON.stringify(node.regime ?? []) &&
+		row.retired === (node.retired ? 1 : 0) &&
+		row.tokens_text === tokens
+	);
+}
+
+function passageFieldsMatch(
+	row: PassageDbRow,
+	passage: IndexedPassageRecord,
+	tokens: string,
+): boolean {
+	const fieldsMatch =
+		row.course_id === (passage.courseId ?? "") &&
+		row.source_id === (passage.sourceId ?? "") &&
+		row.chat_id === (passage.chatId ?? "") &&
+		row.title === (passage.title ?? "") &&
+		row.text === passage.text &&
+		row.node_ids_json === JSON.stringify(passage.nodeIds ?? []) &&
+		row.tokens_text === tokens;
+	if (!fieldsMatch) return false;
+	// An omitted updatedAt used to refresh the internal timestamp on every write.
+	// The column is not exposed, so preserving the old timestamp when all
+	// searchable fields match avoids redundant WAL writes.
+	return passage.updatedAt === undefined || row.updated_at === passage.updatedAt;
+}
+
+function watermarkRowMatches(row: WatermarkDbRow, wm: IndexWatermark): boolean {
+	return (
+		row.byte_offset === wm.byteOffset &&
+		row.line_count === wm.lineCount &&
+		row.mtime_ms === wm.mtimeMs &&
+		row.updated_at === wm.updatedAt
+	);
+}
+
+/**
+ * Only proven corruption may remove derived SQLite files. Transient contention
+ * and other open failures leave the database and its WAL untouched.
+ */
+function removeCorruptSqliteFiles(dbPath: string): void {
 	for (const suffix of ["", "-wal", "-shm"]) {
 		try {
 			fs.rmSync(/* turbopackIgnore: true */ `${dbPath}${suffix}`, { force: true });
@@ -172,13 +287,57 @@ function deleteSqliteFiles(dbPath: string): void {
 
 function probeFts5(db: DatabaseSyncType): boolean {
 	try {
+		// Probe in the temp database so opening an existing index never takes a
+		// write lock on the main database/WAL just to test FTS5 availability.
 		db.exec(
-			"CREATE VIRTUAL TABLE IF NOT EXISTS _dtudy_fts5_probe USING fts5(id UNINDEXED, tokens);" +
-				"DROP TABLE IF EXISTS _dtudy_fts5_probe;",
+			"CREATE VIRTUAL TABLE IF NOT EXISTS temp._dtudy_fts5_probe USING fts5(id UNINDEXED, tokens);" +
+				"DROP TABLE IF EXISTS temp._dtudy_fts5_probe;",
 		);
 		return true;
 	} catch {
 		return false;
+	}
+}
+
+/**
+ * Repairs FTS tables when a level-2 database is reopened at level 1 (or after
+ * an interrupted/older derived schema). Normally counts match and this is
+ * read-only. No schema shape is changed.
+ */
+function ensureFtsIndexConsistency(db: DatabaseSyncType): void {
+	const expectedNodes = Number(
+		(db.prepare("SELECT COUNT(*) AS cnt FROM nodes WHERE tokens_text <> ''").get() as { cnt: number }).cnt ?? 0,
+	);
+	const actualNodes = Number(
+		(db.prepare("SELECT COUNT(*) AS cnt FROM nodes_fts").get() as { cnt: number }).cnt ?? 0,
+	);
+	const expectedPassages = Number(
+		(
+			db
+				.prepare("SELECT COUNT(*) AS cnt FROM passages WHERE tokens_text <> ''")
+				.get() as { cnt: number }
+		).cnt ?? 0,
+	);
+	const actualPassages = Number(
+		(db.prepare("SELECT COUNT(*) AS cnt FROM passages_fts").get() as { cnt: number }).cnt ?? 0,
+	);
+	if (expectedNodes === actualNodes && expectedPassages === actualPassages) return;
+
+	db.exec("BEGIN IMMEDIATE");
+	try {
+		db.exec(
+			"DELETE FROM nodes_fts; DELETE FROM passages_fts;" +
+				"INSERT INTO nodes_fts (id, tokens) SELECT id, tokens_text FROM nodes WHERE tokens_text <> '';" +
+				"INSERT INTO passages_fts (id, course_id, tokens) SELECT id, course_id, tokens_text FROM passages WHERE tokens_text <> '';",
+		);
+		db.exec("COMMIT");
+	} catch (error) {
+		try {
+			db.exec("ROLLBACK");
+		} catch {
+			// Ignore rollback failure.
+		}
+		throw error;
 	}
 }
 
@@ -302,22 +461,41 @@ export function createSqliteDriver(
 	fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
 	const openAndPrepare = (): { db: DatabaseSyncType; level: 1 | 2 } => {
-		const instance = new sqliteMod.DatabaseSync(dbPath);
-		instance.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
-		const hasFts5 = options.forceLevel === 2 ? false : probeFts5(instance);
-		const driverLevel: 1 | 2 = hasFts5 ? 1 : 2;
-		initSchema(instance, driverLevel === 1);
-		ensureMasteryProjectionVersion(instance);
-		// Quick sanity query to detect truncated or corrupt existing database files.
-		instance.prepare("SELECT COUNT(*) AS cnt FROM watermarks").get();
-		return { db: instance, level: driverLevel };
+		let instance: DatabaseSyncType | null = null;
+		try {
+			const limits = DERIVED_INDEX_STORAGE_LIMITS;
+			instance = new sqliteMod.DatabaseSync(dbPath, { timeout: limits.busyTimeoutMs });
+			instance.exec(
+				`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;` +
+					`PRAGMA journal_size_limit=${limits.journalSizeLimitBytes};` +
+					`PRAGMA wal_autocheckpoint=${limits.walAutoCheckpointPages};`,
+			);
+			const hasFts5 = options.forceLevel === 2 ? false : probeFts5(instance);
+			const driverLevel: 1 | 2 = hasFts5 ? 1 : 2;
+			initSchema(instance, driverLevel === 1);
+			ensureMasteryProjectionVersion(instance);
+			if (driverLevel === 1) ensureFtsIndexConsistency(instance);
+			// Quick sanity query to detect truncated or corrupt existing database files.
+			instance.prepare("SELECT COUNT(*) AS cnt FROM watermarks").get();
+			return { db: instance, level: driverLevel };
+		} catch (error) {
+			if (instance) {
+				try {
+					instance.close();
+				} catch {
+					// Ignore close failure while propagating the original error.
+				}
+			}
+			throw error;
+		}
 	};
 
 	let opened: { db: DatabaseSyncType; level: 1 | 2 };
 	try {
 		opened = openAndPrepare();
-	} catch {
-		deleteSqliteFiles(dbPath);
+	} catch (error) {
+		if (!isSqliteCorruptionError(error)) throw error;
+		removeCorruptSqliteFiles(dbPath);
 		opened = openAndPrepare();
 	}
 
@@ -455,10 +633,55 @@ export function createSqliteDriver(
 		return built;
 	}
 
+	function walFileSize(): number {
+		try {
+			return fs.statSync(/* turbopackIgnore: true */ `${dbPath}-wal`).size;
+		} catch {
+			return 0;
+		}
+	}
+
+	/**
+	 * Checkpoint without waiting for readers/writers. A TRUNCATE checkpoint with
+	 * busy_timeout=0 either reclaims the WAL immediately or returns busy at once;
+	 * it never adds a blocking wait. `journal_size_limit` bounds later checkpoints.
+	 */
+	function checkpointNonBlocking(): void {
+		const limits = DERIVED_INDEX_STORAGE_LIMITS;
+		try {
+			db.exec("PRAGMA busy_timeout = 0");
+			try {
+				db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+			} finally {
+				db.exec(`PRAGMA busy_timeout = ${limits.busyTimeoutMs}`);
+			}
+		} catch {
+			// Contention or transient checkpoint errors are non-fatal; the WAL is
+			// still durable and a later checkpoint/write will retry/reclaim it.
+		}
+	}
+
+	function maybeCheckpoint(force: boolean, writes: number): void {
+		const limits = DERIVED_INDEX_STORAGE_LIMITS;
+		if (!force) {
+			if (writes === 0) return;
+			if (
+				writes < limits.checkpointWriteThreshold &&
+				walFileSize() <= limits.journalSizeLimitBytes
+			) {
+				return;
+			}
+		}
+		checkpointNonBlocking();
+	}
+
 	function upsertNodesAndPassagesTx(input: DerivedIndexSyncInput): DerivedIndexSyncResult {
 		let nodesIndexed = 0;
 		let passagesIndexed = 0;
 		let statesUpdated = 0;
+		let writes = 0;
+		let nodesChanged = false;
+		let passagesChanged = false;
 
 		const upsertNodeStmt = db.prepare(`
 			INSERT INTO nodes (id, name, statement, aliases_json, course_ids_json, canonical_key, bearer_entity, regime_json, retired, tokens_text)
@@ -519,6 +742,21 @@ export function createSqliteDriver(
 		`);
 
 		const retireNodeStmt = db.prepare("UPDATE nodes SET retired = 1 WHERE id = ?");
+		const selectNodeStmt = db.prepare(`
+			SELECT id, name, statement, aliases_json, course_ids_json, canonical_key,
+				bearer_entity, regime_json, retired, tokens_text
+			FROM nodes WHERE id = ?
+		`);
+		const selectPassageStmt = db.prepare(`
+			SELECT id, course_id, source_id, chat_id, title, text, node_ids_json, updated_at, tokens_text
+			FROM passages WHERE id = ?
+		`);
+		const selectStateStmt = db.prepare("SELECT state_json FROM derived_node_states WHERE node_id = ?");
+		const selectWatermarkStmt = db.prepare(`
+			SELECT ledger_name, byte_offset, line_count, mtime_ms, updated_at
+			FROM watermarks WHERE ledger_name = ?
+		`);
+		const selectRetiredStmt = db.prepare("SELECT retired FROM nodes WHERE id = ?");
 
 		const nowIso = new Date().toISOString();
 		db.exec("BEGIN IMMEDIATE");
@@ -526,77 +764,102 @@ export function createSqliteDriver(
 			if (input.nodes && input.nodes.length > 0) {
 				for (const node of input.nodes) {
 					const tokens = buildNodeFtsTokens(node);
-					upsertNodeStmt.run(
-						node.id,
-						node.name,
-						node.statement,
-						JSON.stringify(node.aliases),
-						JSON.stringify(node.courseIds),
-						node.canonicalKey ?? null,
-						node.bearerEntity ?? null,
-						JSON.stringify(node.regime ?? []),
-						node.retired ? 1 : 0,
-						tokens,
-					);
-					if (deleteNodeFtsStmt && insertNodeFtsStmt) {
-						deleteNodeFtsStmt.run(node.id);
-						if (tokens.length > 0) insertNodeFtsStmt.run(node.id, tokens);
+					const existing = selectNodeStmt.get(node.id) as unknown as NodeDbRow | undefined;
+					if (!existing || !nodeRowMatches(existing, node, tokens)) {
+						upsertNodeStmt.run(
+							node.id,
+							node.name,
+							node.statement,
+							JSON.stringify(node.aliases),
+							JSON.stringify(node.courseIds),
+							node.canonicalKey ?? null,
+							node.bearerEntity ?? null,
+							JSON.stringify(node.regime ?? []),
+							node.retired ? 1 : 0,
+							tokens,
+						);
+						if (deleteNodeFtsStmt && insertNodeFtsStmt) {
+							if (!existing || existing.tokens_text !== tokens) {
+								if (existing) deleteNodeFtsStmt.run(node.id);
+								if (tokens.length > 0) insertNodeFtsStmt.run(node.id, tokens);
+							}
+						}
+						writes += 1;
+						nodesChanged = true;
 					}
 					nodesIndexed += 1;
 				}
-				bm25NodesDirty = true;
-				nodeVecDirty = true;
 			}
 
 			if (input.retiredNodeIds && input.retiredNodeIds.length > 0) {
 				for (const retiredId of input.retiredNodeIds) {
-					retireNodeStmt.run(retiredId);
+					const existing = selectRetiredStmt.get(retiredId) as { retired: number } | undefined;
+					if (existing && existing.retired !== 1) {
+						retireNodeStmt.run(retiredId);
+						writes += 1;
+						nodesChanged = true;
+					}
 				}
-				bm25NodesDirty = true;
-				nodeVecDirty = true;
 			}
 
 			if (input.passages && input.passages.length > 0) {
 				for (const passage of input.passages) {
 					const tokens = buildPassageFtsTokens(passage);
-					upsertPassageStmt.run(
-						passage.id,
-						passage.courseId ?? "",
-						passage.sourceId ?? "",
-						passage.chatId ?? "",
-						passage.title ?? "",
-						passage.text,
-						JSON.stringify(passage.nodeIds ?? []),
-						passage.updatedAt ?? nowIso,
-						tokens,
-					);
-					if (deletePassageFtsStmt && insertPassageFtsStmt) {
-						deletePassageFtsStmt.run(passage.id);
-						if (tokens.length > 0) {
-							insertPassageFtsStmt.run(passage.id, passage.courseId ?? "", tokens);
+					const existing = selectPassageStmt.get(passage.id) as unknown as PassageDbRow | undefined;
+					if (!existing || !passageFieldsMatch(existing, passage, tokens)) {
+						upsertPassageStmt.run(
+							passage.id,
+							passage.courseId ?? "",
+							passage.sourceId ?? "",
+							passage.chatId ?? "",
+							passage.title ?? "",
+							passage.text,
+							JSON.stringify(passage.nodeIds ?? []),
+							passage.updatedAt ?? nowIso,
+							tokens,
+						);
+						if (deletePassageFtsStmt && insertPassageFtsStmt) {
+							if (!existing || existing.tokens_text !== tokens) {
+								if (existing) deletePassageFtsStmt.run(passage.id);
+								if (tokens.length > 0) {
+									insertPassageFtsStmt.run(passage.id, passage.courseId ?? "", tokens);
+								}
+							}
 						}
+						writes += 1;
+						passagesChanged = true;
 					}
 					passagesIndexed += 1;
 				}
-				bm25PassagesDirty = true;
 			}
 
 			if (input.nodeStates && input.nodeStates.length > 0) {
 				for (const state of input.nodeStates) {
-					upsertStateStmt.run(state.nodeId, JSON.stringify(state), nowIso);
+					const json = JSON.stringify(state);
+					const existing = selectStateStmt.get(state.nodeId) as { state_json: string } | undefined;
+					if (existing?.state_json !== json) {
+						upsertStateStmt.run(state.nodeId, json, nowIso);
+						writes += 1;
+					}
 					statesUpdated += 1;
 				}
 			}
 
 			if (input.watermarks && input.watermarks.length > 0) {
 				for (const wm of input.watermarks) {
-					upsertWatermarkStmt.run(
-						wm.ledgerName,
-						wm.byteOffset,
-						wm.lineCount,
-						wm.mtimeMs,
-						wm.updatedAt,
-					);
+					const existing = selectWatermarkStmt.get(wm.ledgerName) as unknown as
+						| WatermarkDbRow
+						| undefined;
+					if (!existing || !watermarkRowMatches(existing, wm)) {
+						upsertWatermarkStmt.run(
+							wm.ledgerName,
+							wm.byteOffset,
+							wm.lineCount,
+							wm.mtimeMs,
+							wm.updatedAt,
+						);
+						writes += 1;
+					}
 				}
 			}
 
@@ -610,7 +873,429 @@ export function createSqliteDriver(
 			throw error;
 		}
 
+		if (nodesChanged) {
+			bm25NodesDirty = true;
+			nodeVecDirty = true;
+		}
+		if (passagesChanged) bm25PassagesDirty = true;
+		maybeCheckpoint(false, writes);
 		return { nodesIndexed, passagesIndexed, statesUpdated };
+	}
+
+	interface DesiredVector {
+		model: string;
+		dims: number;
+		textHash: string;
+		bytes: Uint8Array;
+	}
+
+	/**
+	 * Reconciles a full nightly rebuild with the current SQLite contents instead
+	 * of deleting and reinserting every row. Unchanged nodes, passages, FTS rows,
+	 * states, watermarks and vectors cause no WAL frames; stale rows are deleted
+	 * and changed rows are upserted atomically. Returns the number of mutations.
+	 */
+	function reconcileRebuild(input: DerivedIndexRebuildInput): number {
+		const nowIso = new Date().toISOString();
+		const desiredNodes = new Map<string, IndexedNodeRecord>();
+		for (const node of input.nodes ?? []) {
+			desiredNodes.set(node.id, node);
+		}
+		for (const retiredId of input.retiredNodeIds ?? []) {
+			const existing = desiredNodes.get(retiredId);
+			if (existing) desiredNodes.set(retiredId, { ...existing, retired: true });
+		}
+		const desiredPassages = new Map<string, IndexedPassageRecord>();
+		for (const passage of input.passages ?? []) {
+			desiredPassages.set(passage.id, passage);
+		}
+		const desiredStates = new Map<string, DerivedNodeState>();
+		for (const state of input.nodeStates ?? []) {
+			desiredStates.set(state.nodeId, state);
+		}
+		const desiredWatermarks = new Map<string, IndexWatermark>();
+		for (const wm of input.watermarks ?? []) {
+			desiredWatermarks.set(wm.ledgerName, wm);
+		}
+		const desiredNodeVectors = new Map<string, DesiredVector>();
+		const desiredPassageVectors = new Map<string, DesiredVector>();
+		for (const entry of input.vectors ?? []) {
+			const { dims, bytes } = toFloat32Bytes(entry.vector);
+			if (dims === 0) continue;
+			const desired: DesiredVector = {
+				model: entry.model,
+				dims,
+				textHash: entry.textHash ?? "",
+				bytes,
+			};
+			if (entry.targetKind === "node") {
+				desiredNodeVectors.set(entry.id, desired);
+			} else {
+				desiredPassageVectors.set(entry.id, desired);
+			}
+		}
+
+		let writes = 0;
+		let nodesChanged = false;
+		let passagesChanged = false;
+		let nodeVectorsChanged = false;
+
+		db.exec("BEGIN IMMEDIATE");
+		try {
+			const upsertNodeStmt = db.prepare(`
+				INSERT INTO nodes (id, name, statement, aliases_json, course_ids_json, canonical_key, bearer_entity, regime_json, retired, tokens_text)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(id) DO UPDATE SET
+					name = excluded.name,
+					statement = excluded.statement,
+					aliases_json = excluded.aliases_json,
+					course_ids_json = excluded.course_ids_json,
+					canonical_key = excluded.canonical_key,
+					bearer_entity = excluded.bearer_entity,
+					regime_json = excluded.regime_json,
+					retired = excluded.retired,
+					tokens_text = excluded.tokens_text
+			`);
+			const deleteNodeStmt = db.prepare("DELETE FROM nodes WHERE id = ?");
+			const deleteNodeFtsStmt = level === 1 ? db.prepare("DELETE FROM nodes_fts WHERE id = ?") : null;
+			const insertNodeFtsStmt =
+				level === 1 ? db.prepare("INSERT INTO nodes_fts (id, tokens) VALUES (?, ?)") : null;
+
+			const upsertPassageStmt = db.prepare(`
+				INSERT INTO passages (id, course_id, source_id, chat_id, title, text, node_ids_json, updated_at, tokens_text)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(id) DO UPDATE SET
+					course_id = excluded.course_id,
+					source_id = excluded.source_id,
+					chat_id = excluded.chat_id,
+					title = excluded.title,
+					text = excluded.text,
+					node_ids_json = excluded.node_ids_json,
+					updated_at = excluded.updated_at,
+					tokens_text = excluded.tokens_text
+			`);
+			const deletePassageStmt = db.prepare("DELETE FROM passages WHERE id = ?");
+			const deletePassageFtsStmt =
+				level === 1 ? db.prepare("DELETE FROM passages_fts WHERE id = ?") : null;
+			const insertPassageFtsStmt =
+				level === 1
+					? db.prepare("INSERT INTO passages_fts (id, course_id, tokens) VALUES (?, ?, ?)")
+					: null;
+
+			const upsertStateStmt = db.prepare(`
+				INSERT INTO derived_node_states (node_id, state_json, updated_at)
+				VALUES (?, ?, ?)
+				ON CONFLICT(node_id) DO UPDATE SET
+					state_json = excluded.state_json,
+					updated_at = excluded.updated_at
+			`);
+			const deleteStateStmt = db.prepare("DELETE FROM derived_node_states WHERE node_id = ?");
+
+			const upsertWatermarkStmt = db.prepare(`
+				INSERT INTO watermarks (ledger_name, byte_offset, line_count, mtime_ms, updated_at)
+				VALUES (?, ?, ?, ?, ?)
+				ON CONFLICT(ledger_name) DO UPDATE SET
+					byte_offset = excluded.byte_offset,
+					line_count = excluded.line_count,
+					mtime_ms = excluded.mtime_ms,
+					updated_at = excluded.updated_at
+			`);
+			const deleteWatermarkStmt = db.prepare("DELETE FROM watermarks WHERE ledger_name = ?");
+
+			const upsertNodeVecStmt = db.prepare(`
+				INSERT INTO node_vectors (id, model, dims, text_hash, vector, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?)
+				ON CONFLICT(id) DO UPDATE SET
+					model = excluded.model,
+					dims = excluded.dims,
+					text_hash = excluded.text_hash,
+					vector = excluded.vector,
+					updated_at = excluded.updated_at
+			`);
+			const deleteNodeVecStmt = db.prepare("DELETE FROM node_vectors WHERE id = ?");
+			const upsertPassageVecStmt = db.prepare(`
+				INSERT INTO passage_vectors (id, model, dims, text_hash, vector, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?)
+				ON CONFLICT(id) DO UPDATE SET
+					model = excluded.model,
+					dims = excluded.dims,
+					text_hash = excluded.text_hash,
+					vector = excluded.vector,
+					updated_at = excluded.updated_at
+			`);
+			const deletePassageVecStmt = db.prepare("DELETE FROM passage_vectors WHERE id = ?");
+
+			const existingNodes = new Map<string, NodeDbRow>();
+			for (const row of db
+				.prepare(
+					"SELECT id, name, statement, aliases_json, course_ids_json, canonical_key, bearer_entity, regime_json, retired, tokens_text FROM nodes",
+				)
+				.all() as unknown as NodeDbRow[]) {
+				existingNodes.set(row.id, row);
+			}
+			const existingNodeFts = new Map<string, string>();
+			if (level === 1) {
+				for (const row of db
+					.prepare("SELECT id, tokens FROM nodes_fts")
+					.all() as Array<{ id: string; tokens: string }>) {
+					existingNodeFts.set(row.id, row.tokens ?? "");
+				}
+			}
+
+			for (const [id, node] of desiredNodes) {
+				const tokens = buildNodeFtsTokens(node);
+				const existing = existingNodes.get(id);
+				if (!existing || !nodeRowMatches(existing, node, tokens)) {
+					upsertNodeStmt.run(
+						node.id,
+						node.name,
+						node.statement,
+						JSON.stringify(node.aliases),
+						JSON.stringify(node.courseIds),
+						node.canonicalKey ?? null,
+						node.bearerEntity ?? null,
+						JSON.stringify(node.regime ?? []),
+						node.retired ? 1 : 0,
+						tokens,
+					);
+					writes += 1;
+					nodesChanged = true;
+				}
+				if (deleteNodeFtsStmt && insertNodeFtsStmt) {
+					const desiredTokens = tokens.length > 0 ? tokens : null;
+					const existingTokens = existingNodeFts.get(id) ?? null;
+					if (existingTokens !== desiredTokens) {
+						deleteNodeFtsStmt.run(id);
+						if (desiredTokens !== null) insertNodeFtsStmt.run(id, desiredTokens);
+						writes += 1;
+					}
+				}
+			}
+			for (const [id] of existingNodes) {
+				if (desiredNodes.has(id)) continue;
+				deleteNodeStmt.run(id);
+				if (deleteNodeFtsStmt && existingNodeFts.has(id)) deleteNodeFtsStmt.run(id);
+				writes += 1;
+				nodesChanged = true;
+			}
+			if (deleteNodeFtsStmt) {
+				for (const id of existingNodeFts.keys()) {
+					if (desiredNodes.has(id) || existingNodes.has(id)) continue;
+					deleteNodeFtsStmt.run(id);
+					writes += 1;
+				}
+			}
+
+			const existingPassages = new Map<string, PassageDbRow>();
+			for (const row of db
+				.prepare(
+					"SELECT id, course_id, source_id, chat_id, title, text, node_ids_json, updated_at, tokens_text FROM passages",
+				)
+				.all() as unknown as PassageDbRow[]) {
+				existingPassages.set(row.id, row);
+			}
+			const existingPassageFts = new Map<string, { courseId: string; tokens: string }>();
+			if (level === 1) {
+				for (const row of db
+					.prepare("SELECT id, course_id, tokens FROM passages_fts")
+					.all() as Array<{ id: string; course_id: string; tokens: string }>) {
+					existingPassageFts.set(row.id, {
+						courseId: row.course_id ?? "",
+						tokens: row.tokens ?? "",
+					});
+				}
+			}
+
+			for (const [id, passage] of desiredPassages) {
+				const tokens = buildPassageFtsTokens(passage);
+				const existing = existingPassages.get(id);
+				if (!existing || !passageFieldsMatch(existing, passage, tokens)) {
+					upsertPassageStmt.run(
+						passage.id,
+						passage.courseId ?? "",
+						passage.sourceId ?? "",
+						passage.chatId ?? "",
+						passage.title ?? "",
+						passage.text,
+						JSON.stringify(passage.nodeIds ?? []),
+						passage.updatedAt ?? nowIso,
+						tokens,
+					);
+					writes += 1;
+					passagesChanged = true;
+				}
+				if (deletePassageFtsStmt && insertPassageFtsStmt) {
+					const desiredCourse = passage.courseId ?? "";
+					const desiredExists = tokens.length > 0;
+					const existingFts = existingPassageFts.get(id);
+					const matches =
+						!desiredExists
+							? existingFts === undefined
+							: existingFts !== undefined &&
+								existingFts.tokens === tokens &&
+								existingFts.courseId === desiredCourse;
+					if (!matches) {
+						if (existingFts !== undefined) deletePassageFtsStmt.run(id);
+						if (desiredExists) {
+							insertPassageFtsStmt.run(id, desiredCourse, tokens);
+						}
+						writes += 1;
+					}
+				}
+			}
+			for (const [id] of existingPassages) {
+				if (desiredPassages.has(id)) continue;
+				deletePassageStmt.run(id);
+				if (deletePassageFtsStmt && existingPassageFts.has(id)) deletePassageFtsStmt.run(id);
+				writes += 1;
+				passagesChanged = true;
+			}
+			if (deletePassageFtsStmt) {
+				for (const id of existingPassageFts.keys()) {
+					if (desiredPassages.has(id) || existingPassages.has(id)) continue;
+					deletePassageFtsStmt.run(id);
+					writes += 1;
+				}
+			}
+
+			const existingStates = new Map<string, string>();
+			for (const row of db
+				.prepare("SELECT node_id, state_json FROM derived_node_states")
+				.all() as Array<{ node_id: string; state_json: string }>) {
+				existingStates.set(row.node_id, row.state_json);
+			}
+			for (const [nodeId, state] of desiredStates) {
+				const json = JSON.stringify(state);
+				if (existingStates.get(nodeId) === json) continue;
+				upsertStateStmt.run(nodeId, json, nowIso);
+				writes += 1;
+			}
+			for (const nodeId of existingStates.keys()) {
+				if (desiredStates.has(nodeId)) continue;
+				deleteStateStmt.run(nodeId);
+				writes += 1;
+			}
+			const courseStateCount = Number(
+				(
+					db.prepare("SELECT COUNT(*) AS cnt FROM derived_course_node_states").get() as {
+						cnt: number;
+					}
+				).cnt ?? 0,
+			);
+			if (courseStateCount > 0) {
+				db.exec("DELETE FROM derived_course_node_states;");
+				writes += courseStateCount;
+			}
+
+			const existingWatermarks = new Map<string, WatermarkDbRow>();
+			for (const row of db
+				.prepare("SELECT ledger_name, byte_offset, line_count, mtime_ms, updated_at FROM watermarks")
+				.all() as unknown as WatermarkDbRow[]) {
+				existingWatermarks.set(row.ledger_name, row);
+			}
+			for (const [ledgerName, wm] of desiredWatermarks) {
+				const existing = existingWatermarks.get(ledgerName);
+				if (existing && watermarkRowMatches(existing, wm)) continue;
+				upsertWatermarkStmt.run(
+					wm.ledgerName,
+					wm.byteOffset,
+					wm.lineCount,
+					wm.mtimeMs,
+					wm.updatedAt,
+				);
+				writes += 1;
+			}
+			for (const ledgerName of existingWatermarks.keys()) {
+				if (desiredWatermarks.has(ledgerName)) continue;
+				deleteWatermarkStmt.run(ledgerName);
+				writes += 1;
+			}
+
+			const existingNodeVectors = new Map<string, StoredVectorRow>();
+			for (const row of db
+				.prepare("SELECT id, model, dims, text_hash, vector FROM node_vectors")
+				.all() as unknown as StoredVectorRow[]) {
+				existingNodeVectors.set(row.id, row);
+			}
+			for (const [id, desired] of desiredNodeVectors) {
+				const existing = existingNodeVectors.get(id);
+				if (
+					existing &&
+					existing.model === desired.model &&
+					existing.dims === desired.dims &&
+					existing.text_hash === desired.textHash &&
+					bytesEqual(existing.vector, desired.bytes)
+				) {
+					continue;
+				}
+				upsertNodeVecStmt.run(
+					id,
+					desired.model,
+					desired.dims,
+					desired.textHash,
+					desired.bytes,
+					nowIso,
+				);
+				writes += 1;
+				nodeVectorsChanged = true;
+			}
+			for (const id of existingNodeVectors.keys()) {
+				if (desiredNodeVectors.has(id)) continue;
+				deleteNodeVecStmt.run(id);
+				writes += 1;
+				nodeVectorsChanged = true;
+			}
+
+			const existingPassageVectors = new Map<string, StoredVectorRow>();
+			for (const row of db
+				.prepare("SELECT id, model, dims, text_hash, vector FROM passage_vectors")
+				.all() as unknown as StoredVectorRow[]) {
+				existingPassageVectors.set(row.id, row);
+			}
+			for (const [id, desired] of desiredPassageVectors) {
+				const existing = existingPassageVectors.get(id);
+				if (
+					existing &&
+					existing.model === desired.model &&
+					existing.dims === desired.dims &&
+					existing.text_hash === desired.textHash &&
+					bytesEqual(existing.vector, desired.bytes)
+				) {
+					continue;
+				}
+				upsertPassageVecStmt.run(
+					id,
+					desired.model,
+					desired.dims,
+					desired.textHash,
+					desired.bytes,
+					nowIso,
+				);
+				writes += 1;
+			}
+			for (const id of existingPassageVectors.keys()) {
+				if (desiredPassageVectors.has(id)) continue;
+				deletePassageVecStmt.run(id);
+				writes += 1;
+			}
+
+			db.exec("COMMIT");
+		} catch (error) {
+			try {
+				db.exec("ROLLBACK");
+			} catch {
+				// Ignore rollback failure.
+			}
+			throw error;
+		}
+
+		if (nodesChanged) {
+			bm25NodesDirty = true;
+			nodeVecDirty = true;
+		}
+		if (passagesChanged) bm25PassagesDirty = true;
+		if (nodeVectorsChanged) nodeVecDirty = true;
+		return writes;
 	}
 
 	const driver: DerivedIndexDriver = {
@@ -906,30 +1591,41 @@ export function createSqliteDriver(
 		upsertNodeStateDelta(states: ReadonlyArray<DerivedNodeState>, courseId?: string): number {
 			if (states.length === 0) return 0;
 			const nowIso = new Date().toISOString();
-			db.exec("BEGIN IMMEDIATE");
-			try {
-				if (courseId) {
-					const stmt = db.prepare(`
+			const selectStmt = courseId
+				? db.prepare(
+						"SELECT state_json FROM derived_course_node_states WHERE course_id = ? AND node_id = ?",
+					)
+				: db.prepare("SELECT state_json FROM derived_node_states WHERE node_id = ?");
+			const upsertStmt = courseId
+				? db.prepare(`
 						INSERT INTO derived_course_node_states (course_id, node_id, state_json, updated_at)
 						VALUES (?, ?, ?, ?)
 						ON CONFLICT(course_id, node_id) DO UPDATE SET
 							state_json = excluded.state_json,
 							updated_at = excluded.updated_at
-					`);
-					for (const state of states) {
-						stmt.run(courseId, state.nodeId, JSON.stringify(state), nowIso);
-					}
-				} else {
-					const stmt = db.prepare(`
+					`)
+				: db.prepare(`
 						INSERT INTO derived_node_states (node_id, state_json, updated_at)
 						VALUES (?, ?, ?)
 						ON CONFLICT(node_id) DO UPDATE SET
 							state_json = excluded.state_json,
 							updated_at = excluded.updated_at
 					`);
-					for (const state of states) {
-						stmt.run(state.nodeId, JSON.stringify(state), nowIso);
+			let writes = 0;
+			db.exec("BEGIN IMMEDIATE");
+			try {
+				for (const state of states) {
+					const json = JSON.stringify(state);
+					const existing = (
+						courseId ? selectStmt.get(courseId, state.nodeId) : selectStmt.get(state.nodeId)
+					) as { state_json: string } | undefined;
+					if (existing?.state_json === json) continue;
+					if (courseId) {
+						upsertStmt.run(courseId, state.nodeId, json, nowIso);
+					} else {
+						upsertStmt.run(state.nodeId, json, nowIso);
 					}
+					writes += 1;
 				}
 				db.exec("COMMIT");
 			} catch (error) {
@@ -940,6 +1636,7 @@ export function createSqliteDriver(
 				}
 				throw error;
 			}
+			maybeCheckpoint(false, writes);
 			return states.length;
 		},
 
@@ -965,8 +1662,15 @@ export function createSqliteDriver(
 					vector = excluded.vector,
 					updated_at = excluded.updated_at
 			`);
+			const selectNodeVec = db.prepare(
+				"SELECT id, model, dims, text_hash, vector FROM node_vectors WHERE id = ?",
+			);
+			const selectPassageVec = db.prepare(
+				"SELECT id, model, dims, text_hash, vector FROM passage_vectors WHERE id = ?",
+			);
 			const nowIso = new Date().toISOString();
 			let count = 0;
+			let writes = 0;
 			let touchedNodeVecs = false;
 
 			db.exec("BEGIN IMMEDIATE");
@@ -974,26 +1678,28 @@ export function createSqliteDriver(
 				for (const entry of entries) {
 					const { dims, bytes } = toFloat32Bytes(entry.vector);
 					if (dims === 0) continue;
-					if (entry.targetKind === "node") {
-						upsertNodeVec.run(
-							entry.id,
-							entry.model,
-							dims,
-							entry.textHash ?? "",
-							bytes,
-							nowIso,
-						);
+					const isNode = entry.targetKind === "node";
+					const textHash = entry.textHash ?? "";
+					const existing = (
+						isNode ? selectNodeVec.get(entry.id) : selectPassageVec.get(entry.id)
+					) as unknown as StoredVectorRow | undefined;
+					if (
+						existing &&
+						existing.model === entry.model &&
+						existing.dims === dims &&
+						existing.text_hash === textHash &&
+						bytesEqual(existing.vector, bytes)
+					) {
+						count += 1;
+						continue;
+					}
+					if (isNode) {
+						upsertNodeVec.run(entry.id, entry.model, dims, textHash, bytes, nowIso);
 						touchedNodeVecs = true;
 					} else {
-						upsertPassageVec.run(
-							entry.id,
-							entry.model,
-							dims,
-							entry.textHash ?? "",
-							bytes,
-							nowIso,
-						);
+						upsertPassageVec.run(entry.id, entry.model, dims, textHash, bytes, nowIso);
 					}
+					writes += 1;
 					count += 1;
 				}
 				db.exec("COMMIT");
@@ -1007,6 +1713,7 @@ export function createSqliteDriver(
 			}
 
 			if (touchedNodeVecs) nodeVecDirty = true;
+			maybeCheckpoint(false, writes);
 			return count;
 		},
 
@@ -1068,46 +1775,8 @@ export function createSqliteDriver(
 		},
 
 		rebuildAll(input: DerivedIndexRebuildInput): DerivedIndexStatus {
-			db.exec("BEGIN IMMEDIATE");
-			try {
-				db.exec(`
-					DELETE FROM nodes;
-					DELETE FROM passages;
-					DELETE FROM node_vectors;
-					DELETE FROM passage_vectors;
-					DELETE FROM derived_node_states;
-					DELETE FROM derived_course_node_states;
-					DELETE FROM watermarks;
-				`);
-				if (level === 1) {
-					db.exec("DELETE FROM nodes_fts; DELETE FROM passages_fts;");
-				}
-				db.exec("COMMIT");
-			} catch (error) {
-				try {
-					db.exec("ROLLBACK");
-				} catch {
-					// Ignore rollback failure.
-				}
-				throw error;
-			}
-
-			nodeVecDirty = true;
-			bm25NodesDirty = true;
-			bm25PassagesDirty = true;
-
-			upsertNodesAndPassagesTx({
-				nodes: input.nodes,
-				passages: input.passages,
-				nodeStates: input.nodeStates,
-				watermarks: input.watermarks,
-				retiredNodeIds: input.retiredNodeIds,
-			});
-
-			if (input.vectors && input.vectors.length > 0) {
-				driver.upsertVectors(input.vectors);
-			}
-
+			const writes = reconcileRebuild(input);
+			maybeCheckpoint(true, writes);
 			return driver.getStatus();
 		},
 

@@ -40,9 +40,13 @@ function chatFile(id: string): string {
   return path.join(/* turbopackIgnore: true */ PATHS.chats, `${id}.json`);
 }
 
-/** Bounded summary-only cache for the authoritative (unprojected) list path.
- *  Entries never hold transcripts, side threads, images or native resume
- *  references; getChat and projected list reads bypass it entirely. */
+/** Bounded summary-only cache shared by authoritative and projected list
+ *  paths. Entries never hold transcripts, side threads, images or native resume
+ *  references. A projected callback receives a lazy record view built from the
+ *  cached summary: they can use the summary directly or return their own
+ *  projection, and any attempt to inspect the raw transcript falls back to a
+ *  fresh full read. That keeps live callbacks (such as native pose failure
+ *  projection) exact without re-reading unchanged files. */
 const SUMMARY_CACHE_MAX_ENTRIES = 512;
 interface CachedChatSummary {
   path: string;
@@ -50,6 +54,21 @@ interface CachedChatSummary {
   summary: ChatSummary;
 }
 const summaryCache = new Map<string, CachedChatSummary>();
+
+/** Compact extraction-usage cache for graph costs. Negative entries let warm
+ *  reads skip chats with no extraction log without reparsing their transcripts. */
+const COST_CACHE_MAX_ENTRIES = 512;
+const COST_CACHE_MAX_BYTES = 8 * 1024 * 1024;
+interface CachedChatCost {
+  path: string;
+  version: string;
+  title: string;
+  updatedAt: string;
+  extractions: ExtractionRunUsage[];
+  bytes: number;
+}
+const costCache = new Map<string, CachedChatCost>();
+let costCacheBytes = 0;
 
 /** High-resolution file identity + timestamps catch both atomic replacements
  *  (new inode/ctime) and in-place rewrites, including same-size/mtime edits. */
@@ -80,13 +99,258 @@ function cachedSummaryFor(id: string, file: string):
 
 function cacheSummary(id: string, file: string, expectedVersion: string | null, summary: ChatSummary): void {
   if (expectedVersion === null || summaryFileVersion(file) !== expectedVersion) return;
+  const previous = summaryCache.get(id);
+  // Keep a warm working set stable during sequential scans: skip admission
+  // for cold misses when full instead of evicting every cached entry.
+  if (!previous && summaryCache.size >= SUMMARY_CACHE_MAX_ENTRIES) return;
+  const cloned = structuredClone(summary);
   summaryCache.delete(id);
-  summaryCache.set(id, { path: file, version: expectedVersion, summary: structuredClone(summary) });
+  summaryCache.set(id, { path: file, version: expectedVersion, summary: cloned });
   while (summaryCache.size > SUMMARY_CACHE_MAX_ENTRIES) {
     const oldest = summaryCache.keys().next().value;
     if (oldest === undefined) break;
     summaryCache.delete(oldest);
   }
+}
+
+function removeCachedCost(id: string): void {
+  const entry = costCache.get(id);
+  if (!entry) return;
+  costCache.delete(id);
+  costCacheBytes -= entry.bytes;
+}
+
+function cachedCostFor(id: string, file: string):
+  | { hit: true; title: string; updatedAt: string; extractions: ExtractionRunUsage[] }
+  | { hit: false; version: string | null } {
+  const existing = costCache.get(id);
+  if (existing && existing.path !== file) removeCachedCost(id);
+  const version = summaryFileVersion(file);
+  if (existing && existing.path === file && version !== null && existing.version === version) {
+    try {
+      const extractions = structuredClone(existing.extractions);
+      costCache.delete(id);
+      costCache.set(id, existing);
+      return { hit: true, title: existing.title, updatedAt: existing.updatedAt, extractions };
+    } catch {
+      removeCachedCost(id);
+      return { hit: false, version };
+    }
+  }
+  if (existing) removeCachedCost(id);
+  return { hit: false, version };
+}
+
+function cacheCost(
+  id: string,
+  file: string,
+  expectedVersion: string | null,
+  title: string,
+  updatedAt: string,
+  extractions: ExtractionRunUsage[],
+): void {
+  if (expectedVersion === null || summaryFileVersion(file) !== expectedVersion) return;
+  let cloned: ExtractionRunUsage[];
+  try {
+    cloned = structuredClone(extractions);
+  } catch {
+    return;
+  }
+  const bytes = 96 + (title.length + updatedAt.length) * 2 + (cloned.length > 0 ? JSON.stringify(cloned).length * 2 : 0);
+  if (bytes > COST_CACHE_MAX_BYTES) return;
+  const previous = costCache.get(id);
+  if (!previous && (costCache.size >= COST_CACHE_MAX_ENTRIES || costCacheBytes + bytes > COST_CACHE_MAX_BYTES)) return;
+  if (previous) removeCachedCost(id);
+  if (costCacheBytes + bytes > COST_CACHE_MAX_BYTES) return;
+  costCache.set(id, { path: file, version: expectedVersion, title, updatedAt, extractions: cloned, bytes });
+  costCacheBytes += bytes;
+}
+
+export interface ChatListCacheStats {
+  summaryEntries: number;
+  summaryMaxEntries: number;
+  costEntries: number;
+  costBytes: number;
+  costMaxEntries: number;
+  costMaxBytes: number;
+}
+
+/** Bounded cache sizes for focused performance/memory regressions. */
+export function chatListCacheStats(): ChatListCacheStats {
+  return {
+    summaryEntries: summaryCache.size,
+    summaryMaxEntries: SUMMARY_CACHE_MAX_ENTRIES,
+    costEntries: costCache.size,
+    costBytes: costCacheBytes,
+    costMaxEntries: COST_CACHE_MAX_ENTRIES,
+    costMaxBytes: COST_CACHE_MAX_BYTES,
+  };
+}
+
+class NeedsFullChatRecord extends Error {}
+
+function buildChatSummary(id: string, record: StoredChatRecord): ChatSummary | null {
+  if (typeof record.updatedAt !== "string") {
+    console.error(`[chat ${id}] expected updatedAt to be a string — skipping summary`);
+    return null;
+  }
+  const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, antigravityResume: _antigravityResume, ...summary } = record;
+  return {
+    // turns and extractions stay out of the list payload (list =
+    // summaries; usage aggregates ride the full record, the picker
+    // never needs them).
+    ...summary,
+    // Normalized kind: absent record field reads as teach.
+    kind: summary.kind ?? "teach",
+    messageCount: messages.length,
+    // Record-derived status for the session picker: phase from the
+    // transcript's explicit events (probe_done concluded / verdict
+    // accepted — docs/archive/probe-teach-split.md §4), pending question
+    // from the native dangling-call scan. Wave D: both folds read
+    // the NATIVE record (core/phases.ts phaseAt3Lh +
+    // native-messages.ts danglingQuestionOf). Liveness (busy) is
+    // NOT record-derived — the API route merges it (ChatListItem).
+    phase: phaseAt3Lh(messages),
+    pendingQuestion: danglingQuestionOf(messages) !== null,
+    // Practice: a posed problem with no conclude (the sidebar's
+    // "Problem waiting"); false on teaching sessions, which
+    // have no problem tool.
+    pendingProblem: activeProblemOf(messages) !== null,
+  };
+}
+
+function withProjectedStatus(base: ChatSummary, projected: readonly LhMessage[]): ChatSummary {
+  return {
+    ...base,
+    pendingQuestion: danglingQuestionOf(projected) !== null,
+    pendingProblem: activeProblemOf(projected) !== null,
+  };
+}
+
+/** Summary-only record view for a cached projected list. Returning
+ *  `record.messages` unchanged (the no-failure native projection case) needs
+ *  no transcript read; touching the transcript or a non-summary field throws
+ *  NeedsFullChatRecord so the caller re-reads the file and invokes the callback
+ *  on the real record. */
+function lazyProjectedSummary(
+  base: ChatSummary,
+  projectMessages: (record: StoredChatRecord) => readonly LhMessage[],
+): { needsFullRead: true } | { needsFullRead: false; summary: ChatSummary } {
+  const unavailable = (): never => { throw new NeedsFullChatRecord(); };
+  const messages = new Proxy([] as LhMessage[], {
+    get: unavailable,
+    set: unavailable,
+    has: unavailable,
+    deleteProperty: unavailable,
+    ownKeys: unavailable,
+    getOwnPropertyDescriptor: unavailable,
+    defineProperty: unavailable,
+    getPrototypeOf: unavailable,
+    setPrototypeOf: unavailable,
+    isExtensible: unavailable,
+    preventExtensions: unavailable,
+  });
+  const record = new Proxy({} as Record<string, unknown>, {
+    get(_target, property) {
+      if (property === "messages") return messages;
+      if (typeof property === "string" && Object.hasOwn(base, property)) {
+        return (base as unknown as Record<string, unknown>)[property];
+      }
+      return unavailable();
+    },
+    has(_target, property) {
+      if (property === "messages" || (typeof property === "string" && Object.hasOwn(base, property))) return true;
+      return unavailable();
+    },
+    set: unavailable,
+    deleteProperty: unavailable,
+    ownKeys: unavailable,
+    getOwnPropertyDescriptor: unavailable,
+    defineProperty: unavailable,
+    getPrototypeOf: unavailable,
+    setPrototypeOf: unavailable,
+    isExtensible: unavailable,
+    preventExtensions: unavailable,
+  });
+  try {
+    const projected = projectMessages(record as unknown as StoredChatRecord);
+    if (projected == null || projected === messages) return { needsFullRead: false, summary: base };
+    return { needsFullRead: false, summary: withProjectedStatus(base, projected) };
+  } catch (error) {
+    if (error instanceof NeedsFullChatRecord) return { needsFullRead: true };
+    throw error;
+  }
+}
+
+function readFreshListEntry(
+  id: string,
+  file: string,
+  projectMessages: ((record: StoredChatRecord) => readonly LhMessage[]) | undefined,
+  versionBefore: string | null,
+): ChatSummary | null {
+  const record = getChat(id);
+  if (!record) {
+    summaryCache.delete(id);
+    removeCachedCost(id);
+    return null;
+  }
+  const base = buildChatSummary(id, record);
+  if (!base) {
+    summaryCache.delete(id);
+    removeCachedCost(id);
+    return null;
+  }
+  cacheSummary(id, file, versionBefore, base);
+  if (!projectMessages) return base;
+  const projected = projectMessages(record) ?? record.messages;
+  return projected === record.messages ? base : withProjectedStatus(base, projected);
+}
+
+export interface ChatCostInput {
+  id: string;
+  title: string;
+  updatedAt: string;
+  extractions: ExtractionRunUsage[];
+}
+
+/** Graph-cost inputs from validated per-file cache entries. Warm reads parse
+ *  no unchanged chat; delete/corrupt/rewrite/data-dir changes revalidate by
+ *  high-resolution file identity and path. */
+export function listChatCostInputs(): ChatCostInput[] {
+  const out: ChatCostInput[] = [];
+  try {
+    fs.mkdirSync(PATHS.chats, { recursive: true });
+    const files = fs.readdirSync(/* turbopackIgnore: true */ PATHS.chats).filter((f) => f.endsWith(".json"));
+    const listed = new Set(files.map((f) => f.slice(0, -5)));
+    for (const id of [...costCache.keys()]) if (!listed.has(id)) removeCachedCost(id);
+    for (const f of files) {
+      const id = f.slice(0, -5);
+      try {
+        const file = chatFile(id);
+        const cached = cachedCostFor(id, file);
+        if (cached.hit) {
+          out.push({ id, title: cached.title, updatedAt: cached.updatedAt, extractions: cached.extractions });
+          continue;
+        }
+        const record = getChat(id);
+        if (!record || typeof record.updatedAt !== "string") {
+          if (record) console.error(`[chat ${id}] expected updatedAt to be a string — skipping summary`);
+          summaryCache.delete(id);
+          removeCachedCost(id);
+          continue;
+        }
+        const extractions = record.extractions ?? [];
+        const title = record.title ?? id;
+        cacheCost(id, file, cached.version, title, record.updatedAt, extractions);
+        out.push({ id, title, updatedAt: record.updatedAt, extractions });
+      } catch (err) {
+        console.error(`[chat ${id}] cost summary read failed:`, err);
+      }
+    }
+  } catch {
+    return [];
+  }
+  return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 /** THE SILENCE LAW (push S6, 2026-10-02): chats-changed announces ONLY
@@ -468,64 +732,29 @@ async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortS
 }
 
 function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[] {
-	const unprojected = projectMessages === undefined;
 	try {
 		fs.mkdirSync(PATHS.chats, { recursive: true });
 		const files = fs
 			.readdirSync(/* turbopackIgnore: true */ PATHS.chats)
 			.filter((f) => f.endsWith(".json"));
-		if (unprojected) {
-			const listed = new Set(files.map((f) => f.slice(0, -5)));
-			for (const id of summaryCache.keys()) if (!listed.has(id)) summaryCache.delete(id);
-		}
+		const listed = new Set(files.map((f) => f.slice(0, -5)));
+		for (const id of [...summaryCache.keys()]) if (!listed.has(id)) summaryCache.delete(id);
+		for (const id of [...costCache.keys()]) if (!listed.has(id)) removeCachedCost(id);
 		return files
 			.map((f) => {
 				const id = f.slice(0, -5);
 				// Neither reading one record nor projecting its messages may
 				// blank the whole sidebar.
 				try {
-					let versionBefore: string | null = null;
-					if (unprojected) {
-						const cached = cachedSummaryFor(id, chatFile(id));
-						if (cached.hit) return cached.summary;
-						versionBefore = cached.version;
+					const file = chatFile(id);
+					const cached = cachedSummaryFor(id, file);
+					if (cached.hit) {
+						if (!projectMessages) return cached.summary;
+						const lazy = lazyProjectedSummary(cached.summary, projectMessages);
+						if (!lazy.needsFullRead) return lazy.summary;
+						return readFreshListEntry(id, file, projectMessages, summaryFileVersion(file));
 					}
-					const record = getChat(id);
-					if (!record) {
-						if (unprojected) summaryCache.delete(id);
-						return null;
-					}
-					if (typeof record.updatedAt !== "string") {
-						console.error(`[chat ${id}] expected updatedAt to be a string — skipping summary`);
-						if (unprojected) summaryCache.delete(id);
-						return null;
-					}
-					const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, antigravityResume: _antigravityResume, ...summary } = record;
-					const projected = projectMessages?.(record) ?? messages;
-					const result: ChatSummary = {
-						// turns and extractions stay out of the list payload (list =
-						// summaries; usage aggregates ride the full record, the picker
-						// never needs them).
-						...summary,
-						// Normalized kind: absent record field reads as teach.
-						kind: summary.kind ?? "teach",
-						messageCount: messages.length,
-						// Record-derived status for the session picker: phase from the
-						// transcript's explicit events (probe_done concluded / verdict
-						// accepted — docs/archive/probe-teach-split.md §4), pending question
-						// from the native dangling-call scan. Wave D: both folds read
-						// the NATIVE record (core/phases.ts phaseAt3Lh +
-						// native-messages.ts danglingQuestionOf). Liveness (busy) is
-						// NOT record-derived — the API route merges it (ChatListItem).
-						phase: phaseAt3Lh(messages),
-						pendingQuestion: danglingQuestionOf(projected) !== null,
-						// Practice: a posed problem with no conclude (the sidebar's
-						// "Problem waiting"); false on teaching sessions, which
-						// have no problem tool.
-						pendingProblem: activeProblemOf(projected) !== null,
-					};
-					if (unprojected) cacheSummary(id, chatFile(id), versionBefore, result);
-					return result;
+					return readFreshListEntry(id, file, projectMessages, cached.version);
 				} catch (err) {
 					console.error(`[chat ${id}] summary read or projection failed:`, err);
 					return null;
@@ -717,6 +946,7 @@ function deleteChat(id: string): boolean {
     fs.unlinkSync(chatFile(id));
     removeLeftoverTemps(chatFile(id));
     summaryCache.delete(id);
+    removeCachedCost(id);
     emit("chats-changed", {}); // only a real removal — the present-entry law
     return true;
   } catch {

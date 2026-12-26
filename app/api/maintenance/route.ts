@@ -55,6 +55,19 @@ export async function POST(req: Request) {
 		);
 	}
 
+	const payload = isRecord(body.payload) ? body.payload : body;
+	if (body.summary !== undefined && typeof body.summary !== "boolean") {
+		return Response.json({ error: "summary must be a boolean" }, { status: 400 });
+	}
+	if (
+		isRecord(body.payload) &&
+		body.payload.summary !== undefined &&
+		typeof body.payload.summary !== "boolean"
+	) {
+		return Response.json({ error: "summary must be a boolean" }, { status: 400 });
+	}
+	const summaryMode = body.summary === true || payload.summary === true;
+
 	try {
 		if (action === "update_config") {
 			const rawPatch = isRecord(body.config) ? body.config : body;
@@ -90,10 +103,10 @@ export async function POST(req: Request) {
 			return Response.json({ error: "Invalid or missing maintenance kind" }, { status: 400 });
 		}
 
-		const payload = isRecord(body.payload) ? body.payload : body;
 		const result = await runMaintenanceTask({
 			...payload,
 			kind,
+			...(summaryMode ? { summary: true } : {}),
 		} as RunMaintenanceTaskInput);
 
 		return Response.json({ ok: true, kind, result });

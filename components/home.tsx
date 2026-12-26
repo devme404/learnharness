@@ -74,19 +74,108 @@ export function Home({
 	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
 
+	interface HomeQueueRequest {
+		expectedDay?: string;
+		energy?: EnergyLevel;
+		throwOnError: boolean;
+	}
 	const queueRequestSeq = useRef(0);
-	const fetchQueue = useCallback(async (expectedDay?: string, force = false) => {
-		if (initialQueue !== undefined && !expectedDay && !force) return;
-		const seq = ++queueRequestSeq.current;
-		const res = await fetch("/api/queue", { cache: "no-store" });
-		if (!res.ok) throw new Error(`Queue request failed (${res.status})`);
-		const data = (await res.json()) as TodayQueueData;
-		if (seq !== queueRequestSeq.current) return;
-		if (expectedDay && learningDateIso() !== expectedDay) return;
-		if (data && Array.isArray(data.items)) {
-			setQueueSnapshot(data);
-		}
-	}, [initialQueue]);
+	const queueLoopRef = useRef<{
+		active: Promise<void> | null;
+		pending: HomeQueueRequest | null;
+		dirty: boolean;
+	}>({ active: null, pending: null, dirty: false });
+	const performHomeQueueFetchRef = useRef<
+		(request: HomeQueueRequest) => Promise<void>
+	>(async () => {});
+	const mountedRef = useRef(true);
+	const scheduledRefreshRef = useRef<(() => void) | null>(null);
+	const refreshScheduledRef = useRef(false);
+
+	const performHomeQueueFetch = useCallback(
+		async (request: HomeQueueRequest): Promise<void> => {
+			const seq = ++queueRequestSeq.current;
+			const url =
+				request.energy === undefined
+					? "/api/queue"
+					: `/api/queue?energyLevel=${encodeURIComponent(String(request.energy))}`;
+			try {
+				const res = await fetch(url, { cache: "no-store" });
+				if (!res.ok) {
+					if (request.throwOnError) {
+						throw new Error(`Queue request failed (${res.status})`);
+					}
+					return;
+				}
+				const data = (await res.json()) as TodayQueueData;
+				if (seq !== queueRequestSeq.current) return;
+				if (request.expectedDay && learningDateIso() !== request.expectedDay) {
+					return;
+				}
+				if (data && Array.isArray(data.items)) {
+					setQueueSnapshot(data);
+				}
+			} catch (err) {
+				if (request.throwOnError) throw err;
+				/* Keep the current queue if the pacing refresh fails. */
+			}
+		},
+		[],
+	);
+	performHomeQueueFetchRef.current = performHomeQueueFetch;
+
+	const runHomeQueueRequest = useCallback(
+		(request: HomeQueueRequest): Promise<void> => {
+			const loop = queueLoopRef.current;
+			if (loop.active) {
+				loop.pending = request;
+				loop.dirty = true;
+				// A newer scope/update supersedes the in-flight response.
+				queueRequestSeq.current += 1;
+				return loop.active;
+			}
+			let run!: Promise<void>;
+			run = (async () => {
+				let current = request;
+				let lastError: unknown;
+				try {
+					while (true) {
+						loop.dirty = false;
+						loop.pending = null;
+						lastError = undefined;
+						try {
+							await performHomeQueueFetchRef.current(current);
+						} catch (err) {
+							lastError = err;
+						}
+						if (!loop.dirty && !loop.pending) {
+							if (lastError !== undefined) throw lastError;
+							return;
+						}
+						current = loop.pending ?? current;
+					}
+				} finally {
+					if (loop.active === run) loop.active = null;
+				}
+			})();
+			loop.active = run;
+			return run;
+		},
+		[],
+	);
+
+	const fetchQueue = useCallback(
+		(expectedDay?: string, force = false): Promise<void> => {
+			if (initialQueue !== undefined && !expectedDay && !force) {
+				return Promise.resolve();
+			}
+			return runHomeQueueRequest({
+				expectedDay,
+				throwOnError: true,
+			});
+		},
+		[initialQueue, runHomeQueueRequest],
+	);
 	const reloadQueue = useCallback(async () => {
 		try {
 			await fetchQueue(undefined, true);
@@ -94,26 +183,39 @@ export function Home({
 			/* Today keeps its locally resolved action state if refresh fails. */
 		}
 	}, [fetchQueue]);
-	const fetchQueueForEnergy = useCallback(async (energy: EnergyLevel) => {
-		const seq = ++queueRequestSeq.current;
-		try {
-			const res = await fetch(`/api/queue?energyLevel=${encodeURIComponent(String(energy))}`, {
-				cache: "no-store",
-			});
-			if (!res.ok) return;
-			const data = (await res.json()) as TodayQueueData;
-			if (seq !== queueRequestSeq.current) return;
-			if (data && Array.isArray(data.items)) {
-				setQueueSnapshot(data);
-			}
-		} catch {
-			/* Keep the current queue if the pacing refresh fails. */
-		}
-	}, []);
+	const fetchQueueForEnergy = useCallback(
+		(energy: EnergyLevel): Promise<void> =>
+			runHomeQueueRequest({
+				energy,
+				throwOnError: false,
+			}),
+		[runHomeQueueRequest],
+	);
 	const rollover = useLearningRollover({
 		enabled: true,
 		fetchQueue,
 	});
+
+	const scheduleRefresh = useCallback((action: () => void) => {
+		scheduledRefreshRef.current = action;
+		if (refreshScheduledRef.current) return;
+		refreshScheduledRef.current = true;
+		queueMicrotask(() => {
+			refreshScheduledRef.current = false;
+			const run = scheduledRefreshRef.current;
+			scheduledRefreshRef.current = null;
+			if (mountedRef.current) run?.();
+		});
+	}, []);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			refreshScheduledRef.current = false;
+			scheduledRefreshRef.current = null;
+		};
+	}, []);
 
 	useEffect(() => {
 		void fetchQueue().catch(() => {});
@@ -121,7 +223,10 @@ export function Home({
 
 	useEffect(() => {
 		if (!notifyHub) return;
-		const refresh = () => void fetchQueue(undefined, true).catch(() => {});
+		const refresh = () =>
+			scheduleRefresh(() => {
+				void fetchQueue(undefined, true).catch(() => {});
+			});
 		const offs = [
 			notifyHub.subscribe("queue-changed", refresh),
 			notifyHub.subscribe("curriculum-changed", refresh),
@@ -134,7 +239,7 @@ export function Home({
 		return () => {
 			for (const off of offs) off();
 		};
-	}, [notifyHub, fetchQueue]);
+	}, [notifyHub, fetchQueue, scheduleRefresh]);
 
 	const launchSession = async (opts: {
 		title: string;

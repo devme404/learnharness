@@ -76,7 +76,6 @@ import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog"
 import { ArrowRightIcon, BookOpenIcon, Code2Icon, DumbbellIcon, LockIcon, MessageCircleQuestionIcon, PanelRightIcon, SparklesIcon, WaypointsIcon } from "lucide-react";
 import type { ParsonsItem, PlanBlockData } from "@/src/core";
 import { ExamSimulationBar, type ExamItemTiming } from "@/components/harness/exam-simulation-bar";
-import { ParsonsOrderCard } from "@/components/harness/parsons-order-card";
 import {
 	SidecarPromoteCard,
 	extractPromoteCandidatesFromMessages,
@@ -110,6 +109,7 @@ import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadP
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
 import { useRouter } from "next/navigation";
 import { PracticeDock } from "@/components/practice-dock";
+import type { ParsonsDraft } from "@/components/harness/parsons-order-card";
 import type { PracticeTimerView } from "@/components/practice-timer";
 import { PluginProblemDockContent, type PluginProblemDockProps } from "@/components/plugin-problem-dock";
 import { practiceProblemForCall } from "@/src/core";
@@ -337,19 +337,47 @@ export function DockOverlay({
 	const { isAtBottom, scrollToBottom, scrollRef } = useStickToBottomContext();
 	// Ephemeral native-practice drafts rescued from Skip, scoped to this mounted
 	// chat and exact problem occurrence. Never persisted or shared with plugins.
-	const nativePracticeDrafts = useRef(new Map<string, string>());
+	// Thinking and the native Parsons ordering draft are independent channels.
+	const nativePracticeDrafts = useRef(new Map<string, { thinking: string; parsons?: ParsonsDraft }>());
 	useEffect(() => { nativePracticeDrafts.current.clear(); }, [chatId]);
 	const nativePracticeDraftKey = practice && !pluginPractice
 		? JSON.stringify([chatId, examShieldActive, practiceDraftKey ?? practice.toolCallId])
 		: null;
-	const preservedNativeThinking = nativePracticeDraftKey ? nativePracticeDrafts.current.get(nativePracticeDraftKey) : undefined;
+	const preservedNativeDraft = nativePracticeDraftKey ? nativePracticeDrafts.current.get(nativePracticeDraftKey) : undefined;
+	const preservedNativeThinking = preservedNativeDraft?.thinking;
+	const preservedParsonsDraft = preservedNativeDraft?.parsons;
 	const preserveNativeThinking = (text: string) => {
 		if (!nativePracticeDraftKey) return;
-		if (text) nativePracticeDrafts.current.set(nativePracticeDraftKey, text);
+		const previous = nativePracticeDrafts.current.get(nativePracticeDraftKey);
+		const next = { thinking: text, ...(previous?.parsons ? { parsons: previous.parsons } : {}) };
+		if (next.thinking || next.parsons) nativePracticeDrafts.current.set(nativePracticeDraftKey, next);
+		else nativePracticeDrafts.current.delete(nativePracticeDraftKey);
+	};
+	const preserveParsonsDraft = (draft: ParsonsDraft | null) => {
+		if (!nativePracticeDraftKey) return;
+		const previous = nativePracticeDrafts.current.get(nativePracticeDraftKey);
+		const next = {
+			thinking: previous?.thinking ?? "",
+			...(draft && (draft.sequenceIds.length || draft.excludedIds.length)
+				? { parsons: { sequenceIds: [...draft.sequenceIds], excludedIds: [...draft.excludedIds] } }
+				: {}),
+		};
+		if (next.thinking || next.parsons) nativePracticeDrafts.current.set(nativePracticeDraftKey, next);
 		else nativePracticeDrafts.current.delete(nativePracticeDraftKey);
 	};
 	const clearNativeThinking = () => {
-		if (nativePracticeDraftKey) nativePracticeDrafts.current.delete(nativePracticeDraftKey);
+		if (!nativePracticeDraftKey) return;
+		const previous = nativePracticeDrafts.current.get(nativePracticeDraftKey);
+		if (!previous) return;
+		if (previous.parsons) nativePracticeDrafts.current.set(nativePracticeDraftKey, { thinking: "", parsons: previous.parsons });
+		else nativePracticeDrafts.current.delete(nativePracticeDraftKey);
+	};
+	const clearParsonsDraft = () => {
+		if (!nativePracticeDraftKey) return;
+		const previous = nativePracticeDrafts.current.get(nativePracticeDraftKey);
+		if (!previous) return;
+		if (previous.thinking) nativePracticeDrafts.current.set(nativePracticeDraftKey, { thinking: previous.thinking });
+		else nativePracticeDrafts.current.delete(nativePracticeDraftKey);
 	};
 	// Render-fresh bottom state (flicker round): the arrival block below reads
 	// it DURING RENDER — the same value the after-paint effect used to read a
@@ -906,53 +934,31 @@ export function DockOverlay({
 							) : pluginPractice ? (
 								<PluginProblemDockContent {...pluginPractice} viewReader={customViewReader} widthPreference={widthPreference} registration={problemRegistration} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
 							) : practice ? (
-								<>
-									{Array.isArray((practice.input as { parsonsItems?: unknown } | null | undefined)?.parsonsItems) &&
-										((practice.input as { parsonsItems: ParsonsItem[] }).parsonsItems.length > 0) && (
-											<ParsonsOrderCard
-												items={(practice.input as { parsonsItems: ParsonsItem[] }).parsonsItems}
-												examMode={examShieldActive}
-												disabled={compactionRunning || preparing}
-												onSubmit={({ submittedOrder, excludedIds, evaluation }) => {
-													const items = (practice.input as { parsonsItems: ParsonsItem[] }).parsonsItems;
-													const lines = [
-														"Parsons order submission:",
-														...submittedOrder.map((id, idx) => {
-															const text = items.find((p) => p.id === id)?.text ?? id;
-															return `${idx + 1}. [${id}] ${text}`;
-														}),
-														excludedIds.length > 0
-															? `Excluded distractors: ${excludedIds.join(", ")}`
-															: "Excluded distractors: none",
-														`Exact order match: ${evaluation.passed ? "yes" : "no"}`,
-													];
-													onSubmitThinking(lines.join("\n"));
-												}}
-												className="m-1.5"
-											/>
-										)}
-									<PracticeDock
-										viewReader={practiceViewReader}
-										problemCallId={practice.toolCallId}
-										input={practice.input as { statement: string }}
-										expanded={expanded}
-										onExpand={() => {
-											setExpanded(true);
-											void suppressFoldDuringReveal();
-										}}
-										onSubmit={onSubmitThinking}
-										onPrepareSubmission={onPrepareThinking}
-										hasPendingInput={pendingThinkingInput}
-										preparing={preparing}
-										onEscape={dictationCancel}
-										compactionRunning={compactionRunning}
-										onSkip={onSkipProblem}
-										initialNativeThinking={preservedNativeThinking}
-										onPreserveNativeThinking={preserveNativeThinking}
-										onClearNativeThinking={clearNativeThinking}
-										timer={examShieldActive ? undefined : practiceTimer}
-									/>
-								</>
+								<PracticeDock
+									viewReader={practiceViewReader}
+									problemCallId={practice.toolCallId}
+									input={practice.input as { statement: string; parsonsItems?: ParsonsItem[] }}
+									expanded={expanded}
+									onExpand={() => {
+										setExpanded(true);
+										void suppressFoldDuringReveal();
+									}}
+									onSubmit={onSubmitThinking}
+									onPrepareSubmission={onPrepareThinking}
+									hasPendingInput={pendingThinkingInput}
+									preparing={preparing}
+									onEscape={dictationCancel}
+									compactionRunning={compactionRunning}
+									examMode={examShieldActive}
+									onSkip={onSkipProblem}
+									initialNativeThinking={preservedNativeThinking}
+									initialParsonsDraft={preservedParsonsDraft}
+									onPreserveNativeThinking={preserveNativeThinking}
+									onPreserveParsonsDraft={preserveParsonsDraft}
+									onClearNativeThinking={clearNativeThinking}
+									onClearParsonsDraft={clearParsonsDraft}
+									timer={examShieldActive ? undefined : practiceTimer}
+								/>
 							) : (
 								composer
 							)}

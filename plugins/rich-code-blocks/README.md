@@ -200,13 +200,26 @@ commands and document content are not stripped. Token-changing TeX primitives
 are not expanded or guessed at. Other packages/libraries still need declarations.
 
 The original code block, saved chat history and model instructions are unchanged.
-On a genuine compilation failure the renderer makes up to two silent cheap-model
-repair attempts and persists successful repairs by source hash in
-`core-plugin-data/rich-code-blocks/tex-repairs.json`; if repair is unavailable or
-exhausted, the original bounded plain-text TeX diagnostic and the host's readable
-source fallback remain visible. Full TeX transcripts and source dumps are not
-written to persistent logs. Diagnostic messages are limited to **2 KiB UTF-8**;
-normal Worker deadlines and output checks still apply.
+After deterministic compatibility normalization, only genuine TeX compilation
+errors enter automatic repair; Worker/infrastructure failures, deadlines, limits
+and cancellation are kept separate and are never misreported as source errors.
+Repair checks the host catalog for an available text model whose provider key is
+present, whose host background policy allows background use (subscriptions with
+background use off are skipped), and that supports raw `complete` inference
+(ACP-only providers are skipped), selects the configured cheap/strong/default
+preference or the least expensive eligible fallback, and makes at most **two
+fresh background attempts**.
+A legacy cached repair that fails compilation or SVG admission is discarded first
+without consuming either fresh attempt. A candidate is persisted by source hash in
+`core-plugin-data/rich-code-blocks/tex-repairs.json` and reused only after it both
+compiles and passes SVG size/safety admission; failed candidates are never saved.
+
+If repair is unavailable, fails, is cancelled or is exhausted, the original
+bounded plain-text TeX diagnostic and readable-source fallback remain visible,
+with a curated safe repair-failure reason; raw provider/model errors and full TeX
+transcripts/source dumps are not exposed or written to persistent logs.
+Diagnostic messages are limited to **2 KiB UTF-8**; normal Worker deadlines and
+output checks still apply.
 
 ## Lifetimes, limits and safety
 
@@ -219,7 +232,8 @@ normal Worker deadlines and output checks still apply.
 - Source limits are **2 KiB SMILES / 16 KiB ABC / 32 KiB TikZ**, measured as UTF-8.
   Generated SVG is capped at **2 MiB**; TeX admits at most **16 waiting jobs**.
   One volatile LRU holds at most **32 successful outputs / 8 MiB**, including keys.
-  There is no persistent render cache or model inference request.
+  There is no persistent rendered-SVG cache; model inference occurs only on the
+  bounded automatic repair path above.
 - TeX's fixed WASM linear memory is about **69 MiB**. That is not a total Worker
   memory cap: JS conversion, decompressed assets and fonts use additional memory.
   TeX CPU work cannot freeze the page event loop, but the browser still consumes
@@ -263,12 +277,16 @@ npm run test:browser
 ```
 
 Unit tests exercise contracts, settings, lifecycle, cache and Worker bounds, including
-output-cleanup guards. The browser script requires local Chrome/Chromium (`CHROME_PATH`
-or a supported default path), built `dist/` files and the project's test dependencies.
-It starts a disposable loopback fixture and temporary Chrome profile to exercise
-actual libraries, SVG admission, timeout/cancellation, font sizing, live/cached theme
-changes, authored colors and rasterized mask alpha. Run just the TikZ blue contrast
-and protected-paint regression with `npm run test:browser -- --tikz-blue-only`.
+output-cleanup guards, repair eligibility, failed legacy-cache handling, cancellation
+and commit-only-after-admission persistence. The browser script requires local
+Chrome/Chromium (`CHROME_PATH` or a supported default path), built `dist/` files and
+the project's test dependencies. It starts a disposable loopback fixture and
+temporary Chrome profile to exercise actual libraries, deterministic normalization
+positives and genuine failures, SVG admission, timeout/cancellation, font sizing,
+live/cached theme changes, authored colors, rasterized mask alpha and a simulated
+end-to-end repair bridge (fresh repair, reuse, stale cache, admission rejection,
+safe failure and cancellation). Run just the TikZ blue contrast and protected-paint
+regression with `npm run test:browser -- --tikz-blue-only`.
 A development-only KaTeX dependency
 supplies reference math; its code/fonts are not shipped in the plugin build.
 

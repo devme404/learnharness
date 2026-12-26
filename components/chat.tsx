@@ -86,9 +86,8 @@ import { RecoverSkippedAnswer } from "@/components/session/recover-skipped-answe
 import { SessionResumeCue, type SessionResumeTarget } from "@/components/session/session-resume-cue";
 import { onSettingsSaved } from "@/components/settings-signal";
 import { ArrowRightIcon, BookOpenIcon, CheckCircle2Icon, Code2Icon, DumbbellIcon, LockIcon, MessageCircleQuestionIcon, PanelRightIcon, SparklesIcon, WaypointsIcon } from "lucide-react";
-import type { ParsonsItem, PlanBlockData } from "@/src/core";
+import type { PlanBlockData } from "@/src/core";
 import { ExamSimulationBar, type ExamItemTiming } from "@/components/harness/exam-simulation-bar";
-import { ParsonsOrderCard } from "@/components/harness/parsons-order-card";
 import {
 	SidecarPromoteCard,
 	extractPromoteCandidatesFromMessages,
@@ -1162,10 +1161,10 @@ export function Chat({
 	};
 	const prepareThinking: PrepareThinkingSubmission = (capture, clear, captureImages) => {
 		const target = thinkingTarget();
-		if (!target || busyRef.current || compacting) return;
+		if (!target || busyRef.current || compacting) return false;
 		let captured = "";
 		let clipboard: ReturnType<CaptureClipboardSubmission> | undefined;
-		void runSubmission(target, async signal => {
+		return runSubmission(target, async signal => {
 			captured = capture();
 			clipboard = captureImages?.();
 			return { type: "thinking", content: { text: captured, images: await encodeClipboardImages(clipboard?.files ?? [], signal) } };
@@ -2119,7 +2118,9 @@ export function Chat({
 	const fetchJobsRef = useRef<() => void>(() => {});
 	const fetchJobs = useCallback(async () => {
 		try {
-			const res = await fetch(`/api/jobs?chatId=${encodeURIComponent(chatId)}`);
+			const res = await fetch(`/api/jobs?chatId=${encodeURIComponent(chatId)}`, {
+				headers: { "x-lh-jobs-view": "summary" },
+			});
 			if (!res.ok) return;
 			const data = (await res.json()) as { jobs?: JobRecord[]; turnInFlight?: boolean };
 			const list = data.jobs ?? [];

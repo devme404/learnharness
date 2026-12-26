@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
 	ArrowDownIcon,
 	ArrowUpIcon,
@@ -18,6 +18,12 @@ import {
 	type ParsonsItem,
 } from "@/src/core";
 import { cn } from "@/lib/utils";
+
+/** Unsubmitted Parsons ordering draft (ephemeral, never persisted). */
+export interface ParsonsDraft {
+	sequenceIds: string[];
+	excludedIds: string[];
+}
 
 /**
  * Pure helper: moves an item one slot up or down inside `order`.
@@ -74,122 +80,133 @@ export function restoreParsonsItem(
 	};
 }
 
-export interface ParsonsSubmissionPayload {
-	submittedOrder: string[];
-	excludedIds: string[];
-	evaluation: ParsonsEvaluationResult;
+/** Unique, non-empty item ids in authored (initial display) order. */
+export function parsonsItemIds(items: ReadonlyArray<ParsonsItem>): string[] {
+	const ids: string[] = [];
+	const seen = new Set<string>();
+	for (const raw of Array.isArray(items) ? items : []) {
+		const item = raw && typeof raw === "object" ? (raw as Partial<ParsonsItem>) : null;
+		const id = typeof item?.id === "string" ? item.id : "";
+		if (!id || seen.has(id)) continue;
+		seen.add(id);
+		ids.push(id);
+	}
+	return ids;
 }
 
-export interface ParsonsOrderCardProps {
+/** Normalizes a restored/untrusted draft against the current item ids. */
+export function normalizeParsonsDraft(
+	draft: ParsonsDraft | undefined,
+	items: ReadonlyArray<ParsonsItem>,
+): ParsonsDraft | undefined {
+	if (!draft || typeof draft !== "object") return undefined;
+	const valid = new Set(parsonsItemIds(items));
+	const seen = new Set<string>();
+	const sequenceIds: string[] = [];
+	for (const id of Array.isArray(draft.sequenceIds) ? draft.sequenceIds : []) {
+		if (typeof id !== "string" || !valid.has(id) || seen.has(id)) continue;
+		seen.add(id);
+		sequenceIds.push(id);
+	}
+	const excludedIds: string[] = [];
+	for (const id of Array.isArray(draft.excludedIds) ? draft.excludedIds : []) {
+		if (typeof id !== "string" || !valid.has(id) || seen.has(id)) continue;
+		seen.add(id);
+		excludedIds.push(id);
+	}
+	return { sequenceIds, excludedIds };
+}
+
+export interface ParsonsOrderViewProps {
 	items: ReadonlyArray<ParsonsItem>;
-	statement?: string;
-	initialSequenceIds?: ReadonlyArray<string>;
-	initialExcludedIds?: ReadonlyArray<string>;
+	sequenceIds: ReadonlyArray<string>;
+	excludedIds: ReadonlyArray<string>;
 	disabled?: boolean;
 	/** Closed-book exam mode hides instant correctness/accuracy feedback. */
 	examMode?: boolean;
-	submitLabel?: string;
-	onOrderChange?: (sequenceIds: string[], excludedIds: string[]) => void;
-	onSubmit?: (payload: ParsonsSubmissionPayload) => void;
+	/** Practice-mode grading result shown after an accepted submission. */
+	evaluation?: ParsonsEvaluationResult | null;
+	/** Exam-mode acknowledgement shown after an accepted submission. */
+	recorded?: boolean;
+	statement?: string;
+	actions?: ReactNode;
+	onMove?: (id: string, direction: "up" | "down") => void;
+	onExclude?: (id: string) => void;
+	onRestore?: (id: string) => void;
 	className?: string;
 }
 
 /**
- * Q4 Parsons Problem ordering card: lets the learner reorder proof/code steps
- * via Up/Down buttons or keyboard shortcuts (ArrowUp/ArrowDown) and move
- * distractors in/out of an exclusion bin, grading via pure `evaluateParsonsSubmission`.
+ * Controlled Q4 Parsons ordering editor. The host owns the draft so it can
+ * preserve/reconcile it through folding, preparation failure and undo-skip.
  */
-export function ParsonsOrderCard({
+export function ParsonsOrderView({
 	items,
-	statement,
-	initialSequenceIds,
-	initialExcludedIds,
+	sequenceIds,
+	excludedIds,
 	disabled = false,
 	examMode = false,
-	submitLabel = "Submit Order",
-	onOrderChange,
-	onSubmit,
+	evaluation = null,
+	recorded = false,
+	statement,
+	actions,
+	onMove,
+	onExclude,
+	onRestore,
 	className,
-}: ParsonsOrderCardProps) {
-	const itemMap = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
-	const validation = useMemo(() => validateParsonsItems(items), [items]);
-
-	const defaultSequence = useMemo(() => {
-		if (initialSequenceIds) {
-			return initialSequenceIds.filter((id) => itemMap.has(id));
+}: ParsonsOrderViewProps) {
+	const itemMap = useMemo(() => {
+		const map = new Map<string, ParsonsItem>();
+		for (const raw of Array.isArray(items) ? items : []) {
+			if (!raw || typeof raw !== "object") continue;
+			if (typeof raw.id !== "string" || typeof raw.text !== "string" || map.has(raw.id)) continue;
+			map.set(raw.id, raw);
 		}
-		const excludedSet = new Set(initialExcludedIds ?? []);
-		return items.map((i) => i.id).filter((id) => !excludedSet.has(id));
-	}, [items, itemMap, initialSequenceIds, initialExcludedIds]);
+		return map;
+	}, [items]);
+	const validation = useMemo(() => validateParsonsItems(items, { legacy: true }), [items]);
+	const sectionRef = useRef<HTMLElement>(null);
+	const pendingFocusRef = useRef<{ zone: "step" | "excluded"; id: string } | null>(null);
 
-	const defaultExcluded = useMemo(() => {
-		if (!initialExcludedIds) return [];
-		return initialExcludedIds.filter((id) => itemMap.has(id));
-	}, [itemMap, initialExcludedIds]);
+	const handleExclude = (id: string) => {
+		if (disabled) return;
+		if (onExclude && sequenceIds.includes(id)) pendingFocusRef.current = { zone: "excluded", id };
+		onExclude?.(id);
+	};
 
-	const [sequenceIds, setSequenceIds] = useState<string[]>(defaultSequence);
-	const [excludedIds, setExcludedIds] = useState<string[]>(defaultExcluded);
-	const [submittedEval, setSubmittedEval] = useState<ParsonsEvaluationResult | null>(null);
-	const [submittedRecorded, setSubmittedRecorded] = useState(false);
+	const handleRestore = (id: string) => {
+		if (disabled) return;
+		if (onRestore && excludedIds.includes(id)) pendingFocusRef.current = { zone: "step", id };
+		onRestore?.(id);
+	};
 
-	// Reset local ordering when the incoming item set identity changes.
-	const itemsSignature = useMemo(() => items.map((i) => i.id).join("|"), [items]);
-	useEffect(() => {
-		setSequenceIds(defaultSequence);
-		setExcludedIds(defaultExcluded);
-		setSubmittedEval(null);
-		setSubmittedRecorded(false);
-	}, [itemsSignature, defaultSequence, defaultExcluded]);
-
-	const commitState = useCallback(
-		(nextSeq: string[], nextExcl: string[]) => {
-			setSequenceIds(nextSeq);
-			setExcludedIds(nextExcl);
-			setSubmittedEval(null);
-			setSubmittedRecorded(false);
-			onOrderChange?.(nextSeq, nextExcl);
-		},
-		[onOrderChange],
-	);
-
-	const handleMove = useCallback(
-		(id: string, direction: "up" | "down") => {
-			if (disabled) return;
-			const nextSeq = moveParsonsItem(sequenceIds, id, direction);
-			if (nextSeq.every((v, i) => v === sequenceIds[i])) return;
-			commitState(nextSeq, excludedIds);
-		},
-		[disabled, sequenceIds, excludedIds, commitState],
-	);
-
-	const handleExclude = useCallback(
-		(id: string) => {
-			if (disabled) return;
-			const next = excludeParsonsItem(sequenceIds, excludedIds, id);
-			commitState(next.sequenceIds, next.excludedIds);
-		},
-		[disabled, sequenceIds, excludedIds, commitState],
-	);
-
-	const handleRestore = useCallback(
-		(id: string) => {
-			if (disabled) return;
-			const next = restoreParsonsItem(sequenceIds, excludedIds, id);
-			commitState(next.sequenceIds, next.excludedIds);
-		},
-		[disabled, sequenceIds, excludedIds, commitState],
-	);
+	// Exclude/restore unmounts the focused row and mounts it in the other zone;
+	// move focus with the row so keyboard flow is preserved (never a body drop).
+	useLayoutEffect(() => {
+		const pending = pendingFocusRef.current;
+		if (!pending) return;
+		pendingFocusRef.current = null;
+		const root = sectionRef.current;
+		if (!root) return;
+		const testId = `parsons-${pending.zone}-${pending.id}`;
+		const target = Array.from(root.querySelectorAll<HTMLElement>("[data-testid]"))
+			.find((element) => element.getAttribute("data-testid") === testId);
+		target?.focus();
+	});
 
 	const onSequenceKeyDown = (e: KeyboardEvent<HTMLElement>, id: string) => {
 		if (disabled) return;
 		if (e.key === "ArrowUp") {
 			e.preventDefault();
-			handleMove(id, "up");
+			e.stopPropagation();
+			onMove?.(id, "up");
 		} else if (e.key === "ArrowDown") {
 			e.preventDefault();
-			handleMove(id, "down");
+			e.stopPropagation();
+			onMove?.(id, "down");
 		} else if (e.key === "Delete" || e.key === "Backspace" || e.key === "ArrowRight") {
 			e.preventDefault();
+			e.stopPropagation();
 			handleExclude(id);
 		}
 	};
@@ -198,22 +215,17 @@ export function ParsonsOrderCard({
 		if (disabled) return;
 		if (e.key === "Enter" || e.key === " " || e.key === "ArrowLeft" || e.key === "Backspace") {
 			e.preventDefault();
+			e.stopPropagation();
 			handleRestore(id);
 		}
 	};
 
-	const handleSubmit = () => {
-		if (disabled || sequenceIds.length === 0) return;
-		const evaluation = evaluateParsonsSubmission(items, sequenceIds);
-		setSubmittedEval(evaluation);
-		setSubmittedRecorded(true);
-		onSubmit?.({ submittedOrder: sequenceIds, excludedIds, evaluation });
-	};
-
+	const showFeedback = recorded || (evaluation !== null && evaluation !== undefined);
 	return (
 		<section
+			ref={sectionRef}
 			data-testid="parsons-order-card"
-			className={cn("rounded-card border border-border/75 bg-card p-4 text-card-foreground", className)}
+			className={cn("min-w-0 rounded-card border border-border/75 bg-card p-4 text-card-foreground", className)}
 		>
 			<div className="mb-2 flex flex-wrap items-center justify-between gap-2">
 				<div className="flex items-center gap-2">
@@ -237,12 +249,12 @@ export function ParsonsOrderCard({
 				</p>
 			)}
 
-			<div className="grid gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+			<div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
 				{/* Active solution sequence */}
 				<div
 					data-testid="parsons-sequence-zone"
 					aria-label="Ordered solution steps"
-					className="rounded-card border border-border/75 bg-background/60 p-2.5"
+					className="min-w-0 rounded-card border border-border/75 bg-background/60 p-2.5"
 				>
 					<div className="mb-2 flex items-center justify-between font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 						<span>Solution Sequence (<span className="font-mono tabular-nums">{sequenceIds.length}</span>)</span>
@@ -263,12 +275,12 @@ export function ParsonsOrderCard({
 										data-testid={`parsons-step-${id}`}
 										data-order-index={idx}
 										onKeyDown={(e) => onSequenceKeyDown(e, id)}
-										className="flex items-center gap-2 rounded-control border border-border/75 bg-card px-2.5 py-2 text-sm outline-none transition-colors focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40"
+										className="flex min-w-0 items-center gap-2 rounded-control border border-border/75 bg-card px-2.5 py-2 text-sm outline-none transition-colors focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40"
 									>
 										<span className="w-5 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
 											{idx + 1}.
 										</span>
-										<span className="min-w-0 flex-1 break-words font-mono text-xs sm:text-sm">
+										<span className="min-w-0 flex-1 [overflow-wrap:anywhere] font-mono text-xs sm:text-sm">
 											{item.text}
 										</span>
 										<div className="flex shrink-0 items-center gap-1">
@@ -279,7 +291,7 @@ export function ParsonsOrderCard({
 												aria-label={`Move ${item.text} up`}
 												data-testid={`parsons-move-up-${id}`}
 												disabled={disabled || idx === 0}
-												onClick={() => handleMove(id, "up")}
+												onClick={() => onMove?.(id, "up")}
 											>
 												<ArrowUpIcon className="size-3.5" />
 											</Button>
@@ -290,7 +302,7 @@ export function ParsonsOrderCard({
 												aria-label={`Move ${item.text} down`}
 												data-testid={`parsons-move-down-${id}`}
 												disabled={disabled || idx === sequenceIds.length - 1}
-												onClick={() => handleMove(id, "down")}
+												onClick={() => onMove?.(id, "down")}
 											>
 												<ArrowDownIcon className="size-3.5" />
 											</Button>
@@ -317,7 +329,7 @@ export function ParsonsOrderCard({
 				<div
 					data-testid="parsons-distractor-zone"
 					aria-label="Distractor exclusion bin"
-					className="rounded-card border border-dashed border-border/75 bg-background/35 p-2.5"
+					className="min-w-0 rounded-card border border-dashed border-border/75 bg-background/35 p-2.5"
 				>
 					<div className="mb-2 flex items-center justify-between font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 						<span>Distractor Bin (<span className="font-mono tabular-nums">{excludedIds.length}</span>)</span>
@@ -337,9 +349,9 @@ export function ParsonsOrderCard({
 										tabIndex={disabled ? -1 : 0}
 										data-testid={`parsons-excluded-${id}`}
 										onKeyDown={(e) => onExcludedKeyDown(e, id)}
-										className="flex items-center gap-2 rounded-control border border-border/65 bg-muted/40 px-2.5 py-2 text-xs text-muted-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40"
+										className="flex min-w-0 items-center gap-2 rounded-control border border-border/65 bg-muted/40 px-2.5 py-2 text-xs text-muted-foreground outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40"
 									>
-										<span className="min-w-0 flex-1 break-words font-mono line-through">
+										<span className="min-w-0 flex-1 [overflow-wrap:anywhere] font-mono line-through">
 											{item.text}
 										</span>
 										<Button
@@ -361,45 +373,195 @@ export function ParsonsOrderCard({
 				</div>
 			</div>
 
-			<div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-				<div className="font-ui text-xs text-muted-foreground">
-					{submittedRecorded && examMode && (
-						<span data-testid="parsons-exam-recorded" className="text-warning">
-							Order recorded — grading &amp; explanation revealed after exam submission.
-						</span>
-					)}
-					{submittedEval && !examMode && (
-						<div data-testid="parsons-evaluation-feedback" className="flex flex-wrap items-center gap-2">
-							{submittedEval.passed ? (
-								<span className="inline-flex items-center gap-1.5 rounded-control border border-success/40 bg-success/10 px-2.5 py-1 font-medium text-foreground">
-									<CheckCircle2Icon className="size-3.5 text-success" />
-									Exact sequence &amp; distractors rejected (<span className="font-mono">100%</span>)
-								</span>
-							) : (
-								<span className="inline-flex items-center gap-1.5 rounded-control border border-warning/40 bg-warning/10 px-2.5 py-1 font-medium text-foreground">
-									<XCircleIcon className="size-3.5 text-warning" />
-									Accuracy <span className="font-mono">{Math.round(submittedEval.orderAccuracy * 100)}%</span>
-									{submittedEval.includedDistractors.length > 0 &&
-										` · ${submittedEval.includedDistractors.length} distractor(s) included`}
-									{submittedEval.missingRequired.length > 0 &&
-										` · ${submittedEval.missingRequired.length} required step(s) excluded`}
-									{submittedEval.outOfOrderIds.length > 0 &&
-										` · ${submittedEval.outOfOrderIds.length} step(s) out of order`}
-								</span>
-							)}
-						</div>
-					)}
+			{(showFeedback || actions) && (
+				<div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+					<div className="font-ui text-xs text-muted-foreground">
+						{recorded && examMode && (
+							<span data-testid="parsons-exam-recorded" className="text-warning">
+								Order recorded — grading &amp; explanation revealed after exam submission.
+							</span>
+						)}
+						{evaluation && !examMode && (
+							<div data-testid="parsons-evaluation-feedback" className="flex flex-wrap items-center gap-2">
+								{evaluation.passed ? (
+									<span className="inline-flex items-center gap-1.5 rounded-control border border-success/40 bg-success/10 px-2.5 py-1 font-medium text-foreground">
+										<CheckCircle2Icon className="size-3.5 text-success" />
+										Exact sequence &amp; distractors rejected (<span className="font-mono">100%</span>)
+									</span>
+								) : (
+									<span className="inline-flex items-center gap-1.5 rounded-control border border-warning/40 bg-warning/10 px-2.5 py-1 font-medium text-foreground">
+										<XCircleIcon className="size-3.5 text-warning" />
+										Accuracy <span className="font-mono">{Math.round(evaluation.orderAccuracy * 100)}%</span>
+										{evaluation.includedDistractors.length > 0 &&
+											` · ${evaluation.includedDistractors.length} distractor(s) included`}
+										{evaluation.missingRequired.length > 0 &&
+											` · ${evaluation.missingRequired.length} required step(s) excluded`}
+										{evaluation.outOfOrderIds.length > 0 &&
+											` · ${evaluation.outOfOrderIds.length} step(s) out of order`}
+									</span>
+								)}
+							</div>
+						)}
+					</div>
+					{actions}
 				</div>
+			)}
+		</section>
+	);
+}
+
+export interface ParsonsSubmissionPayload {
+	submittedOrder: string[];
+	excludedIds: string[];
+	evaluation: ParsonsEvaluationResult;
+}
+
+export interface ParsonsOrderCardProps {
+	items: ReadonlyArray<ParsonsItem>;
+	statement?: string;
+	initialSequenceIds?: ReadonlyArray<string>;
+	initialExcludedIds?: ReadonlyArray<string>;
+	disabled?: boolean;
+	/** Closed-book exam mode hides instant correctness/accuracy feedback. */
+	examMode?: boolean;
+	submitLabel?: string;
+	onOrderChange?: (sequenceIds: string[], excludedIds: string[]) => void;
+	onSubmit?: (payload: ParsonsSubmissionPayload) => void;
+	className?: string;
+}
+
+/**
+ * Standalone Q4 Parsons card wrapper (kept for direct harness/legacy use).
+ * State resets only when the authored item content changes, never on ordinary
+ * parent rerenders with a fresh array reference (which could lose the draft).
+ */
+export function ParsonsOrderCard({
+	items,
+	statement,
+	initialSequenceIds,
+	initialExcludedIds,
+	disabled = false,
+	examMode = false,
+	submitLabel = "Submit Order",
+	onOrderChange,
+	onSubmit,
+	className,
+}: ParsonsOrderCardProps) {
+	const buildDefault = useCallback((): ParsonsDraft => {
+		const ids = parsonsItemIds(items);
+		const valid = new Set(ids);
+		const seen = new Set<string>();
+		const allowed = (list?: ReadonlyArray<string>) => {
+			const out: string[] = [];
+			for (const id of list ?? []) {
+				if (typeof id !== "string" || !valid.has(id) || seen.has(id)) continue;
+				seen.add(id);
+				out.push(id);
+			}
+			return out;
+		};
+		if (initialSequenceIds) {
+			const sequenceIds = allowed(initialSequenceIds);
+			const excludedIds = allowed(initialExcludedIds);
+			return { sequenceIds, excludedIds };
+		}
+		const excludedSet = new Set(initialExcludedIds ?? []);
+		return { sequenceIds: ids.filter((id) => !excludedSet.has(id)), excludedIds: allowed(initialExcludedIds) };
+	}, [items, initialSequenceIds, initialExcludedIds]);
+
+	const identity = useMemo(() => {
+		const itemPart = (Array.isArray(items) ? items : [])
+			.map((raw) => {
+				const item = raw && typeof raw === "object" ? (raw as Partial<ParsonsItem>) : null;
+				return `${item?.id ?? ""}\u0000${item?.text ?? ""}\u0000${item?.isDistractor === true ? "1" : "0"}\u0000${item?.orderIndex ?? ""}`;
+			})
+			.join("\u0001");
+		const initialPart = JSON.stringify({
+			sequenceIds: initialSequenceIds ? [...initialSequenceIds] : null,
+			excludedIds: initialExcludedIds ? [...initialExcludedIds] : null,
+		});
+		return `${itemPart}\u0002${initialPart}`;
+	}, [items, initialSequenceIds, initialExcludedIds]);
+
+	const [identityState, setIdentityState] = useState(identity);
+	const [draft, setDraft] = useState<ParsonsDraft>(() => buildDefault());
+	const [submittedEval, setSubmittedEval] = useState<{ identity: string; evaluation: ParsonsEvaluationResult } | null>(null);
+	const [submittedRecorded, setSubmittedRecorded] = useState<{ identity: string; recorded: boolean } | null>(null);
+
+	// Derived state reset during render (no effect loop): only a real content
+	// change resets local ordering; ordinary rerenders preserve the draft.
+	if (identityState !== identity) {
+		setIdentityState(identity);
+		setDraft(buildDefault());
+		setSubmittedEval(null);
+		setSubmittedRecorded(null);
+	}
+
+	const commitState = useCallback(
+		(nextSeq: string[], nextExcl: string[]) => {
+			setDraft({ sequenceIds: nextSeq, excludedIds: nextExcl });
+			setSubmittedEval(null);
+			setSubmittedRecorded(null);
+			onOrderChange?.(nextSeq, nextExcl);
+		},
+		[onOrderChange],
+	);
+
+	const handleMove = (id: string, direction: "up" | "down") => {
+		if (disabled) return;
+		const nextSeq = moveParsonsItem(draft.sequenceIds, id, direction);
+		if (nextSeq.every((v, i) => v === draft.sequenceIds[i])) return;
+		commitState(nextSeq, draft.excludedIds);
+	};
+
+	const handleExclude = (id: string) => {
+		if (disabled) return;
+		const next = excludeParsonsItem(draft.sequenceIds, draft.excludedIds, id);
+		commitState(next.sequenceIds, next.excludedIds);
+	};
+
+	const handleRestore = (id: string) => {
+		if (disabled) return;
+		const next = restoreParsonsItem(draft.sequenceIds, draft.excludedIds, id);
+		commitState(next.sequenceIds, next.excludedIds);
+	};
+
+	const handleSubmit = () => {
+		if (disabled || draft.sequenceIds.length === 0) return;
+		const evaluation = evaluateParsonsSubmission(items, draft.sequenceIds);
+		setSubmittedEval({ identity, evaluation });
+		setSubmittedRecorded({ identity, recorded: true });
+		onSubmit?.({ submittedOrder: draft.sequenceIds, excludedIds: draft.excludedIds, evaluation });
+	};
+
+	const evaluation = submittedEval?.identity === identity ? submittedEval.evaluation : null;
+	const recorded = submittedRecorded?.identity === identity ? submittedRecorded.recorded : false;
+
+	return (
+		<ParsonsOrderView
+			items={items}
+			sequenceIds={draft.sequenceIds}
+			excludedIds={draft.excludedIds}
+			disabled={disabled}
+			examMode={examMode}
+			evaluation={evaluation}
+			recorded={recorded}
+			statement={statement}
+			className={className}
+			onMove={handleMove}
+			onExclude={handleExclude}
+			onRestore={handleRestore}
+			actions={
 				<Button
 					type="button"
 					size="sm"
 					data-testid="parsons-submit-btn"
-					disabled={disabled || sequenceIds.length === 0}
+					disabled={disabled || draft.sequenceIds.length === 0}
 					onClick={handleSubmit}
 				>
 					{submitLabel}
 				</Button>
-			</div>
-		</section>
+			}
+		/>
 	);
 }

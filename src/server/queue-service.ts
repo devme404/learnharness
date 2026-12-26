@@ -55,7 +55,7 @@ import {
 	type TimeSlot,
 	type DerivedNodeState,
 } from "../core/index.ts";
-import { emit } from "../core/events.ts";
+import { emit, subscribe } from "../core/events.ts";
 import {
 	groupStudyBlocks,
 	studyBlockItemIds,
@@ -1262,9 +1262,100 @@ function buildCompletedProbeNodeIdsByCourse(
 	return result;
 }
 
+interface QueueServiceRuntimeState {
+	generation: number;
+	subscribed: boolean;
+	inflight: Map<string, Promise<TodayQueueResponse>>;
+	ids: WeakMap<object, number>;
+	nextId: number;
+}
+
+const QUEUE_INVALIDATION_EVENTS = new Set<string>([
+	"queue-changed",
+	"curriculum-changed",
+	"epistemic-changed",
+	"chats-changed",
+	"record-changed",
+	"turn-settled",
+	"code-defense-changed",
+	"sources-changed",
+]);
+
+function queueRuntimeState(): QueueServiceRuntimeState {
+	const g = globalThis as typeof globalThis & {
+		__lhQueueServiceRuntime?: QueueServiceRuntimeState;
+	};
+	return (g.__lhQueueServiceRuntime ??= {
+		generation: 0,
+		subscribed: false,
+		inflight: new Map(),
+		ids: new WeakMap(),
+		nextId: 0,
+	});
+}
+
+function queueIdentity(
+	state: QueueServiceRuntimeState,
+	value: object | undefined | null,
+): string {
+	if (!value) return "-";
+	let id = state.ids.get(value);
+	if (id === undefined) {
+		id = ++state.nextId;
+		state.ids.set(value, id);
+	}
+	return String(id);
+}
+
+function ensureQueueInvalidationSubscription(
+	state: QueueServiceRuntimeState,
+): void {
+	if (state.subscribed) return;
+	state.subscribed = true;
+	subscribe((event) => {
+		if (QUEUE_INVALIDATION_EVENTS.has(event.type)) {
+			state.generation += 1;
+		}
+	});
+}
+
+function queueReadKey(
+	state: QueueServiceRuntimeState,
+	options: GetTodayQueueOptions,
+	resolved: ReturnType<typeof resolveDeps>,
+	hook: OnBeforeQueueReadHook | undefined,
+): string {
+	const scalar = (value: unknown, fallback = "u"): string =>
+		value === undefined ? fallback : String(value);
+	return [
+		`budget=${scalar(options.budgetMinutes)}`,
+		`energy=${scalar(options.energyLevel)}`,
+		`now=${scalar(options.nowMs, "live")}`,
+		`horizon=${scalar(options.horizonDays)}`,
+		`hook=${queueIdentity(state, hook)}`,
+		`graph=${queueIdentity(state, resolved.graphStore)}`,
+		`epistemic=${queueIdentity(state, resolved.epistemicStore)}`,
+		`curriculum=${queueIdentity(state, resolved.curriculumStore)}`,
+		`settings=${queueIdentity(state, resolved.settingsStore)}`,
+		`chat=${queueIdentity(state, resolved.chatStore)}`,
+		`writeLock=${queueIdentity(state, resolved.writeLock)}`,
+		`engine=${queueIdentity(state, resolved.engine)}`,
+		`runSubagent=${queueIdentity(state, resolved.runSubagentFn)}`,
+		`summaryEvaluator=${queueIdentity(state, resolved.evaluateReadingSummaryFn)}`,
+		`practiceTiming=${queueIdentity(state, resolved.readPracticeTiming)}`,
+		`timeInput=${queueIdentity(state, resolved.timeInputLoader)}`,
+	].join("|");
+}
+
 /**
  * Computes Today Queue, MPC feasibility & Triage proposal, external-chapter sync
  * prompt, and Code Defense summary after invoking any pre-read `inbox/` hook.
+ *
+ * Concurrent identical reads (same options, dependency instances, and hook)
+ * share one in-flight computation. This is an in-flight single-flight only:
+ * results are never retained, so time, budget and Personal System inputs are
+ * always read fresh. Queue-relevant events invalidate an in-flight result and
+ * force one trailing recomputation, so update bursts cannot expose stale data.
  */
 export async function getTodayQueue(
 	options: GetTodayQueueOptions = {},
@@ -1272,7 +1363,35 @@ export async function getTodayQueue(
 ): Promise<TodayQueueResponse> {
 	const resolved = resolveDeps(deps);
 	const hook =
-		options.onBeforeQueueRead ?? resolved.onBeforeQueueRead ?? getRegisteredQueueReadHook();
+		options.onBeforeQueueRead ??
+		resolved.onBeforeQueueRead ??
+		getRegisteredQueueReadHook();
+	const state = queueRuntimeState();
+	ensureQueueInvalidationSubscription(state);
+	const key = queueReadKey(state, options, resolved, hook);
+	const existing = state.inflight.get(key);
+	if (existing) return existing;
+	let run!: Promise<TodayQueueResponse>;
+	run = (async () => {
+		try {
+			while (true) {
+				const generation = state.generation;
+				const result = await computeTodayQueue(options, resolved, hook);
+				if (state.generation === generation) return result;
+			}
+		} finally {
+			if (state.inflight.get(key) === run) state.inflight.delete(key);
+		}
+	})();
+	state.inflight.set(key, run);
+	return run;
+}
+
+async function computeTodayQueue(
+	options: GetTodayQueueOptions,
+	resolved: ReturnType<typeof resolveDeps>,
+	hook: OnBeforeQueueReadHook | undefined,
+): Promise<TodayQueueResponse> {
 	let hookResult: QueueReadHookResult | void = undefined;
 	if (hook) {
 		hookResult = await hook();

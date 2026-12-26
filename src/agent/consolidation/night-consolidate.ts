@@ -111,6 +111,11 @@ export interface NightConsolidationDeps {
 	watermarks?: ReadonlyArray<IndexWatermark>;
 	nowIso?: () => string;
 	nowMs?: number;
+	/**
+	 * When true and no `proposeFn` consumes cross-course candidates, skip the
+	 * O(n²) candidate discovery. Full/default and proposal runs still enumerate.
+	 */
+	skipCandidateDiscovery?: boolean;
 }
 
 export interface RejectedConsolidationProposal {
@@ -129,6 +134,8 @@ export interface NightConsolidationResult {
 	cliques: EquivalenceClique[];
 	crossCourseCandidateCount: number;
 	crossCourseCandidates: CrossCourseDiscoveryCandidate[];
+	/** True when summary mode skipped the O(n²) discovery without a proposal consumer. */
+	crossCourseCandidateDiscoverySkipped: boolean;
 	appliedCrossEdges: CrossScopeEdge[];
 	appliedTombstones: TombstoneEntry[];
 	appliedEnrichedNodeIds: string[];
@@ -352,10 +359,14 @@ export async function runNightConsolidationBatch(
 		tombstones: existingTombstones,
 	});
 
-	const crossCourseCandidates = discoverCrossCourseCandidates(
-		projected.activeNodes,
-		projected.resolvedCrossEdges,
-	);
+	const discoverCandidates =
+		!deps.skipCandidateDiscovery || Boolean(deps.proposeFn);
+	const crossCourseCandidates = discoverCandidates
+		? discoverCrossCourseCandidates(
+				projected.activeNodes,
+				projected.resolvedCrossEdges,
+			)
+		: [];
 	const pendingEnrichmentNodes = projected.activeNodes.filter(
 		(node) => node.enrichmentStatus === "pending_enrichment",
 	);
@@ -565,6 +576,7 @@ export async function runNightConsolidationBatch(
 		cliques: projected.folded.cliques,
 		crossCourseCandidateCount: crossCourseCandidates.length,
 		crossCourseCandidates,
+		crossCourseCandidateDiscoverySkipped: !discoverCandidates,
 		appliedCrossEdges,
 		appliedTombstones,
 		appliedEnrichedNodeIds,

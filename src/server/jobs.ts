@@ -125,6 +125,7 @@ import {
   onSubscriptionChange,
 } from "../agent/subscription-connections.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
+import { isBuildInert } from "../../config.ts";
 import type { Agent } from "@earendil-works/pi-agent-core";
 
 /** Fires one server-side teacher turn: (chatId, input) → HTTP-ish status.
@@ -982,6 +983,35 @@ async function waitForIdle(chatId: string): Promise<void> {
   }
 }
 
+// ─── read projections ────────────────────────────────────────────────────────
+
+/** Lightweight job projection for frequent built-in UI polls. Omitted fields
+ *  (top-level input/result, plugin.input, usage.calls) are the large or
+ *  private payloads the built-in cards never read; status/activity/error/
+ *  metadata/last-step totals stay intact. Default API responses remain full. */
+export function projectJobSummary(job: JobRecord): JobRecord {
+  const { input: _input, result: _result, plugin, usage, ...rest } = job;
+  const summary: JobRecord = { ...rest };
+  if (plugin) {
+    const { input: _pluginInput, ...pluginRest } = plugin;
+    summary.plugin = pluginRest;
+  }
+  if (usage) {
+    const { calls: _calls, ...usageRest } = usage;
+    summary.usage = usageRest;
+  }
+  return summary;
+}
+
+/** Every stored job across all chats in one directory scan when the adapter
+ *  supports it; injected/legacy test stores fall back to per-chat listing. */
+export function listAllStoredJobs(): JobRecord[] {
+  const store = stores.jobStore;
+  const listAll = (store as { listAllJobs?: () => JobRecord[] }).listAllJobs;
+  if (typeof listAll === "function") return listAll.call(store);
+  return stores.chatStore.listChats().flatMap((chat) => store.listJobs(chat.id));
+}
+
 // ─── crash recovery ──────────────────────────────────────────────────────────
 
 const SWEEP_THROTTLE_MS = 30_000;
@@ -1002,45 +1032,45 @@ const SWEEP_THROTTLE_MS = 30_000;
 /** Re-run a job's sub-agent loop — exposed for the sweep's tests (the
  *  /api/jobs poll is its only production caller, disabled under NODE_ENV=test). */
 export function recoverStaleJobs(): void {
+  if (isBuildInert()) return;
   const s = state();
   const now = Date.now();
   if (now - s.lastSweepAt < SWEEP_THROTTLE_MS) return;
   s.lastSweepAt = now;
   try {
-    for (const chat of stores.chatStore.listChats()) {
-      for (const job of stores.jobStore.listJobs(chat.id)) {
-        if (isJobLive(job.id)) continue; // never re-run beside live computation
-        if (!stores.chatStore.getChat(job.chatId)) continue;
-        if (isTurnRunning(job.chatId)) continue;
-        const recovered = normalizeLegacyResult(job);
-        if (recovered.delivery?.status === "pending") {
-          restorePendingDeliveries(job.chatId);
-          void pump(job.chatId);
-        } else if (job.status === "running" && !job.result) {
-          if (job.kind === "plugin") {
-            // Canonical task reads only; never respawn plugin tools/code.
-            if (s.recoverPlugin)
-              void s.recoverPlugin(job).catch((error: unknown) => {
-                if (stores.jobStore.getJob(job.id)?.status !== "running")
-                  return;
-                const failure = `Plugin job recovery failed: ${String(error)}`;
-                stores.jobStore.updateJob(job.id, {
-                  status: "error",
-                  error: failure,
-                  activity: "recovery failed",
-                  delivery: { kind: "failure", status: "pending" },
-                });
-                void deliverJobResult(buildJobFailureSteer(job, failure));
+    const chatIds = new Set(stores.chatStore.listChats().map((chat) => chat.id));
+    for (const job of listAllStoredJobs()) {
+      if (isJobLive(job.id)) continue; // never re-run beside live computation
+      if (!chatIds.has(job.chatId)) continue;
+      if (isTurnRunning(job.chatId)) continue;
+      const recovered = normalizeLegacyResult(job);
+      if (recovered.delivery?.status === "pending") {
+        restorePendingDeliveries(job.chatId);
+        void pump(job.chatId);
+      } else if (job.status === "running" && !job.result) {
+        if (job.kind === "plugin") {
+          // Canonical task reads only; never respawn plugin tools/code.
+          if (s.recoverPlugin)
+            void s.recoverPlugin(job).catch((error: unknown) => {
+              if (stores.jobStore.getJob(job.id)?.status !== "running")
+                return;
+              const failure = `Plugin job recovery failed: ${String(error)}`;
+              stores.jobStore.updateJob(job.id, {
+                status: "error",
+                error: failure,
+                activity: "recovery failed",
+                delivery: { kind: "failure", status: "pending" },
               });
-            continue;
-          }
-          // The sub-agent loop itself died with the process: re-spawn.
-          if (!s.respawn) continue;
-          stores.jobStore.updateJob(job.id, {
-            activity: "recovering: re-running",
-          });
-          s.respawn(job.id);
+              void deliverJobResult(buildJobFailureSteer(job, failure));
+            });
+          continue;
         }
+        // The sub-agent loop itself died with the process: re-spawn.
+        if (!s.respawn) continue;
+        stores.jobStore.updateJob(job.id, {
+          activity: "recovering: re-running",
+        });
+        s.respawn(job.id);
       }
     }
   } catch (err) {
@@ -1228,6 +1258,7 @@ export interface ChapterMaterializeJobPayload {
 
 export interface ConsolidationBatchJobPayload {
   proposeFn?: NightConsolidationDeps["proposeFn"];
+  skipCandidateDiscovery?: boolean;
   proposals?: NightConsolidationDeps["proposals"];
   passages?: NightConsolidationDeps["passages"];
   vectors?: NightConsolidationDeps["vectors"];
@@ -1404,6 +1435,7 @@ export async function dispatchMaintenanceJob<K extends MaintenanceJobKind>(
           activeLockRegistry: deps.activeLockRegistry ?? activeLockRegistry,
           writeLock: deps.writeLock ?? withLedgerWriteLock,
           proposeFn: p.proposeFn,
+          skipCandidateDiscovery: p.skipCandidateDiscovery,
           proposals: p.proposals,
           passages: p.passages,
           vectors: p.vectors,

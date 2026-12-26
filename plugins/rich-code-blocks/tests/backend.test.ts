@@ -107,61 +107,66 @@ test("malformed/newer settings are refused without overwriting; failed atomic sa
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
-test("get-repairs & repair-tex select cheap model, persist tex-repairs.json atomically, and reuse cache across restarts", async () => {
+const cheapCatalog = {
+  models: [
+    { id: "cheap-fast", name: "Cheap", provider: "openai", reasoning: false, input: ["text"], supportedLevels: ["off"], cost: { input: 0.1, output: 0.2, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32000, maxTokens: 4096 },
+    { id: "strong-main", name: "Strong", provider: "openai", reasoning: true, input: ["text"], supportedLevels: ["medium"], cost: { input: 5, output: 15, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 8192 },
+  ],
+  defaults: { model: { provider: "openai", id: "strong-main" } },
+  slots: {
+    cheap: { model: { provider: "openai", id: "cheap-fast" } },
+    strong: { model: { provider: "openai", id: "strong-main" } },
+    vision: null,
+  },
+  rolePins: {},
+  providers: [{ id: "openai", envVar: "OPENAI_API_KEY", keyPresent: true }],
+};
+
+function repairHost(dataDir: string, options: {
+  catalog?: () => unknown;
+  complete?: (request: unknown) => unknown;
+} = {}) {
+  const controller = new AbortController();
+  const handlers = new Map<string, (input: unknown) => unknown>();
+  const completeCalls: unknown[] = [];
+  const ctx = {
+    dataDirectory: dataDir,
+    signal: controller.signal,
+    handle(name: string, fn: (input: unknown) => unknown) {
+      handlers.set(name, fn);
+      return () => handlers.delete(name);
+    },
+    registerInstructions() { return () => {}; },
+    events: { emit() {} },
+    inference: {
+      async catalog() { return options.catalog ? options.catalog() : cheapCatalog; },
+      async complete(request: unknown) {
+        completeCalls.push(request);
+        if (options.complete) return options.complete(request);
+        return {
+          role: "assistant",
+          content: [{ type: "text", text: "```tikz\n\\usepackage{tikz}\n\\begin{document}\\begin{tikzpicture}\\draw (0,0)--(1,1);\\end{tikzpicture}\\end{document}\n```" }],
+          stopReason: "stop",
+          timestamp: Date.now(),
+        };
+      },
+    },
+  } as unknown as PluginBackendContext;
+  const dispose = activate(ctx);
+  return {
+    controller,
+    handlers,
+    dispose,
+    completeCalls,
+    call: <T = unknown>(name: string, input?: unknown) => handlers.get(name)!(input) as T,
+  };
+}
+
+test("repair-tex returns unverified candidates without writing; save/delete persist only explicit admitted repairs", async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "lh-rich-repair-backend-"));
   const dataDir = path.join(tempRoot, "data");
   try {
-    const completeCalls: unknown[] = [];
-    function createHost() {
-      const controller = new AbortController();
-      const handlers = new Map<string, (input: unknown) => unknown>();
-      const ctx = {
-        dataDirectory: dataDir,
-        signal: controller.signal,
-        handle(name: string, fn: (input: unknown) => unknown) {
-          handlers.set(name, fn);
-          return () => handlers.delete(name);
-        },
-        registerInstructions() { return () => {}; },
-        events: { emit() {} },
-        inference: {
-          async catalog() {
-            return {
-              models: [
-                { id: "cheap-fast", name: "Cheap", provider: "openai", reasoning: false, input: ["text"], supportedLevels: ["off"], cost: { input: 0.1, output: 0.2, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32000, maxTokens: 4096 },
-                { id: "strong-main", name: "Strong", provider: "openai", reasoning: true, input: ["text"], supportedLevels: ["medium"], cost: { input: 5, output: 15, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 8192 },
-              ],
-              defaults: { model: { provider: "openai", id: "strong-main" } },
-              slots: {
-                cheap: { model: { provider: "openai", id: "cheap-fast" } },
-                strong: { model: { provider: "openai", id: "strong-main" } },
-                vision: null,
-              },
-              rolePins: {},
-              providers: [{ id: "openai", envVar: "OPENAI_API_KEY", keyPresent: true }],
-            };
-          },
-          async complete(request: unknown) {
-            completeCalls.push(request);
-            return {
-              role: "assistant",
-              content: [{ type: "text", text: "```tikz\n\\usepackage{tikz}\n\\begin{document}\\begin{tikzpicture}\\draw (0,0)--(1,1);\\end{tikzpicture}\\end{document}\n```" }],
-              stopReason: "stop",
-              timestamp: Date.now(),
-            };
-          },
-        },
-      } as unknown as PluginBackendContext;
-      const dispose = activate(ctx);
-      return {
-        controller,
-        handlers,
-        dispose,
-        call: <T = unknown>(name: string, input?: unknown) => handlers.get(name)!(input) as T,
-      };
-    }
-
-    const host1 = createHost();
+    const host1 = repairHost(dataDir);
     assert.deepEqual(host1.call("get-repairs"), {});
     assert.equal(fs.existsSync(dataDir), false, "startup and get-repairs must remain nonwriting");
 
@@ -176,35 +181,197 @@ test("get-repairs & repair-tex select cheap model, persist tex-repairs.json atom
     assert.equal(first.hash, expectedHash);
     assert.equal(first.cached, false);
     assert.match(first.source, /\\draw \(0,0\)--\(1,1\);/);
-    assert.equal(completeCalls.length, 1);
-    const req = completeCalls[0] as { model: { id: string }; purpose: string };
+    assert.equal(host1.completeCalls.length, 1);
+    const req = host1.completeCalls[0] as { model: { id: string }; purpose: string };
     assert.equal(req.model.id, "cheap-fast");
     assert.equal(req.purpose, "background");
+    assert.deepEqual(host1.call("get-repairs"), {}, "Unverified model output is never cached.");
+    assert.equal(fs.existsSync(path.join(dataDir, "tex-repairs.json")), false);
 
-    const second = await host1.call<RepairTexResult>("repair-tex", {
-      hash: expectedHash,
-      source: broken,
-      stderr: "Missing ) inserted.",
-    });
-    assert.equal(second.cached, true);
-    assert.equal(second.source, first.source);
-    assert.equal(completeCalls.length, 1);
+    const second = await host1.call<RepairTexResult>("repair-tex", { hash: expectedHash, source: broken, stderr: "ignored" });
+    assert.equal(second.cached, false, "The backend only generates fresh candidates; the frontend owns reuse.");
+    assert.equal(host1.completeCalls.length, 2);
+
+    await assert.rejects(host1.call("save-repair", { hash: "not-a-hash", source: first.source }), /hash/i);
+    await assert.rejects(host1.call("save-repair", { hash: expectedHash, source: "   " }), /Empty/i);
+    assert.equal(fs.existsSync(path.join(dataDir, "tex-repairs.json")), false);
+
+    await host1.call("save-repair", { hash: expectedHash, source: first.source });
+    assert.deepEqual(host1.call("get-repairs"), { [expectedHash]: first.source });
+    assert.equal(fs.readFileSync(path.join(dataDir, "tex-repairs.json"), "utf8").endsWith("\n"), true);
+    assert.deepEqual(fs.readdirSync(dataDir), ["tex-repairs.json"]);
+    await host1.call("save-repair", { hash: expectedHash, source: first.source });
 
     host1.dispose();
     assert.equal(host1.handlers.size, 0);
 
-    const host2 = createHost();
+    const host2 = repairHost(dataDir);
     const loaded = host2.call<Record<string, string>>("get-repairs");
     assert.equal(loaded[expectedHash], first.source);
-    const afterRestart = await host2.call<RepairTexResult>("repair-tex", {
-      hash: expectedHash,
-      source: broken,
-      stderr: "ignored",
-    });
-    assert.equal(afterRestart.cached, true);
-    assert.equal(completeCalls.length, 1);
+    assert.equal(((await host2.call("delete-repair", { hash: expectedHash })) as { deleted: boolean }).deleted, true);
+    assert.deepEqual(host2.call("get-repairs"), {});
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, "tex-repairs.json"), "utf8")), {});
+    assert.equal(((await host2.call("delete-repair", { hash: expectedHash })) as { deleted: boolean }).deleted, false);
+    assert.deepEqual(host2.call("get-repairs"), {});
+    await host2.call("save-repair", { hash: expectedHash, source: first.source });
     host2.dispose();
+
+    const host3 = repairHost(dataDir);
+    assert.equal(host3.call<Record<string, string>>("get-repairs")[expectedHash], first.source);
+    host3.dispose();
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("repair model selection requires host availability and raw-inference eligibility, and failures stay safe", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-rich-repair-model-"));
+  const broken = String.raw`\begin{document}\x\end{document}`;
+  try {
+    const antigravityModel = { id: "agy", name: "ACP", provider: "antigravity", reasoning: false, input: ["text"], supportedLevels: ["off"], cost: null, contextWindow: null, maxTokens: null };
+    const eligibleCheap = cheapCatalog.models[0]!;
+    const strong = cheapCatalog.models[1]!;
+
+    // Unexecutable ACP cheap slot is skipped in favor of an eligible strong slot.
+    const acp = repairHost(path.join(root, "acp"), {
+      catalog: () => ({
+        ...cheapCatalog,
+        models: [antigravityModel, strong],
+        slots: { cheap: { model: { provider: "antigravity", id: "agy" } }, strong: { model: { provider: "openai", id: "strong-main" } }, vision: null },
+        providers: [{ id: "openai", envVar: "OPENAI_API_KEY", keyPresent: true }, { id: "antigravity", envVar: "", keyPresent: true }],
+      }),
+    });
+    await acp.call("repair-tex", { source: broken });
+    assert.equal((acp.completeCalls[0] as { model: { id: string } }).model.id, "strong-main");
+    acp.dispose();
+
+    // Missing key and missing catalog model disqualify configured slots.
+    const missingKey = repairHost(path.join(root, "key"), {
+      catalog: () => ({
+        ...cheapCatalog,
+        slots: { cheap: { model: { provider: "openai", id: "cheap-fast" } }, strong: { model: { provider: "openai", id: "strong-main" } }, vision: null },
+        providers: [{ id: "openai", envVar: "OPENAI_API_KEY", keyPresent: false }],
+      }),
+    });
+    await assert.rejects(missingKey.call("repair-tex", { source: broken }), error => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /TeX repair failed: unavailable:/);
+      assert.match(error.message, /No eligible raw-inference model/);
+      return true;
+    });
+    assert.equal(missingKey.completeCalls.length, 0);
+    assert.equal(fs.existsSync(path.join(root, "key", "data")), false);
+    missingKey.dispose();
+
+    const imageOnly = repairHost(path.join(root, "image"), {
+      catalog: () => ({
+        ...cheapCatalog,
+        models: [{ ...eligibleCheap, input: ["image"] }],
+        slots: { cheap: { model: { provider: "openai", id: "cheap-fast" } }, strong: null, vision: null },
+        defaults: null,
+        providers: [{ id: "openai", envVar: "OPENAI_API_KEY", keyPresent: true }],
+      }),
+    });
+    await assert.rejects(imageOnly.call("repair-tex", { source: broken }), /TeX repair failed: unavailable:/);
+    assert.equal(imageOnly.completeCalls.length, 0);
+    imageOnly.dispose();
+
+    const unavailableCatalog = repairHost(path.join(root, "catalog"), {
+      catalog: () => { throw new Error("catalog secret token"); },
+    });
+    await assert.rejects(unavailableCatalog.call("repair-tex", { source: broken }), error => {
+      assert.match((error as Error).message, /TeX repair failed: unavailable:/);
+      assert.doesNotMatch((error as Error).message, /secret|token/);
+      return true;
+    });
+    unavailableCatalog.dispose();
+
+    const failedInference = repairHost(path.join(root, "inference"), {
+      complete: () => ({ role: "assistant", content: [], stopReason: "error", errorMessage: "Provider leaked <script>secret</script>", timestamp: 1 }),
+    });
+    await assert.rejects(failedInference.call("repair-tex", { source: broken }), error => {
+      assert.match((error as Error).message, /TeX repair failed: inference:/);
+      assert.doesNotMatch((error as Error).message, /Provider leaked|<script>|secret/);
+      return true;
+    });
+    assert.equal(failedInference.completeCalls.length, 1);
+    failedInference.dispose();
+
+    const invalidOutput = repairHost(path.join(root, "invalid"), {
+      complete: () => ({ role: "assistant", content: [{ type: "text", text: "   " }], stopReason: "stop", timestamp: 1 }),
+    });
+    await assert.rejects(invalidOutput.call("repair-tex", { source: broken }), /TeX repair failed: invalid-output:/);
+    assert.equal(fs.existsSync(path.join(root, "invalid", "data")), false);
+    invalidOutput.dispose();
+
+    const oversized = repairHost(path.join(root, "oversized"), {
+      complete: () => ({ role: "assistant", content: [{ type: "text", text: "x".repeat(32 * 1024 + 1) }], stopReason: "stop", timestamp: 1 }),
+    });
+    await assert.rejects(oversized.call("repair-tex", { source: broken }), /TeX repair failed: too-large:/);
+    oversized.dispose();
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("repair selection skips background-ineligible subscription slots and keeps eligible fallback policy", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-rich-repair-background-"));
+  const broken = String.raw`\begin{document}\x\end{document}`;
+  const subscription = { id: "sub-model", name: "Subscription", provider: "chatgpt", reasoning: true, input: ["text"], supportedLevels: ["off", "medium"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 8192 };
+  const eligibleCheap = cheapCatalog.models[0]!;
+  const strong = cheapCatalog.models[1]!;
+  try {
+    const preferred = repairHost(path.join(root, "preferred"), {
+      catalog: () => ({
+        models: [subscription, strong],
+        defaults: { model: { provider: "chatgpt", id: "sub-model" } },
+        slots: { cheap: { model: { provider: "chatgpt", id: "sub-model" } }, strong: { model: { provider: "openai", id: "strong-main" } }, vision: null },
+        providers: [
+          { id: "chatgpt", envVar: "", keyPresent: true, backgroundAllowed: false },
+          { id: "openai", envVar: "OPENAI_API_KEY", keyPresent: true, backgroundAllowed: true },
+        ],
+      }),
+    });
+    await preferred.call("repair-tex", { source: broken });
+    assert.equal(preferred.completeCalls.length, 1);
+    assert.equal((preferred.completeCalls[0] as { model: { id: string } }).model.id, "strong-main");
+    preferred.dispose();
+
+    const fallback = repairHost(path.join(root, "fallback"), {
+      catalog: () => ({
+        models: [subscription, eligibleCheap],
+        defaults: null,
+        slots: { cheap: { model: { provider: "chatgpt", id: "sub-model" } }, strong: null, vision: null },
+        providers: [
+          { id: "chatgpt", envVar: "", keyPresent: true, backgroundAllowed: false },
+          { id: "openai", envVar: "OPENAI_API_KEY", keyPresent: true, backgroundAllowed: true },
+        ],
+      }),
+    });
+    await fallback.call("repair-tex", { source: broken });
+    assert.equal((fallback.completeCalls[0] as { model: { id: string } }).model.id, "cheap-fast");
+    fallback.dispose();
+
+    const none = repairHost(path.join(root, "none"), {
+      catalog: () => ({
+        models: [subscription, eligibleCheap],
+        defaults: { model: { provider: "chatgpt", id: "sub-model" } },
+        slots: { cheap: { model: { provider: "chatgpt", id: "sub-model" } }, strong: null, vision: null },
+        providers: [
+          { id: "chatgpt", envVar: "", keyPresent: true, backgroundAllowed: false },
+          { id: "openai", envVar: "OPENAI_API_KEY", keyPresent: true, backgroundAllowed: false },
+        ],
+      }),
+    });
+    await assert.rejects(none.call("repair-tex", { source: broken }), error => {
+      assert.match((error as Error).message, /TeX repair failed: unavailable:/);
+      assert.match((error as Error).message, /No eligible raw-inference model/);
+      return true;
+    });
+    assert.equal(none.completeCalls.length, 0);
+    assert.equal(fs.existsSync(path.join(root, "none", "data")), false);
+    none.dispose();
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

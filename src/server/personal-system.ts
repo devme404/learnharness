@@ -8,7 +8,12 @@
  * manual study keep working.
  */
 
-import { PS_SOURCE_PORT, PS_SOURCE_TIMEOUT_MS } from "../../config.ts";
+import {
+  isIsolatedRuntime,
+  personalSystemPort,
+  personalSystemPortConfigured,
+  PS_SOURCE_TIMEOUT_MS,
+} from "../../config.ts";
 
 export type SourceStatus = "ready" | "unavailable";
 
@@ -69,7 +74,12 @@ export interface SourceResult<T> {
 }
 
 function baseUrl(): string {
-  return `http://127.0.0.1:${PS_SOURCE_PORT}`;
+  return `http://127.0.0.1:${personalSystemPort()}`;
+}
+
+function sourceBlockedReason(): string | null {
+  if (!isIsolatedRuntime() || personalSystemPortConfigured()) return null;
+  return "Personal System is disabled in the isolated runtime (set PERSONAL_SYSTEM_PORT for a synthetic endpoint)";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -81,6 +91,8 @@ function text(value: unknown): string | undefined {
 }
 
 async function requestPs(path: string): Promise<Response | { error: string }> {
+  const blocked = sourceBlockedReason();
+  if (blocked) return { error: blocked };
   try {
     const res = await fetch(`${baseUrl()}${path}`, {
       method: "GET",

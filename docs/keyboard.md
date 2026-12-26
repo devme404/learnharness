@@ -155,6 +155,22 @@ While a select question is expanded and active:
 Open text questions have no answer-row machine; their answer field uses the
 submission conventions above.
 
+## Parsons ordering editor
+
+Native Q4 Parsons problems show their ordering editor inside the practice
+dock's statement scroll region. On a focused sequence step, **↑/↓** move the
+step up/down and **→/Delete/Backspace** exclude it to the distractor bin. On a
+focused excluded item, **Enter/Space/←/Backspace** restore it. Arrow keys keep
+their text-editing meaning in the thinking field.
+
+**Enter** in the thinking field (or plain Enter outside a typing surface)
+activates the primary submit, sending the current order, exclusions, optional
+thinking and pasted attachments together through the practice submission
+pipeline. **Shift+Enter** inserts a newline. The secondary **Submit thinking
+only** action sends just the thinking channel and preserves the ordering draft.
+Closed-book exam mode records the order without revealing correctness, and no
+grading verdict is placed in the learner/model submission text.
+
 ## Pasting learner images
 
 In the learner composer (Home, New session and an ongoing session) and in

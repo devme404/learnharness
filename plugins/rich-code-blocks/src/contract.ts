@@ -68,3 +68,30 @@ export function checkSource(language: Language, source: string): void {
 export function checkSvgSize(svg: string): void {
   if (new TextEncoder().encode(svg).byteLength > SVG_LIMIT) throw new Error("Rendered SVG exceeds the 2 MiB limit.");
 }
+
+/** Curated, host-safe reasons for automatic TikZ repair failures. The
+ * backend encodes only a code in bridge errors; the frontend maps it to these
+ * fixed strings so raw provider/model diagnostics never reach the learner. */
+export const TEX_REPAIR_FAILURE_PREFIX = "TeX repair failed:";
+export type TexRepairFailureCode = "unavailable" | "inference" | "invalid-output" | "too-large" | "cancelled";
+export type TexRepairFailureCategory = TexRepairFailureCode | "exhausted" | "limit" | "infrastructure" | "unknown";
+export const TEX_REPAIR_FAILURE_REASONS: Record<TexRepairFailureCategory, string> = {
+  unavailable: "Automatic TeX repair is unavailable: no eligible raw-inference model is configured.",
+  inference: "Automatic TeX repair failed: the repair model request did not complete.",
+  "invalid-output": "Automatic TeX repair failed: the repair model returned unusable TeX source.",
+  "too-large": "Automatic TeX repair failed: the repair source exceeded the 32 KiB limit.",
+  cancelled: "Automatic TeX repair was cancelled.",
+  exhausted: "Automatic TeX repair failed after two attempts.",
+  limit: "Automatic TeX repair failed: the repaired output was rejected by SVG admission.",
+  infrastructure: "Automatic TeX repair failed: the TeX worker failed while verifying the repair.",
+  unknown: "Automatic TeX repair failed.",
+};
+export function texRepairFailure(code: TexRepairFailureCode, detail?: string): Error {
+  return new Error(`${TEX_REPAIR_FAILURE_PREFIX} ${code}: ${detail ?? TEX_REPAIR_FAILURE_REASONS[code]}`);
+}
+export function parseTexRepairFailure(error: unknown): TexRepairFailureCode | undefined {
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const match = /^TeX repair failed: ([a-z-]+):/.exec(message);
+  const code = match?.[1];
+  return code === "unavailable" || code === "inference" || code === "invalid-output" || code === "too-large" || code === "cancelled" ? code : undefined;
+}

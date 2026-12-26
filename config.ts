@@ -5,6 +5,28 @@ import { fileURLToPath } from "node:url";
 export const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
 /**
+ * Build-time inertness: a production build (direct `next build` sets
+ * NEXT_PHASE, wrappers may also set LH_BUILD_ISOLATED=1) must never start
+ * server hooks, read user data/auth or write runtime state.
+ */
+export function isBuildInert(
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	return (
+		env.NEXT_PHASE === "phase-production-build" ||
+		env.LH_BUILD_ISOLATED === "1"
+	);
+}
+
+/** Throwaway test/check runtime: private fixtures plus explicit external
+ * integration boundaries. Normal dev/production never sets this. */
+export function isIsolatedRuntime(
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	return env.LH_ISOLATED_RUNTIME === "1";
+}
+
+/**
  * THE data-location seam (the Electron contract, 2026-09-17): LH_DATA_DIR
  * relocates every MUTABLE record — chat sessions, graph ledgers, the
  * embedding model cache — when set. The desktop shell points it at
@@ -26,12 +48,28 @@ const DATA_ROOT = process.env.LH_DATA_DIR
  * to the one the owner's service already serves; nothing else about that host
  * is configurable here — never a remote URL and never credentials.
  */
-export const PS_SOURCE_PORT = (() => {
-	const raw = process.env.PERSONAL_SYSTEM_PORT?.trim();
-	if (!raw) return 3456;
-	const port = Number(raw);
-	return Number.isInteger(port) && port > 0 && port < 65536 ? port : 3456;
-})();
+function parsePersonalSystemPort(raw: string | undefined): number | null {
+	const value = raw?.trim();
+	if (!value) return null;
+	const port = Number(value);
+	return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
+}
+
+/** Live port resolution; tests may set PERSONAL_SYSTEM_PORT after import. */
+export function personalSystemPort(
+	env: NodeJS.ProcessEnv = process.env,
+): number {
+	return parsePersonalSystemPort(env.PERSONAL_SYSTEM_PORT) ?? 3456;
+}
+
+/** True only when a valid PERSONAL_SYSTEM_PORT is explicitly supplied. */
+export function personalSystemPortConfigured(
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	return parsePersonalSystemPort(env.PERSONAL_SYSTEM_PORT) !== null;
+}
+
+export const PS_SOURCE_PORT = personalSystemPort();
 export const PS_SOURCE_TIMEOUT_MS = 2000;
 
 export const PATHS = {

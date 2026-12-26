@@ -634,14 +634,13 @@ function candidateStatusFor(
   };
 }
 
-/** Read-only status snapshot for UI and tests. Never materializes or mutates. */
-export function getChapterPreparationStatus(
-  deps: ChapterPreparationDeps = {},
+function buildChapterPreparationStatus(
+  state: Awaited<ReturnType<typeof readPreparationPlan>>["state"],
+  plan: Awaited<ReturnType<typeof readPreparationPlan>>["plan"],
+  nowMs: number,
+  persisted: ChapterPreparationPersistedState,
+  runtimeState: ChapterPreparationRuntime,
 ): ChapterPreparationStatus {
-  const nowMs = resolveNowMs(deps.nowMs, deps);
-  const { state, plan } = readPreparationPlan(nowMs, deps);
-  const persisted = readChapterPreparationState();
-  const runtimeState = runtime();
   const chapters: ChapterPreparationCandidateStatus[] = [];
   for (const entry of plan.targetsByCourse) {
     for (const target of entry.targets) {
@@ -680,6 +679,21 @@ export function getChapterPreparationStatus(
     failures,
     lastRun: runtimeState.lastRun,
   };
+}
+
+/** Read-only status snapshot for UI and tests. Never materializes or mutates. */
+export function getChapterPreparationStatus(
+  deps: ChapterPreparationDeps = {},
+): ChapterPreparationStatus {
+  const nowMs = resolveNowMs(deps.nowMs, deps);
+  const { state, plan } = readPreparationPlan(nowMs, deps);
+  return buildChapterPreparationStatus(
+    state,
+    plan,
+    nowMs,
+    readChapterPreparationState(),
+    runtime(),
+  );
 }
 
 /** Persist the user's opt-out / opt-in for automatic preparation (default on). */
@@ -836,7 +850,7 @@ async function executeChapterPreparationRun(
     };
   }
 
-  const { plan } = readPreparationPlan(nowMs, deps);
+  const { state, plan } = readPreparationPlan(nowMs, deps);
   const outcomes: ChapterPreparationOutcome[] = [];
   let preparedCount = 0;
   let failedCount = 0;
@@ -964,7 +978,19 @@ async function executeChapterPreparationRun(
     ran: true,
   };
   runtime().lastRun = runSummary;
-  const status = getChapterPreparationStatus({ ...deps, nowMs });
+  // A no-op/failure pass cannot change the curriculum, graph, or epistemic
+  // inputs to the plan, so reuse the plan already read for the run. Only an
+  // actual materialization needs a fresh plan/status after the write.
+  const status =
+    preparedCount > 0
+      ? getChapterPreparationStatus({ ...deps, nowMs })
+      : buildChapterPreparationStatus(
+          state,
+          plan,
+          nowMs,
+          readChapterPreparationState(),
+          runtime(),
+        );
   return {
     status: { ...status, running: false, activeChapterId: null },
     outcomes,

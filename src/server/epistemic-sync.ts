@@ -34,7 +34,10 @@ import {
 } from "../core/native-messages.ts";
 import { createTombstoneChainResolver, resolveTombstoneChain } from "../core/hypergraph/tombstones.ts";
 import { applyIncrementalEvent, type FireAncestorTarget } from "../core/epistemic/incremental.ts";
-import { replayEpistemicState } from "../core/epistemic/replay.ts";
+import {
+	readEpistemicEventsSnapshot,
+	replayEpistemicStateCached,
+} from "../core/epistemic/replay-cache.ts";
 import { computeFireCreditWeight } from "../core/fire/virtual-anchor.ts";
 import { verifyExactQuotes, type ClaimAuditItem } from "../core/assessment/exact-quote.ts";
 import type {
@@ -983,20 +986,31 @@ export async function syncChatEpistemicEvents(
 				if (!workingStates.has(id)) workingStates.set(id, st);
 			}
 		}
+		let postWriteSnapshot: ReturnType<typeof readEpistemicEventsSnapshot> | undefined;
+		const getPostWriteSnapshot = () =>
+			(postWriteSnapshot ??= readEpistemicEventsSnapshot(epistemicStore));
+
 		const missingAffectedIds = [...affectedIds].filter((id) => !workingStates.has(id));
 		if (missingAffectedIds.length > 0) {
 			// The derived index cache can be empty/stale after a projection-version
 			// invalidation. Rebuild the missing nodes from raw history excluding the
 			// newly appended events that will be applied incrementally below.
+			const snapshot = getPostWriteSnapshot();
 			const appendedIds = new Set(newlyAppendedEvents.map((ev) => ev.eventId));
-			const priorEvents = epistemicStore
-				.readEvents()
-				.filter((ev) => !appendedIds.has(ev.eventId));
-			const replayed = replayEpistemicState(
+			const priorEvents = snapshot.events.filter((ev) => !appendedIds.has(ev.eventId));
+			const priorRevision = `${snapshot.revision}:exclude:${[...appendedIds].sort().join(",")}`;
+			const replayed = replayEpistemicStateCached(
 				priorEvents,
 				tombstones,
 				scopedCrossEdges,
 				Date.now(),
+				{},
+				{
+					events: priorRevision,
+					eventsTimestampsValid:
+						snapshot.timestampsValid &&
+						newlyAppendedEvents.every((ev) => Number.isFinite(Date.parse(ev.timestamp))),
+				},
 			);
 			for (const id of missingAffectedIds) {
 				const resolved = resolveTombstoneChain(id, tombstones);
@@ -1033,12 +1047,14 @@ export async function syncChatEpistemicEvents(
 			if (scope.courseId) {
 				// Course-scoped cache: replay only events explicitly attributed to
 				// this course so shared nodes never inherit another course's state.
-				const courseStates = replayEpistemicState(
-					epistemicStore.readEvents(),
+				const snapshot = getPostWriteSnapshot();
+				const courseStates = replayEpistemicStateCached(
+					snapshot.events,
 					tombstones,
 					scopedCrossEdges,
 					Date.now(),
 					{ courseId: scope.courseId },
+					{ events: snapshot.revision },
 				);
 				const courseDeltas = [...updatedNodeIds]
 					.map((id) => courseStates.get(resolveTombstoneChain(id, tombstones)))

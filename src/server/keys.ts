@@ -60,6 +60,7 @@ import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { antigravityAvailable } from "./antigravity-config.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import { CUSTOM_AUTH_BINDING } from "../core/custom-provider-auth.ts";
+import { isBuildInert } from "../../config.ts";
 
 // Shared HMR-stable provenance lets external CLIs exclude file-only injections
 // without importing this store-backed module into the agent layer.
@@ -248,6 +249,9 @@ export function deleteKey(id: string): AuthKeyStatus {
 }
 
 // Reflect the file into the env at first import (idempotent; the module is
-// imported by every route/handler path that touches keys).
-initAuthEnv();
-installCustomProviderSource();
+// imported by every route/handler path that touches keys). A production build
+// stays inert and never reads the auth file.
+if (!isBuildInert()) {
+	initAuthEnv();
+	installCustomProviderSource();
+}

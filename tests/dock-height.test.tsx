@@ -151,10 +151,11 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "offsetWidth", { configu
 Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", { configurable: true, get() { return Number(this.dataset.scrollHeight ?? 0); } });
 
 const ignoreHeight = () => {};
-function Fixture({ expanded = true, practice = false, enabled = true, inspected, onHeight = ignoreHeight, onLayout }: {
+function Fixture({ expanded = true, practice = false, enabled = true, inspected, onHeight = ignoreHeight, onLayout, practiceInput }: {
 	expanded?: boolean; practice?: boolean; enabled?: boolean; inspected?: (block: HTMLDivElement) => void;
 	onHeight?: (height: number) => void;
 	onLayout?: () => void;
+	practiceInput?: import("../components/practice-dock.tsx").PracticeDockInput;
 }) {
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const blockRef = useRef<HTMLDivElement>(null);
@@ -171,7 +172,7 @@ function Fixture({ expanded = true, practice = false, enabled = true, inspected,
 	return <><div ref={scrollRef} data-part="column" /><div ref={blockRef} data-part="block" data-inset={inset}>
 		<div ref={viewportRef} data-part="viewport"><div ref={bodyRef} data-part="body">
 			<div ref={shellRef} data-part="shell"><div ref={contentRef} data-part="content" key={practice ? "practice" : "question"}>
-				{practice ? <PracticeDock problemCallId="p1" input={{ statement: "Long practice problem" }} expanded={expanded} onExpand={() => {}} onSubmit={() => {}} />
+				{practice ? <PracticeDock problemCallId="p1" input={practiceInput ?? { statement: "Long practice problem" }} expanded={expanded} onExpand={() => {}} onSubmit={() => {}} />
 					: <QuestionDock toolName="probe" toolCallId="q1" input={{ question: "Long teaching question", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "A is correct." }} expanded={expanded} dictationClaim={false} onExpand={() => {}} onSubmit={() => {}} />}
 			</div></div>
 		</div></div><div data-testid="toolbar" />
@@ -253,6 +254,31 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 			last = observers.at(-1)!;
 		});
 		assert.equal(last!.disconnected, true);
+	});
+	it("measures a native Parsons editor inside the same statement scroll/fold region", async () => {
+		resetSizes();
+		const host = document.createElement("div"); document.body.append(host);
+		const root = createRoot(host);
+		try {
+			await act(async () => root.render(<Fixture practice practiceInput={{
+				statement: "Long Parsons problem",
+				questionKind: "Q4",
+				parsonsItems: [
+					{ id: "s2", text: "Second step", orderIndex: 1 },
+					{ id: "s1", text: "First step", orderIndex: 0 },
+					{ id: "d1", text: "Decoy", isDistractor: true },
+				],
+			}} />));
+			const scrollArea = host.querySelector<HTMLElement>("[data-dock-scroll-area]")!;
+			assert.ok(scrollArea.querySelector(".lh-prose"));
+			assert.ok(scrollArea.querySelector('[data-testid="parsons-order-card"]'), "Parsons editor belongs to the measured region");
+			assert.equal(host.querySelectorAll('[data-dock-height-region], [data-dock-scroll-area]').length, 1);
+			assert.ok(observers.at(-1)!.elements.has(scrollArea));
+			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "406px");
+		} finally {
+			await act(async () => root.unmount());
+			host.remove();
+		}
 	});
 	it("reports child-only resize heights to the reserve, but never mid-morph values", async () => {
 		await withFixture(async (_host, render) => {

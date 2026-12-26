@@ -140,18 +140,108 @@ function formatTimestamp(iso: string): string {
 	return new Date(parsed).toISOString().replace("T", " ").slice(0, 19) + "Z";
 }
 
-function summarizeRunResult(summary: unknown): string | null {
-	if (summary == null) return null;
-	if (typeof summary === "string") return summary;
-	if (typeof summary === "object") {
-		try {
-			const text = JSON.stringify(summary);
-			return text.length > 140 ? `${text.slice(0, 137)}…` : text;
-		} catch {
-			return null;
+const SUMMARY_LABELS: Readonly<Record<string, string>> = {
+	model: "Model",
+	targetsFound: "Targets",
+	embeddedCount: "Embedded",
+	upsertedCount: "Upserted",
+	skippedReason: "Skipped reason",
+	disposed: "Disposed",
+	sccCliqueCount: "SCC cliques",
+	crossCourseCandidateCount: "Cross-course candidates",
+	crossCourseCandidateDiscoverySkipped: "Candidate discovery",
+	appliedCrossEdgeCount: "Applied cross-edges",
+	appliedTombstoneCount: "Applied tombstones",
+	appliedEnrichedNodeCount: "Enriched nodes",
+	rejectedProposalCount: "Rejected proposals",
+	skippedLockedTombstoneCount: "Locked tombstones skipped",
+	indexReady: "Index ready",
+	indexNodeCount: "Index nodes",
+	indexPassageCount: "Index passages",
+	materialized: "Materialized",
+	stale: "Stale",
+	staleCode: "Stale code",
+	staleReason: "Stale reason",
+	chapterId: "Chapter",
+	status: "Status",
+	candidateHitCount: "Candidate hits",
+	addedNodeCount: "Added nodes",
+	linkedNodeCount: "Linked nodes",
+	addedChainCount: "Added chains",
+	addedCrossEdgeCount: "Added cross-edges",
+	violationCount: "Violations",
+	attempted: "Attempted",
+	acceptedCount: "Accepted",
+	rejectedCount: "Rejected",
+	appendedCount: "Appended",
+	chatsScanned: "Chats scanned",
+	appendedEvents: "Appended events",
+	appendedErrors: "Appended errors",
+	totalNodeLines: "Total node lines",
+	upgradedNodeLines: "Upgraded node lines",
+	pendingEnrichmentNodeCount: "Pending enrichment",
+	flashcardCandidatesFound: "Flashcard candidates",
+	importedFlashcardEvents: "Imported flashcards",
+	importedNodeCount: "Imported nodes",
+};
+
+const SUMMARY_VALUE_MAX_CHARS = 96;
+
+function summaryKeyLabel(key: string): string {
+	const known = SUMMARY_LABELS[key];
+	if (known) return known;
+	const words = key
+		.replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+		.replace(/[_-]+/g, " ")
+		.trim()
+		.toLowerCase();
+	if (!words) return key;
+	return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function formatSummaryValue(key: string, value: unknown): string | null {
+	if (typeof value === "boolean") {
+		if (key === "crossCourseCandidateDiscoverySkipped") {
+			return value ? "Skipped" : "Completed";
 		}
+		return value ? "Yes" : "No";
 	}
-	return String(summary);
+	if (typeof value === "number") {
+		return Number.isFinite(value) ? String(value) : null;
+	}
+	if (typeof value === "string") {
+		if (!value) return null;
+		if (value.length <= SUMMARY_VALUE_MAX_CHARS) return value;
+		const clipped = value
+			.slice(0, SUMMARY_VALUE_MAX_CHARS - 1)
+			.replace(/[\uD800-\uDBFF]$/, "");
+		return `${clipped}…`;
+	}
+	return null;
+}
+
+interface SummaryStat {
+	key: string;
+	label: string;
+	value: string;
+}
+
+/** Render compact scalar summary fields directly; never stringify nested or
+ *  oversized payloads. Unknown scalar keys still render for synthetic/legacy
+ *  initialStatus seeds. */
+function summaryStats(summary: unknown): SummaryStat[] {
+	if (summary == null) return [];
+	if (typeof summary !== "object" || Array.isArray(summary)) {
+		const value = formatSummaryValue("summary", summary);
+		return value ? [{ key: "summary", label: "Result", value }] : [];
+	}
+	const stats: SummaryStat[] = [];
+	for (const [key, rawValue] of Object.entries(summary as Record<string, unknown>)) {
+		const value = formatSummaryValue(key, rawValue);
+		if (value === null) continue;
+		stats.push({ key, label: summaryKeyLabel(key), value });
+	}
+	return stats;
 }
 
 function clampHour(val: number): number {
@@ -391,6 +481,7 @@ export function LocalEngineSection({
 				body: JSON.stringify({
 					action: "run",
 					kind: spec.kind,
+					summary: true,
 					...(spec.payload ?? {}),
 				}),
 			});
@@ -767,7 +858,7 @@ export function LocalEngineSection({
 						const lastRun = status?.lastRuns?.[spec.kind];
 						const isThisRunning =
 							runningAction === spec.kind || status?.runningKind === spec.kind;
-						const summaryText = lastRun?.ok ? summarizeRunResult(lastRun.summary) : null;
+						const summaryEntries = lastRun?.ok ? summaryStats(lastRun.summary) : [];
 
 						return (
 							<div
@@ -817,10 +908,18 @@ export function LocalEngineSection({
 										{lastRun.error && (
 											<p className="mt-0.5 text-destructive">{lastRun.error}</p>
 										)}
-										{summaryText && (
-											<p className="mt-0.5 truncate font-mono text-muted-foreground">
-												{summaryText}
-											</p>
+										{summaryEntries.length > 0 && (
+											<dl
+												data-testid={`maintenance-summary-${spec.kind}`}
+												className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-muted-foreground"
+											>
+												{summaryEntries.map((entry) => (
+													<div key={entry.key} className="flex items-baseline gap-1">
+														<dt>{entry.label}:</dt>
+														<dd className="text-foreground">{entry.value}</dd>
+													</div>
+												))}
+											</dl>
 										)}
 									</div>
 								)}

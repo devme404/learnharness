@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { PATHS, GRAPH_FORMAT_FILE, RENDER_SETTINGS_FILE } from "../../config.ts";
+import { PATHS, GRAPH_FORMAT_FILE, RENDER_SETTINGS_FILE, isBuildInert } from "../../config.ts";
 import packageJson from "../../package.json";
 import { emit, subscribe } from "../core/events.ts";
 import { createPluginAgentService } from "../agent/plugin-agents.ts";
@@ -105,7 +105,10 @@ function runtime(): Runtime {
 	return global.__lhPlugins;
 }
 
-export async function initializePlugins(): Promise<void> { await runtime().ready; }
+export async function initializePlugins(): Promise<void> {
+	if (isBuildInert()) return;
+	await runtime().ready;
+}
 export async function getPluginHost(): Promise<Host> {
 	const { host, ready } = runtime();
 	await ready;

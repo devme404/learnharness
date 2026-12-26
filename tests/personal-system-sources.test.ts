@@ -9,6 +9,9 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 
+// Explicit synthetic Personal System endpoint; fetch is mocked in every test.
+process.env.PERSONAL_SYSTEM_PORT ??= "9";
+
 const {
   readCourseFileBytes,
   readCourseInsights,

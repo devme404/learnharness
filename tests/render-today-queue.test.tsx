@@ -250,6 +250,31 @@ function dayIso(offsetDays: number): string {
 	return learningDateIso(Date.now() + offsetDays * 86_400_000);
 }
 
+function unknownMilestoneForecast(
+	overrides: Partial<TodayQueueData["milestoneForecasts"][number]> = {},
+): TodayQueueData["milestoneForecasts"][number] {
+	return {
+		milestoneId: "m_midterm",
+		courseId: "ee201",
+		title: "Signals Midterm",
+		dueDate: dayIso(5),
+		targetRetention: 0.85,
+		projectedReadiness: null,
+		coveredNodeCount: 0,
+		totalActiveNodeCount: 0,
+		deferredNodeCount: 0,
+		feasible: false,
+		status: "unknown",
+		riskStatus: "unknown",
+		scopeStatus: "unspecified",
+		evidenceStatus: "insufficient",
+		deadlineStatus: "upcoming",
+		timeAssumption: "unconfirmed",
+		riskReasons: ["scope_unspecified"],
+		...overrides,
+	};
+}
+
 function curriculumFixture(overrides: {
 	courses?: Array<Record<string, unknown>>;
 	chapters?: Array<Record<string, unknown>>;
@@ -479,35 +504,45 @@ describe("TodayQueueHome — SSR & interactive actions", () => {
 		assert.ok(!html.includes("未知"));
 	});
 
-	it("distinguishes an incomplete forecast from a tight schedule", () => {
-		const queue = sampleQueue();
-		queue.triageProposal = null;
-		queue.horizonFeasible = false;
-		queue.milestoneForecasts = [
-			{
-				milestoneId: "m_midterm",
-				courseId: "ee201",
-				title: "Signals Midterm",
-				dueDate: "2026-12-20",
-				targetRetention: 0.85,
-				projectedReadiness: null,
-				coveredNodeCount: 0,
-				totalActiveNodeCount: 0,
-				deferredNodeCount: 0,
-				feasible: false,
-				status: "unknown",
-				riskStatus: "unknown",
-				scopeStatus: "unspecified",
-				evidenceStatus: "insufficient",
-				deadlineStatus: "upcoming",
-				timeAssumption: "unconfirmed",
-				riskReasons: ["scope_unspecified"],
-			},
-		];
-		const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
-		assert.ok(html.includes("Forecast incomplete"));
-		assert.ok(!html.includes("Schedule tight"));
-		assert.ok(!html.includes('data-testid="triage-proposal-banner"'));
+	it("distinguishes an incomplete forecast from a tight schedule", (t) => {
+		t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2030-04-10T04:00:00.000Z") }); // Apr 10 12:00 Shanghai
+		try {
+			const queue = sampleQueue();
+			queue.triageProposal = null;
+			queue.horizonFeasible = false;
+			queue.milestoneForecasts = [unknownMilestoneForecast({ dueDate: dayIso(5) })];
+			const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+			assert.ok(html.includes("Forecast incomplete"));
+			assert.ok(!html.includes("Schedule tight"));
+			assert.ok(!html.includes('data-testid="triage-proposal-banner"'));
+		} finally {
+			t.mock.timers.reset();
+		}
+	});
+
+	it("marks a past-due milestone overdue instead of forecast incomplete", (t) => {
+		t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2030-04-10T04:00:00.000Z") }); // Apr 10 12:00 Shanghai
+		try {
+			const queue = sampleQueue();
+			queue.triageProposal = null;
+			queue.horizonFeasible = false;
+			queue.milestoneForecasts = [
+				unknownMilestoneForecast({
+					dueDate: dayIso(-5),
+					status: "overdue",
+					deadlineStatus: "overdue",
+				}),
+			];
+			const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+			assert.ok(html.includes("Milestone overdue"));
+			assert.ok(html.includes("5d overdue"));
+			assert.ok(!html.includes("Forecast incomplete"));
+			assert.ok(!html.includes("Schedule tight"));
+			assert.ok(!html.includes('data-testid="today-forecast-incomplete"'));
+			assert.ok(!html.includes('data-testid="triage-proposal-banner"'));
+		} finally {
+			t.mock.timers.reset();
+		}
 	});
 
 	it("submits external chapter confirmation to POST /api/queue/external-confirm with optional exception note", async () => {

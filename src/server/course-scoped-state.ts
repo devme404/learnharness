@@ -16,7 +16,7 @@ import {
 	courseNodeIdSet,
 	courseScopedCrossEdges,
 } from "../core/epistemic/course-scope.ts";
-import { replayEpistemicState } from "../core/epistemic/index.ts";
+import { replayEpistemicStateCached } from "../core/epistemic/index.ts";
 import { projectEffectiveEpistemicEvents } from "../core/curriculum/external-coverage.ts";
 import type { GraphStore, HypergraphStore } from "../core/ports.ts";
 
@@ -76,7 +76,7 @@ export function buildCourseScopedStates(
 			tombstones,
 		);
 		const edges = courseScopedCrossEdges(crossEdges, allowedNodeIds, tombstones);
-		out[course.courseId] = replayEpistemicState(
+		out[course.courseId] = replayEpistemicStateCached(
 			effectiveEvents,
 			tombstones,
 			edges,

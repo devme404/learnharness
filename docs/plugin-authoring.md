@@ -1170,8 +1170,11 @@ Check `stopReason`, not just text.
 Requests take `model` (including thinking level), native `context`, explicit
 `purpose: "user" | "background"`, optional allowlisted generation/reasoning/retry
 `options`, and signal. The host owns credentials/transport and applies existing
-subscription consent, quota and cancellation rules. `purpose` must reflect initiation,
-not whether a view is open; do not classify automatic work as user input to evade consent.
+subscription consent, quota and cancellation rules. Catalog provider rows expose
+`backgroundAllowed`; background-purpose model selection must skip providers where it is
+explicitly `false` instead of assuming consent or relying on dispatch failure. `purpose`
+must reflect initiation, not whether a view is open; do not classify automatic work as
+user input to evade consent.
 Custom fetch/env/headers/deferred remote work are not API options. Usage appends to
 plugin `data/usage.jsonl`, not core chat records.
 
@@ -1265,7 +1268,9 @@ Before distributing, check types, built package layout, disabled discovery, enab
 restart, cleanup/late awaits, missing-renderer fallback and data-preserving updates. Test
 native lifecycle paths your feature uses, not only its isolated UI. Prefer disposable
 profiles and loopback providers; do not overwrite an installed app just to test a plugin.
-See [host architecture and testing seams](plugin-architecture.md#testing).
+Package `npm test` scripts preload `tests/setup/isolated-data.ts` for a private
+throwaway runtime and offline network guard; browser/native runners still need their own
+explicit disposable profiles. See [host architecture and testing seams](plugin-architecture.md#testing).
 
 ## Deliberate limits
 

@@ -43,7 +43,9 @@ export async function GET(req: Request) {
       nowMs,
       horizonDays,
     });
-    return Response.json(payload);
+    return Response.json(payload, {
+      headers: { "Cache-Control": "no-store" },
+    });
   } catch (err) {
     if (err instanceof QueueServiceError) {
       return Response.json(

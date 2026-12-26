@@ -6,7 +6,7 @@
  */
 
 import fs from "node:fs";
-import { LOCAL_PROJECT_FILES } from "../../config.ts";
+import { LOCAL_PROJECT_FILES, isBuildInert } from "../../config.ts";
 import {
 	assembleBoundedDefenseContext,
 	scoreAndSelectHotspots,
@@ -551,8 +551,7 @@ function getOrCreateSingletonService(): LocalProjectService {
 	const g = globalThis as typeof globalThis & LocalProjectServiceGlobal;
 	if (!g.__dtudyLocalProjectService) {
 		const isBuildOrTest =
-			process.env.NODE_ENV === "test" ||
-			process.env.NEXT_PHASE === "phase-production-build";
+			process.env.NODE_ENV === "test" || isBuildInert();
 		g.__dtudyLocalProjectService = createLocalProjectService({
 			localProjectStore: defaultLocalProjectStore,
 			chatStore: defaultChatStore,

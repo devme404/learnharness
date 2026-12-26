@@ -1,6 +1,10 @@
 import type { PluginCodeBlockProps } from "learnharness-plugin-api";
-import { CACHE_BYTES, CACHE_ENTRIES, LABELS, checkSource, checkSvgSize, type Language } from "./contract.ts";
+import {
+  CACHE_BYTES, CACHE_ENTRIES, LABELS, TEX_REPAIR_FAILURE_REASONS, checkSource, checkSvgSize,
+  parseTexRepairFailure, type Language, type TexRepairFailureCategory,
+} from "./contract.ts";
 import { sanitizeSvg } from "./svg.ts";
+import { boundTexError, classifyTexError, TexRenderError } from "./tex-diagnostics.ts";
 import { TexRunner } from "./tex-runner.ts";
 
 const MAX_TEX_REPAIR_ATTEMPTS = 2;
@@ -24,6 +28,8 @@ export interface RenderServiceOptions {
   initialRepairs?: Record<string, string>;
   loadRepairs?: () => Promise<Record<string, string>>;
   repairTex?: (input: TexRepairInput) => Promise<TexRepairOutput>;
+  saveRepair?: (input: { hash: string; source: string }) => Promise<void>;
+  deleteRepair?: (hash: string) => Promise<void>;
   createTexRunner?: () => TexRunnerLike;
   sanitizeOutput?: (output: string, label: string, language: Language) => Node;
 }
@@ -151,11 +157,25 @@ async function abc(source: string, signal: AbortSignal): Promise<string> {
   return new XMLSerializer().serializeToString(svg);
 }
 
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new DOMException("Rendering cancelled.", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Rendering cancelled.", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      error => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
+}
+
 export class RenderService {
   private readonly cache = new RenderCache();
   private readonly repairs = new Map<string, string>();
   private readonly loadRepairsFn?: () => Promise<Record<string, string>>;
   private readonly repairTexFn?: (input: TexRepairInput) => Promise<TexRepairOutput>;
+  private readonly saveRepairFn?: (input: { hash: string; source: string }) => Promise<void>;
+  private readonly deleteRepairFn?: (hash: string) => Promise<void>;
   private readonly createTexRunnerFn: () => TexRunnerLike;
   private readonly sanitizeOutputFn: (output: string, label: string, language: Language) => Node;
   private repairsLoadPromise?: Promise<void>;
@@ -167,6 +187,8 @@ export class RenderService {
     if (options.initialRepairs) this.setRepairs(options.initialRepairs);
     this.loadRepairsFn = options.loadRepairs;
     this.repairTexFn = options.repairTex;
+    this.saveRepairFn = options.saveRepair;
+    this.deleteRepairFn = options.deleteRepair;
     this.createTexRunnerFn = options.createTexRunner ?? (() =>
       new TexRunner(new URL("./assets/tex-worker.js", import.meta.url), new URL("./assets/tex/", import.meta.url)));
     this.sanitizeOutputFn = options.sanitizeOutput ?? sanitizeSvg;
@@ -200,64 +222,131 @@ export class RenderService {
     return this.repairsLoadPromise;
   }
 
+  private admitOutput(output: string, language: Language): Node {
+    checkSvgSize(output);
+    const label = language === "smiles" ? LABELS.chemicalStructures : language === "abc" ? LABELS.musicalNotation : LABELS.technicalDiagrams;
+    return this.sanitizeOutputFn(output, label, language);
+  }
+
+  private async compileAndAdmit(source: string, signal: AbortSignal): Promise<{ output: string; safe: Node }> {
+    this.tex ??= this.createTexRunnerFn();
+    const output = await this.tex.render(source, signal);
+    if (this.disposed || signal.aborted) throw new DOMException("Rendering cancelled.", "AbortError");
+    try {
+      return { output, safe: this.admitOutput(output, "tikz") };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Rendered SVG was rejected by SVG admission.";
+      throw new TexRenderError(boundTexError(message), "limit");
+    }
+  }
+
+  private async forgetRepair(hash: string): Promise<void> {
+    this.repairs.delete(hash);
+    try { await this.deleteRepairFn?.(hash); } catch { /* A stale file entry is retried/removed on a later mount. */ }
+  }
+
+  private async commitRepair(hash: string, source: string): Promise<void> {
+    this.repairs.set(hash, source);
+    try { await this.saveRepairFn?.({ hash, source }); }
+    catch { /* The admitted render remains usable; persistence is best-effort. */ }
+  }
+
+  private repairFailure(originalError: unknown, category: TexRepairFailureCategory): Error {
+    const original = originalError instanceof Error ? originalError.message : String(originalError);
+    return new Error(`${original}\n${TEX_REPAIR_FAILURE_REASONS[category]}`);
+  }
+
   private async renderTikzWithSilentRepair(
     source: string,
     root: HTMLElement,
     signal: AbortSignal,
-  ): Promise<string> {
+  ): Promise<{ output: string; safe: Node; repair?: { hash: string; source: string } }> {
     this.tex ??= this.createTexRunnerFn();
     const hash = await sha256HexBrowser(source);
-    if (this.disposed || signal.aborted) throw new DOMException("Rendering cancelled.", "AbortError");
-    await this.ensureRepairsLoaded();
-    if (this.disposed || signal.aborted) throw new DOMException("Rendering cancelled.", "AbortError");
+    const cancelled = () => new DOMException("Rendering cancelled.", "AbortError");
+    if (this.disposed || signal.aborted) throw cancelled();
+    await abortable(this.ensureRepairsLoaded(), signal);
+    if (this.disposed || signal.aborted) throw cancelled();
 
     const knownRepair = this.repairs.get(hash);
-    let currentSource = knownRepair ?? source;
-
-    try {
-      return await this.tex.render(currentSource, signal);
-    } catch (initialError) {
-      if (this.disposed || signal.aborted || !this.repairTexFn) {
-        throw initialError;
+    if (knownRepair !== undefined) {
+      try {
+        return await this.compileAndAdmit(knownRepair, signal);
+      } catch (knownError) {
+        if (this.disposed || signal.aborted || classifyTexError(knownError) === "cancelled") throw cancelled();
+        const kind = classifyTexError(knownError);
+        if (kind === "infrastructure") throw knownError;
+        // A legacy/previous repair that no longer compiles or is rejected by
+        // SVG admission is discarded before fresh repair attempts begin.
+        await this.forgetRepair(hash);
+        if (this.disposed || signal.aborted) throw cancelled();
       }
-
-      const status = document.createElement("p");
-      status.className = "rich-code-blocks__status";
-      status.setAttribute("role", "status");
-      status.textContent = "正在修复图表语法…";
-      root.prepend(status);
-
-      let lastError: unknown = initialError;
-      for (let attempt = 1; attempt <= MAX_TEX_REPAIR_ATTEMPTS; attempt++) {
-        if (this.disposed || signal.aborted) {
-          throw new DOMException("Rendering cancelled.", "AbortError");
-        }
-        try {
-          const stderr = lastError instanceof Error ? lastError.message : String(lastError);
-          const repaired = await this.repairTexFn({
-            hash,
-            source,
-            stderr,
-            ...(attempt > 1 ? { previousSource: currentSource } : {}),
-            attempt,
-          });
-          if (this.disposed || signal.aborted) {
-            throw new DOMException("Rendering cancelled.", "AbortError");
-          }
-          checkSource("tikz", repaired.source);
-          currentSource = repaired.source;
-          const svg = await this.tex.render(currentSource, signal);
-          this.repairs.set(hash, currentSource);
-          return svg;
-        } catch (retryError) {
-          if (this.disposed || signal.aborted) throw retryError;
-          lastError = retryError;
-        }
-      }
-
-      // After exhausting silent retries, rethrow the original error for honest fallback.
-      throw initialError;
     }
+
+    let originalError: unknown;
+    try {
+      return await this.compileAndAdmit(source, signal);
+    } catch (error) {
+      if (this.disposed || signal.aborted || classifyTexError(error) === "cancelled") throw cancelled();
+      if (classifyTexError(error) !== "compile") throw error;
+      originalError = error;
+    }
+    if (!this.repairTexFn) throw originalError;
+
+    const status = document.createElement("p");
+    status.className = "rich-code-blocks__status";
+    status.setAttribute("role", "status");
+    status.textContent = "正在修复图表语法…";
+    root.prepend(status);
+
+    let lastCompileError: unknown = originalError;
+    let previousSource: string | undefined;
+    for (let attempt = 1; attempt <= MAX_TEX_REPAIR_ATTEMPTS; attempt++) {
+      if (this.disposed || signal.aborted) throw cancelled();
+      let repaired: TexRepairOutput;
+      try {
+        repaired = await abortable(this.repairTexFn({
+          hash,
+          source,
+          stderr: lastCompileError instanceof Error ? lastCompileError.message : String(lastCompileError),
+          ...(previousSource ? { previousSource } : {}),
+          attempt,
+        }), signal);
+      } catch (repairError) {
+        if (this.disposed || signal.aborted) throw cancelled();
+        if (classifyTexError(repairError) === "cancelled") throw repairError;
+        const code = parseTexRepairFailure(repairError);
+        throw this.repairFailure(originalError, code ?? "unknown");
+      }
+      if (this.disposed || signal.aborted) throw cancelled();
+      if (!repaired || typeof repaired.source !== "string") throw this.repairFailure(originalError, "invalid-output");
+      let candidate: string;
+      try {
+        checkSource("tikz", repaired.source);
+        candidate = repaired.source;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        throw this.repairFailure(originalError, /exceeds/i.test(message) ? "too-large" : "invalid-output");
+      }
+
+      try {
+        const admitted = await this.compileAndAdmit(candidate, signal);
+        return { ...admitted, repair: { hash, source: candidate } };
+      } catch (candidateError) {
+        if (this.disposed || signal.aborted) throw cancelled();
+        const kind = classifyTexError(candidateError);
+        if (kind === "cancelled") throw candidateError;
+        if (kind === "compile") {
+          lastCompileError = candidateError;
+          previousSource = candidate;
+          if (attempt === 2) throw this.repairFailure(originalError, "exhausted");
+          continue;
+        }
+        if (kind === "limit") throw this.repairFailure(originalError, "limit");
+        throw this.repairFailure(originalError, "infrastructure");
+      }
+    }
+    throw this.repairFailure(originalError, "exhausted");
   }
 
   stopTex(): void { this.tex?.dispose(); this.tex = undefined; }
@@ -287,20 +376,23 @@ export class RenderService {
       checkSource(language, block.source);
       const key = language + "\0" + block.source;
       let output = this.cache.get(key);
+      let safeNode: Node | undefined;
+      let pendingRepair: { hash: string; source: string } | undefined;
       if (!output) {
         if (language === "smiles") output = await smiles(block.source, controller.signal);
         else if (language === "abc") output = await abc(block.source, controller.signal);
         else if (language === "tikz") {
-          output = await this.renderTikzWithSilentRepair(block.source, root, controller.signal);
+          const result = await this.renderTikzWithSilentRepair(block.source, root, controller.signal);
+          output = result.output; safeNode = result.safe; pendingRepair = result.repair;
         } else throw new Error("Unsupported code-block language.");
       }
       if (this.disposed || controller.signal.aborted) { dispose(); return dispose; }
-      checkSvgSize(output);
-      const label = language === "smiles" ? LABELS.chemicalStructures : language === "abc" ? LABELS.musicalNotation : LABELS.technicalDiagrams;
-      const safe = this.sanitizeOutputFn(output, label, language);
+      if (!safeNode) safeNode = this.admitOutput(output, language);
+      if (pendingRepair) await this.commitRepair(pendingRepair.hash, pendingRepair.source);
+      if (this.disposed || controller.signal.aborted) { dispose(); return dispose; }
       this.cache.set(key, output);
       root.classList.add("rich-code-blocks--rendered");
-      root.replaceChildren(safe);
+      root.replaceChildren(safeNode);
       return dispose;
     } catch (error) {
       const wasAborted = controller.signal.aborted;

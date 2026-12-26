@@ -15,9 +15,7 @@ import { startMaintenanceScheduler } from "./maintenance-scheduler.ts";
 import { startLearningSummaryExport } from "./learning-summary.ts";
 import { startLearningChannel } from "./learning-channel.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
-
-const STARTUP_GUARD_KEY = Symbol.for("lh.harness.startup.v1");
-const STARTUP_PROMISE_KEY = Symbol.for("lh.harness.startup.promise.v1");
+import { isBuildInert } from "../../config.ts";
 
 export interface HarnessStartupDeps {
 	chatStore?: ChatStore;
@@ -41,12 +39,14 @@ export interface HarnessStartupResult {
 export async function runHarnessStartupHooks(
 	deps?: HarnessStartupDeps,
 ): Promise<HarnessStartupResult> {
+	if (isBuildInert()) return { skipped: true, migrated: false, reconciled: false };
 	const globalRegistry = globalThis as Record<PropertyKey, unknown>;
+	const guardKey = Symbol.for("lh.harness.startup.v1");
 	if (!deps) {
-		if (globalRegistry[STARTUP_GUARD_KEY]) {
+		if (globalRegistry[guardKey]) {
 			return { skipped: true, migrated: false, reconciled: false };
 		}
-		globalRegistry[STARTUP_GUARD_KEY] = true;
+		globalRegistry[guardKey] = true;
 	}
 
 	// Yield one microtask so boot-time invocations from stores.ts observe
@@ -117,19 +117,20 @@ export async function runHarnessStartupHooks(
 /** Starts the boot hooks once per process and exposes their completion. */
 export function startHarnessStartup(): Promise<HarnessStartupResult> {
 	const g = globalThis as Record<PropertyKey, unknown>;
-	const existing = g[STARTUP_PROMISE_KEY] as
+	const promiseKey = Symbol.for("lh.harness.startup.promise.v1");
+	const existing = g[promiseKey] as
 		| Promise<HarnessStartupResult>
 		| undefined;
 	if (existing) return existing;
 	const promise = runHarnessStartupHooks();
-	g[STARTUP_PROMISE_KEY] = promise;
+	g[promiseKey] = promise;
 	return promise;
 }
 
 /** Waits for the boot hooks (including the initial summary publish) to settle. */
 export async function waitForHarnessStartup(): Promise<HarnessStartupResult> {
 	const g = globalThis as Record<PropertyKey, unknown>;
-	const pending = g[STARTUP_PROMISE_KEY] as
+	const pending = g[Symbol.for("lh.harness.startup.promise.v1")] as
 		| Promise<HarnessStartupResult>
 		| undefined;
 	if (!pending) return { skipped: true, migrated: false, reconciled: false };

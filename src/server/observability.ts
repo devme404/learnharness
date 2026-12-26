@@ -23,10 +23,9 @@ import { extractionStatuses, type ExtractionPhase } from "../agent/subagents/ext
 import { chatStore } from "../store/chats.ts";
 import { graphRevision } from "./graph.ts";
 import { catalogContextLimits } from "./model-catalog.ts";
-import { recoverStaleJobs } from "./jobs.ts";
+import { listAllStoredJobs, projectJobSummary, recoverStaleJobs } from "./jobs.ts";
 import { jobCost } from "./pricing.ts";
 import { pluginWorkerActivities, type PluginWorkerActivity } from "./plugin-worker-activity.ts";
-import { stores } from "./stores.ts";
 import type { JobRecord } from "../core/contracts.ts";
 
 export {
@@ -87,42 +86,54 @@ export interface ActivityExtraction {
  *  graph changed underneath me" (a merge landed, a deletion purged) and
  *  refetch clusters/layout. Reads never move it; the DELETE response
  *  returns the same stamp. */
-export function activityFeed(): {
+export type ActivityFeedProjection = "full" | "summary";
+
+function summarizeUsage<T extends { calls?: unknown }>(usage: T | undefined): Omit<T, "calls"> | undefined {
+	if (!usage) return usage;
+	const { calls: _calls, ...rest } = usage;
+	return rest;
+}
+
+export function activityFeed(options?: { projection?: ActivityFeedProjection }): {
 	jobs: ActivityJob[];
 	pluginWorkers: ActivityPluginWorker[];
 	extractions: ActivityExtraction[];
 	graphRevision: number;
 } {
+	const projection = options?.projection === "summary" ? "summary" : "full";
 	const chats = chatStore.listChats();
+	const chatById = new Map(chats.map((chat) => [chat.id, chat]));
 	const limits = catalogContextLimits();
 	const jobs: ActivityJob[] = [];
 	if (process.env.NODE_ENV !== "test") recoverStaleJobs();
-	for (const chat of chats) {
-		for (const job of stores.jobStore.listJobs(chat.id)) {
-			if (job.status === "running") {
-				jobs.push({
-					...job,
-					costUsd: jobCost(job),
-					title: chat.title ?? chat.id,
-					contextLimit: job.usage ? (limits.get(job.usage.model) ?? null) : null,
-				});
-			}
-		}
+	for (const stored of listAllStoredJobs()) {
+		const chat = chatById.get(stored.chatId);
+		if (!chat || stored.status !== "running") continue;
+		const base: ActivityJob = {
+			...(projection === "summary" ? projectJobSummary(stored) : stored),
+			costUsd: jobCost(stored),
+			title: chat.title ?? chat.id,
+			contextLimit: stored.usage ? (limits.get(stored.usage.model) ?? null) : null,
+		};
+		jobs.push(base);
 	}
-	const extractions: ActivityExtraction[] = extractionStatuses().map((run) => ({
-		id: run.part ? `${run.chatId}#${run.part.i}` : run.chatId,
-		chatId: run.chatId,
-		...(run.kind === "chat" && chats.some(chat => chat.id === run.chatId) ? { sessionId: run.chatId } : {}),
-		part: run.part,
-		// The run's own label never reaches this feed (unlike the graph
-		// status route) — the chat store's title, or the bare id for notes
-		// sources, plus the chunk suffix when the source fanned out.
-		title:
-			(run.label ?? chatStore.getChat(run.chatId)?.title ?? run.chatId) +
-			(run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
-		phase: run.phase,
-		startedAt: run.startedAt,
-	}));
+	const extractions: ActivityExtraction[] = extractionStatuses().map((run) => {
+		const chat = chatById.get(run.chatId);
+		return {
+			id: run.part ? `${run.chatId}#${run.part.i}` : run.chatId,
+			chatId: run.chatId,
+			...(run.kind === "chat" && chat ? { sessionId: run.chatId } : {}),
+			part: run.part,
+			// The run's own label never reaches this feed (unlike the graph
+			// status route) — the chat store's title, or the bare id for notes
+			// sources, plus the chunk suffix when the source fanned out.
+			title:
+				(run.label ?? chat?.title ?? run.chatId) +
+				(run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
+			phase: run.phase,
+			startedAt: run.startedAt,
+		};
+	});
 	// A native createBackgroundTool job already owns its worker row and durable END.
 	// Acceptance and job linkage are synchronous, so the queued→running bridge
 	// cannot briefly expose both representations.
@@ -130,8 +141,15 @@ export function activityFeed(): {
 		? [`${job.plugin.pluginId}:${job.plugin.taskId}`] : []));
 	const pluginWorkers: ActivityPluginWorker[] = pluginWorkerActivities()
 		.filter(task => !linked.has(task.id))
-		.map(task => ({ ...task, costUsd: jobCost(task),
-			contextLimit: task.usage ? (limits.get(task.usage.model) ?? null) : null }))
+		.map(task => {
+			const summaryUsage = projection === "summary" ? summarizeUsage(task.usage) : task.usage;
+			return {
+				...task,
+				...(projection === "summary" ? { ...(summaryUsage ? { usage: summaryUsage } : {}) } : {}),
+				costUsd: jobCost(task),
+				contextLimit: task.usage ? (limits.get(task.usage.model) ?? null) : null,
+			};
+		})
 		.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 	// oldest-first on last activity: the stable blob order (ISO strings sort chronologically)
 	jobs.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));

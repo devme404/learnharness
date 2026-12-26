@@ -279,7 +279,7 @@ worker.stdout.once('data', () => rl.createInterface({input:process.stdin}).on('l
 		assert.equal(antigravityRuntimeAllowed(), true);
 		assert.equal(antigravityModels().length, 3);
 		assert.equal(modelCatalogHttp().antigravityDiscoveryNeeded, undefined);
-		assert.deepEqual(modelCatalogHttp().providers.find(provider => provider.id === "antigravity"), { id: "antigravity", envVar: "", keyPresent: true });
+		assert.deepEqual(modelCatalogHttp().providers.find(provider => provider.id === "antigravity"), { id: "antigravity", envVar: "", keyPresent: true, backgroundAllowed: true });
 		assert.equal(piModels().getProvider("antigravity"), undefined, "metadata must not register a raw Pi provider");
 		assert.deepEqual(antigravityModels().map(({ id }) => id).sort(), ["account-only-next", "fixed-model", "gemini-4-neon"]);
 		assert.deepEqual(picker().map(({ id }) => id), ["account-only-next", "fixed-model", "gemini-4-neon"]);

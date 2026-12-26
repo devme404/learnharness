@@ -75,6 +75,7 @@ export interface CatalogProvider {
     id: string;
     envVar: string;
     keyPresent: boolean;
+    backgroundAllowed?: boolean;
 }
 ```
 
@@ -83,6 +84,7 @@ export interface CatalogProvider {
 - [id](#catalogprovider-id)
 - [envVar](#catalogprovider-envvar)
 - [keyPresent](#catalogprovider-keypresent)
+- [backgroundAllowed](#catalogprovider-backgroundallowed)
 
 ### CatalogProvider id
 
@@ -105,6 +107,18 @@ Custom keyless connections can be available without an API key.
 
 ```ts
 keyPresent: boolean;
+```
+
+### CatalogProvider backgroundAllowed
+
+Host connection policy permits background-purpose inference on this
+provider. False when a subscription's background-use consent is off or
+its connection is unavailable; ordinary API providers without a consent
+gate are true. Absent in older/synthetic catalogs means no explicit
+denial, so consumers skip only an explicit false.
+
+```ts
+backgroundAllowed?: boolean;
 ```
 
 ## ConversationSlotPins

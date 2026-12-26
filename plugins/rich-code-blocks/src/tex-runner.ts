@@ -1,5 +1,5 @@
 import { checkSource, checkSvgSize, TEX_QUEUE_LIMIT, TEX_TIMEOUT_MS } from "./contract.ts";
-import { boundTexError } from "./tex-diagnostics.ts";
+import { boundTexError, TexRenderError, texFailureKindForReply } from "./tex-diagnostics.ts";
 
 interface Job {
   id: number;
@@ -29,8 +29,10 @@ export class TexRunner {
 
   render(source: string, signal: AbortSignal): Promise<string> {
     if (this.disposed || signal.aborted) return Promise.reject(cancelled());
-    try { checkSource("tikz", source); } catch (error) { return Promise.reject(error); }
-    if (this.queue.length >= TEX_QUEUE_LIMIT) return Promise.reject(new Error("The TeX render queue is full (16 waiting jobs)."));
+    try { checkSource("tikz", source); } catch (error) {
+      return Promise.reject(new TexRenderError(error instanceof Error ? error.message : "Invalid TeX source.", "limit"));
+    }
+    if (this.queue.length >= TEX_QUEUE_LIMIT) return Promise.reject(new TexRenderError("The TeX render queue is full (16 waiting jobs).", "limit"));
     return new Promise((resolve, reject) => {
       const job: Job = { id: ++this.nextId, source, signal, resolve, reject, abort: () => {
         if (this.current === job) this.finish(undefined, cancelled(), true);
@@ -50,7 +52,7 @@ export class TexRunner {
     const job = this.queue.shift();
     if (!job) return;
     this.current = job;
-    this.timer = setTimeout(() => this.finish(undefined, new Error(`TeX rendering exceeded ${this.timeoutMs / 1000} seconds.`), true), this.timeoutMs);
+    this.timer = setTimeout(() => this.finish(undefined, new TexRenderError(`TeX rendering exceeded ${this.timeoutMs / 1000} seconds.`, "infrastructure"), true), this.timeoutMs);
     try {
       if (!this.worker) {
         const worker = this.createWorker(this.workerUrl);
@@ -59,14 +61,22 @@ export class TexRunner {
           if (this.worker !== worker || !this.current || event.data?.id !== this.current.id) return;
           if (typeof event.data.svg === "string") {
             try { checkSvgSize(event.data.svg); this.finish(event.data.svg); }
-            catch (error) { this.finish(undefined, error as Error, true); }
-          } else this.finish(undefined, new Error(typeof event.data.error === "string" ? boundTexError(event.data.error) : "Invalid TeX worker result."), true);
+            catch (error) {
+              const message = error instanceof Error ? error.message : "Rendered SVG exceeds the 2 MiB limit.";
+              this.finish(undefined, new TexRenderError(message, "limit"), true);
+            }
+          } else if (typeof event.data.error === "string") {
+            const kind = texFailureKindForReply(event.data.errorKind, event.data.error);
+            this.finish(undefined, new TexRenderError(boundTexError(event.data.error), kind), true);
+          } else this.finish(undefined, new TexRenderError("Invalid TeX worker result.", "infrastructure"), true);
         };
-        worker.onerror = event => { event.preventDefault(); if (this.worker === worker) this.finish(undefined, new Error("The TeX worker failed."), true); };
-        worker.onmessageerror = () => { if (this.worker === worker) this.finish(undefined, new Error("The TeX worker returned an unreadable result."), true); };
+        worker.onerror = event => { event.preventDefault(); if (this.worker === worker) this.finish(undefined, new TexRenderError("The TeX worker failed.", "infrastructure"), true); };
+        worker.onmessageerror = () => { if (this.worker === worker) this.finish(undefined, new TexRenderError("The TeX worker returned an unreadable result.", "infrastructure"), true); };
       }
       this.worker.postMessage({ id: job.id, source: job.source, resourcesUrl: this.resourcesUrl.href });
-    } catch (error) { this.finish(undefined, error instanceof Error ? error : new Error("Could not start TeX rendering."), true); }
+    } catch (error) {
+      this.finish(undefined, new TexRenderError(error instanceof Error ? error.message : "Could not start TeX rendering.", "infrastructure"), true);
+    }
   }
 
   private finish(svg?: string, error?: Error, terminate = false): void {

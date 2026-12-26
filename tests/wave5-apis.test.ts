@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
+import { unavailableLlamaConfig } from "./helpers/llama-fixture.ts";
 
 // Set LH_DATA_DIR before importing server/store/route modules (birth-stamp discipline).
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-wave5-apis-"));
@@ -358,6 +359,20 @@ describe("Wave 5A APIs: Graph Promote, Maintenance, Drills, Syllabus Import", ()
 			}),
 		);
 		assert.equal(migRes.status, 200);
+
+		// Point llama embedding discovery at missing synthetic fixtures so night
+		// ticks never probe host /data binaries or models.
+		const llamaCfgRes = await maintenanceRoute.POST(
+			new Request("http://localhost/api/maintenance", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					action: "update_config",
+					config: { llamaEmbed: unavailableLlamaConfig(TMP_DATA) },
+				}),
+			}),
+		);
+		assert.equal(llamaCfgRes.status, 200);
 
 		// tickNightMaintenance deterministic gating:
 		// 1. Outside window (hour 10) -> skipped

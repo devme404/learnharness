@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import type { ChatRecord } from "../contracts/chat.ts";
 import type { EpistemicEvent } from "../contracts/epistemic.ts";
+import { getEpistemicEventsMeta, setEpistemicEventsMeta } from "./replay-cache.ts";
 
 /** Native quiz sliders store percentages. The ledger stores fractions. */
 export function quizConfidence(value: unknown): number | undefined {
@@ -14,7 +16,9 @@ export function recoverQuizConfidence(
 	read: (id: string) => Pick<ChatRecord, "id" | "learningContext" | "messages"> | null,
 ): EpistemicEvent[] {
 	const byChat = new Map<string, Map<string, number>>();
-	return events.map(event => {
+	let changed = false;
+	const recovered: string[] = [];
+	const result = events.map(event => {
 		if (event.sourceKind !== "teach_check" || !event.directAttempt || event.confidence !== undefined) return event;
 		const separator = event.eventId.indexOf(":");
 		const chatId = event.eventId.slice(0, separator);
@@ -37,6 +41,19 @@ export function recoverQuizConfidence(
 			}
 		}
 		const confidence = answers.get(JSON.stringify([event.courseId, callId, event.status]));
-		return confidence === undefined ? event : { ...event, confidence };
+		if (confidence === undefined) return event;
+		changed = true;
+		recovered.push(`${event.eventId}:${confidence}`);
+		return { ...event, confidence };
 	});
+	if (!changed) return events;
+	const meta = getEpistemicEventsMeta(events);
+	if (meta) {
+		const suffix = createHash("sha256").update(recovered.join("\n")).digest("hex");
+		setEpistemicEventsMeta(result, {
+			revision: `${meta.revision}:quiz:${suffix}`,
+			timestampsValid: meta.timestampsValid,
+		});
+	}
+	return result;
 }

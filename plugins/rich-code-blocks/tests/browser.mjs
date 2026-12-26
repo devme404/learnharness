@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import puppeteer from "puppeteer-core";
 import katex from "katex";
+import { createIsolatedRuntime } from "../../../scripts/lib/isolated-runtime.mjs";
+import { isolatedBrowserArgs } from "../../../scripts/lib/isolated-browser.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const built = path.join(root, "dist");
@@ -18,7 +19,9 @@ assert.ok(fs.readFileSync(path.join(built, 'licenses/Apache-2.0.txt'), 'utf8').s
 assert.match(fs.readFileSync(path.join(built, 'licenses/PyDvi-NOTICE.txt'), 'utf8'), /Fabrice Salvaire/);
 const chrome = process.env.CHROME_PATH ?? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(file => fs.existsSync(file));
 if (!chrome) throw new Error("Set CHROME_PATH to a local Chrome/Chromium executable.");
-const evidence = fs.mkdtempSync(path.join(os.tmpdir(), "lh-rich-browser-"));
+const runtime = createIsolatedRuntime("dtudy-b-rc");
+const evidence = path.join(runtime.root, "evidence");
+fs.mkdirSync(evidence, { recursive: true });
 console.log(`Disposable browser evidence: ${evidence}`);
 const helper = await build({ absWorkingDir: root, stdin: { contents: 'export {sanitizeSvg} from "./src/svg.ts"; export {prepareInk} from "./src/appearance.ts";', resolveDir: root }, bundle: true, format: "esm", platform: "browser", write: false });
 const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/reference-katex/katex.css"><style>
@@ -29,7 +32,14 @@ import {sanitizeSvg,prepareInk} from '/test-utils.js';
 window.sanitizeSvg=sanitizeSvg;window.prepareInk=prepareInk;
 const renders=new Map(), mounts=new Map(), notifications=new Set(), reconnects=new Set();
 let settings={version:1,revision:0,chemicalStructures:false,musicalNotation:false,technicalDiagrams:false,inkColor:'black'};let registration, ownedCleanup;
+const repairState={repairs:{},calls:[],saved:[],deleted:[]};let repairHandler=null;
+async function hashText(text){const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')}
+window.repairState=repairState;
 window.host={settings, schema:null, renders, mounts, calls:[],
+resetRepairState(){repairState.repairs={};repairState.calls=[];repairState.saved=[];repairState.deleted=[];repairHandler=null},
+setRepairHandler(fn){repairHandler=fn},
+setRepairs(map){repairState.repairs={...(map||{})}},
+async seedRepair(original,fixed){const hash=await hashText(original);repairState.repairs[hash]=fixed;return hash},
 async enable(family,enabled=true){const row=this.schema.rows.find(row=>row.key===family);await row.onChange(enabled)},
 setTextColor(color){document.documentElement.style.setProperty('--foreground',color)},
 abort(id){const mount=mounts.get(id);mount?.controller.abort();mount?.dispose?.();mounts.delete(id)},
@@ -41,12 +51,21 @@ async render(id,language,source,incomplete=false){this.abort(id);document.getEle
  }catch(error){if(controller.signal.aborted)return {aborted:true};const message=document.createElement('p');message.setAttribute('role','alert');message.textContent=error.message;const raw=document.createElement('pre');raw.textContent=source;body.replaceChildren(message,raw);return {error:error.message,source:raw.textContent,ms:performance.now()-started}}},
 disable(){ownedCleanup?.();for(const id of mounts.keys())this.abort(id)}
 };
-ownedCleanup=await activate({signal:new AbortController().signal,cleanup(fn){ownedCleanup=fn},
+function createContext(){return {signal:new AbortController().signal,cleanup(fn){ownedCleanup=fn},
  registerCodeBlock(renderer){renders.set(renderer.language,renderer);return ()=>{renders.delete(renderer.language);for(const [id,mount] of mounts)if(mount.language===renderer.language)host.abort(id)}},
  registerSettings(schema){host.schema=schema;return {update(next){host.schema=next},dispose(){host.schema=null}}},
- async call(operation,input){host.calls.push(operation);if(operation==='get-settings')return {...settings};if(operation!=='set-family')throw Error('Unknown fixture operation');const {inkColor:_legacyInk,...current}=settings;settings={...current,revision:settings.revision+1,[input.family]:input.enabled};host.settings=settings;for(const listener of notifications)listener({pluginId:'rich-code-blocks',topic:'settings-changed',data:{...settings}});return {...settings}},
+ async call(operation,input){host.calls.push(operation);
+  if(operation==='get-settings')return {...settings};
+  if(operation==='get-repairs')return {...repairState.repairs};
+  if(operation==='repair-tex'){repairState.calls.push(JSON.parse(JSON.stringify(input)));if(!repairHandler)throw new Error('TeX repair failed: unavailable: no simulated repair handler');return await repairHandler(input,repairState)}
+  if(operation==='save-repair'){const {hash,source}=input;repairState.repairs[hash]=source;repairState.saved.push({hash,source});return {hash,source}}
+  if(operation==='delete-repair'){const had=Object.hasOwn(repairState.repairs,input.hash);delete repairState.repairs[input.hash];repairState.deleted.push(input.hash);return {hash:input.hash,deleted:had}}
+  if(operation!=='set-family')throw Error('Unknown fixture operation');
+  const {inkColor:_legacyInk,...current}=settings;settings={...current,revision:settings.revision+1,[input.family]:input.enabled};host.settings=settings;for(const listener of notifications)listener({pluginId:'rich-code-blocks',topic:'settings-changed',data:{...settings}});return {...settings}},
  onNotification(fn){notifications.add(fn);return ()=>notifications.delete(fn)},onResync(fn){reconnects.add(fn);return ()=>reconnects.delete(fn)}
-});
+}}
+ownedCleanup=await activate(createContext());
+host.reactivate=async()=>{host.disable();host.renders.clear();host.mounts.clear();ownedCleanup=await activate(createContext())};
 window.ready=true;
 </script></body></html>`;
 const requests = [];
@@ -67,7 +86,7 @@ await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 let browser;
 async function runBrowserTests() {
-  browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(evidence, "profile"), args: ["--no-sandbox"] });
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true, env: { ...runtime.env }, userDataDir: path.join(runtime.root, "browser-profile"), args: isolatedBrowserArgs(["--no-sandbox"]) });
   const page = await browser.newPage(); await page.setViewport({ width: 1200, height: 1000 });
   const errors = [], network = [], consoleErrors = [];
   page.on("pageerror", error => errors.push(String(error)));
@@ -354,7 +373,7 @@ async function runBrowserTests() {
 A \arrow[r,"f"] \arrow[d,"g"'] & B \arrow[d,"h"] \\
 C \arrow[r,"k"'] & D
 \end{tikzcd}
-\end{document}`, invalid: source => source.replace('\\begin{document}', '\\begin{document}\\[').replace('\\end{document}', '\\]\\end{document}') },
+\end{document}`, invalid: source => source.replace('\\end{tikzcd}', '\\unknownDiagramCommand\\end{tikzcd}') },
     { id: 'free-body-authoring', source: String.raw`\usepackage{tikz}
 \usepackage{amsmath}
 \begin{document}
@@ -376,7 +395,7 @@ C \arrow[r,"k"'] & D
 \addplot[blue,thick] {x^2};
 \end{axis}
 \end{tikzpicture}
-\end{document}`, invalid: source => source.replace('compat=1.16', 'compat=1.18') },
+\end{document}`, invalid: source => source.replace('compat=1.16', 'compat=1.16\n\\unknownPlotCommand') },
   ];
   const authoringProof = [];
   for (const { id, source, invalid } of authoringCases) {
@@ -389,6 +408,19 @@ C \arrow[r,"k"'] & D
     assert.ok(corrected.svg && corrected.paths > 0 && corrected.width > 0 && corrected.height > 0, `${id}: ${JSON.stringify(corrected)}`);
     authoringProof.push({ id, failure, corrected });
   }
+  const normalizedProof = [];
+  const repairCallsBeforeNormalized = await page.evaluate(() => repairState.calls.length);
+  for (const { id, baseId, normalize } of [
+    { id: 'commutative-normalized', baseId: 'commutative-authoring', normalize: source => source.replace('\\begin{document}', '\\begin{document}\\[').replace('\\end{document}', '\\]\\end{document}') },
+    { id: 'plot-normalized', baseId: 'plot-authoring', normalize: source => source.replace('compat=1.16', 'compat=1.18') },
+  ]) {
+    const base = authoringCases.find(entry => entry.id === baseId).source;
+    const normalized = normalize(base);
+    const result = await render(id, 'tikz', normalized);
+    assert.ok(result.svg && result.paths > 0 && result.width > 0 && result.height > 0, `${id}: ${JSON.stringify(result)}`);
+    normalizedProof.push({ id, svg: result.svg, paths: result.paths });
+  }
+  assert.equal(await page.evaluate(() => repairState.calls.length), repairCallsBeforeNormalized, 'Deterministic normalization must not invoke model repair.');
   await page.screenshot({ path: path.join(evidence, 'tikz-authoring-regressions.png'), fullPage: true });
   // Exact human-supplied failure: missing amsmath in an otherwise valid diagram.
   const freeBody = String.raw`\usepackage{tikz}
@@ -462,6 +494,110 @@ C \arrow[r,"k"'] & D
   assert.ok(hostileTex.svg, JSON.stringify(hostileTex));
   assert.equal(await page.evaluate(() => window.pwned), undefined);
   assert.equal(await page.evaluate(() => document.getElementById('hostile-tex').querySelectorAll('script,image').length), 0);
+  // End-to-end simulated repair bridge in the real browser bundle/worker/sanitizer.
+  const repairBroken = String.raw`\begin{document}\begin{tikzpicture}\draw (0,0)--(1,1) node[right] {\unknownRepairLabel};\end{tikzpicture}\end{document}`;
+  const repairStale = String.raw`\begin{document}\begin{tikzpicture}\draw (0,0)--(1,1) node[right] {\unknownStaleLabel};\end{tikzpicture}\end{document}`;
+  const repairStillBad = String.raw`\begin{document}\begin{tikzpicture}\draw (0,0)--(1,1) node[right] {\unknownFreshAttemptLabel};\end{tikzpicture}\end{document}`;
+  const repairFixed = String.raw`\begin{document}\begin{tikzpicture}\draw (0,0)--(1,1) node[right] {Repaired};\end{tikzpicture}\end{document}`;
+  await page.evaluate(fixed => {
+    host.resetRepairState();
+    host.setRepairHandler(async input => ({ hash: input.hash, source: fixed, cached: false }));
+  }, repairFixed);
+  const freshRepair = await render('repair-fresh', 'tikz', repairBroken);
+  assert.ok(freshRepair.svg && freshRepair.paths > 0 && freshRepair.text.includes('Repaired'), `Simulated repair: ${JSON.stringify(freshRepair)}`);
+  const freshRepairState = await page.evaluate(() => ({
+    calls: repairState.calls.map(call => ({ hash: call.hash, attempt: call.attempt, stderr: call.stderr, previousSource: call.previousSource })),
+    saved: repairState.saved.map(item => ({ hash: item.hash, source: item.source })),
+    deleted: repairState.deleted.slice(), repairs: { ...repairState.repairs },
+  }));
+  assert.equal(freshRepairState.calls.length, 1);
+  assert.equal(freshRepairState.calls[0].attempt, 1);
+  assert.equal(freshRepairState.calls[0].previousSource, undefined);
+  assert.match(freshRepairState.calls[0].stderr, /Undefined control sequence/);
+  assert.deepEqual(freshRepairState.deleted, []);
+  assert.equal(freshRepairState.saved.length, 1);
+  assert.deepEqual(freshRepairState.saved[0], { hash: freshRepairState.calls[0].hash, source: repairFixed });
+  assert.equal(freshRepairState.repairs[freshRepairState.calls[0].hash], repairFixed);
+  await page.evaluate(() => host.reactivate());
+  const reusedRepair = await render('repair-reuse', 'tikz', repairBroken);
+  assert.ok(reusedRepair.svg && reusedRepair.text.includes('Repaired'), `Reused repair: ${JSON.stringify(reusedRepair)}`);
+  assert.deepEqual(await page.evaluate(() => ({ calls: repairState.calls.length, saved: repairState.saved.length, deleted: repairState.deleted.length })), { calls: 1, saved: 1, deleted: 0 });
+
+  const seedHash = await page.evaluate(async ({ broken, stale }) => {
+    host.resetRepairState();
+    return await host.seedRepair(broken, stale);
+  }, { broken: repairBroken, stale: repairStale });
+  await page.evaluate(({ stillBad, fixed }) => {
+    host.setRepairHandler(async input => ({ hash: input.hash, source: input.attempt === 1 ? stillBad : fixed, cached: false }));
+  }, { stillBad: repairStillBad, fixed: repairFixed });
+  await page.evaluate(() => host.reactivate());
+  const legacyRepair = await render('repair-legacy', 'tikz', repairBroken);
+  assert.ok(legacyRepair.svg && legacyRepair.text.includes('Repaired'), `Legacy cache repair: ${JSON.stringify(legacyRepair)}`);
+  const legacyRepairState = await page.evaluate(() => ({
+    calls: repairState.calls.map(call => ({ attempt: call.attempt, stderr: call.stderr, previousSource: call.previousSource, hash: call.hash })),
+    saved: repairState.saved.map(item => ({ hash: item.hash, source: item.source })),
+    deleted: repairState.deleted.slice(), repairs: { ...repairState.repairs },
+  }));
+  assert.deepEqual(legacyRepairState.calls.map(call => call.attempt), [1, 2]);
+  assert.equal(legacyRepairState.calls[0].previousSource, undefined);
+  assert.match(legacyRepairState.calls[0].stderr, /Undefined control sequence/);
+  assert.doesNotMatch(legacyRepairState.calls[0].stderr, /unknownStaleLabel/);
+  assert.equal(legacyRepairState.calls[1].previousSource, repairStillBad);
+  assert.match(legacyRepairState.calls[1].stderr, /Undefined control sequence/);
+  assert.match(legacyRepairState.calls[1].stderr, /unknownFreshAttemptLabel/);
+  assert.deepEqual(legacyRepairState.deleted, [seedHash]);
+  assert.equal(legacyRepairState.saved.length, 1);
+  assert.equal(legacyRepairState.saved[0].hash, seedHash);
+  assert.equal(legacyRepairState.repairs[seedHash], repairFixed);
+
+  const amplifiedRepairSource = String.raw`\begin{document}\begin{tikzpicture}\draw (0,0) rectangle (1,1);\special{dvisvgm:raw <defs>${amplifiedDefs}</defs><use href="\string#a20"/>}\end{tikzpicture}\end{document}`;
+  await page.evaluate(candidate => {
+    host.resetRepairState();
+    host.setRepairHandler(async input => ({ hash: input.hash, source: candidate, cached: false }));
+  }, amplifiedRepairSource);
+  await page.evaluate(() => host.reactivate());
+  const rejectedRepair = await render('repair-rejected', 'tikz', repairBroken);
+  assert.ok(rejectedRepair.error, 'SVG admission failure must reject the repair');
+  assert.match(rejectedRepair.error, /TeX compilation failed:/);
+  assert.match(rejectedRepair.error, /SVG admission/);
+  assert.equal(rejectedRepair.source, repairBroken);
+  const rejectedRepairState = await page.evaluate(() => ({
+    calls: repairState.calls.length, saved: repairState.saved.length, deleted: repairState.deleted.length,
+    repairs: Object.keys(repairState.repairs),
+  }));
+  assert.deepEqual(rejectedRepairState, { calls: 1, saved: 0, deleted: 0, repairs: [] });
+
+  await page.evaluate(() => {
+    host.resetRepairState();
+    host.setRepairHandler(async () => { throw new Error('provider secret <script>alert(1)</script>'); });
+  });
+  await page.evaluate(() => host.reactivate());
+  const safeRepairFailure = await render('repair-safe-failure', 'tikz', repairBroken);
+  assert.ok(safeRepairFailure.error);
+  assert.match(safeRepairFailure.error, /TeX compilation failed:/);
+  assert.match(safeRepairFailure.error, /Automatic TeX repair failed/);
+  assert.doesNotMatch(safeRepairFailure.error, /secret|<script>|alert/);
+  assert.equal(safeRepairFailure.source, repairBroken);
+  assert.deepEqual(await page.evaluate(() => ({
+    calls: repairState.calls.length, saved: repairState.saved.length, deleted: repairState.deleted.length,
+    repairs: Object.keys(repairState.repairs),
+  })), { calls: 1, saved: 0, deleted: 0, repairs: [] });
+
+  await page.evaluate(() => {
+    host.resetRepairState();
+    host.setRepairHandler(() => new Promise(() => {}));
+  });
+  await page.evaluate(() => host.reactivate());
+  await page.evaluate(source => { window.pendingRepair = host.render('repair-cancel', 'tikz', source); }, repairBroken);
+  await page.waitForFunction(() => repairState.calls.length === 1);
+  await page.evaluate(() => host.abort('repair-cancel'));
+  assert.equal((await page.evaluate(() => window.pendingRepair)).aborted, true);
+  assert.deepEqual(await page.evaluate(() => ({
+    calls: repairState.calls.length, saved: repairState.saved.length, deleted: repairState.deleted.length,
+    repairs: Object.keys(repairState.repairs),
+  })), { calls: 1, saved: 0, deleted: 0, repairs: [] });
+  await page.evaluate(() => host.resetRepairState());
+
   assert.equal(await page.evaluate(() => window.SmilesDrawer ?? window.SmiDrawer), undefined, "Module import must not leave vendor globals on the host window.");
   const badSmiles = await render("invalid-smiles", "smiles", "this is prose"); assert.ok(badSmiles.error); assert.equal(badSmiles.source, "this is prose");
   const badAbc = await render("invalid-abc", "abc", "C D E F"); assert.ok(badAbc.error); assert.equal(badAbc.source, "C D E F");
@@ -486,9 +622,9 @@ C \arrow[r,"k"'] & D
   assert.equal(await page.evaluate(() => host.mounts.size), 0);
   assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []);
   assert.ok(network.every(url => url.startsWith(base + '/') || url.startsWith('data:')), `Unexpected network: ${network.filter(url => !url.startsWith(base + '/'))}`);
-  const report = { timings, authoringProof, healingProof, diagnostic, chemicalLabels, sizingProof, wideProof, inkProof, switchedInk, overrideInk, paletteProof, initialColors, textColors, referenceProof, cachedMs: cached.ms, timeout, heartbeatTicks: ticks, recoveredMs: recovered.ms, fontProof, requests, network, errors, consoleErrors };
+  const report = { timings, authoringProof, normalizedProof, healingProof, diagnostic, chemicalLabels, sizingProof, wideProof, inkProof, switchedInk, overrideInk, paletteProof, initialColors, textColors, referenceProof, cachedMs: cached.ms, timeout, heartbeatTicks: ticks, recoveredMs: recovered.ms, fontProof, requests, network, errors, consoleErrors };
   fs.writeFileSync(path.join(evidence, "report.json"), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ evidence, timings: Object.fromEntries(Object.entries(timings).map(([name,result])=>[name,Math.round(result.ms)])), cachedMs: Math.round(cached.ms), timeoutMs: Math.round(timeout.ms), heartbeatTicks: ticks, recoveredMs: Math.round(recovered.ms), bundledFontRequests: fontProof.requests.length, requests: requests.length, pageErrors: errors.length }, null, 2));
 }
 try { await runBrowserTests(); }
-finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
+finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); runtime.cleanup(); }

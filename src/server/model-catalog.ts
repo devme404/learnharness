@@ -23,6 +23,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { piModels } from "../agent/models.ts";
 import { customProviderAvailable } from "./custom-provider.ts";
 import { chatGPTConnected, chatGPTModel, chatGPTModels, chatGPTStatus, refreshChatGPTModels } from "../agent/chatgpt-bridge.ts";
+import { connectionBackgroundAllowed } from "../agent/subscription-connections.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { nativeSubscriptionId, nativeSubscriptionConnected, nativeSubscriptionModel, nativeSubscriptionModels, refreshSubscriptionModels } from "../agent/subscription-bridge.ts";
 
@@ -179,15 +180,16 @@ export function catalogProviders(): CatalogProvider[] {
 		id: p.id,
 		envVar: p.envVar,
 		keyPresent: providerKeyPresent(p.id),
+		backgroundAllowed: connectionBackgroundAllowed(p.id),
 	})).concat([
-		{ id: "chatgpt", envVar: "", keyPresent: chatGPTConnected() },
-		{ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: claudeCodeAvailable() },
-		{ id: ANTIGRAVITY_PROVIDER, envVar: "", keyPresent: antigravityAvailable() },
-		...NATIVE_SUBSCRIPTIONS.map((p) => ({ id: p.logicalId, envVar: "", keyPresent: nativeSubscriptionConnected(p.providerId) })),
+		{ id: "chatgpt", envVar: "", keyPresent: chatGPTConnected(), backgroundAllowed: connectionBackgroundAllowed("chatgpt") },
+		{ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: claudeCodeAvailable(), backgroundAllowed: connectionBackgroundAllowed(CLAUDE_CODE_PROVIDER) },
+		{ id: ANTIGRAVITY_PROVIDER, envVar: "", keyPresent: antigravityAvailable(), backgroundAllowed: connectionBackgroundAllowed(ANTIGRAVITY_PROVIDER) },
+		...NATIVE_SUBSCRIPTIONS.map((p) => ({ id: p.logicalId, envVar: "", keyPresent: nativeSubscriptionConnected(p.providerId), backgroundAllowed: connectionBackgroundAllowed(p.logicalId) })),
 		// The custom endpoint: a row only when usable (base URL set). keyPresent
 		// reflects usability, not key presence (keyless local servers are allowed).
 		...(customProviderUsable(effectiveSettings().customProvider)
-			? [{ id: CUSTOM_PROVIDER.id, envVar: CUSTOM_PROVIDER.envVar, keyPresent: customProviderAvailable() }]
+			? [{ id: CUSTOM_PROVIDER.id, envVar: CUSTOM_PROVIDER.envVar, keyPresent: customProviderAvailable(), backgroundAllowed: connectionBackgroundAllowed(CUSTOM_PROVIDER.id) }]
 			: []),
 	]).sort((a, b) => a.id.localeCompare(b.id));
 }

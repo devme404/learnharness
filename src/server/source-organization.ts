@@ -1,7 +1,9 @@
+import * as fs from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
+import { GRAPH_FORMAT_FILE, LEDGER_FILES, SOURCES_FILE } from "../../config.ts";
 import { stores } from "./stores.ts";
 import type { ChatStore, GraphStore, SourceOrganizationStore } from "../core/ports.ts";
-import { getGraph } from "../core/graph.ts";
+import type { NotesSource } from "../core/contracts.ts";
 import { sourceFileLabel } from "../core/source-label.ts";
 import {
 	applyOrganizationAction, parseOrganizationAction, placeImportedSource, placementOf,
@@ -10,19 +12,59 @@ import {
 
 export class SourceOrganizationInputError extends Error {}
 
+function fileVersion(file: string): string {
+	try {
+		const stat = fs.statSync(/* turbopackIgnore: true */ file, { bigint: true });
+		if (!stat.isFile()) return `${file}:not-file`;
+		return `${file}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.birthtimeNs}`;
+	} catch {
+		return `${file}:missing`;
+	}
+}
+
 export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: GraphStore; sourceOrganizationStore: SourceOrganizationStore }) {
 	const freshFolder = () => ({ id: `folder_${randomUUID()}`, createdAt: new Date().toISOString() });
+	const usesLiveStores = deps.chatStore === stores.chatStore
+		&& deps.graphStore === stores.graphStore
+		&& deps.sourceOrganizationStore === stores.sourceOrganizationStore;
+	let provenanceCache: { revision: string; ids: ReadonlySet<string> } | null = null;
+	let sourcesCache: { revision: string; sources: NotesSource[] } | null = null;
+
+	function graphProvenanceIds(): ReadonlySet<string> {
+		if (!usesLiveStores) {
+			const ids = new Set<string>();
+			for (const node of deps.graphStore.readNodes()) for (const p of node.provenance) ids.add(p.chatId);
+			return ids;
+		}
+		// Sources only need provenance ids, never chains or derived aliases.
+		const revision = [LEDGER_FILES.nodes, GRAPH_FORMAT_FILE].map(fileVersion).join("|");
+		if (provenanceCache?.revision === revision) return provenanceCache.ids;
+		const ids = new Set<string>();
+		for (const node of deps.graphStore.readNodes()) for (const p of node.provenance) ids.add(p.chatId);
+		provenanceCache = { revision, ids };
+		return ids;
+	}
+
+	function readSources(): NotesSource[] {
+		if (!usesLiveStores) return deps.graphStore.readSources();
+		const revision = [SOURCES_FILE, GRAPH_FORMAT_FILE].map(fileVersion).join("|");
+		if (sourcesCache?.revision === revision) return sourcesCache.sources;
+		const sources = deps.graphStore.readSources();
+		sourcesCache = { revision, sources };
+		return sources;
+	}
+
 	function read(): SourceDirectory {
 		const organization = deps.sourceOrganizationStore.read();
 		const entries = new Map<string, SourceEntry>();
 		for (const c of deps.chatStore.listChats()) entries.set(c.id, { id: c.id, kind: "chat", chatKind: c.kind, label: c.title, createdAt: c.createdAt });
-		for (const s of deps.graphStore.readSources()) entries.set(s.id, {
+		for (const s of readSources()) entries.set(s.id, {
 			id: s.id, kind: "notes", label: placementOf(organization, s.id)?.name ?? sourceFileLabel(s.filePath),
 			filePath: s.filePath, createdAt: s.importedAt,
 		});
 		// Preserve graph groups whose naming record is gone; do not resurrect a chat.
-		for (const node of getGraph(deps.graphStore).nodes) for (const p of node.provenance) {
-			if (!entries.has(p.chatId)) entries.set(p.chatId, { id: p.chatId, kind: "missing", label: null, createdAt: null });
+		for (const chatId of graphProvenanceIds()) {
+			if (!entries.has(chatId)) entries.set(chatId, { id: chatId, kind: "missing", label: null, createdAt: null });
 		}
 		return { organization, sources: [...entries.values()] };
 	}
@@ -58,7 +100,7 @@ export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: 
 		const state = deps.sourceOrganizationStore.read();
 		// Legacy imports with no organization record already live at root.
 		// Explicitly preserve that placement on re-import too.
-		if (!placementOf(state, id) && deps.graphStore.readSources().some((s) => s.id === id)) {
+		if (!placementOf(state, id) && readSources().some((s) => s.id === id)) {
 			state.placements = { ...state.placements, [id]: { folderId: null } };
 			deps.sourceOrganizationStore.write(state);
 			return;

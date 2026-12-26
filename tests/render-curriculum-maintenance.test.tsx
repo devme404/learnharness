@@ -151,6 +151,98 @@ describe("MaintenancePanelDrawer — SSR & interactions", () => {
 		assert.ok(html.includes("v1 Data Migration"));
 		assert.ok(html.includes("llama-server unreachable"));
 		assert.ok(html.includes("2026-12-08 01:15:00Z"));
+		const summaryEl = document.querySelector(
+			'[data-testid="maintenance-summary-consolidation_batch"]',
+		);
+		assert.ok(summaryEl);
+		assert.ok(summaryEl.textContent?.includes("Updated nodes:"));
+		assert.ok(summaryEl.textContent?.includes("14"));
+		assert.equal(summaryEl.textContent?.includes("{"), false);
+	});
+
+	it("renders compact scalar summary stats directly without raw JSON or nested payloads", async () => {
+		const status = sampleMaintenanceStatus();
+		status.lastRuns = {
+			consolidation_batch: {
+				at: "2026-12-08T01:15:00.000Z",
+				ok: true,
+				summary: {
+					sccCliqueCount: 2,
+					crossCourseCandidateCount: 0,
+					crossCourseCandidateDiscoverySkipped: true,
+					appliedCrossEdgeCount: 1,
+					indexReady: true,
+					legacyNested: [{ secret: "SYNTHETIC_NESTED" }],
+				},
+			},
+			drill_precompile: {
+				at: "2026-12-08T01:20:00.000Z",
+				ok: true,
+				summary: {
+					attempted: 4,
+					acceptedCount: 3,
+					rejectedCount: 1,
+					appendedCount: 2,
+				},
+			},
+		};
+		await mountNode(
+			<MaintenancePanelDrawer open={true} onClose={() => {}} initialStatus={status} />,
+		);
+		const consolidation = document.querySelector(
+			'[data-testid="maintenance-summary-consolidation_batch"]',
+		);
+		assert.ok(consolidation);
+		const consolidationText = consolidation.textContent ?? "";
+		assert.ok(consolidationText.includes("SCC cliques:"));
+		assert.ok(consolidationText.includes("2"));
+		assert.ok(consolidationText.includes("Cross-course candidates:"));
+		assert.ok(consolidationText.includes("Candidate discovery:"));
+		assert.ok(consolidationText.includes("Skipped"));
+		assert.ok(consolidationText.includes("Index ready:"));
+		assert.ok(consolidationText.includes("Yes"));
+		assert.equal(consolidationText.includes("{"), false);
+		assert.equal(consolidationText.includes("SYNTHETIC_NESTED"), false);
+		const drill = document.querySelector(
+			'[data-testid="maintenance-summary-drill_precompile"]',
+		);
+		assert.ok(drill);
+		assert.ok(drill.textContent?.includes("Accepted:"));
+		assert.ok(drill.textContent?.includes("3"));
+	});
+
+	it("sends explicit summary mode for every built-in panel action without needing full result fields", async () => {
+		const calls: Array<{ method: string; body?: Record<string, unknown> }> = [];
+		const status = sampleMaintenanceStatus();
+		globalThis.fetch = async (input, init) => {
+			const method = init?.method ?? "GET";
+			if (method === "GET") return Response.json(status);
+			const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+			calls.push({ method, body });
+			return Response.json({ ok: true, kind: body.kind, result: { compactScalar: 1 } });
+		};
+		await mountNode(<MaintenancePanelDrawer open={true} onClose={() => {}} />);
+		const kinds = [
+			"consolidation_batch",
+			"llama_embed_batch",
+			"drill_precompile",
+			"reconcile_epistemic",
+			"migrate_v1",
+		];
+		for (const kind of kinds) {
+			await clickEl(`[data-testid="maintenance-run-${kind}"]`);
+			await act(async () => {});
+		}
+		const runCalls = calls.filter((call) => call.body?.action === "run");
+		assert.equal(runCalls.length, kinds.length);
+		assert.deepEqual(
+			runCalls.map((call) => call.body?.kind),
+			kinds,
+		);
+		for (const call of runCalls) {
+			assert.equal(call.body?.summary, true);
+		}
+		assert.equal(document.querySelector('[data-testid="maintenance-error"]'), null);
 	});
 
 	it("triggers maintenance run and config update via POST /api/maintenance", async () => {
@@ -176,6 +268,7 @@ describe("MaintenancePanelDrawer — SSR & interactions", () => {
 		);
 		assert.ok(runCall);
 		assert.equal(runCall.body?.kind, "consolidation_batch");
+		assert.equal(runCall.body?.summary, true, "built-in panel uses explicit summary mode");
 
 		await clickEl('[data-testid="maintenance-save-config"]');
 		const cfgCall = calls.find(

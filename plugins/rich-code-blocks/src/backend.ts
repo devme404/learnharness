@@ -2,7 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { ModelCatalogResponse, PluginBackendContext, PluginModelSpec } from "learnharness-plugin-api";
-import { checkSource, DEFAULT_SETTINGS, FAMILIES, INSTRUCTIONS, parseChange, parseSettings, type Settings } from "./contract.ts";
+import {
+  checkSource, DEFAULT_SETTINGS, FAMILIES, INSTRUCTIONS, parseChange, parseSettings, texRepairFailure,
+  type Settings,
+} from "./contract.ts";
 
 type InferenceRequest = Parameters<PluginBackendContext["inference"]["complete"]>[0];
 type InferenceContext = InferenceRequest["context"];
@@ -21,6 +24,8 @@ export interface RepairTexResult {
   cached: boolean;
 }
 
+const RAW_INELIGIBLE_PROVIDERS = new Set(["antigravity"]);
+
 function sha256Hex(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
@@ -36,41 +41,47 @@ function parseRepairsRecord(value: unknown): Record<string, string> {
   return out;
 }
 
+function slotSpec(
+  slot: { model?: { provider: string; id: string }; thinkingLevel?: PluginModelSpec["thinkingLevel"] } | null | undefined,
+): PluginModelSpec | undefined {
+  if (!slot?.model) return undefined;
+  return {
+    provider: slot.model.provider,
+    id: slot.model.id,
+    ...(slot.thinkingLevel ? { thinkingLevel: slot.thinkingLevel } : {}),
+  };
+}
+
+/** Availability, host background policy and raw-inference admission are
+ * checked against the host catalog before selecting a model: absent providers,
+ * missing keys, disabled background consent, missing models, non-text models
+ * and ACP-only providers are not eligible for a background `complete` request. */
+function rawRepairEligible(catalog: ModelCatalogResponse, spec: PluginModelSpec): boolean {
+  if (RAW_INELIGIBLE_PROVIDERS.has(spec.provider)) return false;
+  const provider = (catalog.providers ?? []).find(entry => entry.id === spec.provider);
+  if (!provider?.keyPresent || provider.backgroundAllowed === false) return false;
+  const model = (catalog.models ?? []).find(entry => entry.provider === spec.provider && entry.id === spec.id);
+  return !!model && Array.isArray(model.input) && model.input.includes("text");
+}
+
 function selectRepairModel(catalog: ModelCatalogResponse): PluginModelSpec {
-  if (catalog.slots?.cheap?.model) {
-    return {
-      provider: catalog.slots.cheap.model.provider,
-      id: catalog.slots.cheap.model.id,
-      ...(catalog.slots.cheap.thinkingLevel ? { thinkingLevel: catalog.slots.cheap.thinkingLevel } : {}),
-    };
+  const preferred = [
+    slotSpec(catalog.slots?.cheap),
+    slotSpec(catalog.slots?.strong),
+    slotSpec(catalog.defaults),
+  ].filter((spec): spec is PluginModelSpec => !!spec);
+  for (const spec of preferred) {
+    if (rawRepairEligible(catalog, spec)) return spec;
   }
-  if (catalog.slots?.strong?.model) {
-    return {
-      provider: catalog.slots.strong.model.provider,
-      id: catalog.slots.strong.model.id,
-      ...(catalog.slots.strong.thinkingLevel ? { thinkingLevel: catalog.slots.strong.thinkingLevel } : {}),
-    };
-  }
-  if (catalog.defaults?.model) {
-    return {
-      provider: catalog.defaults.model.provider,
-      id: catalog.defaults.model.id,
-      ...(catalog.defaults.thinkingLevel ? { thinkingLevel: catalog.defaults.thinkingLevel } : {}),
-    };
-  }
-  const availableProviders = new Set(
-    (catalog.providers ?? []).filter(p => p.keyPresent).map(p => p.id),
-  );
-  const candidates = (catalog.models ?? []).filter(
-    m => availableProviders.size === 0 || availableProviders.has(m.provider),
-  );
+  const candidates = (catalog.models ?? []).filter(model =>
+    rawRepairEligible(catalog, { provider: model.provider, id: model.id }));
   candidates.sort((a, b) => {
     const costA = a.cost ? a.cost.input + a.cost.output : Number.POSITIVE_INFINITY;
     const costB = b.cost ? b.cost.input + b.cost.output : Number.POSITIVE_INFINITY;
-    return costA - costB;
+    return costA - costB || a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id);
   });
-  const chosen = candidates[0] ?? catalog.models?.[0];
-  if (!chosen) throw new Error("No available model in catalog for TeX repair.");
+  const chosen = candidates[0];
+  if (!chosen) throw texRepairFailure("unavailable", "No eligible raw-inference model is available for TeX repair.");
   return { provider: chosen.provider, id: chosen.id };
 }
 
@@ -97,10 +108,18 @@ function parseRepairInput(value: unknown): {
   const previousSource = typeof record.previousSource === "string" && record.previousSource.trim().length > 0
     ? record.previousSource
     : undefined;
+  if (previousSource) checkSource("tikz", previousSource);
   const attempt = typeof record.attempt === "number" && Number.isInteger(record.attempt) && record.attempt > 0
     ? record.attempt
     : 1;
   return { source: record.source, stderr, previousSource, attempt };
+}
+
+function parseRepairHash(value: unknown): string {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("A repair hash is required.");
+  const hash = (value as Record<string, unknown>).hash;
+  if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) throw new Error("A valid SHA-256 repair hash is required.");
+  return hash;
 }
 
 export function activate(ctx: PluginBackendContext): () => void {
@@ -154,11 +173,12 @@ export function activate(ctx: PluginBackendContext): () => void {
     return commit({ ...settings, revision: nextRevision(), [family]: enabled }, true);
   });
 
-  let repairWriteChain = Promise.resolve();
-  const saveRepairAtomic = (key: string, repairedSource: string): Promise<void> => {
+  let repairWriteChain: Promise<void> = Promise.resolve();
+  const mutateRepairs = <T>(mutate: () => { next?: Record<string, string>; result: T }): Promise<T> => {
     const task = repairWriteChain.catch(() => {}).then(() => {
       assertActive();
-      const next = { ...repairs, [key]: repairedSource };
+      const { next, result } = mutate();
+      if (!next) return result;
       fs.mkdirSync(ctx.dataDirectory, { recursive: true });
       const temporary = path.join(ctx.dataDirectory, `.tex-repairs-${randomUUID()}.tmp`);
       try {
@@ -166,8 +186,9 @@ export function activate(ctx: PluginBackendContext): () => void {
         fs.renameSync(temporary, repairsFile);
       } finally { fs.rmSync(temporary, { force: true }); }
       repairs = next;
+      return result;
     });
-    repairWriteChain = task;
+    repairWriteChain = task.then(() => undefined, () => undefined);
     return task;
   };
 
@@ -176,15 +197,43 @@ export function activate(ctx: PluginBackendContext): () => void {
     return { ...repairs };
   });
 
+  const unregisterSaveRepair = ctx.handle("save-repair", async input => {
+    assertActive();
+    const hash = parseRepairHash(input);
+    const record = input as Record<string, unknown>;
+    if (typeof record.source !== "string") throw new Error("TeX repair requires a source string.");
+    const source = record.source;
+    checkSource("tikz", source);
+    if (repairs[hash] === source) return { hash, source };
+    return mutateRepairs(() => {
+      if (repairs[hash] === source) return { result: { hash, source } };
+      return { next: { ...repairs, [hash]: source }, result: { hash, source } };
+    });
+  });
+
+  const unregisterDeleteRepair = ctx.handle("delete-repair", async input => {
+    assertActive();
+    const hash = parseRepairHash(input);
+    if (!(hash in repairs)) return { hash, deleted: false };
+    return mutateRepairs(() => {
+      if (!(hash in repairs)) return { result: { hash, deleted: false } };
+      const next = { ...repairs };
+      delete next[hash];
+      return { next, result: { hash, deleted: true } };
+    });
+  });
+
   const unregisterRepairTex = ctx.handle("repair-tex", async (input): Promise<RepairTexResult> => {
     assertActive();
-    const { source, stderr, previousSource, attempt } = parseRepairInput(input);
+    const { source, stderr, previousSource } = parseRepairInput(input);
     const key = sha256Hex(source);
-    if (attempt <= 1 && !previousSource && repairs[key]) {
-      return { hash: key, source: repairs[key]!, cached: true };
-    }
 
-    const catalog = await ctx.inference.catalog();
+    let catalog: ModelCatalogResponse;
+    try { catalog = await ctx.inference.catalog(); }
+    catch {
+      assertActive();
+      throw texRepairFailure("unavailable", "the host model catalog is unavailable.");
+    }
     assertActive();
     const model = selectRepairModel(catalog);
     const brokenCode = previousSource ?? source;
@@ -211,24 +260,36 @@ export function activate(ctx: PluginBackendContext): () => void {
       ],
     };
 
-    const reply = await ctx.inference.complete({
-      model,
-      context,
-      purpose: "background",
-      signal: ctx.signal,
-    });
+    let reply;
+    try {
+      reply = await ctx.inference.complete({
+        model,
+        context,
+        purpose: "background",
+        signal: ctx.signal,
+      });
+    } catch {
+      assertActive();
+      throw texRepairFailure("inference", "the TeX repair model request failed.");
+    }
     assertActive();
 
-    if (reply.stopReason === "error" || reply.stopReason === "aborted") {
-      throw new Error(reply.errorMessage || "TeX repair inference failed.");
-    }
+    if (reply.stopReason === "aborted") throw texRepairFailure("cancelled", "the TeX repair model request was cancelled.");
+    if (reply.stopReason === "error") throw texRepairFailure("inference", "the TeX repair model request failed.");
+    if (reply.stopReason !== "stop") throw texRepairFailure("invalid-output", "the TeX repair model did not return a complete document.");
     const rawText = (reply.content ?? [])
       .filter((part): part is { type: "text"; text: string } => part.type === "text" && typeof part.text === "string")
       .map(part => part.text)
       .join("\n");
     const repaired = extractRepairedTex(rawText);
-    checkSource("tikz", repaired);
-    await saveRepairAtomic(key, repaired);
+    if (!repaired.trim()) throw texRepairFailure("invalid-output", "the TeX repair model returned an empty document.");
+    try { checkSource("tikz", repaired); }
+    catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      throw texRepairFailure(/exceeds/i.test(message) ? "too-large" : "invalid-output", message);
+    }
+    // Persistence is a separate explicit commit after the renderer verifies
+    // compilation and SVG admission, never on an unverified model reply.
     return { hash: key, source: repaired, cached: false };
   });
 
@@ -237,7 +298,7 @@ export function activate(ctx: PluginBackendContext): () => void {
     if (disposed) return;
     disposed = true;
     unregisterGet(); unregisterSave();
-    unregisterGetRepairs(); unregisterRepairTex();
+    unregisterGetRepairs(); unregisterSaveRepair(); unregisterDeleteRepair(); unregisterRepairTex();
     instructionDisposers.splice(0).forEach(dispose => dispose());
   };
 }

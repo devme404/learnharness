@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { TexRunner, type WorkerLike } from "../src/tex-runner.ts";
 import { SVG_LIMIT, TEX_QUEUE_LIMIT } from "../src/contract.ts";
-import { TEX_ERROR_BYTES } from "../src/tex-diagnostics.ts";
+import { TexRenderError, TEX_ERROR_BYTES } from "../src/tex-diagnostics.ts";
 
 class FakeWorker implements WorkerLike {
   onmessage: WorkerLike["onmessage"] = null;
@@ -82,4 +82,45 @@ test("waiting queue is bounded at 16 and source/aborted inputs don't create work
   assert.equal(host.workers.length, 0);
   const accepted = Array.from({ length: TEX_QUEUE_LIMIT + 1 }, () => assert.rejects(host.render(), { name: "AbortError" }));
   await assert.rejects(host.render(), /queue is full/); host.runner.dispose(); await Promise.all(accepted);
+});
+
+test("runner failures carry explicit compile, limit and infrastructure kinds", async () => {
+  const host = fixture();
+  const compile = assert.rejects(host.render(), error => {
+    assert.ok(error instanceof TexRenderError);
+    assert.equal(error.kind, "compile");
+    assert.match(error.message, /Undefined control sequence/);
+    return true;
+  });
+  host.workers[0]!.reply({ error: "TeX compilation failed: Undefined control sequence.", errorKind: "compile" });
+  await compile;
+  const limit = assert.rejects(host.render(), error => {
+    assert.ok(error instanceof TexRenderError);
+    assert.equal(error.kind, "limit");
+    return true;
+  });
+  host.workers[1]!.reply({ error: "Rendered SVG exceeds the 2 MiB limit.", errorKind: "limit" });
+  await limit;
+  const infrastructure = assert.rejects(host.render(), error => {
+    assert.ok(error instanceof TexRenderError);
+    assert.equal(error.kind, "infrastructure");
+    return true;
+  });
+  host.workers[2]!.reply({ error: "The TeX worker failed.", errorKind: "infrastructure" });
+  await infrastructure;
+  host.runner.dispose();
+
+  const tight = fixture(5);
+  await assert.rejects(tight.render(), error => {
+    assert.ok(error instanceof TexRenderError);
+    assert.equal(error.kind, "infrastructure");
+    assert.match(error.message, /exceeded/);
+    return true;
+  });
+  await assert.rejects(tight.render("x".repeat(32 * 1024 + 1)), error => {
+    assert.ok(error instanceof TexRenderError);
+    assert.equal(error.kind, "limit");
+    return true;
+  });
+  tight.runner.dispose();
 });

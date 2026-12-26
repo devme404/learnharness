@@ -56,7 +56,7 @@ export const RULE_SOURCE_DIGESTS: Readonly<Record<RuleSourceFile, string>> = Obj
 	"teacher/28-predictions.md": "f44f6fc9d04053a0815984ca834c12a27ac2c8438b49b9ce9f1c0d243c4fff89",
 	"teacher/20-teaching.md": "f9d5c702acb8f09ed5ed6293a13fed27bef09eba5d879609d559adfd71025d0f",
 	"teacher/05-method.md": "7ff091e5c8a752aa54249c51ebbc31fdb1f07df52f61e7653f94300242517b07",
-	"practice/10-doctrine.md": "d40c8e3c1b8e898688fe79a24cadf76f2bd8a83f555162e75f47e94ccdda8326",
+	"practice/10-doctrine.md": "d3724c845191db254227ee26ada5ea8cbb3b916d3ce2cb01d2a5bafbd71dbaaf",
 });
 
 export function promptRulesEnabled(): boolean {

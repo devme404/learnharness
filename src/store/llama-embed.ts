@@ -11,6 +11,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
+import { isBuildInert, isIsolatedRuntime } from "../../config.ts";
 import type { EmbeddingClientPort, EmbeddingRequestOptions } from "../core/ports.ts";
 
 export type LlamaEmbedMode = "auto" | "managed" | "endpoint";
@@ -51,8 +52,15 @@ export interface LlamaEmbedClientOptions {
 	transport?: LlamaEmbedTransport;
 }
 
+const IMPLICIT_BINARY_PATHS = ["/data/llama.cpp/build/bin/llama-server", "/data/llama.cpp/llama-server"];
 const DEFAULT_MODEL_DIRS = ["/data/models", "/data/llama.cpp/models"];
 const EMBED_MODEL_NAME_RE = /embed|bge|nomic|e5|gte|jina/i;
+
+/** Host `/data` llama.cpp discovery is a normal-install convenience only. */
+function implicitHostDiscoveryEnabled(): boolean {
+	return !isIsolatedRuntime() && !isBuildInert();
+}
+
 const STDERR_TAIL_BYTES = 2048;
 
 function isExistingFile(filePath: string): boolean {
@@ -104,15 +112,17 @@ function collectGgufModels(dir: string, depth: number, seen: Set<string>, out: s
 /**
  * Probes local `llama-server` binary candidates and `.gguf` model directories
  * (up to depth 2), ranking embedding-named models before general chat models.
+ * Isolated tests and inert production builds skip the implicit `/data` paths;
+ * explicit candidates/options and explicit fixture env paths still work.
  */
 export function detectLocalLlamaEnvironment(opts?: {
 	binaryCandidates?: string[];
 	modelDirs?: string[];
 }): LlamaDetectedEnvironment {
+	const implicit = implicitHostDiscoveryEnabled();
 	const rawBinaryCandidates = opts?.binaryCandidates ?? [
 		process.env.LH_LLAMA_SERVER_BIN,
-		"/data/llama.cpp/build/bin/llama-server",
-		"/data/llama.cpp/llama-server",
+		...(implicit ? IMPLICIT_BINARY_PATHS : []),
 	];
 	let binaryPath: string | null = null;
 	for (const candidate of rawBinaryCandidates) {
@@ -124,7 +134,7 @@ export function detectLocalLlamaEnvironment(opts?: {
 		}
 	}
 
-	const modelDirs = opts?.modelDirs ?? DEFAULT_MODEL_DIRS;
+	const modelDirs = opts?.modelDirs ?? (implicit ? DEFAULT_MODEL_DIRS : []);
 	const seen = new Set<string>();
 	const candidateModels: string[] = [];
 	for (const dir of modelDirs) {

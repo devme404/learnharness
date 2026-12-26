@@ -148,6 +148,9 @@ describe("composeInstructions across all 5 AgentKinds", () => {
 		]) {
 			assert.ok(prompt.includes(field), `practice prompt should mention ${field}`);
 		}
+		assert.match(prompt, /explicit unique non-negative integer `orderIndex`/);
+		assert.match(prompt, /shuffled order — never the solution order/);
+		assert.match(prompt, /at least 2 non-distractor steps/);
 	});
 
 	it("sidecar roles keep role-specific instructions isolated from phase-specific appendices", () => {

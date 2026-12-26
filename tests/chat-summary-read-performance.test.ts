@@ -283,7 +283,7 @@ test("deleted chats disappear and recreated ids read fresh instead of stale cach
 	assert.deepEqual(externalDelete.value.map((chat) => chat.id), [remove]);
 });
 
-test("projected list path bypasses the cache and reflects live projection state", () => {
+test("projected list path shares validated summaries and still reflects live projection state", () => {
 	const id = "chat_projected_live";
 	writeRecord(id, makeRecord(id, {
 		title: "Practice with question",
@@ -296,22 +296,29 @@ test("projected list path bypasses the cache and reflects live projection state"
 	assert.equal(stored.value[0]?.pendingProblem, true, "authoritative summary derives posed problem");
 	const storedPending = stored.value[0]?.pendingProblem;
 
-	let project = false;
+	let project = true;
 	const projected = () => chatStore.listChats((record) => (
 		project ? record.messages : record.messages.filter((message) => message.role !== "assistant")
 	));
 
-	const firstProjected = countParses(projected);
-	assert.equal(firstProjected.parses, 1, "projected path never uses the summary cache");
-	assert.equal(firstProjected.value[0]?.pendingProblem, false);
+	const identityProjected = countParses(projected);
+	assert.equal(identityProjected.parses, 0, "summary-only projection uses the unchanged cached record");
+	assert.equal(identityProjected.value[0]?.pendingProblem, true, "unchanged cached status matches the raw messages");
+
+	// Filtering the transcript needs its content: one fresh read, then the
+	// unchanged summary cache serves later projections without another parse.
+	project = false;
+	const filtered = countParses(projected);
+	assert.equal(filtered.parses, 1, "content-inspecting projection falls back to a fresh read");
+	assert.equal(filtered.value[0]?.pendingProblem, false);
 
 	project = true;
 	const secondProjected = countParses(projected);
-	assert.equal(secondProjected.parses, 1, "projected path re-reads even with unchanged file");
+	assert.equal(secondProjected.parses, 0, "identity projection reuses the unchanged cached summary");
 	assert.equal(secondProjected.value[0]?.pendingProblem, true, "live projection change is visible immediately");
 
 	const cachedStored = countParses(() => chatStore.listChats());
-	assert.equal(cachedStored.parses, 0, "projected reads neither populated nor evicted the unprojected cache");
+	assert.equal(cachedStored.parses, 0, "projected reads populate and reuse the same validated summary cache");
 	assert.equal(cachedStored.value[0]?.pendingProblem, storedPending);
 });
 

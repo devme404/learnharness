@@ -5,6 +5,7 @@ import { piModels, piEngineForSpec } from "../src/agent/models.ts";
 import { NATIVE_SUBSCRIPTIONS, type NativeSubscriptionSnapshot } from "../src/core/contracts/subscriptions.ts";
 import { refreshSubscriptionModels, nativeSubscriptionModels, subscriptionAbortController, subscriptionRequest } from "../src/agent/subscription-bridge.ts";
 import { subscriptionHistory } from "../src/agent/subscription-stream.ts";
+import { modelCatalog } from "../src/server/model-catalog.ts";
 import { runSubagent } from "../src/agent/subagents/pi-run.ts";
 import * as fs from "node:fs";
 import os from "node:os";
@@ -148,4 +149,25 @@ test("framework IPC alone cannot request subscription credentials or retain a us
 	const previous = sends; delete process.env.LH_DESKTOP_SERVER;
 	await assert.rejects(subscriptionRequest("snapshot"), /desktop app/); assert.equal(sends, previous); assert.deepEqual(nativeSubscriptionModels(), []);
 	process.env.LH_DESKTOP_SERVER = "1";
+});
+
+test("host catalog provider rows reflect native subscription background consent", () => {
+	try {
+		revision++; const denied = snapshot();
+		denied.statuses.find((status) => status.providerId === "xai")!.allowBackgroundUse = false;
+		emit({ channel: "lh:subscriptions", op: "changed", snapshot: denied });
+		const off = modelCatalog().providers;
+		assert.equal(off.find(({ id }) => id === "xai-subscription")?.keyPresent, true);
+		assert.equal(off.find(({ id }) => id === "xai-subscription")?.backgroundAllowed, false);
+		assert.equal(off.find(({ id }) => id === "github-copilot-subscription")?.backgroundAllowed, true);
+		assert.equal(off.find(({ id }) => id === "xai")?.backgroundAllowed, true);
+		revision++;
+		emit({ channel: "lh:subscriptions", op: "changed", snapshot: snapshot() });
+		const on = modelCatalog().providers;
+		assert.equal(on.find(({ id }) => id === "xai-subscription")?.keyPresent, true);
+		assert.equal(on.find(({ id }) => id === "xai-subscription")?.backgroundAllowed, true);
+	} finally {
+		revision++;
+		emit({ channel: "lh:subscriptions", op: "changed", snapshot: snapshot() });
+	}
 });

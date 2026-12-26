@@ -124,7 +124,9 @@ export function ActivityProvider({ children }: { children: React.ReactNode }) {
 		let alive = true;
 		void (async () => {
 			try {
-				const res = await fetch("/api/activity");
+				const res = await fetch("/api/activity", {
+					headers: { "x-lh-activity-view": "summary" },
+				});
 				if (res.ok) {
 					const data = (await res.json()) as Partial<ActivityFeed>;
 					if (alive)

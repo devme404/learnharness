@@ -36,3 +36,45 @@ export function texErrorMessage(error: unknown, source: string): string {
   const context = agrees ? ` Line ${lineNumber}: ${originalLine.slice(0, 400)}` : "";
   return boundTexError(`TeX compilation failed: ${details.join(" ")}${context}`);
 }
+
+export type TexFailureKind = "compile" | "infrastructure" | "limit";
+
+/** Typed engine failure so repair retries only genuine TeX compilation errors. */
+export class TexRenderError extends Error {
+  readonly kind: TexFailureKind;
+  constructor(message: string, kind: TexFailureKind) {
+    super(message);
+    this.name = "TexRenderError";
+    this.kind = kind;
+  }
+}
+
+/** The pinned engine attaches the bounded TeX log only when compilation failed. */
+export function isTexCompilationFailure(error: unknown): boolean {
+  if (!error || typeof error !== "object" || !("texLog" in error)) return false;
+  const log = (error as { texLog?: unknown }).texLog;
+  if (typeof log !== "string") return false;
+  return log.slice(0, 4096).split(/\r\n|[\r\n]/).some(line => line.startsWith("! "));
+}
+
+/** Accept explicit worker metadata when present; legacy/test replies infer only
+ * the known bounded compiler-diagnostic shape and otherwise fail closed. */
+export function texFailureKindForReply(kind: unknown, message: string): TexFailureKind {
+  if (kind === "compile" || kind === "infrastructure" || kind === "limit") return kind;
+  if (/^TeX compilation failed:/.test(message)) return "compile";
+  if (/2 MiB|exceeds the .* limit|queue is full/i.test(message)) return "limit";
+  return "infrastructure";
+}
+
+/** Classify errors crossing the RenderService boundary. Only explicit compiler
+ * failures are retryable; cancellation stays a separate AbortError path. */
+export function classifyTexError(error: unknown): TexFailureKind | "cancelled" {
+  if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
+  if (error instanceof Error && error.name === "AbortError") return "cancelled";
+  if (error instanceof TexRenderError) return error.kind;
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  if (/^TeX compilation failed/.test(message)) return "compile";
+  if (/exceeded .* seconds|worker failed|unreadable result|Could not start TeX|resources must be local/i.test(message)) return "infrastructure";
+  if (/2 MiB|exceeds the|exceeds .* limit|queue is full|Empty tikz/i.test(message)) return "limit";
+  return "infrastructure";
+}

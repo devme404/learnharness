@@ -17,7 +17,7 @@
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { PATHS } from "../../config.ts";
+import { PATHS, isBuildInert } from "../../config.ts";
 import type { NaturalChapter } from "../core/contracts/curriculum.ts";
 import type {
   DerivedNodeState,
@@ -67,6 +67,20 @@ import {
 import { reconcilePendingEpistemicSync } from "./epistemic-sync.ts";
 import { dispatchMaintenanceJob } from "./jobs.ts";
 import {
+  MAINTENANCE_ERROR_MAX_BYTES,
+  isLlamaEmbedMode,
+  loadMaintenanceStateFile,
+  sanitizeConfig,
+  sanitizeLastRuns,
+  sanitizeLlamaConfig,
+  serializeMaintenanceState,
+  summarizeMaintenanceResult,
+  truncateUtf8Bytes,
+  type MaintenanceConfig,
+  type MaintenanceLastRunEntry,
+  type MaintenanceTaskKind,
+} from "./maintenance-state.ts";
+import {
   buildMaterialExtractionSource,
   MaterialError,
   resolveMaterialSelection,
@@ -84,15 +98,16 @@ import {
   withLedgerWriteLock,
 } from "./stores.ts";
 
-export type MaintenanceTaskKind =
-  | "llama_embed_batch"
-  | "consolidation_batch"
-  | "chapter_materialize"
-  | "drill_precompile"
-  | "reconcile_epistemic"
-  | "migrate_v1";
-
-export type { LlamaDetectedEnvironment, LlamaEmbedConfig, LlamaEmbedMode };
+export type {
+  LlamaDetectedEnvironment,
+  LlamaEmbedConfig,
+  LlamaEmbedMode,
+};
+export type {
+  MaintenanceConfig,
+  MaintenanceLastRunEntry,
+  MaintenanceTaskKind,
+};
 
 export interface LlamaResolvedTargets {
   mode: LlamaEmbedMode;
@@ -101,26 +116,12 @@ export interface LlamaResolvedTargets {
   modelPath: string | null;
 }
 
-export interface MaintenanceConfig {
-  nightWindowEnabled: boolean;
-  startHour: number;
-  endHour: number;
-  llamaEmbed?: LlamaEmbedConfig;
-}
-
 export type MaintenanceConfigPatch = Omit<
   Partial<MaintenanceConfig>,
   "llamaEmbed"
 > & {
   llamaEmbed?: Partial<LlamaEmbedConfig>;
 };
-
-export interface MaintenanceLastRunEntry {
-  at: string;
-  ok: boolean;
-  summary?: unknown;
-  error?: string;
-}
 
 export interface MaintenanceStatus {
   config: MaintenanceConfig;
@@ -140,7 +141,13 @@ export interface TestLlamaConnectionResult {
   resolved: LlamaResolvedTargets;
 }
 
-export type RunMaintenanceTaskInput =
+export interface MaintenanceRunOptions {
+  /** Return the fixed scalar summary instead of the full task result and skip
+   *  expensive candidate discovery when no proposal consumer needs it. */
+  summary?: boolean;
+}
+
+export type RunMaintenanceTaskInput = (
   | {
       kind: "llama_embed_batch";
       model?: string;
@@ -182,7 +189,8 @@ export type RunMaintenanceTaskInput =
     }
   | {
       kind: "migrate_v1";
-    };
+    }
+) & MaintenanceRunOptions;
 
 export interface NightTickResult {
   ran: boolean;
@@ -203,12 +211,6 @@ export class MaintenanceError extends Error {
   }
 }
 
-interface PersistedMaintenanceState {
-  config: MaintenanceConfig;
-  lastRuns: Partial<Record<MaintenanceTaskKind, MaintenanceLastRunEntry>>;
-  lastNightRunDate?: string;
-}
-
 interface SchedulerSingleton {
   loadedFromDir?: string;
   config: MaintenanceConfig;
@@ -219,18 +221,6 @@ interface SchedulerSingleton {
 }
 
 const SCHEDULER_KEY = Symbol.for("lh.maintenance.scheduler.v1");
-const DEFAULT_LLAMA_CONFIG: LlamaEmbedConfig = {
-  mode: "auto",
-  endpointUrl: "",
-  serverBinaryPath: "",
-  modelPath: "",
-  extraArgs: ["-ngl", "all"],
-};
-const DEFAULT_CONFIG: MaintenanceConfig = {
-  nightWindowEnabled: true,
-  startHour: 0,
-  endHour: 6,
-};
 const TICK_INTERVAL_MS = 15 * 60_000;
 
 function stateFilePath(): string {
@@ -244,68 +234,10 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-function isLlamaEmbedMode(v: unknown): v is LlamaEmbedMode {
-  return v === "auto" || v === "managed" || v === "endpoint";
-}
-
-function cloneLlamaConfig(cfg: LlamaEmbedConfig): LlamaEmbedConfig {
-  return {
-    mode: cfg.mode,
-    endpointUrl: cfg.endpointUrl ?? "",
-    serverBinaryPath: cfg.serverBinaryPath ?? "",
-    modelPath: cfg.modelPath ?? "",
-    extraArgs: [...(cfg.extraArgs ?? ["-ngl", "all"])],
-    ...(cfg.batchSize !== undefined ? { batchSize: cfg.batchSize } : {}),
-  };
-}
-
-function sanitizeLlamaConfig(
-  raw: unknown,
-  fallback: LlamaEmbedConfig = DEFAULT_LLAMA_CONFIG,
-): LlamaEmbedConfig {
-  if (!isRecord(raw)) return cloneLlamaConfig(fallback);
-  const mode: LlamaEmbedMode = isLlamaEmbedMode(raw.mode)
-    ? raw.mode
-    : fallback.mode;
-  const endpointUrl =
-    typeof raw.endpointUrl === "string"
-      ? raw.endpointUrl.trim()
-      : (fallback.endpointUrl ?? "");
-  const serverBinaryPath =
-    typeof raw.serverBinaryPath === "string"
-      ? raw.serverBinaryPath.trim()
-      : (fallback.serverBinaryPath ?? "");
-  const modelPath =
-    typeof raw.modelPath === "string"
-      ? raw.modelPath.trim()
-      : (fallback.modelPath ?? "");
-  const extraArgs = Array.isArray(raw.extraArgs)
-    ? raw.extraArgs.filter(
-        (x): x is string => typeof x === "string" && x.trim().length > 0,
-      )
-    : [...(fallback.extraArgs ?? ["-ngl", "all"])];
-  const batchSize =
-    typeof raw.batchSize === "number" &&
-    Number.isInteger(raw.batchSize) &&
-    raw.batchSize >= 1 &&
-    raw.batchSize <= 512
-      ? raw.batchSize
-      : fallback.batchSize;
-
-  return {
-    mode,
-    endpointUrl,
-    serverBinaryPath,
-    modelPath,
-    extraArgs,
-    ...(batchSize !== undefined ? { batchSize } : {}),
-  };
-}
-
 function resolveEffectiveLlamaConfig(
   config?: LlamaEmbedConfig,
 ): LlamaEmbedConfig {
-  return sanitizeLlamaConfig(config, DEFAULT_LLAMA_CONFIG);
+  return sanitizeLlamaConfig(config);
 }
 
 function validateLlamaConfigPatch(raw: unknown): void {
@@ -395,109 +327,17 @@ function validateLlamaConfigPatch(raw: unknown): void {
   }
 }
 
-function sanitizeConfig(
-  raw: unknown,
-  fallback: MaintenanceConfig,
-): MaintenanceConfig {
-  if (!isRecord(raw)) {
-    return {
-      nightWindowEnabled: fallback.nightWindowEnabled,
-      startHour: fallback.startHour,
-      endHour: fallback.endHour,
-      ...(fallback.llamaEmbed
-        ? { llamaEmbed: cloneLlamaConfig(fallback.llamaEmbed) }
-        : {}),
-    };
-  }
-  const nightWindowEnabled =
-    typeof raw.nightWindowEnabled === "boolean"
-      ? raw.nightWindowEnabled
-      : fallback.nightWindowEnabled;
-  const startHour =
-    typeof raw.startHour === "number" &&
-    Number.isInteger(raw.startHour) &&
-    raw.startHour >= 0 &&
-    raw.startHour <= 23
-      ? raw.startHour
-      : fallback.startHour;
-  const endHour =
-    typeof raw.endHour === "number" &&
-    Number.isInteger(raw.endHour) &&
-    raw.endHour >= 0 &&
-    raw.endHour <= 24
-      ? raw.endHour
-      : fallback.endHour;
-
-  const hasLlama =
-    raw.llamaEmbed !== undefined || fallback.llamaEmbed !== undefined;
-  const llamaEmbed = hasLlama
-    ? sanitizeLlamaConfig(
-        raw.llamaEmbed,
-        fallback.llamaEmbed ?? DEFAULT_LLAMA_CONFIG,
-      )
-    : undefined;
-
-  return {
-    nightWindowEnabled,
-    startHour,
-    endHour,
-    ...(llamaEmbed ? { llamaEmbed } : {}),
-  };
-}
-
-function readPersistedState(): PersistedMaintenanceState {
-  const file = stateFilePath();
-  let raw: string;
-  try {
-    raw = fs.readFileSync(/* turbopackIgnore: true */ file, "utf-8");
-  } catch {
-    return { config: { ...DEFAULT_CONFIG }, lastRuns: {} };
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed))
-      return { config: { ...DEFAULT_CONFIG }, lastRuns: {} };
-    const config = sanitizeConfig(parsed.config, DEFAULT_CONFIG);
-    const lastRuns: Partial<
-      Record<MaintenanceTaskKind, MaintenanceLastRunEntry>
-    > = {};
-    if (isRecord(parsed.lastRuns)) {
-      for (const [k, v] of Object.entries(parsed.lastRuns)) {
-        if (
-          isRecord(v) &&
-          typeof v.at === "string" &&
-          typeof v.ok === "boolean"
-        ) {
-          lastRuns[k as MaintenanceTaskKind] = {
-            at: v.at,
-            ok: v.ok,
-            ...(v.summary !== undefined ? { summary: v.summary } : {}),
-            ...(typeof v.error === "string" ? { error: v.error } : {}),
-          };
-        }
-      }
-    }
-    const lastNightRunDate =
-      typeof parsed.lastNightRunDate === "string"
-        ? parsed.lastNightRunDate
-        : undefined;
-    return { config, lastRuns, lastNightRunDate };
-  } catch {
-    return { config: { ...DEFAULT_CONFIG }, lastRuns: {} };
-  }
-}
-
 function persistState(s: SchedulerSingleton): void {
   const file = stateFilePath();
   fs.mkdirSync(path.dirname(/* turbopackIgnore: true */ file), {
     recursive: true,
   });
-  const body: PersistedMaintenanceState = {
+  const text = serializeMaintenanceState({
     config: s.config,
     lastRuns: s.lastRuns,
     ...(s.lastNightRunDate ? { lastNightRunDate: s.lastNightRunDate } : {}),
-  };
-  writeFileAtomicSync(file, `${JSON.stringify(body, null, "\t")}\n`);
+  });
+  writeFileAtomicSync(file, text);
   removeLeftoverTemps(file);
 }
 
@@ -506,20 +346,24 @@ function getScheduler(): SchedulerSingleton {
     [SCHEDULER_KEY]?: SchedulerSingleton;
   };
   if (!g[SCHEDULER_KEY]) {
-    const persisted = readPersistedState();
+    const persisted = loadMaintenanceStateFile(stateFilePath(), {
+      apply: true,
+    });
     g[SCHEDULER_KEY] = {
       loadedFromDir: PATHS.data,
-      config: persisted.config,
+      config: persisted.state.config,
       runningKind: null,
-      lastRuns: persisted.lastRuns,
-      lastNightRunDate: persisted.lastNightRunDate,
+      lastRuns: persisted.state.lastRuns,
+      lastNightRunDate: persisted.state.lastNightRunDate,
     };
   } else if (g[SCHEDULER_KEY].loadedFromDir !== PATHS.data) {
-    const persisted = readPersistedState();
+    const persisted = loadMaintenanceStateFile(stateFilePath(), {
+      apply: true,
+    });
     g[SCHEDULER_KEY].loadedFromDir = PATHS.data;
-    g[SCHEDULER_KEY].config = persisted.config;
-    g[SCHEDULER_KEY].lastRuns = persisted.lastRuns;
-    g[SCHEDULER_KEY].lastNightRunDate = persisted.lastNightRunDate;
+    g[SCHEDULER_KEY].config = persisted.state.config;
+    g[SCHEDULER_KEY].lastRuns = persisted.state.lastRuns;
+    g[SCHEDULER_KEY].lastNightRunDate = persisted.state.lastNightRunDate;
   }
   return g[SCHEDULER_KEY]!;
 }
@@ -529,7 +373,7 @@ function getScheduler(): SchedulerSingleton {
  * All intervals are `.unref()`ed so they never block process shutdown.
  */
 export function startMaintenanceScheduler(): void {
-  if (process.env.NODE_ENV === "test") return;
+  if (process.env.NODE_ENV === "test" || isBuildInert()) return;
   const s = getScheduler();
   if (s.timer) return;
   const timer = setInterval(() => {
@@ -934,7 +778,7 @@ export async function getMaintenanceStatus(): Promise<MaintenanceStatus> {
   return {
     config: sanitizeConfig(s.config, s.config),
     runningKind: s.runningKind,
-    lastRuns: { ...s.lastRuns },
+    lastRuns: sanitizeLastRuns(s.lastRuns),
     drillCount,
     unmaterializedChapters,
     llamaConfigured,
@@ -991,8 +835,15 @@ export function updateMaintenanceConfig(
     validateLlamaConfigPatch(patch.llamaEmbed);
   }
 
-  s.config = sanitizeConfig(patch, s.config);
-  persistState(s);
+  const previous = s.config;
+  const next = sanitizeConfig(patch, s.config);
+  s.config = next;
+  try {
+    persistState(s);
+  } catch (err) {
+    s.config = previous;
+    throw err;
+  }
   return sanitizeConfig(s.config, s.config);
 }
 
@@ -1075,7 +926,8 @@ export async function runMaintenanceTask(
 
   try {
     let result: unknown;
-    switch (input.kind) {
+    try {
+      switch (input.kind) {
       case "llama_embed_batch": {
         const llamaConfig = resolveEffectiveLlamaConfig(s.config.llamaEmbed);
         const client = buildConfiguredLlamaClient(llamaConfig);
@@ -1099,6 +951,7 @@ export async function runMaintenanceTask(
         result = await dispatchMaintenanceJob("consolidation_batch", {
           nowIso: input.nowIso ? () => input.nowIso! : undefined,
           nowMs: input.nowMs,
+          ...(input.summary ? { skipCandidateDiscovery: true } : {}),
         });
         emit("sources-changed", {});
         emit("queue-changed", {});
@@ -1245,16 +1098,36 @@ export async function runMaintenanceTask(
           "invalid_kind",
         );
       }
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      s.lastRuns[input.kind] = {
+        at,
+        ok: false,
+        error: truncateUtf8Bytes(message, MAINTENANCE_ERROR_MAX_BYTES),
+      };
+      try {
+        persistState(s);
+      } catch (persistErr) {
+        console.error(
+          "[maintenance-scheduler] failed to persist maintenance outcome:",
+          persistErr,
+        );
+      }
+      throw err;
     }
 
-    s.lastRuns[input.kind] = { at, ok: true, summary: result };
-    persistState(s);
-    return result;
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    s.lastRuns[input.kind] = { at, ok: false, error: message };
-    persistState(s);
-    throw err;
+    const summary = summarizeMaintenanceResult(input.kind, result);
+    const previous = s.lastRuns[input.kind];
+    s.lastRuns[input.kind] = { at, ok: true, summary };
+    try {
+      persistState(s);
+    } catch (err) {
+      if (previous === undefined) delete s.lastRuns[input.kind];
+      else s.lastRuns[input.kind] = previous;
+      throw err;
+    }
+    return input.summary ? summary : result;
   } finally {
     s.runningKind = null;
   }
@@ -1307,11 +1180,15 @@ export async function tickNightMaintenance(
     return { ran: false, reason: "active_locks_present" };
   }
 
-  const embedResult = await runMaintenanceTask({ kind: "llama_embed_batch" });
+  const embedResult = await runMaintenanceTask({
+    kind: "llama_embed_batch",
+    summary: true,
+  });
   const consolidationResult = await runMaintenanceTask({
     kind: "consolidation_batch",
     nowIso: now.toISOString(),
     nowMs: now.getTime(),
+    summary: true,
   });
 
   s.lastNightRunDate = today;

@@ -117,21 +117,50 @@ export function useTodayContext(): TodayContext {
   const notifyHub = useNotifyHub();
   const chats = useTodayResource("/api/chats", parseChats);
   const curriculum = useTodayResource("/api/curriculum", parseCurriculum);
+  const mountedRef = useRef(true);
+  const chatsScheduledRef = useRef(false);
+  const curriculumScheduledRef = useRef(false);
+
+  const scheduleChats = useCallback(() => {
+    if (chatsScheduledRef.current) return;
+    chatsScheduledRef.current = true;
+    queueMicrotask(() => {
+      chatsScheduledRef.current = false;
+      if (mountedRef.current) void chats.load();
+    });
+  }, [chats.load]);
+  const scheduleCurriculum = useCallback(() => {
+    if (curriculumScheduledRef.current) return;
+    curriculumScheduledRef.current = true;
+    queueMicrotask(() => {
+      curriculumScheduledRef.current = false;
+      if (mountedRef.current) void curriculum.load();
+    });
+  }, [curriculum.load]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      chatsScheduledRef.current = false;
+      curriculumScheduledRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!notifyHub) return;
     const offs = [
-      notifyHub.subscribe("chats-changed", () => void chats.load()),
-      notifyHub.subscribe("curriculum-changed", () => void curriculum.load()),
+      notifyHub.subscribe("chats-changed", scheduleChats),
+      notifyHub.subscribe("curriculum-changed", scheduleCurriculum),
       notifyHub.onResync(() => {
-        void chats.load();
-        void curriculum.load();
+        scheduleChats();
+        scheduleCurriculum();
       }),
     ];
     return () => {
       for (const off of offs) off();
     };
-  }, [notifyHub, chats.load, curriculum.load]);
+  }, [notifyHub, scheduleChats, scheduleCurriculum]);
 
   return {
     chats: chats.data,

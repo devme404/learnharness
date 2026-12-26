@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { boundTexError, texErrorMessage, TEX_ERROR_BYTES } from "../src/tex-diagnostics.ts";
+import { boundTexError, classifyTexError, isTexCompilationFailure, texErrorMessage, texFailureKindForReply, TexRenderError, TEX_ERROR_BYTES } from "../src/tex-diagnostics.ts";
 
 function failure(log: string) { return Object.assign(new Error("TeX compilation failed."), { texLog: log }); }
 
@@ -39,4 +39,19 @@ test("diagnostics are bounded in UTF-8, remove control characters, and leave mar
   assert.equal(boundTexError("\u0000\u001b<script>alert(1)</script>\ntext"), "<script>alert(1)</script>\ntext");
   const message = texErrorMessage(failure("! " + "🙂".repeat(2000)), "");
   assert.ok(new TextEncoder().encode(message).length <= TEX_ERROR_BYTES);
+});
+
+test("typed failure classification separates genuine compiler errors from infrastructure and limits", () => {
+  assert.equal(isTexCompilationFailure(failure("! Undefined control sequence.\nl.1 x")), true);
+  assert.equal(isTexCompilationFailure(failure("no bang diagnostic")), false);
+  assert.equal(isTexCompilationFailure(new Error("Failed to fetch")), false);
+  assert.equal(texFailureKindForReply("compile", "x"), "compile");
+  assert.equal(texFailureKindForReply("limit", "x"), "limit");
+  assert.equal(texFailureKindForReply(undefined, "TeX compilation failed: Undefined control sequence."), "compile");
+  assert.equal(texFailureKindForReply(undefined, "bad TeX"), "infrastructure");
+  assert.equal(classifyTexError(new TexRenderError("TeX compilation failed: x", "compile")), "compile");
+  assert.equal(classifyTexError(new TexRenderError("Rendered SVG exceeds the 2 MiB limit.", "limit")), "limit");
+  assert.equal(classifyTexError(new Error("TeX rendering exceeded 10 seconds.")), "infrastructure");
+  assert.equal(classifyTexError(new DOMException("Rendering cancelled.", "AbortError")), "cancelled");
+  assert.equal(classifyTexError(new Error("unrelated failure")), "infrastructure");
 });

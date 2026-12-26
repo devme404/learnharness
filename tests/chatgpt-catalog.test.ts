@@ -117,3 +117,16 @@ test("bundled GPT-6.2 Sol/Astra and GPT-6.3 Astra are selectable only when the C
  assert.deepEqual(inPicker().map(({ id }) => id), ["gpt-6.1-terra"]);
  for (const { id } of offers) assert.throws(() => piEngineForSpec({ provider: "chatgpt", id }), /catalog has no model/);
 });
+
+test("host catalog provider rows reflect ChatGPT background consent", () => {
+ const base = { channel: "lh:chatgpt", kind: "state", invalidate: "none" };
+ ipc({ ...base, stamp: { epoch: 9, authorityRevision: 9, revision: 1_000_000 }, status: status("A", false) });
+ const off = modelCatalog().providers;
+ assert.equal(off.find(({ id }) => id === "chatgpt")?.keyPresent, true);
+ assert.equal(off.find(({ id }) => id === "chatgpt")?.backgroundAllowed, false);
+ assert.equal(off.find(({ id }) => id === "openai")?.backgroundAllowed, true);
+ ipc({ ...base, stamp: { epoch: 9, authorityRevision: 9, revision: 1_000_001 }, status: status("A", true) });
+ const on = modelCatalog().providers;
+ assert.equal(on.find(({ id }) => id === "chatgpt")?.keyPresent, true);
+ assert.equal(on.find(({ id }) => id === "chatgpt")?.backgroundAllowed, true);
+});

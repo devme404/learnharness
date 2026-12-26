@@ -182,15 +182,17 @@ export function composeInstructions(
 		.join("\n\n---\n\n");
 }
 
-// Cache bare source composition per kind. Live turns re-read override files;
-// any agent with the session memory tools also composes the gated fragment.
-const composedInstructions: Record<AgentKind, string> = {
-	prober: composeInstructions("prober"),
-	teacher: composeInstructions("teacher"),
-	practice: composeInstructions("practice"),
-	code_defense: composeInstructions("code_defense"),
-	free_explore: composeInstructions("free_explore"),
-};
+// Cache bare source composition per kind lazily (keeping module import inert
+// in builds). Live turns re-read override files; any agent with the session
+// memory tools also composes the gated fragment.
+const composedInstructions = new Map<AgentKind, string>();
+function bareComposedInstructions(kind: AgentKind): string {
+	const cached = composedInstructions.get(kind);
+	if (cached !== undefined) return cached;
+	const composed = composeInstructions(kind);
+	composedInstructions.set(kind, composed);
+	return composed;
+}
 
 // Money channel (wave 4): the chat-handler passes a per-turn collector;
 // every model call's usage lands in the chat record's turns log
@@ -552,7 +554,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			? composeInstructions(kind, opts.promptSwitches, !!memory, builtinToolNames)
 			: opts.promptSwitches || memory
 				? composeInstructions(kind, opts.promptSwitches, !!memory)
-				: composedInstructions[kind]!;
+				: bareComposedInstructions(kind);
 	}
 	const dynamicNote = opts.dynamicContextNote?.trim();
 	const promptWithDynamicNote = dynamicNote

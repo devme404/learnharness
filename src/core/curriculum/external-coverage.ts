@@ -9,10 +9,15 @@
  * the ones already recorded, and repeated confirmations are no-ops.
  */
 
+import { createHash } from "node:crypto";
 import type { NaturalChapter } from "../contracts/curriculum.ts";
 import type { EpistemicEvent } from "../contracts/epistemic.ts";
 import type { TombstoneEntry } from "../contracts/hypergraph.ts";
 import { resolveTombstoneChain } from "../hypergraph/tombstones.ts";
+import {
+	getEpistemicEventsMeta,
+	setEpistemicEventsMeta,
+} from "../epistemic/replay-cache.ts";
 
 export interface ExternalCoverageEventInput {
 	chapter: Pick<NaturalChapter, "chapterId" | "courseId" | "nodeIds">;
@@ -158,7 +163,7 @@ export function projectEffectiveEpistemicEvents(
 	const sortedChapterIds = [...chaptersById.keys()].sort(
 		(a, b) => b.length - a.length || a.localeCompare(b),
 	);
-	return events.filter((event) => {
+	const filtered = events.filter((event) => {
 		if (event.sourceKind !== "external_sync") return true;
 		const chapterId = resolveExternalSyncChapterId(event, sortedChapterIds);
 		if (!chapterId || !revertedChapterIds.has(chapterId)) return true;
@@ -167,4 +172,22 @@ export function projectEffectiveEpistemicEvents(
 		if (event.courseId && event.courseId !== chapter.courseId) return true;
 		return false;
 	});
+	const meta = getEpistemicEventsMeta(events);
+	if (meta) {
+		const filterInputs = [...chapters]
+			.map((chapter) => ({
+				chapterId: chapter.chapterId,
+				courseId: chapter.courseId,
+				reverted: revertedChapterIds.has(chapter.chapterId),
+			}))
+			.sort((a, b) => a.chapterId.localeCompare(b.chapterId));
+		const filterKey = createHash("sha256")
+			.update(JSON.stringify(filterInputs))
+			.digest("hex");
+		setEpistemicEventsMeta(filtered, {
+			revision: `${meta.revision}:project:${filterKey}`,
+			timestampsValid: meta.timestampsValid,
+		});
+	}
+	return filtered;
 }

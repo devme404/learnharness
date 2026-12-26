@@ -194,6 +194,65 @@ describe("target validation — names normalize to ids, unknowns reject", () => 
 	});
 });
 
+// ── Q4 Parsons admission validation ─────────────────────────────────────────
+
+describe("Q4 Parsons admission", () => {
+	const VALID_Q4 = {
+		...PROBLEM_INPUT,
+		questionKind: "Q4",
+		parsonsItems: [
+			{ id: "s2", text: "Acquire mutex B", orderIndex: 1 },
+			{ id: "s1", text: "Acquire mutex A", orderIndex: 0 },
+			{ id: "d1", text: "Release early", isDistractor: true },
+			{ id: "s3", text: "Release both", orderIndex: 2 },
+		],
+	};
+
+	it("admits a shuffled Q4 with explicit unique order indices and distractors", async () => {
+		const gate = createPracticeGate(ctxOf([]));
+		const result = await problemTool(gate).execute("call_q4_ok", VALID_Q4 as never);
+		assert.equal(result.isError, undefined);
+		assert.equal(result.terminate, true);
+		assert.equal(gate.problemActive, true);
+	});
+
+	it("rejects missing, malformed, duplicate or unshuffled parsonsItems without arming the gate", async () => {
+		const badInputs = [
+			{ ...PROBLEM_INPUT, questionKind: "Q4" },
+			{ ...PROBLEM_INPUT, questionKind: "Q4", parsonsItems: [] },
+			{ ...PROBLEM_INPUT, questionKind: "Q4", parsonsItems: [
+				{ id: "s1", text: "One", orderIndex: 0 },
+			] },
+			{ ...PROBLEM_INPUT, questionKind: "Q4", parsonsItems: [
+				{ id: "dup", text: "One", orderIndex: 0 },
+				{ id: "dup", text: "Two", orderIndex: 1 },
+			] },
+			{ ...PROBLEM_INPUT, questionKind: "Q4", parsonsItems: [
+				{ id: "s2", text: "Two" },
+				{ id: "s1", text: "One", orderIndex: 0 },
+			] },
+			{ ...PROBLEM_INPUT, questionKind: "Q4", parsonsItems: [
+				{ id: "s1", text: "One", orderIndex: 0 },
+				{ id: "s2", text: "Two", orderIndex: 0 },
+			] },
+			{ ...PROBLEM_INPUT, questionKind: "Q4", parsonsItems: [
+				{ id: "s1", text: "One", orderIndex: 0 },
+				{ id: "s2", text: "Two", orderIndex: 1 },
+			] },
+		];
+		for (const bad of badInputs) {
+			const gate = createPracticeGate(ctxOf([]));
+			const result = await problemTool(gate).execute("call_q4_bad", bad as never);
+			assert.equal(result.isError, true, JSON.stringify(bad));
+			assert.equal(gate.problemActive, false, "rejected pose never arms the gate");
+			assert.match((result.details as { problems: string[] }).problems.join(" "), /parsonsItems|orderIndex|shuffled/);
+		}
+		const gate = createPracticeGate(ctxOf([]));
+		const ok = await problemTool(gate).execute("call_q4_after_bad", VALID_Q4 as never);
+		assert.equal(ok.isError, undefined);
+	});
+});
+
 // ── the registry + the agent ────────────────────────────────────────────────
 
 describe("the practice agent", () => {

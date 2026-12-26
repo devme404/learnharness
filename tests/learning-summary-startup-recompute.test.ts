@@ -17,6 +17,8 @@ const runtimeDir = path.join(TMP_ROOT, "runtime");
 fs.mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
 fs.chmodSync(runtimeDir, 0o700);
 process.env.XDG_RUNTIME_DIR = runtimeDir;
+// Explicit synthetic Personal System endpoint; fetch is mocked in these tests.
+process.env.PERSONAL_SYSTEM_PORT ??= "9";
 
 const originalFetch = globalThis.fetch;
 const { CURRICULUM_FILES } = await import("../config.ts");

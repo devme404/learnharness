@@ -14,6 +14,7 @@
  * export keeps the last complete file and records a diagnostic for the route.
  */
 
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -32,6 +33,7 @@ import {
   type TodayContinueCandidate,
 } from "../core/index.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
+import { isBuildInert, isIsolatedRuntime } from "../../config.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
 import { getCurriculumOverview } from "./curriculum-service.ts";
 import { stores } from "./stores.ts";
@@ -39,6 +41,11 @@ import { getTodayQueue } from "./queue-service.ts";
 import { decodeActivityReference } from "../core/learning-activity.ts";
 import { studyBlockItemIds } from "../core/study-blocks.ts";
 import { readPracticeTiming } from "./practice-timing.ts";
+import {
+  cachedCalibrationResult,
+  practiceTimingRevision,
+  readPracticeTimingCached,
+} from "./learning-summary-cache.ts";
 import { learningDateIso, nextLearningMidnightMs } from "./learning-date.ts";
 import {
   exportAssignmentAssociations,
@@ -154,13 +161,37 @@ export interface LearningSummaryReadResult {
   error?: string;
 }
 
-/** `$XDG_DATA_HOME/dtudy/learning-summary.json`, else `~/.local/share/dtudy/…`. */
+function privateIsolatedRoot(env: NodeJS.ProcessEnv): string | null {
+  const root = env.LH_ISOLATED_RUNTIME_ROOT?.trim();
+  if (!root || !path.isAbsolute(root)) return null;
+  try {
+    const stat = fs.lstatSync(root);
+    const uid = typeof process.getuid === "function" ? process.getuid() : null;
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return null;
+    if ((stat.mode & 0o077) !== 0) return null;
+    if (uid !== null && stat.uid !== uid) return null;
+    return root;
+  } catch {
+    return null;
+  }
+}
+
+/** `$XDG_DATA_HOME/dtudy/learning-summary.json`, else `~/.local/share/dtudy/…`.
+ *  In an isolated runtime a missing XDG_DATA_HOME falls back only to the
+ *  helper's private runtime root, never to a real user home. */
 export function learningSummaryPath(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  const dataHome = env.XDG_DATA_HOME?.trim()
-    ? env.XDG_DATA_HOME.trim()
-    : path.join(env.HOME?.trim() || os.homedir(), ".local", "share");
+  const configured = env.XDG_DATA_HOME?.trim();
+  if (configured) return path.join(configured, "dtudy", "learning-summary.json");
+  if (isIsolatedRuntime(env)) {
+    const root = privateIsolatedRoot(env);
+    if (!root) {
+      throw new Error("Isolated runtime requires XDG_DATA_HOME or a private runtime root");
+    }
+    return path.join(root, "xdg-data", "dtudy", "learning-summary.json");
+  }
+  const dataHome = path.join(env.HOME?.trim() || os.homedir(), ".local", "share");
   return path.join(dataHome, "dtudy", "learning-summary.json");
 }
 
@@ -330,6 +361,13 @@ function isSyntheticQueueActivity(
 interface CalibrationMeasurement {
   actualMinutes: number | null;
   synthetic: boolean;
+  readFailed: boolean;
+}
+
+interface CalibrationCandidate {
+  chat: LearningSummaryChat;
+  decoded: ReturnType<typeof decodeActivityReference>;
+  courseId: string;
 }
 
 /** Reads only the separate classroom-timer store (never chat transcripts).
@@ -338,12 +376,12 @@ interface CalibrationMeasurement {
 function readCalibrationMeasurement(chatId: string): CalibrationMeasurement {
   let timings: ReturnType<typeof readPracticeTiming>;
   try {
-    timings = readPracticeTiming(chatId);
+    timings = readPracticeTimingCached(chatId, readPracticeTiming);
   } catch {
-    return { actualMinutes: null, synthetic: false };
+    return { actualMinutes: null, synthetic: false, readFailed: true };
   }
   if (!Array.isArray(timings) || timings.length === 0) {
-    return { actualMinutes: null, synthetic: false };
+    return { actualMinutes: null, synthetic: false, readFailed: false };
   }
   let totalMs = 0;
   let complete = true;
@@ -356,7 +394,7 @@ function readCalibrationMeasurement(chatId: string): CalibrationMeasurement {
       SYNTHETIC_MARKER.test(timing.problemCallId) ||
       timing.problemCallId.startsWith("call_conc_")
     ) {
-      return { actualMinutes: null, synthetic: true };
+      return { actualMinutes: null, synthetic: true, readFailed: false };
     }
     if (timing.submitted !== true) {
       complete = false;
@@ -374,14 +412,16 @@ function readCalibrationMeasurement(chatId: string): CalibrationMeasurement {
     }
     totalMs += activeMs;
   }
-  if (!complete) return { actualMinutes: null, synthetic: false };
-  return { actualMinutes: totalMs / 60_000, synthetic: false };
+  if (!complete) {
+    return { actualMinutes: null, synthetic: false, readFailed: false };
+  }
+  return { actualMinutes: totalMs / 60_000, synthetic: false, readFailed: false };
 }
 
-function calibrationSamples(
+function calibrationCandidates(
   chats: ReadonlyArray<LearningSummaryChat>,
   courseLifecycleById: ReadonlyMap<string, CourseScope["lifecycle"]>,
-): DurationCalibrationSample[] {
+): CalibrationCandidate[] {
   const completed = chats
     .filter(
       (chat) =>
@@ -395,10 +435,7 @@ function calibrationSamples(
         (b.completedAt ?? "").localeCompare(a.completedAt ?? "") ||
         a.id.localeCompare(b.id),
     );
-  const byTopic = new Map<
-    string,
-    { sample: DurationCalibrationSample; trusted: boolean }
-  >();
+  const candidates: CalibrationCandidate[] = [];
   for (const chat of completed) {
     const decoded = decodeActivityReference(chat.activityRef);
     if (decoded && isGroupedQueueItemId(decoded.itemId)) {
@@ -415,7 +452,22 @@ function calibrationSamples(
       ? courseLifecycleById.get(courseId)
       : undefined;
     if (lifecycle !== undefined && lifecycle !== "active") continue;
+    candidates.push({ chat, decoded, courseId });
+  }
+  return candidates;
+}
+
+function calibrationSamplesFromCandidates(
+  candidates: ReadonlyArray<CalibrationCandidate>,
+): { samples: DurationCalibrationSample[]; timingReadFailed: boolean } {
+  const byTopic = new Map<
+    string,
+    { sample: DurationCalibrationSample; trusted: boolean }
+  >();
+  let timingReadFailed = false;
+  for (const { chat, decoded, courseId } of candidates) {
     const measurement = readCalibrationMeasurement(chat.id);
+    if (measurement.readFailed) timingReadFailed = true;
     if (measurement.synthetic) continue;
     const budget = chat.learningContext?.budgetMinutes;
     const estimatedMinutes =
@@ -446,7 +498,86 @@ function calibrationSamples(
       byTopic.set(topicKey, { sample, trusted });
     }
   }
-  return [...byTopic.values()].map((entry) => entry.sample);
+  return {
+    samples: [...byTopic.values()].map((entry) => entry.sample),
+    timingReadFailed,
+  };
+}
+
+function calibrationCacheKey(
+  candidates: ReadonlyArray<CalibrationCandidate>,
+  courseLifecycleById: ReadonlyMap<string, CourseScope["lifecycle"]>,
+  timingRevisions: ReadonlyArray<string>,
+): string {
+  const rows = candidates.map(({ chat, decoded, courseId }, index) => [
+    chat.id,
+    chat.title,
+    chat.kind ?? null,
+    chat.activityRef ?? null,
+    chat.completedAt ?? null,
+    chat.settings?.model?.provider ?? null,
+    chat.settings?.model?.id ?? null,
+    chat.learningContext?.courseId ?? null,
+    chat.learningContext?.chapterId ?? null,
+    chat.learningContext?.goal ?? null,
+    typeof chat.learningContext?.source === "string"
+      ? chat.learningContext.source
+      : null,
+    typeof chat.learningContext?.budgetMinutes === "number"
+      ? chat.learningContext.budgetMinutes
+      : null,
+    courseId,
+    decoded
+      ? [decoded.date, decoded.courseId ?? null, decoded.itemId]
+      : null,
+    timingRevisions[index] ?? null,
+  ]);
+  const lifecycles = [...courseLifecycleById.entries()].sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+  const hash = createHash("sha256");
+  hash.update(JSON.stringify({ rows, lifecycles }));
+  return hash.digest("hex");
+}
+
+function computeDurationCalibration(
+  chats: ReadonlyArray<LearningSummaryChat>,
+  courseLifecycleById: ReadonlyMap<string, CourseScope["lifecycle"]>,
+): DurationCalibrationResult {
+  const candidates = calibrationCandidates(chats, courseLifecycleById);
+  const timingRevisions: string[] = [];
+  let timingRevisionsAvailable = true;
+  for (const candidate of candidates) {
+    const revision = practiceTimingRevision(candidate.chat.id);
+    if (revision === null) timingRevisionsAvailable = false;
+    timingRevisions.push(revision ?? "unavailable");
+  }
+  if (!timingRevisionsAvailable) {
+    const sampled = calibrationSamplesFromCandidates(candidates);
+    return calibrateActivityDurations(sampled.samples);
+  }
+  const key = calibrationCacheKey(
+    candidates,
+    courseLifecycleById,
+    timingRevisions,
+  );
+  return cachedCalibrationResult(key, () => {
+    const sampled = calibrationSamplesFromCandidates(candidates);
+    let stable = !sampled.timingReadFailed;
+    if (stable) {
+      for (let index = 0; index < candidates.length; index += 1) {
+        const current = practiceTimingRevision(candidates[index]!.chat.id);
+        if (current === null || current !== timingRevisions[index]) {
+          stable = false;
+          break;
+        }
+      }
+    }
+    return {
+      result: calibrateActivityDurations(sampled.samples),
+      cacheable: stable,
+    };
+  });
 }
 
 function expandedReferenceItemIds(rawRef: string): {
@@ -598,6 +729,10 @@ export async function computeLearningSummary(
         );
   const today = todayItems.map(summaryItem);
   const action = nextAction(chats, today);
+  const durationCalibration = computeDurationCalibration(
+    chats,
+    courseLifecycleById,
+  );
   return {
     version: SUMMARY_VERSION,
     generatedAt: summaryTimestamp(nowMs),
@@ -638,9 +773,7 @@ export async function computeLearningSummary(
     })),
     inProgressActivities,
     completedActivities,
-    durationCalibration: calibrateActivityDurations(
-      calibrationSamples(chats, courseLifecycleById),
-    ),
+    durationCalibration,
   };
 }
 
@@ -1255,7 +1388,6 @@ export function readLearningSummary(
 let lastError: string | null = null;
 let pendingRefresh: ReturnType<typeof setTimeout> | null = null;
 let midnightTimer: ReturnType<typeof setTimeout> | null = null;
-let refreshChain: Promise<void> = Promise.resolve();
 let subscribed = false;
 let exportStartup: Promise<void> | null = null;
 let unsubscribeEvents: (() => void) | null = null;
@@ -1305,59 +1437,126 @@ function psVisibleCourseMapping(
   return courseMappingKey(result.summary);
 }
 
+interface RefreshBatch {
+  key: string;
+  nowMs: number | undefined;
+  waiters: Array<() => void>;
+}
+
+const pendingRefreshBatches: RefreshBatch[] = [];
+let refreshPumpRunning = false;
+let refreshPumpScheduled = false;
+
+function cancelPendingScheduledRefresh(): void {
+  if (!pendingRefresh) return;
+  clearTimeout(pendingRefresh);
+  pendingRefresh = null;
+}
+
+async function performLearningSummaryRefresh(nowMs?: number): Promise<void> {
+  const explicit = nowMs !== undefined;
+  try {
+    const startedAt = nowMs ?? nowProvider();
+    const previousMapping = psVisibleCourseMapping(
+      readLearningSummary(startedAt),
+      startedAt,
+    );
+    let summary = await computeLearningSummary(startedAt);
+    // A compute that started before midnight must not publish the old day
+    // after the clock has already advanced.
+    if (!explicit) {
+      const current = summaryDate(nowProvider());
+      if (summary.date !== current)
+        summary = await computeLearningSummary(nowProvider());
+    }
+    writeSummary(summary);
+    lastError = null;
+    const mapping = courseMappingKey(summary);
+    const mappingEstablishedOrChanged =
+      mapping !== previousMapping &&
+      (summary.courses.length > 0 || previousMapping !== null);
+    if (
+      summary.timeSource === "ps-follow-slots" &&
+      mappingEstablishedOrChanged
+    ) {
+      // Publishing this summary may establish or change the course
+      // mapping Personal System uses to scope follow slots. Re-read its
+      // follow input once now that the summary is visible, then publish
+      // the corrected result before this refresh settles (including cold
+      // start, which awaits this before reporting ready).
+      const recheckAt = explicit ? startedAt : nowProvider();
+      let rechecked = await computeLearningSummary(recheckAt);
+      if (!explicit && summaryDate(nowProvider()) !== rechecked.date)
+        rechecked = await computeLearningSummary(nowProvider());
+      writeSummary(rechecked);
+    }
+  } catch (err) {
+    lastError = err instanceof Error ? err.message : String(err);
+    console.error(
+      "[learning-summary] export failed; keeping the last complete file:",
+      err,
+    );
+  }
+}
+
+async function pumpRefreshQueue(): Promise<void> {
+  try {
+    while (pendingRefreshBatches.length > 0) {
+      const batch = pendingRefreshBatches.shift()!;
+      try {
+        await performLearningSummaryRefresh(batch.nowMs);
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+      }
+      for (const resolve of batch.waiters) resolve();
+    }
+  } finally {
+    refreshPumpRunning = false;
+    if (pendingRefreshBatches.length > 0) scheduleRefreshPump();
+  }
+}
+
+function scheduleRefreshPump(): void {
+  if (refreshPumpRunning || refreshPumpScheduled) return;
+  refreshPumpScheduled = true;
+  queueMicrotask(() => {
+    refreshPumpScheduled = false;
+    if (refreshPumpRunning) return;
+    refreshPumpRunning = true;
+    void pumpRefreshQueue();
+  });
+}
+
+function enqueueLearningSummaryRefresh(nowMs?: number): Promise<void> {
+  const key = nowMs === undefined ? "clock" : `fixed:${nowMs}`;
+  let batch: RefreshBatch | undefined;
+  for (let index = pendingRefreshBatches.length - 1; index >= 0; index -= 1) {
+    const candidate = pendingRefreshBatches[index]!;
+    if (candidate.key === key) {
+      batch = candidate;
+      break;
+    }
+  }
+  return new Promise<void>((resolve) => {
+    if (batch) {
+      batch.waiters.push(resolve);
+      return;
+    }
+    pendingRefreshBatches.push({ key, nowMs, waiters: [resolve] });
+    scheduleRefreshPump();
+  });
+}
+
 /**
  * Serializes one export batch. Concurrent callers share the same chain, so a
  * burst of curriculum/queue events produces at most one trailing write.
+ * Pending requests that have not started yet (including a burst of concurrent
+ * callers without a fixed clock) share one fresh compute; a request arriving
+ * while a compute is in flight always waits for a compute that starts after it.
  */
 export function refreshLearningSummary(nowMs?: number): Promise<void> {
-  const explicit = nowMs !== undefined;
-  refreshChain = refreshChain
-    .catch(() => {})
-    .then(async () => {
-      try {
-        const startedAt = nowMs ?? nowProvider();
-        const previousMapping = psVisibleCourseMapping(
-          readLearningSummary(startedAt),
-          startedAt,
-        );
-        let summary = await computeLearningSummary(startedAt);
-        // A compute that started before midnight must not publish the old day
-        // after the clock has already advanced.
-        if (!explicit) {
-          const current = summaryDate(nowProvider());
-          if (summary.date !== current)
-            summary = await computeLearningSummary(nowProvider());
-        }
-        writeSummary(summary);
-        lastError = null;
-        const mapping = courseMappingKey(summary);
-        const mappingEstablishedOrChanged =
-          mapping !== previousMapping &&
-          (summary.courses.length > 0 || previousMapping !== null);
-        if (
-          summary.timeSource === "ps-follow-slots" &&
-          mappingEstablishedOrChanged
-        ) {
-          // Publishing this summary may establish or change the course
-          // mapping Personal System uses to scope follow slots. Re-read its
-          // follow input once now that the summary is visible, then publish
-          // the corrected result before this refresh settles (including cold
-          // start, which awaits this before reporting ready).
-          const recheckAt = explicit ? startedAt : nowProvider();
-          let rechecked = await computeLearningSummary(recheckAt);
-          if (!explicit && summaryDate(nowProvider()) !== rechecked.date)
-            rechecked = await computeLearningSummary(nowProvider());
-          writeSummary(rechecked);
-        }
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : String(err);
-        console.error(
-          "[learning-summary] export failed; keeping the last complete file:",
-          err,
-        );
-      }
-    });
-  return refreshChain;
+  cancelPendingScheduledRefresh();
+  return enqueueLearningSummaryRefresh(nowMs);
 }
 
 /** Coalesces refreshes triggered by events into one trailing write. */
@@ -1365,7 +1564,7 @@ export function scheduleLearningSummary(delayMs = 250): void {
   if (pendingRefresh) return;
   pendingRefresh = setTimeout(() => {
     pendingRefresh = null;
-    void refreshLearningSummary();
+    void enqueueLearningSummaryRefresh();
   }, delayMs);
   pendingRefresh.unref?.();
 }
@@ -1376,10 +1575,7 @@ export function scheduleLearningSummary(delayMs = 250): void {
  * (Personal System then sees it on the first tab return, not a later focus).
  */
 export async function flushLearningSummary(): Promise<void> {
-  if (pendingRefresh) {
-    clearTimeout(pendingRefresh);
-    pendingRefresh = null;
-  }
+  cancelPendingScheduledRefresh();
   await refreshLearningSummary();
 }
 
@@ -1402,8 +1598,7 @@ export function learningSummaryMidnightScheduled(): boolean {
 export function stopLearningSummaryExport(): void {
   if (midnightTimer) clearTimeout(midnightTimer);
   midnightTimer = null;
-  if (pendingRefresh) clearTimeout(pendingRefresh);
-  pendingRefresh = null;
+  cancelPendingScheduledRefresh();
   unsubscribeEvents?.();
   unsubscribeEvents = null;
   subscribed = false;
@@ -1418,6 +1613,7 @@ export function stopLearningSummaryExport(): void {
  * and the midnight timer owns the day boundary.
  */
 export function startLearningSummaryExport(): Promise<void> {
+  if (isBuildInert()) return Promise.resolve();
   if (subscribed) return exportStartup ?? Promise.resolve();
   subscribed = true;
   scheduleMidnightRefresh();

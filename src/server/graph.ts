@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { LEDGER_FILES, POSITIONS_FILE } from "../../config.ts";
+import { GRAPH_FORMAT_FILE, LEDGER_FILES, POSITIONS_FILE } from "../../config.ts";
 import type {
 	CourseScope,
 	CrossScopeEdge,
@@ -13,7 +13,7 @@ import type {
 import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
 import { replayEpistemicState } from "../core/epistemic/index.ts";
-import { getGraph, graphSnapshot } from "../core/graph.ts";
+import { getGraph, graphSnapshot, type DerivedGraph } from "../core/graph.ts";
 // Routes create graph-context markers from the canonical first-line view;
 // the core barrel deliberately omits this server-only accessor.
 export { getGraph } from "../core/graph.ts";
@@ -27,6 +27,7 @@ import {
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
 import { callCost } from "./pricing.ts";
+import { listChatCostInputs } from "../store/chats.ts";
 
 function readHypergraphTelemetryInputs(graphStore: typeof stores.graphStore): {
 	scopedNodes: ScopedGraphNode[];
@@ -109,6 +110,35 @@ export function buildNodeTelemetry(input: NodeTelemetryInput): Record<string, Gr
 	return nodeTelemetry;
 }
 
+function fileVersion(file: string): string {
+	try {
+		const stat = fs.statSync(/* turbopackIgnore: true */ file, { bigint: true });
+		if (!stat.isFile()) return `${file}:not-file`;
+		return `${file}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.birthtimeNs}`;
+	} catch {
+		return `${file}:missing`;
+	}
+}
+
+/** High-resolution identity of every file getGraph derives from. Paths are
+ *  included so a data-dir switch can never reuse another directory's graph. */
+export function graphDerivationRevision(): string {
+	return [LEDGER_FILES.nodes, LEDGER_FILES.chains, GRAPH_FORMAT_FILE].map(fileVersion).join("|");
+}
+
+let derivedGraphCache: { revision: string; graph: DerivedGraph } | null = null;
+
+/** Validated derived-graph cache shared by server graph reads. Returns a
+ *  detached copy; file identity/version changes or a newer format stamp force
+ *  a fresh read (and the store's format guard still runs on that miss). */
+export function cachedDerivedGraph(): DerivedGraph {
+	const revision = graphDerivationRevision();
+	if (derivedGraphCache?.revision === revision) return structuredClone(derivedGraphCache.graph);
+	const graph = getGraph(stores.graphStore);
+	derivedGraphCache = { revision, graph: structuredClone(graph) };
+	return graph;
+}
+
 /**
  * Server-side graph entry for the home view (GET /api/graph). A PURE READ:
  * the extraction pipeline (the sole graph writer) is triggered by quiz
@@ -118,7 +148,7 @@ export function buildNodeTelemetry(input: NodeTelemetryInput): Record<string, Gr
 export function graphView(): GraphSnapshot {
 	const organization = stores.sourceOrganizationStore.read();
 	const names = Object.fromEntries(Object.entries(organization.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
-	const snapshot = graphSnapshot(stores, names);
+	const snapshot = graphSnapshot(stores, names, { graph: cachedDerivedGraph() });
 	try {
 		const nowMs = Date.now();
 		const { scopedNodes, crossEdges, tombstones } = readHypergraphTelemetryInputs(stores.graphStore);
@@ -160,7 +190,7 @@ export function graphView(): GraphSnapshot {
  * can never disagree with the clusters drawn next to it.
  */
 export function graphCounts(): { propositions: number; clusters: number } {
-	const graph = getGraph(stores.graphStore);
+	const graph = cachedDerivedGraph();
 	const communities = birthSessionPartition(graph.nodes);
 	return {
 		propositions: graph.nodes.length,
@@ -175,14 +205,9 @@ export function graphCounts(): { propositions: number; clusters: number } {
  *  dollars are inferred by the pure core fold (core/cost-summary.ts +
  *  prices.ts) — nothing here stores or caches money. */
 export function graphCosts(): GraphCostSummary {
-	const chats = stores.chatStore
-		.listChats()
-		.flatMap((summary) => {
-			const record = stores.chatStore.getChat(summary.id);
-			return record?.extractions?.length
-				? [{ title: record.title ?? summary.id, extractions: record.extractions }]
-				: [];
-		});
+	const chats = listChatCostInputs()
+		.filter((chat) => chat.extractions.length > 0)
+		.map((chat) => ({ title: chat.title, extractions: chat.extractions }));
 	const sources = stores.graphStore
 		.readSources()
 		.filter((s) => s.extractions?.length)

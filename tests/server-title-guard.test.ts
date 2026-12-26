@@ -92,15 +92,18 @@ describe("macOS backend process.title guard", () => {
 
 async function serverLaunch(platform: string) {
 	let launch!: { binary: string; args: string[]; options: { cwd: string; env: Record<string, string>; stdio: string[] } };
+	let userData = "/fixture/user-data";
 	const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
 	const context = {
 		require: (id: string) => id === "electron" ? {
 			app: {
 				setName() {}, requestSingleInstanceLock: () => false, quit() {},
-				getPath: () => "/fixture/user-data",
+				getPath: (name: string) => name === "appData" ? "/fixture/app-data" : userData,
+				setPath: (_: string, value: string) => { userData = value; },
 				on() {}, setAsDefaultProtocolClient() {}, isPackaged: false,
 			},
-		} : id === "node:child_process" ? {
+		} : id === "node:fs" ? { ...mainRequire(id), mkdirSync() {} }
+			: id === "node:child_process" ? {
 			spawn(binary: string, args: string[], options: typeof launch.options) {
 				launch = JSON.parse(JSON.stringify({ binary, args, options }));
 				return child;
@@ -127,8 +130,8 @@ describe("backend-only preload wiring and packaging", () => {
 			assert.equal(launch.options.env.NODE_OPTIONS, undefined, "do not add NODE_OPTIONS to the child environment");
 			assert.equal(launch.options.env.ELECTRON_RUN_AS_NODE, "1");
 			assert.equal(launch.options.env.LH_DESKTOP_SERVER, "1");
-			assert.equal(launch.options.env.LH_DATA_DIR, path.join("/fixture/user-data", "data"));
-			assert.equal(launch.options.env.LH_AUTH_FILE, path.join("/fixture/user-data", "auth.json"));
+			assert.equal(launch.options.env.LH_DATA_DIR, path.join("/fixture/app-data/LearnHarness", "data"));
+			assert.equal(launch.options.env.LH_AUTH_FILE, path.join("/fixture/app-data/LearnHarness", "auth.json"));
 			assert.equal(launch.options.env.PORT, "54321");
 			assert.equal(launch.options.env.HOSTNAME, "127.0.0.1");
 			assert.equal(launch.options.env.FIXTURE, "kept");

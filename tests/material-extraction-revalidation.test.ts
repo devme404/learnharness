@@ -12,6 +12,8 @@ import { after, describe, it } from "node:test";
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "lh-material-revalidate-"));
 process.env.LH_DATA_DIR = path.join(TMP, "data");
 process.env.LH_AUTH_FILE = path.join(TMP, "auth.json");
+// Explicit synthetic Personal System endpoint; fetch is mocked in these tests.
+process.env.PERSONAL_SYSTEM_PORT ??= "9";
 
 const { stores } = await import("../src/server/stores.ts");
 const { readMaterial, resolveMaterialSelection } = await import("../src/server/course-materials.ts");

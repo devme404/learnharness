@@ -31,8 +31,16 @@ import { projectNativePoseMessages } from "./antigravity-pose.ts";
  */
 
 export const { createChat, getChat } = stores.chatStore;
+// Projected list views share the store's validated summary cache; live native
+// pose failures still force an exact transactional re-projection.
 export const listChats = () => stores.chatStore.listChats(record => projectNativePoseMessages(record));
 export { titleFromPrompt };
+export {
+	listChatCostInputs,
+	chatListCacheStats,
+	type ChatCostInput,
+	type ChatListCacheStats,
+} from "../store/chats.ts";
 export type { ChatDeleteMode, ChatDeletionStats } from "../core/graph-deletion.ts";
 
 /** How long the wind-down wait may take before the caller gets a retryable

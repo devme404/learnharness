@@ -8,6 +8,7 @@
  */
 import {
   getChapterPreparationStatus,
+  readChapterPreparationState,
   retryChapterPreparation,
   runChapterPreparation,
   setChapterPreparationEnabled,
@@ -61,7 +62,7 @@ export async function POST(req: Request) {
     if (action === "set_enabled" || action === "toggle") {
       const enabled =
         action === "toggle"
-          ? !getChapterPreparationStatus().enabled
+          ? !readChapterPreparationState().enabled
           : body.enabled;
       if (typeof enabled !== "boolean") {
         return Response.json(

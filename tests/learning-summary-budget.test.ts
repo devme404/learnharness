@@ -13,6 +13,8 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "lh-summary-budget-"));
 process.env.LH_DATA_DIR = path.join(TMP_ROOT, "data");
 process.env.LH_AUTH_FILE = path.join(TMP_ROOT, "auth.json");
 process.env.XDG_DATA_HOME = path.join(TMP_ROOT, "xdg");
+// Explicit synthetic Personal System endpoint; fetch is mocked in these tests.
+process.env.PERSONAL_SYSTEM_PORT ??= "9";
 
 const { stores } = await import("../src/server/stores.ts");
 const {

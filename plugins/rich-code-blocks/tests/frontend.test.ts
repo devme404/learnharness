@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { PluginCodeBlockRenderer, PluginFrontendContext, PluginNotification, PluginSettingsSchema } from "learnharness-plugin-api";
 import { activate } from "../src/main.ts";
-import { DEFAULT_SETTINGS } from "../src/contract.ts";
+import { DEFAULT_SETTINGS, SVG_LIMIT, TEX_REPAIR_FAILURE_REASONS } from "../src/contract.ts";
+import { TexRenderError } from "../src/tex-diagnostics.ts";
 import { RenderService, sha256HexBrowser } from "../src/render.ts";
 
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
@@ -120,7 +121,11 @@ function withStubDocument<T>(fn: () => Promise<T>): Promise<T> {
   });
 }
 
-test("RenderService uses preloaded repairs with 0 retries, retries up to 2 times on failure, and rethrows original error when exhausted", async () => {
+function compileFailure(detail: string): TexRenderError {
+  return new TexRenderError(`TeX compilation failed: ${detail}`, "compile");
+}
+
+test("RenderService uses preloaded repairs with 0 retries and saves fresh repairs only after compilation and SVG admission", async () => {
   await withStubDocument(async () => {
     const broken = "\\begin{document}\\broken\\end{document}";
     const brokenHash = await sha256HexBrowser(broken);
@@ -128,69 +133,325 @@ test("RenderService uses preloaded repairs with 0 retries, retries up to 2 times
 
     let preloadedLoads = 0;
     let repairCalls = 0;
-    const compiledSources1: string[] = [];
+    const compiledSources: string[] = [];
     const svc1 = new RenderService({
       loadRepairs: async () => { preloadedLoads++; return { [brokenHash]: fixed }; },
       repairTex: async () => { repairCalls++; return { source: fixed }; },
       createTexRunner: () => ({
-        async render(src: string) { compiledSources1.push(src); return `<svg id="${src.includes("fixed") ? "ok" : "bad"}"/>`; },
+        async render(src: string) { compiledSources.push(src); return `<svg id="ok"/>`; },
         dispose() {},
       }),
-      sanitizeOutput: (svg) => { const el = new StubElement("svg"); el.textContent = svg; return el as unknown as Node; },
+      sanitizeOutput: () => new StubElement("svg") as unknown as Node,
     });
-
     const container1 = new StubElement("div") as unknown as HTMLElement;
     const dispose1 = await svc1.mount(container1, { language: "tikz", source: broken, meta: "", incomplete: false, signal: new AbortController().signal });
     assert.equal(preloadedLoads, 1);
     assert.equal(repairCalls, 0);
-    assert.deepEqual(compiledSources1, [fixed]);
-    dispose1();
-    svc1.dispose();
+    assert.deepEqual(compiledSources, [fixed]);
+    dispose1(); svc1.dispose();
 
+    const events: string[] = [];
+    const saved: { hash: string; source: string }[] = [];
     const repairAttempts: number[] = [];
     const svc2 = new RenderService({
-      repairTex: async ({ attempt }) => {
+      repairTex: async ({ attempt, stderr, previousSource }) => {
         repairAttempts.push(attempt);
+        assert.equal(attempt, 1);
+        assert.match(stderr, /ORIGINAL_TEX_ERROR/);
+        assert.equal(previousSource, undefined);
+        return { source: "\\begin{document}\\candidate1\\end{document}" };
+      },
+      createTexRunner: () => ({
+        async render(src: string) {
+          if (src === broken) throw compileFailure("ORIGINAL_TEX_ERROR");
+          assert.equal(src, "\\begin{document}\\candidate1\\end{document}");
+          return "<svg>ok</svg>";
+        },
+        dispose() {},
+      }),
+      sanitizeOutput: (svg) => { events.push(`admit:${svg}`); return new StubElement("svg") as unknown as Node; },
+      saveRepair: async input => { events.push("save"); saved.push(input); },
+      deleteRepair: async () => { events.push("delete"); },
+    });
+    const container2 = new StubElement("div") as unknown as HTMLElement;
+    const dispose2 = await svc2.mount(container2, { language: "tikz", source: broken, meta: "", incomplete: false, signal: new AbortController().signal });
+    assert.deepEqual(repairAttempts, [1]);
+    assert.deepEqual(saved, [{ hash: brokenHash, source: "\\begin{document}\\candidate1\\end{document}" }]);
+    assert.deepEqual(events, ["admit:<svg>ok</svg>", "save"]);
+    assert.equal(svc2.getCachedRepair(brokenHash), "\\begin{document}\\candidate1\\end{document}");
+    dispose2(); svc2.dispose();
+
+    for (const [name, renderOk] of [
+      ["size", () => `<svg>${"x".repeat(SVG_LIMIT)}</svg>`],
+      ["sanitizer", () => "<svg>rejected</svg>"],
+    ] as const) {
+      let saveCalls = 0, deleteCalls = 0, attemptCalls = 0;
+      const svc = new RenderService({
+        repairTex: async () => { attemptCalls++; return { source: "\\begin{document}\\candidate\\end{document}" }; },
+        createTexRunner: () => ({
+          async render(src: string) { if (src === broken) throw compileFailure("ORIGINAL_TEX_ERROR"); return renderOk(); },
+          dispose() {},
+        }),
+        sanitizeOutput: () => {
+          if (name === "sanitizer") throw new Error("Rendered SVG was rejected by SVG admission.");
+          return new StubElement("svg") as unknown as Node;
+        },
+        saveRepair: async () => { saveCalls++; },
+        deleteRepair: async () => { deleteCalls++; },
+      });
+      await assert.rejects(svc.mount(new StubElement("div") as unknown as HTMLElement, {
+        language: "tikz", source: broken, meta: "", incomplete: false, signal: new AbortController().signal,
+      }), error => {
+        const message = (error as Error).message;
+        assert.match(message, /ORIGINAL_TEX_ERROR/);
+        assert.ok(message.includes(TEX_REPAIR_FAILURE_REASONS.limit), `${name}: ${message}`);
+        return true;
+      });
+      assert.equal(attemptCalls, 1, `${name}: admission failure is not a compiler retry`);
+      assert.equal(saveCalls, 0, `${name}: unadmitted SVG is never saved`);
+      assert.equal(deleteCalls, 0);
+      assert.equal(svc.getCachedRepair(brokenHash), undefined);
+      svc.dispose();
+    }
+  });
+});
+
+test("RenderService makes at most two fresh compile-error attempts and preserves the original diagnostic", async () => {
+  await withStubDocument(async () => {
+    const broken = "\\begin{document}\\broken\\end{document}";
+    const fixed = "\\begin{document}\\fixed\\end{document}";
+    const hash = await sha256HexBrowser(broken);
+    const repairInputs: { attempt: number; stderr: string; previousSource?: string }[] = [];
+    const saved: string[] = [];
+    const svc = new RenderService({
+      repairTex: async ({ attempt, stderr, previousSource }) => {
+        repairInputs.push({ attempt, stderr, ...(previousSource ? { previousSource } : {}) });
         return { source: attempt === 1 ? "\\begin{document}\\stillbad\\end{document}" : fixed };
       },
       createTexRunner: () => ({
         async render(src: string) {
-          if (src === fixed) return "<svg/>";
-          throw new Error(`Compile failed for ${src}`);
+          if (src === fixed) return "<svg>fixed</svg>";
+          if (src === broken) throw compileFailure("ORIGINAL_TEX_ERROR");
+          throw compileFailure("SECOND_ATTEMPT_ERROR");
         },
         dispose() {},
       }),
       sanitizeOutput: () => new StubElement("svg") as unknown as Node,
+      saveRepair: async ({ source }) => { saved.push(source); },
     });
-    const container2 = new StubElement("div") as unknown as HTMLElement;
-    const dispose2 = await svc2.mount(container2, { language: "tikz", source: broken, meta: "", incomplete: false, signal: new AbortController().signal });
-    assert.deepEqual(repairAttempts, [1, 2]);
-    assert.equal(svc2.getCachedRepair(brokenHash), fixed);
-    dispose2();
-    svc2.dispose();
+    const dispose = await svc.mount(new StubElement("div") as unknown as HTMLElement, {
+      language: "tikz", source: broken, meta: "", incomplete: false, signal: new AbortController().signal,
+    });
+    assert.deepEqual(repairInputs.map(input => input.attempt), [1, 2]);
+    assert.equal(repairInputs[0]!.previousSource, undefined);
+    assert.match(repairInputs[0]!.stderr, /ORIGINAL_TEX_ERROR/);
+    assert.equal(repairInputs[1]!.previousSource, "\\begin{document}\\stillbad\\end{document}");
+    assert.match(repairInputs[1]!.stderr, /SECOND_ATTEMPT_ERROR/);
+    assert.deepEqual(saved, [fixed]);
+    assert.equal(svc.getCachedRepair(hash), fixed);
+    dispose(); svc.dispose();
 
-    let attempts3 = 0;
+    let attempts = 0, saved3 = 0;
     const svc3 = new RenderService({
       repairTex: async ({ attempt }) => {
-        attempts3 = attempt;
+        attempts = attempt;
         return { source: `\\begin{document}\\retry${attempt}\\end{document}` };
       },
       createTexRunner: () => ({
         async render(src: string) {
-          if (src === broken) throw new Error("ORIGINAL_TEX_ERROR");
-          throw new Error(`RETRY_ERROR_${src}`);
+          if (src === broken) throw compileFailure("ORIGINAL_TEX_ERROR");
+          throw compileFailure(`RETRY_ERROR_${src}`);
         },
         dispose() {},
       }),
       sanitizeOutput: () => new StubElement("svg") as unknown as Node,
+      saveRepair: async () => { saved3++; },
     });
-    const container3 = new StubElement("div") as unknown as HTMLElement;
     await assert.rejects(
-      svc3.mount(container3, { language: "tikz", source: broken, meta: "", incomplete: false, signal: new AbortController().signal }),
-      /ORIGINAL_TEX_ERROR/,
+      svc3.mount(new StubElement("div") as unknown as HTMLElement, {
+        language: "tikz", source: broken, meta: "", incomplete: false, signal: new AbortController().signal,
+      }),
+      error => {
+        const message = (error as Error).message;
+        assert.match(message, /ORIGINAL_TEX_ERROR/);
+        assert.doesNotMatch(message, /RETRY_ERROR/);
+        assert.ok(message.includes(TEX_REPAIR_FAILURE_REASONS.exhausted));
+        return true;
+      },
     );
-    assert.equal(attempts3, 2);
+    assert.equal(attempts, 2);
+    assert.equal(saved3, 0);
+    assert.equal(svc3.getCachedRepair(hash), undefined);
     svc3.dispose();
+  });
+});
+
+test("RenderService only retries genuine compiler errors, keeping worker, infrastructure and limit errors separate", async () => {
+  await withStubDocument(async () => {
+    const broken = "\\begin{document}\\broken\\end{document}";
+    for (const error of [
+      new TexRenderError("TeX rendering exceeded 10 seconds.", "infrastructure"),
+      new TexRenderError("Rendered SVG exceeds the 2 MiB limit.", "limit"),
+      new Error("Failed to fetch local asset: 404"),
+      new Error("The TeX render queue is full (16 waiting jobs)."),
+    ]) {
+      let repairCalls = 0, saveCalls = 0, deleteCalls = 0;
+      const svc = new RenderService({
+        repairTex: async () => { repairCalls++; return { source: "\\begin{document}\\fixed\\end{document}" }; },
+        createTexRunner: () => ({ async render() { throw error; }, dispose() {} }),
+        sanitizeOutput: () => new StubElement("svg") as unknown as Node,
+        saveRepair: async () => { saveCalls++; },
+        deleteRepair: async () => { deleteCalls++; },
+      });
+      await assert.rejects(svc.mount(new StubElement("div") as unknown as HTMLElement, {
+        language: "tikz", source: broken, meta: "", incomplete: false, signal: new AbortController().signal,
+      }), thrown => thrown === error || (thrown as Error).message === error.message);
+      assert.equal(repairCalls, 0, `No repair for: ${error.message}`);
+      assert.equal(saveCalls, 0);
+      assert.equal(deleteCalls, 0);
+      svc.dispose();
+    }
+  });
+});
+
+test("a failed legacy repair cache is deleted without consuming either fresh attempt and original diagnostics win", async () => {
+  await withStubDocument(async () => {
+    const broken = "\\begin{document}\\broken\\end{document}";
+    const stale = "\\begin{document}\\stale\\end{document}";
+    const candidate = "\\begin{document}\\candidate1\\end{document}";
+    const fixed = "\\begin{document}\\fixed\\end{document}";
+    const hash = await sha256HexBrowser(broken);
+    const repairInputs: { attempt: number; stderr: string; previousSource?: string }[] = [];
+    const deleted: string[] = [];
+    const saved: { hash: string; source: string }[] = [];
+    const svc = new RenderService({
+      initialRepairs: { [hash]: stale },
+      repairTex: async ({ attempt, stderr, previousSource }) => {
+        repairInputs.push({ attempt, stderr, ...(previousSource ? { previousSource } : {}) });
+        return { source: attempt === 1 ? candidate : fixed };
+      },
+      createTexRunner: () => ({
+        async render(src: string) {
+          if (src === stale) throw compileFailure("STALE_CACHE_ERROR");
+          if (src === broken) throw compileFailure("ORIGINAL_TEX_ERROR");
+          if (src === candidate) throw compileFailure("FIRST_FRESH_ERROR");
+          if (src === fixed) return "<svg>fixed</svg>";
+          throw new Error(`Unexpected source ${src}`);
+        },
+        dispose() {},
+      }),
+      sanitizeOutput: () => new StubElement("svg") as unknown as Node,
+      saveRepair: async input => { saved.push(input); },
+      deleteRepair: async value => { deleted.push(value); },
+    });
+    const dispose = await svc.mount(new StubElement("div") as unknown as HTMLElement, {
+      language: "tikz", source: broken, meta: "", incomplete: false, signal: new AbortController().signal,
+    });
+    assert.deepEqual(deleted, [hash]);
+    assert.deepEqual(repairInputs.map(input => input.attempt), [1, 2]);
+    assert.equal(repairInputs[0]!.previousSource, undefined);
+    assert.match(repairInputs[0]!.stderr, /ORIGINAL_TEX_ERROR/);
+    assert.doesNotMatch(repairInputs[0]!.stderr, /STALE_CACHE_ERROR/);
+    assert.equal(repairInputs[1]!.previousSource, candidate);
+    assert.match(repairInputs[1]!.stderr, /FIRST_FRESH_ERROR/);
+    assert.deepEqual(saved, [{ hash, source: fixed }]);
+    assert.equal(svc.getCachedRepair(hash), fixed);
+    dispose(); svc.dispose();
+
+    // A stale cached repair rejected by SVG admission is also forgotten first.
+    const admittedStale = "\\begin{document}\\admitted-stale\\end{document}";
+    const deleted2: string[] = [];
+    const attempts2: number[] = [];
+    const svc2 = new RenderService({
+      initialRepairs: { [hash]: admittedStale },
+      repairTex: async ({ attempt }) => { attempts2.push(attempt); return { source: fixed }; },
+      createTexRunner: () => ({
+        async render(src: string) {
+          if (src === admittedStale) return "<svg>stale</svg>";
+          if (src === broken) throw compileFailure("ORIGINAL_TEX_ERROR");
+          if (src === fixed) return "<svg>fixed</svg>";
+          throw new Error(`Unexpected source ${src}`);
+        },
+        dispose() {},
+      }),
+      sanitizeOutput: svg => {
+        if (svg.includes("stale")) throw new Error("Cyclic local SVG reference.");
+        return new StubElement("svg") as unknown as Node;
+      },
+      deleteRepair: async value => { deleted2.push(value); },
+    });
+    const dispose2 = await svc2.mount(new StubElement("div") as unknown as HTMLElement, {
+      language: "tikz", source: broken, meta: "", incomplete: false, signal: new AbortController().signal,
+    });
+    assert.deepEqual(deleted2, [hash]);
+    assert.deepEqual(attempts2, [1]);
+    dispose2(); svc2.dispose();
+  });
+});
+
+test("repair bridge failures surface only safe reasons while preserving the original diagnostic, and cancellation stops cleanly", async () => {
+  await withStubDocument(async () => {
+    const broken = "\\begin{document}\\broken\\end{document}";
+    for (const [thrown, expectedReason, forbidden] of [
+      [new Error("provider secret <script>alert(1)</script>"), TEX_REPAIR_FAILURE_REASONS.unknown, /secret|<script>/],
+      [new Error("TeX repair failed: unavailable: internal token secret"), TEX_REPAIR_FAILURE_REASONS.unavailable, /token|secret/],
+      [new Error("TeX repair failed: inference: provider body secret"), TEX_REPAIR_FAILURE_REASONS.inference, /provider body|secret/],
+    ] as const) {
+      let repairCalls = 0, saveCalls = 0;
+      const svc = new RenderService({
+        repairTex: async () => { repairCalls++; throw thrown; },
+        createTexRunner: () => ({
+          async render(src: string) {
+            if (src === broken) throw compileFailure("ORIGINAL_TEX_ERROR");
+            throw new Error("Unexpected compile");
+          },
+          dispose() {},
+        }),
+        sanitizeOutput: () => new StubElement("svg") as unknown as Node,
+        saveRepair: async () => { saveCalls++; },
+      });
+      await assert.rejects(svc.mount(new StubElement("div") as unknown as HTMLElement, {
+        language: "tikz", source: broken, meta: "", incomplete: false, signal: new AbortController().signal,
+      }), error => {
+        const message = (error as Error).message;
+        assert.match(message, /ORIGINAL_TEX_ERROR/);
+        assert.ok(message.includes(expectedReason), message);
+        assert.doesNotMatch(message, forbidden);
+        return true;
+      });
+      assert.equal(repairCalls, 1, "bridge failure is not a compiler retry");
+      assert.equal(saveCalls, 0);
+      svc.dispose();
+    }
+
+    const pending = deferred<{ source: string }>();
+    let repairCalls = 0, saveCalls = 0;
+    const svc = new RenderService({
+      repairTex: async () => { repairCalls++; return pending.promise; },
+      createTexRunner: () => ({
+        async render(src: string) {
+          if (src === broken) throw compileFailure("ORIGINAL_TEX_ERROR");
+          throw new Error("Unexpected compile");
+        },
+        dispose() {},
+      }),
+      sanitizeOutput: () => new StubElement("svg") as unknown as Node,
+      saveRepair: async () => { saveCalls++; },
+    });
+    const controller = new AbortController();
+    const mounting = svc.mount(new StubElement("div") as unknown as HTMLElement, {
+      language: "tikz", source: broken, meta: "", incomplete: false, signal: controller.signal,
+    });
+    for (let index = 0; index < 10 && repairCalls === 0; index++) await flush();
+    assert.equal(repairCalls, 1);
+    controller.abort();
+    const dispose = await mounting;
+    dispose();
+    pending.resolve({ source: "\\begin{document}\\fixed\\end{document}" });
+    await flush();
+    assert.equal(saveCalls, 0);
+    assert.equal(svc.getCachedRepair(await sha256HexBrowser(broken)), undefined);
+    svc.dispose();
   });
 });
 

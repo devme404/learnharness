@@ -275,20 +275,30 @@ export function NextChapters({
     [applyStatus],
   );
   latestRequestRef.current = performRequest;
+  const scheduledRunRef = useRef(false);
+  const scheduleRun = useCallback(() => {
+    if (scheduledRunRef.current) return;
+    scheduledRunRef.current = true;
+    queueMicrotask(() => {
+      scheduledRunRef.current = false;
+      if (!mountedRef.current) return;
+      void latestRequestRef.current({ action: "run" }, true);
+    });
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
-    void performRequest({ action: "run" }, true);
+    scheduleRun();
     return () => {
       mountedRef.current = false;
+      scheduledRunRef.current = false;
+      rerunRef.current = false;
     };
-  }, [performRequest]);
+  }, [scheduleRun]);
 
   useEffect(() => {
     if (!notifyHub) return;
-    const triggerRun = () => {
-      void performRequest({ action: "run" }, true);
-    };
+    const triggerRun = () => scheduleRun();
     const offs = [
       notifyHub.subscribe("curriculum-changed", triggerRun),
       notifyHub.subscribe("epistemic-changed", triggerRun),
@@ -298,7 +308,7 @@ export function NextChapters({
     return () => {
       for (const off of offs) off();
     };
-  }, [notifyHub, performRequest]);
+  }, [notifyHub, scheduleRun]);
 
   const chapterSignature = chapters
     .map((chapter) => `${chapter.courseId}:${chapter.chapterId}`)
@@ -307,8 +317,8 @@ export function NextChapters({
   useEffect(() => {
     if (initialSignatureRef.current === chapterSignature) return;
     initialSignatureRef.current = chapterSignature;
-    void performRequest({ action: "run" }, true);
-  }, [chapterSignature, performRequest]);
+    scheduleRun();
+  }, [chapterSignature, scheduleRun]);
 
   const statusByChapter = useMemo(() => {
     const map = new Map<string, PreparationCandidate>();

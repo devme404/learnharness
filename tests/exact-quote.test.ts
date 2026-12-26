@@ -83,8 +83,8 @@ describe("verifyExactQuotes hard verification", () => {
 describe("Q4 Parsons, AnalyticRubric stress-test & KLI x Tier x TAP allocator", () => {
 	it("evaluates Parsons sequence order and distractor rejection", () => {
 		const items = [
-			{ id: "s1", text: "Acquire mutex A", orderIndex: 0 },
 			{ id: "s2", text: "Acquire mutex B", orderIndex: 1 },
+			{ id: "s1", text: "Acquire mutex A", orderIndex: 0 },
 			{ id: "d1", text: "Release mutex A before acquiring B", isDistractor: true },
 			{ id: "s3", text: "Update shared state", orderIndex: 2 },
 		];
@@ -103,6 +103,59 @@ describe("Q4 Parsons, AnalyticRubric stress-test & KLI x Tier x TAP allocator", 
 		assert.equal(swapped.passed, false);
 		assert.equal(swapped.distractorsRejected, true);
 		assert.equal(swapped.recommendedErrorKind, "execution_slip");
+
+		// Legacy saved problems without explicit orderIndex still evaluate in
+		// authored order (safe legacy display/grading), while strict admission
+		// rejects missing/duplicate order indices and unshuffled input.
+		const legacyItems = [
+			{ id: "legacy_a", text: "First legacy step" },
+			{ id: "legacy_b", text: "Second legacy step" },
+		] as import("../src/core").ParsonsItem[];
+		assert.equal(validateParsonsItems(legacyItems).valid, false);
+		assert.equal(validateParsonsItems(legacyItems, { legacy: true }).valid, true);
+		assert.equal(evaluateParsonsSubmission(legacyItems, ["legacy_a", "legacy_b"]).passed, true);
+		assert.equal(evaluateParsonsSubmission(legacyItems, ["legacy_b", "legacy_a"]).passed, false);
+
+		assert.equal(
+			validateParsonsItems([
+				{ id: "s1", text: "First", orderIndex: 0 },
+				{ id: "s2", text: "Second", orderIndex: 1 },
+			]).valid,
+			false,
+			"canonical authored order is rejected as unshuffled",
+		);
+		assert.equal(
+			validateParsonsItems([
+				{ id: "s1", text: "First" },
+				{ id: "s2", text: "Second", orderIndex: 1 },
+			]).valid,
+			false,
+			"missing explicit orderIndex rejected",
+		);
+		assert.equal(
+			validateParsonsItems([
+				{ id: "s1", text: "First", orderIndex: 0 },
+				{ id: "s2", text: "Second", orderIndex: 0 },
+			]).valid,
+			false,
+			"duplicate orderIndex rejected",
+		);
+		assert.equal(
+			validateParsonsItems([
+				{ id: "dup", text: "First", orderIndex: 1 },
+				{ id: "dup", text: "Second", orderIndex: 0 },
+			]).valid,
+			false,
+			"duplicate ids rejected",
+		);
+		assert.equal(
+			validateParsonsItems([
+				{ id: "only", text: "One step", orderIndex: 0 },
+				{ id: "d1", text: "Decoy", isDistractor: true },
+			]).valid,
+			false,
+			"at least two required steps required",
+		);
 	});
 
 	it("runs 3-prototype adversarial stress-test on AnalyticRubric", () => {

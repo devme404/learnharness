@@ -125,6 +125,67 @@ function toFloat32Bytes(vec: number[] | Float32Array): { dims: number; bytes: Bu
 	};
 }
 
+function stringArraysEqual(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
+}
+
+function indexedNodeEqual(a: IndexedNodeRecord, b: IndexedNodeRecord): boolean {
+	return (
+		a.id === b.id &&
+		a.name === b.name &&
+		a.statement === b.statement &&
+		a.canonicalKey === b.canonicalKey &&
+		a.bearerEntity === b.bearerEntity &&
+		a.retired === b.retired &&
+		stringArraysEqual(a.aliases, b.aliases) &&
+		stringArraysEqual(a.courseIds, b.courseIds) &&
+		stringArraysEqual(a.regime ?? [], b.regime ?? [])
+	);
+}
+
+function indexedPassageEqual(a: IndexedPassageRecord, b: IndexedPassageRecord): boolean {
+	return (
+		a.id === b.id &&
+		a.courseId === b.courseId &&
+		a.sourceId === b.sourceId &&
+		a.chatId === b.chatId &&
+		a.title === b.title &&
+		a.text === b.text &&
+		a.updatedAt === b.updatedAt &&
+		stringArraysEqual(a.nodeIds ?? [], b.nodeIds ?? [])
+	);
+}
+
+function derivedStateEqual(a: DerivedNodeState, b: DerivedNodeState): boolean {
+	if (a === b) return true;
+	try {
+		return JSON.stringify(a) === JSON.stringify(b);
+	} catch {
+		return false;
+	}
+}
+
+function watermarkEqual(a: IndexWatermark, b: IndexWatermark): boolean {
+	return (
+		a.ledgerName === b.ledgerName &&
+		a.byteOffset === b.byteOffset &&
+		a.lineCount === b.lineCount &&
+		a.mtimeMs === b.mtimeMs &&
+		a.updatedAt === b.updatedAt
+	);
+}
+
+interface DesiredVector {
+	model: string;
+	dims: number;
+	textHash: string;
+	bytes: Buffer;
+}
+
 function loadState(stateFile: string): FallbackPersistedState {
 	let raw: string;
 	try {
@@ -184,13 +245,18 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 	let bm25PassagesDirty = true;
 	const passageBm25ByCourse = new Map<string, ReturnType<typeof createBm25Index<IndexedPassageRecord>>>();
 
+	let stateDirty = false;
+
 	function saveState(): void {
+		if (!stateDirty) return;
 		fs.mkdirSync(indexDir, { recursive: true });
 		writeFileAtomicSync(stateFile, JSON.stringify(state));
 		removeLeftoverTemps(stateFile);
+		stateDirty = false;
 	}
 	if (projectionVersionStale) {
 		projectionVersionStale = false;
+		stateDirty = true;
 		saveState();
 	}
 
@@ -299,6 +365,189 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 		return built;
 	}
 
+	function currentVectorBytesMatch(
+		meta: VectorFileMeta,
+		binFile: string,
+		fdHolder: { fd: number | null },
+		expected: Buffer,
+	): boolean {
+		if (
+			meta.dims !== expected.byteLength / 4 ||
+			meta.byteLength !== expected.byteLength
+		) {
+			return false;
+		}
+		if (fdHolder.fd === null) {
+			fdHolder.fd = fs.openSync(/* turbopackIgnore: true */ binFile, "r");
+		}
+		const buf = Buffer.allocUnsafe(meta.byteLength);
+		const got = fs.readSync(fdHolder.fd, buf, 0, meta.byteLength, meta.offset);
+		return got === meta.byteLength && buf.equals(expected);
+	}
+
+	function vectorOverridesMatchCurrent(
+		overrideNodes: ReadonlyMap<string, { entry: VectorUpsertEntry; dims: number; bytes: Buffer }>,
+		overridePassages: ReadonlyMap<string, { entry: VectorUpsertEntry; dims: number; bytes: Buffer }>,
+	): boolean {
+		if (state.generation <= 0) {
+			return overrideNodes.size === 0 && overridePassages.size === 0;
+		}
+		if (overrideNodes.size === 0 && overridePassages.size === 0) return true;
+		const binFile = vectorBinPath(indexDir, state.generation);
+		if (!fs.existsSync(/* turbopackIgnore: true */ binFile)) return false;
+		const fdHolder: { fd: number | null } = { fd: null };
+		try {
+			for (const [id, item] of overrideNodes) {
+				const meta = state.nodeVectors[id];
+				if (
+					!meta ||
+					meta.model !== item.entry.model ||
+					meta.dims !== item.dims ||
+					(meta.textHash ?? "") !== (item.entry.textHash ?? "") ||
+					!currentVectorBytesMatch(meta, binFile, fdHolder, item.bytes)
+				) {
+					return false;
+				}
+			}
+			for (const [id, item] of overridePassages) {
+				const meta = state.passageVectors[id];
+				if (
+					!meta ||
+					meta.model !== item.entry.model ||
+					meta.dims !== item.dims ||
+					(meta.textHash ?? "") !== (item.entry.textHash ?? "") ||
+					!currentVectorBytesMatch(meta, binFile, fdHolder, item.bytes)
+				) {
+					return false;
+				}
+			}
+			return true;
+		} finally {
+			if (fdHolder.fd !== null) {
+				try {
+					fs.closeSync(fdHolder.fd);
+				} catch {
+					// Ignore close error.
+				}
+			}
+		}
+	}
+
+	function vectorSetsMatchDesired(
+		desiredNodes: ReadonlyMap<string, DesiredVector>,
+		desiredPassages: ReadonlyMap<string, DesiredVector>,
+	): boolean {
+		const currentNodeIds = Object.keys(state.nodeVectors);
+		const currentPassageIds = Object.keys(state.passageVectors);
+		if (currentNodeIds.length !== desiredNodes.size) return false;
+		if (currentPassageIds.length !== desiredPassages.size) return false;
+		if (desiredNodes.size === 0 && desiredPassages.size === 0) return true;
+		if (state.generation <= 0) return false;
+		const binFile = vectorBinPath(indexDir, state.generation);
+		if (!fs.existsSync(/* turbopackIgnore: true */ binFile)) return false;
+		const fdHolder: { fd: number | null } = { fd: null };
+		try {
+			for (const [id, desired] of desiredNodes) {
+				const meta = state.nodeVectors[id];
+				if (
+					!meta ||
+					meta.model !== desired.model ||
+					meta.dims !== desired.dims ||
+					(meta.textHash ?? "") !== desired.textHash ||
+					!currentVectorBytesMatch(meta, binFile, fdHolder, desired.bytes)
+				) {
+					return false;
+				}
+			}
+			for (const [id, desired] of desiredPassages) {
+				const meta = state.passageVectors[id];
+				if (
+					!meta ||
+					meta.model !== desired.model ||
+					meta.dims !== desired.dims ||
+					(meta.textHash ?? "") !== desired.textHash ||
+					!currentVectorBytesMatch(meta, binFile, fdHolder, desired.bytes)
+				) {
+					return false;
+				}
+			}
+			return true;
+		} finally {
+			if (fdHolder.fd !== null) {
+				try {
+					fs.closeSync(fdHolder.fd);
+				} catch {
+					// Ignore close error.
+				}
+			}
+		}
+	}
+
+	function rebuildMatchesCurrent(input: DerivedIndexRebuildInput): boolean {
+		if (Object.keys(state.derivedCourseNodeStates ?? {}).length > 0) return false;
+
+		const desiredNodes = new Map<string, IndexedNodeRecord>();
+		for (const node of input.nodes ?? []) {
+			desiredNodes.set(node.id, {
+				...node,
+				aliases: [...node.aliases],
+				courseIds: [...node.courseIds],
+			});
+		}
+		for (const retiredId of input.retiredNodeIds ?? []) {
+			const existing = desiredNodes.get(retiredId);
+			if (existing) desiredNodes.set(retiredId, { ...existing, retired: true });
+		}
+		if (Object.keys(state.nodes).length !== desiredNodes.size) return false;
+		for (const [id, node] of desiredNodes) {
+			const existing = state.nodes[id];
+			if (!existing || !indexedNodeEqual(existing, node)) return false;
+		}
+
+		const desiredPassages = new Map<string, IndexedPassageRecord>();
+		for (const passage of input.passages ?? []) desiredPassages.set(passage.id, passage);
+		if (Object.keys(state.passages).length !== desiredPassages.size) return false;
+		for (const [id, passage] of desiredPassages) {
+			const existing = state.passages[id];
+			if (!existing || !indexedPassageEqual(existing, passage)) return false;
+		}
+
+		const desiredStates = new Map<string, DerivedNodeState>();
+		for (const nodeState of input.nodeStates ?? []) desiredStates.set(nodeState.nodeId, nodeState);
+		if (Object.keys(state.derivedNodeStates).length !== desiredStates.size) return false;
+		for (const [nodeId, nodeState] of desiredStates) {
+			const existing = state.derivedNodeStates[nodeId];
+			if (!existing || !derivedStateEqual(existing, nodeState)) return false;
+		}
+
+		const desiredWatermarks = new Map<string, IndexWatermark>();
+		for (const wm of input.watermarks ?? []) desiredWatermarks.set(wm.ledgerName, wm);
+		if (Object.keys(state.watermarks).length !== desiredWatermarks.size) return false;
+		for (const [ledgerName, wm] of desiredWatermarks) {
+			const existing = state.watermarks[ledgerName];
+			if (!existing || !watermarkEqual(existing, wm)) return false;
+		}
+
+		const desiredNodeVectors = new Map<string, DesiredVector>();
+		const desiredPassageVectors = new Map<string, DesiredVector>();
+		for (const entry of input.vectors ?? []) {
+			const { dims, bytes } = toFloat32Bytes(entry.vector);
+			if (dims === 0) continue;
+			const desired: DesiredVector = {
+				model: entry.model,
+				dims,
+				textHash: entry.textHash ?? "",
+				bytes,
+			};
+			if (entry.targetKind === "node") {
+				desiredNodeVectors.set(entry.id, desired);
+			} else {
+				desiredPassageVectors.set(entry.id, desired);
+			}
+		}
+		return vectorSetsMatchDesired(desiredNodeVectors, desiredPassageVectors);
+	}
+
 	function writeVectorGeneration(
 		newEntries: ReadonlyArray<VectorUpsertEntry>,
 		replaceExisting: boolean,
@@ -329,6 +578,10 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 				overridePassages.set(entry.id, { entry, dims, bytes });
 			}
 			writtenCount += 1;
+		}
+
+		if (!replaceExisting && vectorOverridesMatchCurrent(overrideNodes, overridePassages)) {
+			return writtenCount;
 		}
 
 		const nowIso = new Date().toISOString();
@@ -420,6 +673,7 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 		state.generation = nextGen;
 		state.nodeVectors = nextNodeVecs;
 		state.passageVectors = nextPassageVecs;
+		stateDirty = true;
 		saveState();
 
 		if (prevBin && prevBin !== nextBin) {
@@ -453,46 +707,71 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 			let nodesIndexed = 0;
 			let passagesIndexed = 0;
 			let statesUpdated = 0;
+			let nodesChanged = false;
+			let passagesChanged = false;
 
 			if (input.nodes && input.nodes.length > 0) {
 				for (const node of input.nodes) {
-					state.nodes[node.id] = { ...node, aliases: [...node.aliases], courseIds: [...node.courseIds] };
+					const next = { ...node, aliases: [...node.aliases], courseIds: [...node.courseIds] };
+					const existing = state.nodes[node.id];
+					if (!existing || !indexedNodeEqual(existing, next)) {
+						state.nodes[node.id] = next;
+						nodesChanged = true;
+					}
 					nodesIndexed += 1;
 				}
-				bm25NodesDirty = true;
-				nodeVecDirty = true;
 			}
 
 			if (input.retiredNodeIds && input.retiredNodeIds.length > 0) {
 				for (const id of input.retiredNodeIds) {
 					const existing = state.nodes[id];
-					if (existing) existing.retired = true;
+					if (existing && existing.retired !== true) {
+						existing.retired = true;
+						nodesChanged = true;
+					}
 				}
+			}
+
+			if (nodesChanged) {
 				bm25NodesDirty = true;
 				nodeVecDirty = true;
 			}
 
 			if (input.passages && input.passages.length > 0) {
 				for (const passage of input.passages) {
-					state.passages[passage.id] = { ...passage };
+					const existing = state.passages[passage.id];
+					if (!existing || !indexedPassageEqual(existing, passage)) {
+						state.passages[passage.id] = { ...passage };
+						passagesChanged = true;
+					}
 					passagesIndexed += 1;
 				}
-				bm25PassagesDirty = true;
 			}
+
+			if (passagesChanged) bm25PassagesDirty = true;
 
 			if (input.nodeStates && input.nodeStates.length > 0) {
 				for (const nodeState of input.nodeStates) {
-					state.derivedNodeStates[nodeState.nodeId] = nodeState;
+					const existing = state.derivedNodeStates[nodeState.nodeId];
+					if (!existing || !derivedStateEqual(existing, nodeState)) {
+						state.derivedNodeStates[nodeState.nodeId] = nodeState;
+						stateDirty = true;
+					}
 					statesUpdated += 1;
 				}
 			}
 
 			if (input.watermarks && input.watermarks.length > 0) {
 				for (const wm of input.watermarks) {
-					state.watermarks[wm.ledgerName] = wm;
+					const existing = state.watermarks[wm.ledgerName];
+					if (!existing || !watermarkEqual(existing, wm)) {
+						state.watermarks[wm.ledgerName] = wm;
+						stateDirty = true;
+					}
 				}
 			}
 
+			if (nodesChanged || passagesChanged) stateDirty = true;
 			saveState();
 			return { nodesIndexed, passagesIndexed, statesUpdated };
 		},
@@ -652,11 +931,19 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 
 		upsertNodeStateDelta(states: ReadonlyArray<DerivedNodeState>, courseId?: string): number {
 			if (states.length === 0) return 0;
-			const store = courseId ? (state.derivedCourseNodeStates ??= {}) : state.derivedNodeStates;
+			let changed = false;
 			for (const s of states) {
-				store[courseId ? `${courseId}\0${s.nodeId}` : s.nodeId] = s;
+				const store = courseId ? (state.derivedCourseNodeStates ??= {}) : state.derivedNodeStates;
+				const key = courseId ? `${courseId}\0${s.nodeId}` : s.nodeId;
+				const existing = store[key];
+				if (existing && derivedStateEqual(existing, s)) continue;
+				store[key] = s;
+				changed = true;
 			}
-			saveState();
+			if (changed) {
+				stateDirty = true;
+				saveState();
+			}
 			return states.length;
 		},
 
@@ -714,6 +1001,7 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 		},
 
 		rebuildAll(input: DerivedIndexRebuildInput): DerivedIndexStatus {
+			if (rebuildMatchesCurrent(input)) return driver.getStatus();
 			const prevGen = state.generation;
 			state = emptyState();
 			state.generation = prevGen;
@@ -739,6 +1027,7 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 			bm25PassagesDirty = true;
 			nodeVecDirty = true;
 
+			stateDirty = true;
 			writeVectorGeneration(input.vectors ?? [], true);
 			return driver.getStatus();
 		},

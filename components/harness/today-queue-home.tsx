@@ -249,10 +249,21 @@ export function TodayQueueHome({
     controlledQueue !== undefined ? controlledQueue : fetchedQueue;
 
   const queueSeqRef = useRef(0);
+  const queueLoopRef = useRef<{
+    active: Promise<boolean> | null;
+    pending: { energy: EnergyLevel; expectedDay?: string } | null;
+    dirty: boolean;
+  }>({ active: null, pending: null, dirty: false });
+  const performQueueFetchRef = useRef<
+    (energy: EnergyLevel, expectedDay?: string) => Promise<boolean>
+  >(async () => false);
   const returnRefreshScheduledRef = useRef(false);
+  const mountedRef = useRef(true);
+  const scheduledRefreshRef = useRef<(() => void) | null>(null);
+  const refreshScheduledRef = useRef(false);
 
-  const refreshQueue = useCallback(
-    async (energy: EnergyLevel = energyChoice, expectedDay?: string): Promise<boolean> => {
+  const performQueueFetch = useCallback(
+    async (energy: EnergyLevel, expectedDay?: string): Promise<boolean> => {
       const seq = ++queueSeqRef.current;
       try {
         const params = new URLSearchParams();
@@ -274,8 +285,73 @@ export function TodayQueueHome({
         if (seq === queueSeqRef.current) setLoading(false);
       }
     },
-    [energyChoice, onQueueUpdated],
+    [onQueueUpdated],
   );
+  performQueueFetchRef.current = performQueueFetch;
+
+  const refreshQueue = useCallback(
+    (
+      energy: EnergyLevel = energyChoice,
+      expectedDay?: string,
+    ): Promise<boolean> => {
+      const loop = queueLoopRef.current;
+      const request = { energy, expectedDay };
+      if (loop.active) {
+        loop.pending = request;
+        loop.dirty = true;
+        // A newer scope/update supersedes the in-flight response.
+        queueSeqRef.current += 1;
+        return loop.active;
+      }
+      let run!: Promise<boolean>;
+      run = (async () => {
+        let current = request;
+        let ok = false;
+        try {
+          while (true) {
+            loop.dirty = false;
+            loop.pending = null;
+            ok = await performQueueFetchRef.current(
+              current.energy,
+              current.expectedDay,
+            );
+            if (!loop.dirty && !loop.pending) return ok;
+            current = loop.pending ?? current;
+          }
+        } finally {
+          if (loop.active === run) loop.active = null;
+        }
+      })();
+      loop.active = run;
+      return run;
+    },
+    [energyChoice],
+  );
+
+  // Event-driven refreshes coalesce into one microtask; a burst therefore
+  // issues one read, and an event during an in-flight read queues exactly one
+  // fresh trailing read for the latest scope.
+  const scheduleRefresh = useCallback((action: () => void) => {
+    scheduledRefreshRef.current = action;
+    if (refreshScheduledRef.current) return;
+    refreshScheduledRef.current = true;
+    queueMicrotask(() => {
+      refreshScheduledRef.current = false;
+      const run = scheduledRefreshRef.current;
+      scheduledRefreshRef.current = null;
+      if (mountedRef.current) run?.();
+    });
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      refreshScheduledRef.current = false;
+      scheduledRefreshRef.current = null;
+    };
+  }, []);
+
   const rolloverFetchQueue = useCallback(
     async (expectedDay: string) => {
       const ok = await refreshQueue(energyChoice, expectedDay);
@@ -298,7 +374,10 @@ export function TodayQueueHome({
 
   useEffect(() => {
     if (!notifyHub || controlledQueue !== undefined) return;
-    const refresh = () => void refreshQueue();
+    const refresh = () =>
+      scheduleRefresh(() => {
+        void refreshQueue(energyChoice);
+      });
     const offs = [
       notifyHub.subscribe("queue-changed", refresh),
       notifyHub.subscribe("curriculum-changed", refresh),
@@ -311,7 +390,7 @@ export function TodayQueueHome({
     return () => {
       for (const off of offs) off();
     };
-  }, [notifyHub, controlledQueue, refreshQueue]);
+  }, [notifyHub, controlledQueue, refreshQueue, scheduleRefresh, energyChoice]);
 
   const pendingQueueChapters = useMemo(
     () => activeQueue?.externalSyncPrompt?.pendingChapters ?? [],
@@ -404,7 +483,10 @@ export function TodayQueueHome({
 
   useEffect(() => {
     if (!notifyHub || controlledQueue === undefined || !refreshOnSignals) return;
-    const refresh = () => void refreshAfterAction();
+    const refresh = () =>
+      scheduleRefresh(() => {
+        void refreshAfterAction();
+      });
     const offs = [
       notifyHub.subscribe("queue-changed", refresh),
       notifyHub.subscribe("curriculum-changed", refresh),
@@ -417,7 +499,13 @@ export function TodayQueueHome({
     return () => {
       for (const off of offs) off();
     };
-  }, [notifyHub, controlledQueue, refreshOnSignals, refreshAfterAction]);
+  }, [
+    notifyHub,
+    controlledQueue,
+    refreshOnSignals,
+    refreshAfterAction,
+    scheduleRefresh,
+  ]);
 
   const handleExternalAction = async (
     chapterId: string,

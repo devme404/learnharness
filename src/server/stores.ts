@@ -25,6 +25,8 @@ import { resolveSettings, type EffectiveSettings } from "../core/settings-resolu
 import { syncCustomProvider } from "./custom-provider.ts";
 import { configureWorkerRequestAdmission } from "../agent/worker-request-admission.ts";
 import { startHarnessStartup } from "./startup.ts";
+import { isBuildInert } from "../../config.ts";
+import { installIsolatedRuntimeNetworkGuard } from "./isolated-runtime.ts";
 
 /** The wired adapters. Satisfies core/graph.ts's GraphDeps structurally. */
 export const stores = {
@@ -162,13 +164,15 @@ export function effectiveSettings(): EffectiveSettings {
 	return resolveSettings(settingsStore.readSettings());
 }
 
-// Runtime policy is supplied at the composition root, never imported by agents.
-configureWorkerRequestAdmission(() => effectiveSettings().agent.workerRequestConcurrency);
+if (!isBuildInert()) {
+	installIsolatedRuntimeNetworkGuard();
+	// Runtime policy is supplied at the composition root, never imported by agents.
+	configureWorkerRequestAdmission(() => effectiveSettings().agent.workerRequestConcurrency);
+	// Boot: register the custom endpoint (when configured) into piModels(); the
+	// POST /api/custom-provider route re-syncs after every connect.
+	syncCustomProvider();
 
-// Boot: register the custom endpoint (when configured) into piModels(); the
-// POST /api/custom-provider route re-syncs after every connect.
-syncCustomProvider();
-
-if (process.env.NODE_ENV !== "test") {
-	void startHarnessStartup();
+	if (process.env.NODE_ENV !== "test") {
+		void startHarnessStartup();
+	}
 }

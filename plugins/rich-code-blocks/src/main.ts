@@ -21,6 +21,12 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
       }
       return result;
     },
+    saveRepair: async ({ hash, source }) => {
+      await ctx.call("save-repair", { hash, source });
+    },
+    deleteRepair: async hash => {
+      await ctx.call("delete-repair", { hash });
+    },
   });
   let current: Settings | undefined;
   let registration: PluginWidgetHandle<PluginSettingsSchema> | undefined;
