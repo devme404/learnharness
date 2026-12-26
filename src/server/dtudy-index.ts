@@ -6,6 +6,7 @@ export * from "./chat-creation.ts";
 export { pendingPluginQuestionDismissal } from "./plugin-questions.ts";
 export * from "./curriculum-service.ts";
 export * from "./daily-budget.ts";
+export * from "./daily-energy.ts";
 export * from "./learning-budget.ts";
 export * from "./chapter-preparation.ts";
 export * from "./chapter-progress.ts";

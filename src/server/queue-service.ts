@@ -90,6 +90,13 @@ import { runSubagent } from "../agent/subagents/pi-run.ts";
 export { ScheduleNegotiationError };
 import { readExplicitBudget } from "./daily-budget.ts";
 import {
+	isDailyEnergyChoice,
+	readDailyEnergy,
+	writeDailyEnergy,
+	type DailyEnergyChoice,
+	type DailyEnergyRecord,
+} from "./daily-energy.ts";
+import {
 	clearDailyExtension,
 	isQueueExtensionPreference,
 	readDailyExtension,
@@ -1555,6 +1562,8 @@ async function computeTodayQueue(
 	const selectedTerm = resolveBudgetTerm(state.terms, todayDateIso);
 	const termBudget = resolveTermBudget(state.terms, todayDateIso);
 	const storedTodayOverride = readExplicitBudget(nowMs);
+	const effectiveEnergyLevel: EnergyLevel | undefined =
+		options.energyLevel ?? readDailyEnergy(nowMs);
 	const followInput = await loadFollowTimeInput(resolved, nowMs, todayDateIso);
 	const todayBudget = resolveTodayBudget(
 		options.budgetMinutes,
@@ -1592,7 +1601,7 @@ async function computeTodayQueue(
 			  }
 			: {}),
 		horizonDays: options.horizonDays ?? (followInput.active ? 14 : undefined),
-		energyLevel: options.energyLevel,
+		energyLevel: effectiveEnergyLevel,
 		nowMs,
 	});
 
@@ -1629,7 +1638,7 @@ async function computeTodayQueue(
 		dayBudget: todayBudget,
 		budgetMinutes,
 		...(followInput.active ? { slots: followInput.todaySlots ?? [] } : {}),
-		energyLevel: options.energyLevel,
+		energyLevel: effectiveEnergyLevel,
 		nowMs,
 	};
 	const queueResult: DailyQueueResult = solveDailyQueue(queueInput);
@@ -1865,6 +1874,43 @@ export async function extendTodayQueue(
 		// Publishing the summary must never fail the explicit learner save.
 	}
 	return { ok: true };
+}
+
+export interface SetTodayEnergyInput {
+	energyLevel: DailyEnergyChoice;
+}
+
+/**
+ * Explicit learner request to set today's energy pacing. Scoped to the
+ * current Asia/Shanghai learning day and expires at midnight.
+ */
+export async function setTodayEnergy(
+	input: SetTodayEnergyInput,
+	nowMs: number = Date.now(),
+	deps: QueueServiceDeps = {},
+): Promise<DailyEnergyRecord> {
+	const raw = input as unknown;
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		throw new QueueServiceError(
+			"Body must be a JSON object",
+			400,
+			"invalid_energy_level",
+		);
+	}
+	const energyLevel = (raw as Record<string, unknown>).energyLevel;
+	if (!isDailyEnergyChoice(energyLevel)) {
+		throw new QueueServiceError(
+			"energyLevel must be one of low, normal, high",
+			400,
+			"invalid_energy_level",
+		);
+	}
+	const resolved = resolveDeps(deps);
+	const record = await resolved.writeLock(() =>
+		writeDailyEnergy(energyLevel, nowMs),
+	);
+	emit("queue-changed", {});
+	return record;
 }
 
 /**

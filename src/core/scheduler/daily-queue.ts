@@ -230,6 +230,8 @@ interface CandidateBundle {
 	nodeOrderInChapter?: number;
 }
 
+export type EnergyPreset = "low" | "normal" | "high";
+
 export function normalizeEnergyLevel(energy: EnergyLevel | undefined): number {
 	if (typeof energy === "number" && Number.isFinite(energy)) {
 		return Math.min(1, Math.max(0, energy));
@@ -237,6 +239,14 @@ export function normalizeEnergyLevel(energy: EnergyLevel | undefined): number {
 	if (energy === "low") return 0.25;
 	if (energy === "high") return 1.0;
 	return 0.7;
+}
+
+export function energyLevelPreset(energy: EnergyLevel | undefined): EnergyPreset {
+	if (energy === "low" || energy === "normal" || energy === "high") return energy;
+	const value = normalizeEnergyLevel(energy);
+	if (value < 0.45) return "low";
+	if (value >= 0.85) return "high";
+	return "normal";
 }
 
 function isConstraintActiveOnDate(constraint: ScheduleConstraint, dateIso: string): boolean {

@@ -12,10 +12,15 @@ import type {
   BudgetAssumption,
   DayBudgetPlan,
   EnergyLevel,
+  EnergyPreset,
   QueueItem,
   TriageProposal,
 } from "@/src/core";
-import { findTodayContinueSession, learningDateIso } from "@/src/core";
+import {
+  energyLevelPreset,
+  findTodayContinueSession,
+  learningDateIso,
+} from "@/src/core";
 import { useTodayQueue } from "@/components/harness/today/use-today-queue";
 import { ContinueCard } from "@/components/harness/today/ContinueCard";
 import { TodayHero } from "@/components/harness/today/TodayHero";
@@ -230,7 +235,10 @@ export function TodayQueueHome({
     refreshCurriculum,
   } = useTodayContext();
 
-  const [energyChoice, setEnergyChoice] = useState<EnergyLevel>("normal");
+  const [optimisticEnergy, setOptimisticEnergy] = useState<{
+    fromQueue: TodayQueueData | null;
+    value: EnergyPreset;
+  } | null>(null);
   const [budgetEditorOpen, setBudgetEditorOpen] = useState(false);
   const [extendPlanOpen, setExtendPlanOpen] = useState(false);
   const [busyChapterId, setBusyChapterId] = useState<string | null>(null);
@@ -257,20 +265,21 @@ export function TodayQueueHome({
     rollover: localRollover,
   } = useTodayQueue({
     enabled: controlledQueue === undefined,
-    energy: energyChoice,
     onQueueData: onQueueUpdated,
   });
 
   const activeQueue =
     controlledQueue !== undefined ? controlledQueue : fetchedQueue;
 
+  const displayedEnergy: EnergyPreset =
+    (optimisticEnergy && optimisticEnergy.fromQueue === activeQueue
+      ? optimisticEnergy.value
+      : undefined) ?? energyLevelPreset(activeQueue?.energyLevel);
+
   const refreshQueue = useCallback(
-    async (
-      energy: EnergyLevel = energyChoice,
-      expectedDay?: string,
-    ): Promise<boolean> => {
+    async (energy?: EnergyLevel, expectedDay?: string): Promise<boolean> => {
       try {
-        if (energy !== energyChoice) {
+        if (energy !== undefined) {
           return await fetchQueueForEnergy(energy);
         }
         return await fetchQueue(expectedDay);
@@ -278,7 +287,7 @@ export function TodayQueueHome({
         return false;
       }
     },
-    [energyChoice, fetchQueue, fetchQueueForEnergy],
+    [fetchQueue, fetchQueueForEnergy],
   );
 
   const returnRefreshScheduledRef = useRef(false);
@@ -346,12 +355,12 @@ export function TodayQueueHome({
       } else if (onRefreshQueue) {
         await onRefreshQueue();
       } else {
-        await refreshQueue(energyChoice);
+        await refreshQueue();
       }
     } catch {
       /* Local resolved state keeps the action result visible if refresh fails */
     }
-  }, [controlledQueue, energyChoice, refreshQueue, onRefreshQueue]);
+  }, [controlledQueue, refreshQueue, onRefreshQueue]);
 
   const refreshAfterExtend = useCallback(async () => {
     if (controlledQueue === undefined) {
@@ -363,9 +372,9 @@ export function TodayQueueHome({
       await onRefreshQueue();
       return;
     }
-    const ok = await refreshQueue(energyChoice);
+    const ok = await refreshQueue();
     if (!ok) throw new Error("Could not refresh Today's plan");
-  }, [controlledQueue, energyChoice, onRefreshQueue, refreshQueue]);
+  }, [controlledQueue, onRefreshQueue, refreshQueue]);
 
   const refreshOnReturn = useCallback(() => {
     if (returnRefreshScheduledRef.current) return;
@@ -1342,18 +1351,14 @@ export function TodayQueueHome({
                   <SegmentedControl
                     fullWidth
                     label="Daily energy pacing"
-                    value={
-                      energyChoice === "low"
-                        ? "low"
-                        : energyChoice === "high"
-                          ? "high"
-                          : "normal"
-                    }
+                    value={displayedEnergy}
                     onChange={(value) => {
-                      const next = value as EnergyLevel;
-                      setEnergyChoice(next);
+                      const next = value as EnergyPreset;
+                      setOptimisticEnergy({ fromQueue: activeQueue, value: next });
                       if (controlledQueue !== undefined) {
                         void onEnergyChange?.(next);
+                      } else {
+                        void fetchQueueForEnergy(next);
                       }
                     }}
                     options={ENERGY_OPTIONS.map((option) => ({

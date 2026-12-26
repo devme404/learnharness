@@ -498,6 +498,126 @@ describe("Today/Home refresh coalescing", () => {
     assert.match(container.textContent ?? "", /LOW_REFRESH/);
   });
 
+  it("persists energy changes via POST /api/learning/energy and restores server energy on remount", async () => {
+    const energyPosts: Array<{ method?: string; body: unknown }> = [];
+    const queueRequests: PendingResponse[] = [];
+    const allQueueUrls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/learning/energy") {
+        energyPosts.push({
+          method: init?.method,
+          body:
+            typeof init?.body === "string"
+              ? JSON.parse(init.body)
+              : init?.body,
+        });
+        return Response.json({ ok: true, date: "2026-12-27", energyLevel: "low" });
+      }
+      if (url === "/api/chats") return Response.json({ chats: [] });
+      if (url === "/api/curriculum") {
+        return Response.json({
+          terms: [],
+          courses: [],
+          chapters: [],
+          milestones: [],
+          constraints: [],
+          patches: [],
+        });
+      }
+      if (url.includes("/api/models")) {
+        return Response.json({
+          providers: [],
+          models: [],
+          slots: { strong: null, cheap: null, vision: null },
+        });
+      }
+      if (url.includes("/api/plugins")) return Response.json({ plugins: [] });
+      if (url.startsWith("/api/queue")) {
+        allQueueUrls.push(url);
+        return new Promise<Response>((resolve) => {
+          queueRequests.push({ url, resolve });
+        });
+      }
+      return Response.json({});
+    }) as typeof fetch;
+
+    const events = makeEventSource();
+    const first = await mount(
+      wrapHome(<Home initialConfigured initialQueue={queueWith("SEED") as never} />, events),
+    );
+    await flush(5);
+    const low = first.querySelector(
+      '[data-testid="energy-low"]',
+    ) as HTMLButtonElement | null;
+    assert.ok(low);
+    await act(async () => {
+      low!.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+    await flush();
+    assert.equal(energyPosts.length, 1);
+    assert.equal(energyPosts[0]!.method, "POST");
+    assert.deepEqual(energyPosts[0]!.body, { energyLevel: "low" });
+    await act(async () => {
+      queueRequests.shift()!.resolve(
+        Response.json({ ...queueWith("LOW_SCOPE"), energyLevel: 0.25 }),
+      );
+      await Promise.resolve();
+    });
+    await flush();
+
+    // Simulate route navigation: unmount Home, then remount with server-returned low energy.
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    host?.remove();
+    host = null;
+
+    const second = await mount(
+      wrapHome(
+        <Home
+          initialConfigured
+          initialQueue={{ ...queueWith("REMOUNTED"), energyLevel: 0.25 } as never}
+        />,
+        events,
+      ),
+    );
+    await flush(5);
+    const restoredLow = second.querySelector(
+      '[data-testid="energy-low"]',
+    ) as HTMLButtonElement | null;
+    assert.ok(restoredLow);
+    assert.equal(restoredLow!.getAttribute("aria-pressed"), "true");
+    assert.equal(allQueueUrls.length, 1, "remount with seeded queue does not refetch");
+  });
+
+  it("requests bare /api/queue on uncontrolled TodayQueueHome mount", async () => {
+    const { queueRequests, allQueueUrls } = installQueueFetch();
+    const events = makeEventSource();
+    const container = await mount(
+      <ServerEventsProvider connect={() => events.source}>
+        <TodayQueueHome />
+      </ServerEventsProvider>,
+    );
+    await flush();
+    assert.equal(allQueueUrls.length, 1);
+    assert.equal(allQueueUrls[0], "/api/queue");
+    await act(async () => {
+      queueRequests.shift()!.resolve(
+        Response.json({ ...queueWith("SERVER_LOW"), energyLevel: 0.25 }),
+      );
+      await Promise.resolve();
+    });
+    await flush();
+    const low = container.querySelector(
+      '[data-testid="energy-low"]',
+    ) as HTMLButtonElement | null;
+    assert.ok(low);
+    assert.equal(low!.getAttribute("aria-pressed"), "true");
+  });
+
   it("coalesces NextChapters event bursts and performs one trailing read", async () => {
     const requests: Array<{
       method?: string;

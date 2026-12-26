@@ -1130,6 +1130,13 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		assert.equal(queueFetches, 0);
 	});
 
+	it("renders the server-returned energy preset as pressed on first render", () => {
+		const html = renderToStaticMarkup(
+			<TodayQueueHome queue={{ ...sampleQueue(), energyLevel: 0.25 }} />,
+		);
+		assert.match(html, /data-testid="energy-low"[^>]*aria-pressed="true"/);
+	});
+
 	it("keeps budget editing available after the queue empties", () => {
 		const html = renderToStaticMarkup(<TodayQueueHome queue={{ ...sampleQueue(), items: [] }} />);
 		assert.ok(html.includes('data-testid="today-rail-budget"'));

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { useNotifyHub } from "@/components/server-events";
 import { useLearningRollover } from "@/components/use-learning-rollover";
-import type { EnergyLevel } from "@/src/core";
+import type { EnergyLevel, EnergyPreset } from "@/src/core";
 import { learningDateIso } from "@/src/core";
 import type { TodayQueueData } from "./types";
 
@@ -82,6 +82,43 @@ export function useTodayQueue(options: UseTodayQueueOptions): UseTodayQueueResul
 	useEffect(() => {
 		activeEnergyRef.current = energy;
 	}, [energy]);
+	const energySaveLoopRef = useRef<{
+		active: Promise<void> | null;
+		pending: EnergyPreset | null;
+	}>({ active: null, pending: null });
+
+	const persistDailyEnergy = useCallback((nextEnergy: EnergyLevel): void => {
+		if (nextEnergy !== "low" && nextEnergy !== "normal" && nextEnergy !== "high") {
+			return;
+		}
+		const loop = energySaveLoopRef.current;
+		if (loop.active) {
+			loop.pending = nextEnergy;
+			return;
+		}
+		let run!: Promise<void>;
+		run = (async () => {
+			let current: EnergyPreset | null = nextEnergy;
+			try {
+				while (current !== null) {
+					loop.pending = null;
+					try {
+						await fetch("/api/learning/energy", {
+							method: "POST",
+							headers: { "Content-Type": "application/json" },
+							body: JSON.stringify({ energyLevel: current }),
+						});
+					} catch {
+						/* Keep local pacing responsive if persistence fails transiently. */
+					}
+					current = loop.pending;
+				}
+			} finally {
+				if (loop.active === run) loop.active = null;
+			}
+		})();
+		loop.active = run;
+	}, []);
 
 	const performQueueFetch = useCallback(
 		async (request: QueueRequest): Promise<boolean> => {
@@ -193,24 +230,24 @@ export function useTodayQueue(options: UseTodayQueueOptions): UseTodayQueueResul
 	const fetchQueueForEnergy = useCallback(
 		(nextEnergy: EnergyLevel): Promise<boolean> => {
 			activeEnergyRef.current = nextEnergy;
+			persistDailyEnergy(nextEnergy);
 			return runQueueRequest({
 				energy: nextEnergy,
 				throwOnError: false,
 			});
 		},
-		[runQueueRequest],
+		[persistDailyEnergy, runQueueRequest],
 	);
 
 	const rolloverFetchQueue = useCallback(
 		async (expectedDay: string): Promise<void> => {
-			const requestEnergy = activeEnergyRef.current ?? energy;
+			activeEnergyRef.current = undefined;
 			await runQueueRequest({
 				expectedDay,
-				...(requestEnergy !== undefined ? { energy: requestEnergy } : {}),
 				throwOnError: true,
 			});
 		},
-		[energy, runQueueRequest],
+		[runQueueRequest],
 	);
 	const rollover = useLearningRollover({
 		enabled,
