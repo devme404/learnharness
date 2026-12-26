@@ -12,7 +12,7 @@ export interface ChatCreationResult {
   body: Record<string, unknown>;
 }
 
-import { getGraph } from "./graph.ts";
+import { getGraph } from "../core/graph.ts";
 import { MaterialError, resolveMaterialSelection } from "./course-materials.ts";
 import { createChat, titleFromPrompt } from "./chats.ts";
 import { stores } from "./stores.ts";
