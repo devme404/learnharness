@@ -1,535 +1,350 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { CalendarClockIcon, KeyRoundIcon, SearchIcon, SparklesIcon } from "lucide-react";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
-import {
-	TodayQueueHome,
-	type CodeDefenseSummary,
-	type TodayQueueData,
-} from "@/components/harness/today-queue-home";
-import { ScheduleNegotiateDrawer } from "@/components/harness/schedule-negotiate-drawer";
-import { useNotifyHub } from "@/components/server-events";
+import { DumbbellIcon } from "lucide-react";
+import { GraphView } from "@/components/graph-view";
+import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
-import {
-	useModelSetup,
-	creationModelIdentity,
-	creationModelUnavailable,
-	openModelPicker,
-	ZeroKeysPill,
-} from "@/components/setup-cta";
+import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
+import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
+import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
+import { useFieldCycle } from "@/components/field-cycle";
+import { useOptionalInteractionLayers } from "./interaction-layers";
+import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
+import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
+import { Composer } from "@/components/composer";
 import { SessionStarter } from "@/components/start-session";
-import { stashOpeningPrompt } from "@/components/opening-prompt";
-import { PageHeader } from "@/components/page-header";
-import { Button } from "@/components/ui/button";
-import type { EnergyLevel, QueueItem } from "@/src/core";
-import { learningDateIso, queueItemLaunchPayload } from "@/src/core";
-import { useLearningRollover } from "./use-learning-rollover";
-import { WholeCourseDiagnostic } from "./whole-course-diagnostic";
-import { ModelEffectivenessPanel } from "./model-effectiveness-panel";
+import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
+import type { TurnUsage } from "@/src/core";
+import { DtudyHome } from "./harness/dtudy-home";
+
+const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2";
 
 /**
- * Home (`/`) — strictly the Today Focus Brief: renders the editorial TopBar,
- * serene setup banner when unconfigured, TodayQueueHome, ScheduleNegotiateDrawer,
- * SetupDialog, and plugin surface boundary.
+ * Home — the knowledge graph is the main view, full-bleed edge to edge
+ * (owner, graph-view round 1): the canvas owns the whole column, running
+ * under the header and the new-session dock, both of which float over it
+ * with no gradient scrims. Sessions live in the toggleable sidebar.
  */
-export function Home({
+function UpstreamHome({
 	initialConfigured,
-	rendering: _rendering = true,
-	initialQueue,
+	rendering = true,
 }: {
 	initialConfigured: boolean;
-	/** Retained for backwards compatibility with callers; `/` always renders Today Focus Brief. */
+	/** GRAPH RENDERING off (owner, 2026-10-06): the home's main view is
+	 * the chains view, not the canvas. Read server-side per navigation —
+	 * changing the setting applies on the next visit home. */
 	rendering?: boolean;
-	/** Optional preloaded Today Queue (used by tests or SSR seeds). */
-	initialQueue?: TodayQueueData | null;
 }) {
-	const notifyHub = useNotifyHub();
+	const controller = useOptionalInteractionLayers();
 	const router = useRouter();
 	const pathname = usePathname();
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const frameRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLElement>(null);
-	const surfaceTarget = usePageSurfaceBoundary({
-		active: pathname === "/",
-		viewKey: "/",
-		bodyRef,
-		frameRef,
-		panelRef,
-		panelView: ["home"],
-	});
+	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/", viewKey: "/", bodyRef, frameRef, panelRef, panelView: ["home"] });
 	const chromeStyle = useSurfaceChromeStyle(surfaceTarget);
-
-	const [queueSnapshot, setQueueSnapshot] = useState<TodayQueueData | null>(initialQueue ?? null);
-	const [negotiateOpen, setNegotiateOpen] = useState(false);
-	const [codeDefenseNotice, setCodeDefenseNotice] = useState<string | null>(null);
-	const [setupOpen, setSetupOpen] = useState(false);
-	const [startError, setStartError] = useState(false);
-	const [activityNotice, setActivityNotice] = useState<string | null>(null);
-
+	const [folderFilterSlot, setFolderFilterSlot] = useState<HTMLElement | null>(null);
+	const [topic, setTopic] = useState("");
+	/* The topic MIRROR ("nothing gets lost" round, 2026-10-01 — same
+	 * mechanics as the chat composer, owner's consistency ruling): a
+	 * dictation flush lands via setState, invisible to a closure that
+	 * waited through `await finish()`. Kept current at every write. */
+	const topicRef = useRef("");
+	// First-run gate (model-slots wave, owner 2026-09-20): chats cannot
+	// start until the user has picked all three slots — no defaults for
+	// 33 providers. The dock shows the CTA while unconfigured; submitting
+	// a topic opens the setup dialog WITH THE DRAFT PRESERVED (Save
+	// stores slots only; the learner sends the message themselves).
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
-	const startingRef = useRef(false);
-	const starterRef = useRef(new SessionStarter());
-
-	interface HomeQueueRequest {
-		expectedDay?: string;
-		energy?: EnergyLevel;
-		throwOnError: boolean;
-	}
-	const queueRequestSeq = useRef(0);
-	const queueLoopRef = useRef<{
-		active: Promise<void> | null;
-		pending: HomeQueueRequest | null;
-		dirty: boolean;
-	}>({ active: null, pending: null, dirty: false });
-	const performHomeQueueFetchRef = useRef<
-		(request: HomeQueueRequest) => Promise<void>
-	>(async () => {});
-	const mountedRef = useRef(true);
-	const scheduledRefreshRef = useRef<(() => void) | null>(null);
-	const refreshScheduledRef = useRef(false);
-
-	const performHomeQueueFetch = useCallback(
-		async (request: HomeQueueRequest): Promise<void> => {
-			const seq = ++queueRequestSeq.current;
-			const url =
-				request.energy === undefined
-					? "/api/queue"
-					: `/api/queue?energyLevel=${encodeURIComponent(String(request.energy))}`;
-			try {
-				const res = await fetch(url, { cache: "no-store" });
-				if (!res.ok) {
-					if (request.throwOnError) {
-						throw new Error(`Queue request failed (${res.status})`);
-					}
-					return;
-				}
-				const data = (await res.json()) as TodayQueueData;
-				if (seq !== queueRequestSeq.current) return;
-				if (request.expectedDay && learningDateIso() !== request.expectedDay) {
-					return;
-				}
-				if (data && Array.isArray(data.items)) {
-					setQueueSnapshot(data);
-				}
-			} catch (err) {
-				if (request.throwOnError) throw err;
-				/* Keep the current queue if the pacing refresh fails. */
-			}
+	const [setupOpen, setSetupOpen] = useState(false);
+	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
+	// topic draft; the strip lives in the stats bar's middle slot.
+	const dictation = useDictation({
+		// Ref-first: the join reads the mirror so the send resuming after
+		// `await finish()` sees the dictated tail.
+		append: (t) => {
+			const v = joinDictation(topicRef.current, t);
+			topicRef.current = v;
+			setTopic(v);
 		},
-		[],
-	);
-	performHomeQueueFetchRef.current = performHomeQueueFetch;
-
-	const runHomeQueueRequest = useCallback(
-		(request: HomeQueueRequest): Promise<void> => {
-			const loop = queueLoopRef.current;
-			if (loop.active) {
-				loop.pending = request;
-				loop.dirty = true;
-				// A newer scope/update supersedes the in-flight response.
-				queueRequestSeq.current += 1;
-				return loop.active;
-			}
-			let run!: Promise<void>;
-			run = (async () => {
-				let current = request;
-				let lastError: unknown;
-				try {
-					while (true) {
-						loop.dirty = false;
-						loop.pending = null;
-						lastError = undefined;
-						try {
-							await performHomeQueueFetchRef.current(current);
-						} catch (err) {
-							lastError = err;
-						}
-						if (!loop.dirty && !loop.pending) {
-							if (lastError !== undefined) throw lastError;
-							return;
-						}
-						current = loop.pending ?? current;
-					}
-				} finally {
-					if (loop.active === run) loop.active = null;
-				}
-			})();
-			loop.active = run;
-			return run;
-		},
-		[],
-	);
-
-	const fetchQueue = useCallback(
-		(expectedDay?: string, force = false): Promise<void> => {
-			if (initialQueue !== undefined && !expectedDay && !force) {
-				return Promise.resolve();
-			}
-			return runHomeQueueRequest({
-				expectedDay,
-				throwOnError: true,
-			});
-		},
-		[initialQueue, runHomeQueueRequest],
-	);
-	const reloadQueue = useCallback(async () => {
-		try {
-			await fetchQueue(undefined, true);
-		} catch {
-			/* Today keeps its locally resolved action state if refresh fails. */
-		}
-	}, [fetchQueue]);
-	const fetchQueueForEnergy = useCallback(
-		(energy: EnergyLevel): Promise<void> =>
-			runHomeQueueRequest({
-				energy,
-				throwOnError: false,
-			}),
-		[runHomeQueueRequest],
-	);
-	const rollover = useLearningRollover({
-		enabled: true,
-		fetchQueue,
 	});
-
-	const scheduleRefresh = useCallback((action: () => void) => {
-		scheduledRefreshRef.current = action;
-		if (refreshScheduledRef.current) return;
-		refreshScheduledRef.current = true;
-		queueMicrotask(() => {
-			refreshScheduledRef.current = false;
-			const run = scheduledRefreshRef.current;
-			scheduledRefreshRef.current = null;
-			if (mountedRef.current) run?.();
-		});
-	}, []);
-
+	const [busy, setBusy] = useState(false);
+	const startingRef = useRef<AbortController | null>(null);
+	useLayoutEffect(() => () => startingRef.current?.abort(), []);
+	const starterRef = useRef(new SessionStarter());
+	const [startError, setStartError] = useState(false);
+	/* Run end focuses the topic input (owner, 2026-10-01): the hands are on
+	 * the keyboard from the stop. Falling edge only; this surface's only
+	 * dictation target IS this textarea, so no case-split is needed. */
+	const topicInputRef = useRef<HTMLDivElement>(null);
+	// Tab navigates INTO the topic composer (owner, keyboard round
+	// 2026-10-06): the only text field on this surface.
+	const cycleTopicField = useCallback(
+		(): readonly HTMLElement[] => (topicInputRef.current ? [topicInputRef.current] : []),
+		[],
+	);
+	useFieldCycle(cycleTopicField);
+	const dictationWasActiveRef = useRef(false);
 	useEffect(() => {
-		mountedRef.current = true;
-		return () => {
-			mountedRef.current = false;
-			refreshScheduledRef.current = false;
-			scheduledRefreshRef.current = null;
-		};
-	}, []);
+		if (dictation.active) {
+			dictationWasActiveRef.current = true;
+		} else if (dictationWasActiveRef.current) {
+			dictationWasActiveRef.current = false;
+			if (isInteractionScopeEligible(topicInputRef.current, controller)) topicInputRef.current!.focus();
+		}
+	}, [dictation.active, controller]);
 
-	useEffect(() => {
-		void fetchQueue().catch(() => {});
-	}, [fetchQueue]);
+	/* PRACTICE MODE (owner, 2026-10-04): the graph composer's teach |
+	 *  practice switch — practice creates a kind:"practice" session and
+	 *  may carry proposition picks from the chain table (the chip above
+	 *  the composer opens the picker; the picks seed the opening prompt).
+	 *  Not enforcing any input format — the picks are a convenience. */
+	const [mode, setMode] = useState<"teach" | "practice">("teach");
+	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
+	const [chainSelectOpen, setChainSelectOpen] = useState(false);
+	// The chain table is CONTROLLED off this id set (the lifted pick).
+	const pickedIds = useMemo(() => new Set(practiceProps.map((p) => p.id)), [practiceProps]);
 
-	useEffect(() => {
-		if (!notifyHub) return;
-		const refresh = () =>
-			scheduleRefresh(() => {
-				void fetchQueue(undefined, true).catch(() => {});
-			});
-		const offs = [
-			notifyHub.subscribe("queue-changed", refresh),
-			notifyHub.subscribe("curriculum-changed", refresh),
-			notifyHub.subscribe("epistemic-changed", refresh),
-			notifyHub.subscribe("code-defense-changed", refresh),
-			notifyHub.subscribe("turn-settled", refresh),
-			notifyHub.subscribe("chats-changed", refresh),
-			notifyHub.onResync(refresh),
-		];
-		return () => {
-			for (const off of offs) off();
-		};
-	}, [notifyHub, fetchQueue, scheduleRefresh]);
-
-	const launchSession = async (opts: {
-		title: string;
-		kind?: "practice" | "code_defense" | "free_explore";
-		graphContext?: { propositions: { id: string; name: string; statement: string }[] };
-		learningContext?: { courseId: string; chapterId?: string; goal?: string };
-	}) => {
-		const t = opts.title.trim();
-		if (!t || startingRef.current) return;
-		if (!configured || zeroKeys) {
+	/* FINISH DICTATION FIRST (owner, 2026-10-01): Enter may arrive while a
+	 * run is live with the topic still deferred in the run's buffer — stop
+	 * the run, let the last finals land, THEN read the REF mirror (not the
+	 * state closure) and run. Applies before the setup/key guards too, so
+	 * an intercepted draft is the complete one. */
+	const start = (captureImages?: CaptureClipboardSubmission) => {
+		if (!dictation.active) {
+			void begin(captureImages);
+			return;
+		}
+		// The recorder displays its error; do not start a session with a partial draft.
+		void dictation.finish().then(() => begin(captureImages), () => {});
+	};
+	const begin = async (captureImages?: CaptureClipboardSubmission) => {
+		if (startingRef.current) return;
+		const t = topicRef.current.trim();
+		const files = captureImages?.().files ?? [];
+		if (!t && !files.length) return;
+		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
+		// stays in the textarea; the learner sends it after Save).
+		if (!configured) {
 			setSetupOpen(true);
 			return;
 		}
-		const kind = opts.kind ?? "teach";
-		if (creationModelUnavailable(catalog, kind)) {
-			openModelPicker();
+		// The pre-send KEY guards (owner interlude, no-orphan-chats): the
+		// models case guards BEFORE creation; the key cases must too — a
+		// refused first send would otherwise leave an orphan error-shell
+		// chat in the sidebar (the 503 lands only after POST /api/chats
+		// already created the record). Zero providers opens connection setup;
+		// an unavailable selection with another provider opens its ordinary
+		// picker. The server's admission gate remains the belt.
+		if (zeroKeys) {
+			setSetupOpen(true);
 			return;
 		}
-		startingRef.current = true;
+		const strong = catalog?.slots.strong?.model;
+		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+			openModelPicker();
+			return; // Preserve the draft and never create an orphan session.
+		}
+		const start = new AbortController();
+		startingRef.current = start;
+		setBusy(true);
 		setStartError(false);
 		try {
-			const payload = {
+			// The map context (owner, 2026-10-04): picks in EITHER mode ride
+			// the CREATION as graphContext — the server writes a
+			// graph-context marker as message[0] (a separate custom message
+			// before the learner's first user message, propositions + the
+			// chains among them); the prompt stays the learner's own words.
+			const target = await starterRef.current.start({
 				title: t,
-				...(opts.kind ? { kind: opts.kind } : {}),
-				...(opts.graphContext && opts.graphContext.propositions.length > 0
-					? { graphContext: opts.graphContext }
-					: {}),
-				...(opts.learningContext ? { learningContext: opts.learningContext } : {}),
-			};
-			const target = await starterRef.current.start(
-				payload as Parameters<SessionStarter["start"]>[0],
-				fetch,
-				creationModelIdentity(catalog, kind),
-			);
+				...(mode === "practice" ? { kind: "practice" } : {}),
+				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
+			}, fetch, JSON.stringify(catalog?.slots.strong), files, start.signal);
+			start.signal.throwIfAborted();
 			router.push(target);
 		} catch {
-			startingRef.current = false;
-			setStartError(true);
+			startingRef.current = null;
+			setBusy(false);
+			if (!start.signal.aborted) setStartError(true);
 		}
 	};
-
-	const startQueueItem = (item: QueueItem) => {
-		const payload = queueItemLaunchPayload(item);
-		if (!item.activityRef) {
-			void launchSession({
-				title: payload.title,
-				...(payload.kind ? { kind: payload.kind } : {}),
-				graphContext: payload.graphContext,
-				...(payload.learningContext ? { learningContext: payload.learningContext } : {}),
-			});
-			return;
-		}
-		if (startingRef.current) return;
-		if (!configured || zeroKeys) {
-			setSetupOpen(true);
-			return;
-		}
-		const kind = payload.kind === "practice" ? "practice" : "teach";
-		if (creationModelUnavailable(catalog, kind)) {
-			openModelPicker();
-			return;
-		}
-		startingRef.current = true;
-		setStartError(false);
-		setActivityNotice(null);
-		void fetch("/api/queue/start", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ activityRef: item.activityRef }),
-		})
-			.then(async (response) => {
-				const data = (await response.json().catch(() => ({}))) as {
-					status?: string;
-					chatId?: string;
-					title?: string;
-					openingPrompt?: string;
-					message?: string;
-				};
-				if (
-					(data.status === "started" || data.status === "resumed") &&
-					typeof data.chatId === "string" &&
-					/^[A-Za-z0-9_-]+$/.test(data.chatId)
-				) {
-					if (
-						!stashOpeningPrompt(
-							data.chatId,
-							data.openingPrompt ?? data.title ?? payload.title,
-						)
-					) {
-						throw new Error("opening prompt");
-					}
-					router.push(`/chat/${data.chatId}`);
-					return;
-				}
-				startingRef.current = false;
-				const message =
-					typeof data.message === "string" && data.message.trim()
-						? data.message
-						: OPENING_PROMPT_FAILURE;
-				if (data.status === "unavailable" || !response.ok) {
-					setActivityNotice(message);
-				} else {
-					setActivityNotice(message);
-				}
-				void fetchQueue(undefined, true).catch(() => {});
-			})
-			.catch(() => {
-				startingRef.current = false;
-				setStartError(true);
-			});
-	};
-	const startCodeDefense = async (summary: CodeDefenseSummary) => {
-		setCodeDefenseNotice(null);
-		try {
-			const bodyPayload = {
-				...(summary.latestSnapshotId ? { snapshotId: summary.latestSnapshotId } : {}),
-				...(summary.projects[0]?.projectId
-					? { projectId: summary.projects[0].projectId }
-					: {}),
-			};
-			const res = await fetch("/api/local-projects/defend", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(bodyPayload),
-			});
-			if (res.ok) {
-				const data = (await res.json()) as {
-					chatId?: string;
-					chat?: { id?: string };
-					id?: string;
-				};
-				const targetId = data.chatId ?? data.chat?.id ?? data.id;
-				if (typeof targetId === "string" && targetId) {
-					router.push(`/chat/${targetId}`);
-					return;
-				}
-			}
-		} catch {
-			/* Fallback to sidecar session launch if local-project defend route fails */
-		}
-		setCodeDefenseNotice("No local snapshot found — launching sidecar Code Defense session.");
-		const projectNames = summary.projects.map((p) => p.name).join(", ");
-		await launchSession({
-			title: `Code Defense: ${projectNames || "Recent local project changes"}`,
-			kind: "code_defense",
-		});
-	};
-
-	const openQuickAsk = () => {
-		window.dispatchEvent(
-			new CustomEvent("lh:open-command-palette", { detail: { mode: "ask" } }),
-		);
-	};
-
-	const openDiagnosticSession = useCallback(
-		(session: { chatId: string; title?: string; openingPrompt?: string }) => {
-			if (session.openingPrompt) {
-				if (!stashOpeningPrompt(session.chatId, session.openingPrompt, false)) {
-					setActivityNotice(OPENING_PROMPT_FAILURE);
-					return;
-				}
-			}
-			router.push(`/chat/${session.chatId}`);
-		},
-		[router],
-	);
 
 	return (
 		<div ref={frameRef} data-page-frame="" className="flex h-dvh min-w-0">
-			<div className="relative flex min-w-0 flex-1 flex-col">
-				<PageHeader
-					style={chromeStyle}
-					title="Today"
-					actions={
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							data-testid="today-queue-adjust-schedule"
-							onClick={() => setNegotiateOpen(true)}
-						>
-							<CalendarClockIcon className="size-3.5" />
-							Negotiate schedule
-						</Button>
-					}
-					companionReveal={<RightPanelRevealButton target={surfaceTarget} />}
-				/>
+			<div className="relative min-w-0 flex-1">
+			{/* Window-drag strip (merged chrome, owner 2026-09-17): a dedicated
+			    mask element, deliberately FIRST in the DOM. Electron's app-region
+			    mask resolves by DOM order — a no-drag element subtracts only drag
+			    regions that came EARLIER in the tree — not by z-index, so the
+			    header's old inline drag region (after <main>) re-added itself over
+			    the graph chrome row's carve-out and the buttons dragged the window.
+			    Placed first, every carved control (chrome row, node detail card,
+			    the toggle) comes later and subtracts correctly. Pure mask: it
+			    never needs to receive events — the mask routes the pixels. */}
+			<div className="lh-drag absolute inset-x-0 top-0 h-13" aria-hidden="true" />
 
-			<div ref={bodyRef} data-page-main-body="" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-				<main className="min-h-0 flex-1 overflow-y-auto">
-					{(!configured || zeroKeys) && (queueSnapshot?.items.length ?? 0) > 0 && (
-						<div className="mx-auto w-full max-w-[1240px] px-6 pt-5 sm:px-8">
-							<div className="flex items-center gap-3 rounded-card border border-warning-border bg-warning-subtle px-4 py-2.5">
-								<p className="flex min-w-0 flex-1 items-center gap-2 text-sm text-ink-secondary">
-									{zeroKeys ? (
-										<KeyRoundIcon className="size-4 shrink-0 text-warning-fg" strokeWidth={1.6} />
-									) : (
-										<SparklesIcon className="size-4 shrink-0 text-accent-ink" strokeWidth={1.6} />
-									)}
-									<span className="truncate">
-										{zeroKeys
-											? "Connect an AI provider key to unlock tutoring, drills and code defense."
-											: "Finish assigning your strong, cheap and vision model slots."}
-									</span>
-								</p>
-								<Button type="button" size="sm" variant="outline" data-testid="setup-cta" onClick={() => setSetupOpen(true)}>
-									{zeroKeys ? "Add a provider key" : "Set up models"}
-								</Button>
+			{/* The main view — full-bleed (owner, graph-view round 1): no
+			    padding on any side; it runs from the sidebar to the right edge
+			    and from the bottom to the top, under everything else. With
+			    rendering OFF (graph.rendering, owner 2026-10-06) it is the
+			    MINIMAL HOME — a quiet knowledge-base summary + the graph
+			    chrome's survivors; data, extraction, and the pick flow are
+			    untouched, and the chain table stays behind its button. */}
+			<div ref={bodyRef} data-page-main-body="" className="absolute inset-0 flex">
+			<div className="relative min-w-0 flex-1">
+			<main className="absolute inset-0">
+				{rendering ? (
+					<GraphView
+						folderFilterSlot={folderFilterSlot}
+						chainSelectOpen={chainSelectOpen}
+						practiceSelection={pickedIds}
+						onPracticeSelectionChange={setPracticeProps}
+						onChainSelectClose={() => setChainSelectOpen(false)}
+					/>
+				) : (
+					<MinimalHome
+						chainSelectOpen={chainSelectOpen}
+						practiceSelection={pickedIds}
+						onPracticeSelectionChange={setPracticeProps}
+						onChainSelectClose={() => setChainSelectOpen(false)}
+					/>
+				)}
+			</main>
+
+			{/* New session — same floating blob as the chat composer, docked
+			    OVER the graph (no gradient: the graph runs clean under it to the
+			    bottom edge). Matches chat.tsx's DOCK geometry (max-w-[46rem]
+			    px-4) so nothing shifts when a session starts (owner). */}
+			<div className="pointer-events-none absolute inset-x-0 bottom-0 pb-5">
+				<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-4">
+					{/* The pick bar (owner vision, 2026-10-04): the chain
+					    table's selection is PERSISTENT — picked
+					    propositions show here as a count + Clear in EITHER
+					    mode (it survives mode switches; only a practice
+					    send consumes it). Practice mode with nothing picked
+					    shows the pick HINT so the affordance is discoverable;
+					    teaching mode with nothing picked renders nothing. */}
+					<ComposerActions
+						picker={(practiceProps.length > 0 || mode === "practice") && (
+							<NodePickerControl
+								count={practiceProps.length}
+								onOpen={() => setChainSelectOpen(true)}
+								onClear={() => setPracticeProps([])}
+							/>
+						)}
+						setup={zeroKeys ? (
+							<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
+						) : (
+							!configured && (
+								<button
+									type="button"
+									data-testid="setup-cta"
+									onClick={() => setSetupOpen(true)}
+									className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
+								>
+									Set up your models
+								</button>
+							)
+						)}
+					/>
+					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+					<div data-attachment-composer="" className="rounded-2xl border bg-card shadow-lg">
+						<Composer
+							inputRef={topicInputRef}
+							value={topic}
+							onChange={(value) => {
+								topicRef.current = value;
+								setTopic(value);
+							}}
+							onSend={start}
+							onStop={() => {}}
+							busy={false}
+							starting={busy}
+							canSend={!!topic.trim() || dictation.active}
+							sendLabel="Start session"
+							onEscape={dictation.active ? dictation.cancel : undefined}
+							placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+							autoFocus
+						/>
+					</div>
+					{/* Same as the chat view's under-composer stats bar (owner) — no
+					    session yet, so the LEFT side renders nothing (wave 7 sweep)
+					    while the RIGHT keeps the strong-slot control (fix wave: the
+					    pills write /api/settings/models). */}
+					<StatsBar
+						dictationSlot={<DictationBar dictation={dictation} disabled={busy} />}
+						turns={[] as TurnUsage[]}
+						leadingSlot={
+							<div className="flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="home-mode-switch">
+								{(["teach", "practice"] as const).map((m) => (
+									<button
+										key={m}
+										type="button"
+										data-testid={`home-mode-${m}`}
+										onClick={() => setMode(m)}
+										className={
+											"flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors " +
+											(mode === m
+												? "bg-accent text-foreground"
+												: "text-muted-foreground hover:text-foreground")
+										}
+									>
+										{m === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" /> : null}
+										{m === "teach" ? "Teach" : "Practice"}
+									</button>
+								))}
 							</div>
-						</div>
-					)}
-
-					{(codeDefenseNotice || startError || activityNotice) && (
-						<div className="mx-auto flex w-full max-w-[1240px] flex-col gap-2 px-6 pt-4 sm:px-8">
-							{activityNotice && (
-								<p
-									role="status"
-									className="rounded-card border border-border bg-card px-4 py-2.5 text-xs text-muted-foreground"
-								>
-									{activityNotice}
-								</p>
-							)}
-							{codeDefenseNotice && (
-								<p
-									role="status"
-									className="border-l-2 border-border-strong bg-card px-4 py-2.5 text-xs text-ink-secondary"
-								>
-									{codeDefenseNotice}
-								</p>
-							)}
-							{startError && (
-								<p
-									role="alert"
-									className="rounded-card border border-danger-border bg-danger-subtle px-4 py-2.5 text-sm text-danger-fg"
-								>
-									{OPENING_PROMPT_FAILURE}
-								</p>
-							)}
-						</div>
-					)}
-
-					<WholeCourseDiagnostic
-						configured={configured && !zeroKeys}
-						onOpenSetup={() => setSetupOpen(true)}
-						onOpenSession={openDiagnosticSession}
+						}
 					/>
-
-					<TodayQueueHome
-						queue={queueSnapshot}
-						onStartItem={startQueueItem}
-						onOpenNegotiate={() => setNegotiateOpen(true)}
-						onFreeQuestion={openQuickAsk}
-						onStartCodeDefense={(summary) => void startCodeDefense(summary)}
-						onQueueUpdated={(next) => setQueueSnapshot(next)}
-						onRefreshQueue={reloadQueue}
-						onEnergyChange={fetchQueueForEnergy}
-						configured={configured && !zeroKeys}
-						onOpenSetup={() => setSetupOpen(true)}
-						hasCourses={Object.keys(queueSnapshot?.courseTitles ?? {}).length > 0}
-						showScheduleAction={false}
-						showQuickAskAction={false}
-						refreshOnFocusVisibility={false}
-						refreshOnSignals={false}
-						rolloverState={rollover.stale ? rollover.status : "idle"}
-						rolloverError={rollover.error}
-						onRetryRollover={rollover.retry}
-					/>
-
-					<ModelEffectivenessPanel />
-				</main>
-				<SurfaceRegion target={surfaceTarget} />
+				</div>
 			</div>
 
-			<ScheduleNegotiateDrawer
-				open={negotiateOpen}
-				onClose={() => setNegotiateOpen(false)}
-				onApplied={() => {
-					void fetchQueue(undefined, true);
-				}}
-			/>
+			{/* Match the header's geometry and paint order over the composer,
+			    without raising the trigger above native graph overlays. */}
+			{rendering && (
+				<div className={TOP_ROW}>
+					<SidebarToggleSpacer />
+					<div ref={setFolderFilterSlot} data-testid="graph-folder-filter-slot" className="pointer-events-auto empty:hidden" />
+				</div>
+			)}
+			</div>
+			<SurfaceRegion target={surfaceTarget} />
+			</div>
+			{/* Floating host chrome stays outside page-content coverage, after
+			    the region at the same owned-surface rank. The drag mask remains
+			    first so later controls retain their Electron no-drag carve-outs. */}
+			<header style={chromeStyle} className={TOP_ROW}>
+				<div className="pointer-events-auto contents">
+					<SidebarToggle />
+				</div>
+				<RightPanelRevealButton target={surfaceTarget} floating />
+			</header>
+			</div>
+			<RightPanelRegion regionRef={panelRef} />
 
+			{/* First-run setup (unconfigured): the CTA's target and the send
+			    interception's landing surface — stage 1 is the self-contained
+			    first-key screen (zero-keys wave); Save never sends — the
+			    draft stays for the learner to send (owner 2026-10-09). */}
 			<SetupDialog
 				open={setupOpen}
 				onClose={() => setSetupOpen(false)}
 				onDone={() => {
 					setSetupOpen(false);
+					// Save only saves: the draft waits in the composer.
 				}}
-			/>
-			</div>
-			<RightPanelRegion regionRef={panelRef} />
+				/>
 		</div>
 	);
+}
+
+/** Top-level shell seam: Dtudy renders its Today Focus Brief Home. */
+export function Home(props: Parameters<typeof DtudyHome>[0]) {
+	return <DtudyHome {...props} />;
 }

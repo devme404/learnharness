@@ -265,7 +265,7 @@ test("the host content root reports the real main column and clears on unmount",
 });
 
 test("production AppShell places the sidebar outside its content-only drop zone", () => {
-	const source = readFileSync(new URL("../components/sidebar.tsx", import.meta.url), "utf8");
+	const source = readFileSync(new URL("../components/harness/dtudy-sidebar.tsx", import.meta.url), "utf8");
 	const shell = source.slice(source.indexOf("export function AppShell("));
 	assert.match(shell, /<AppSidebar\s*\/>\s*<FilePathDropZone\b[^>]*>\{children\}<\/FilePathDropZone>/);
 	assert.doesNotMatch(shell, /<FilePathDropZone\b[^>]*>[\s\S]*<AppSidebar/);
