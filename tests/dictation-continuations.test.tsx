@@ -105,7 +105,7 @@ async function type(text: string, selector?: string) {
 function expectFailure() {
 	const failed = document.querySelector<HTMLElement>(`[aria-label="Dictation failed: ${error}"]`);
 	assert.ok(failed);
-	assert.ok(failed.className.includes("text-danger-fg"), "failed dictation uses the fork danger token");
+	assert.ok(failed.className.includes("text-muted-foreground"), "failed dictation keeps the upstream muted button style");
 }
 async function submitForm(button: HTMLButtonElement) {
 	assert.equal(button.disabled, false);

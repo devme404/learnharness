@@ -37,7 +37,7 @@ export function PageSurfaceFrame({ background = "dimmed", zIndex, cornerClose, c
 	const close = cornerClose && <HostCloseButton onClick={cornerClose.onClose} data-testid={cornerClose.testId}
 		data-page-surface-corner-close="" title={cornerClose.title} className="absolute right-2 top-2 z-10 transition-colors" />;
 	return <div {...props} data-page-surface-frame="" className={cn("pointer-events-auto absolute inset-0 z-40 flex min-h-0 flex-col",
-		background === "opaque" ? "bg-background" : "bg-surface-canvas/80", className)}
+		background === "opaque" ? "bg-background" : "bg-background/80 backdrop-blur-sm", className)}
 		style={zIndex === undefined ? undefined : { zIndex }}
 		onClick={closeOnBackdrop && cornerClose ? event => { if (event.target === event.currentTarget) cornerClose.onClose(); } : undefined}>
 		{children}

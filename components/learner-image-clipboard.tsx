@@ -37,13 +37,13 @@ function ClipboardThumbnail({ image, label, remove }: { image: ClipboardImage; l
 	}, [image.file]);
 	// eslint-disable-next-line @next/next/no-img-element -- An unsent local object URL is only available in this browser.
 	const thumbnail = url && <img src={url} alt={label} className="size-full object-contain" draggable={false} />;
-	return <li className="relative h-16 w-20 shrink-0 overflow-hidden rounded-control border bg-background">
+	return <li className="relative h-16 w-20 shrink-0 overflow-hidden rounded-lg border bg-background">
 		{preview ? <button type="button" className="block size-full cursor-zoom-in" aria-label={`Preview ${label}`} onClick={event => {
 			const image = event.currentTarget.querySelector("img");
 			if (image?.naturalWidth && image.naturalHeight) preview({ src: url, width: image.naturalWidth, height: image.naturalHeight });
 		}}>{thumbnail}</button> : thumbnail}
 		<button type="button" aria-label={`Remove ${label}`} onClick={remove}
-			className="absolute top-0.5 right-0.5 grid size-6 place-items-center rounded-control border bg-card hover:bg-accent">
+			className="absolute top-0.5 right-0.5 grid size-6 place-items-center rounded-md border bg-card hover:bg-accent">
 			<XIcon className="size-3.5" aria-hidden="true" />
 		</button>
 	</li>;

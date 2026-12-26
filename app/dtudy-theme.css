@@ -1,0 +1,443 @@
+/*
+ * Dtudy theme overrides — isolated from the upstream LearnHarness stylesheet.
+ *
+ * app/globals.css stays verbatim upstream (UP 99b94760) plus a single
+ * `@import "./dtudy-theme.css";` at the end, so this file cascades AFTER the
+ * upstream theme/base rules and restores every Dtudy design-system v2 override:
+ * palette, type/font contracts, semantic layer, shell geometry, and the
+ * Dtudy-only ledger/canvas utilities.
+ */
+
+/* Focus visibility (Dtudy design system v2): restore a real focus ring while
+   keeping text-entry and sidebar-rail behaviour consistent. */
+
+*:focus {
+	outline: none;
+}
+:focus-visible {
+	outline: 2px solid color-mix(in oklab, var(--lh-accent) 82%, transparent);
+	outline-offset: 2px;
+}
+/* Sidebar controls sit inside an overflow-hidden rail: keep the ring whole. */
+[data-testid="app-sidebar"] :focus-visible {
+	outline-offset: -2px;
+}
+input:focus-visible,
+textarea:focus-visible,
+[contenteditable]:focus-visible {
+	outline: none;
+}
+@media (forced-colors: active) {
+	:focus-visible {
+		outline-color: Highlight;
+	}
+}
+
+/* Design system v2 palette: :root is the LIGHT default (Warm Paper), .dark is
+   the dark default (Warm Charcoal). Both must equal themeVars() in
+   src/core/themes.ts. */
+
+:root {
+	color-scheme: light;
+	--radius: 8px;
+	--background: #fafaf8;
+	--foreground: #1c1b18;
+	--card: #f4f3ef;
+	--card-foreground: #1c1b18;
+	--popover: #f4f3ef;
+	--popover-foreground: #1c1b18;
+	--primary: #1c1b18;
+	--primary-foreground: #fafaf8;
+	--secondary: #f4f3ef;
+	--secondary-foreground: #1c1b18;
+	--muted: #f4f3ef;
+	--muted-foreground: #6b685f;
+	--accent: #e6e5e1;
+	--accent-foreground: #1c1b18;
+	--destructive: #c4454d;
+	--border: #e5e3dc;
+	--input: #e5e3dc;
+	--ring: #3b5b8c;
+	/* The theme accent (rings, toggles, the selected theme card). The
+	   shadcn --accent above is the HOVER surface, not this. */
+	--lh-accent: #3b5b8c;
+	/* The strong line ink: plan-map outlines, callout borders, the LH mark. */
+	--lh-line-strong: #1c1b18;
+	/* Emphasis inks default to the REGULAR TEXT COLOR (owner ruling,
+	   appearance wave 2026-09-26); themes give them their own colors. */
+	--lh-ink-strong: #0e0d0b;
+	--lh-ink-italic: #4a4740;
+	--lh-ink-code: #35507a;
+	/* Status inks (text-error, bg-success/15, border-warning/40, …). */
+	--lh-error: #c4454d;
+	--lh-success: #2e7d5b;
+	--lh-warning: #b8731e;
+	/* THE READING SIZE = the ladder's 16px rung. Can't be var()-linked:
+	   @theme inline inlines literals into utilities without emitting
+	   runtime vars — so this is the one documented duplication:
+	   change one, change both. */
+	--lh-prose-size: 16px;
+	--lh-prose-leading: 1.65;
+	/* Markdown heading weight (appearance settings). 650 = the semibold
+	   rung: clarified from the old 900 Black cut by the redesign — body
+	   headings should separate by weight, not shout. */
+	--lh-heading-weight: 650;
+	/* Chat diagrams (Pele): bind to house tokens so dark, light, and custom
+	   themes cascade into SVGs without re-rendering. */
+	--pele-bg: var(--background);
+	--pele-fg: var(--foreground);
+	--pele-muted: var(--muted-foreground);
+	--pele-line: var(--lh-line-strong);
+	--pele-surface: var(--card);
+	--pele-surface-alt: var(--accent);
+	--pele-border: var(--border);
+	--pele-accent: var(--lh-accent);
+	--pele-font: var(--font-prose);
+	--pele-font-mono: var(--font-mono);
+	--pele-radius: var(--radius);
+}
+
+
+/* Warm Charcoal — the dark default. */
+.dark {
+	color-scheme: dark;
+	--background: #141413;
+	--foreground: #eceae4;
+	--card: #1c1b19;
+	--card-foreground: #eceae4;
+	--popover: #1c1b19;
+	--popover-foreground: #eceae4;
+	--primary: #eceae4;
+	--primary-foreground: #141413;
+	--secondary: #1c1b19;
+	--secondary-foreground: #eceae4;
+	--muted: #1c1b19;
+	--muted-foreground: #9a968c;
+	--accent: #2a2927;
+	--accent-foreground: #eceae4;
+	--destructive: #e56b73;
+	--border: #2c2a27;
+	--input: #2c2a27;
+	--ring: #7d9ce0;
+	--lh-accent: #7d9ce0;
+	--lh-line-strong: #eceae4;
+	--lh-ink-strong: #fbfaf6;
+	--lh-ink-italic: #c7c2b7;
+	--lh-ink-code: #9fbbea;
+	--lh-error: #e56b73;
+	--lh-success: #4bb584;
+	--lh-warning: #e09f42;
+}
+
+
+/* Dtudy @theme inline overrides: Inter UI face + CJK pairing and the v2 type
+   ladder (12/13/14/16/20/24/30px with their line-heights). */
+
+@theme inline {
+	/* Chrome/code = JetBrains Mono; sans surfaces follow the reading font
+	   (Source Sans 3 by default). The loading-face variables attach in
+	   app/layout.tsx. Keep the sans alias pointed at the RUNTIME prose token,
+	   not the loading face, so font-sans also honors Appearance changes. */
+	/* The single UI face plus the platform CJK pairing (design system v2):
+	   Inter has no Chinese glyphs, so a mixed title otherwise falls to a
+	   random system face and its baseline/weight break. Order follows the
+	   OS families first, then the open Noto cut. */
+	--font-ui: var(--font-inter), "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", ui-sans-serif, system-ui, -apple-system, sans-serif;
+	--font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+	--font-sans: var(--font-ui);
+	/* The modular type ladder — each size carries its own line-height.
+	   Component sizes must pull from this ladder. (owner, typography
+	   round 4: the 10px rung is merged into 11 — one pixel apart was a
+	   distinction with no visible difference, and 10px sits at the mono
+	   legibility floor; quiet labels get their quiet from color +
+	   tracking, not a notch of size. Reading prose = the 16px rung via
+	   --lh-prose-size.) */
+	/* --font-prose and --font-title live in the NON-inline @theme below:
+	   their utilities must read the runtime variables, not bake in the
+	   defaults and bypass the Appearance reading-font/serif overrides. */
+	--text-xs: 12px;
+	--text-xs--line-height: 1.4;
+	--text-sm: 13px;
+	--text-sm--line-height: 1.45;
+	--text-base: 14px;
+	--text-base--line-height: 1.5;
+	--text-lg: 16px;
+	--text-lg--line-height: 1.6;
+	--text-xl: 20px;
+	--text-xl--line-height: 1.4;
+	--text-2xl: 24px;
+	--text-2xl--line-height: 1.3;
+	--text-3xl: 30px;
+	--text-3xl--line-height: 1.25;
+	/* Radii ladder — 4/8/12/16 multiples of the 4px base. */
+	--radius-sm: 4px;
+	--radius-md: 8px;
+	--radius-lg: 12px;
+	--radius-xl: 16px;
+	--radius: 8px;
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-destructive: var(--destructive);
+	--color-border: var(--border);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+	--color-line-strong: var(--lh-line-strong);
+	--color-error: var(--lh-error);
+	--color-success: var(--lh-success);
+	--color-warning: var(--lh-warning);
+}
+
+
+/* ─────────────────────────────────────────────────────────────────────────
+   DESIGN SYSTEM v2 — semantic layer (derives from the theme vars above).
+   ───────────────────────────────────────────────────────────────────────── */
+
+:root,
+.lh-theme {
+	/* Surfaces: canvas → subtle (rails, wells) → elevated (cards) → states.
+	   The theme's `surface` IS the rail/well tone (Warm Paper #F4F3EF);
+	   elevated cards sit one step above it — white on a light page, a
+	   faint foreground mix on a dark one (see .dark below). */
+	--surface-canvas: var(--background);
+	--surface-subtle: var(--card);
+	--surface-elevated: #ffffff;
+	--surface-hover: var(--accent);
+	--surface-active: color-mix(in oklab, var(--accent) 62%, var(--foreground));
+
+	/* Ink: three ranks plus the ink that lands ON a solid accent. */
+	--ink-primary: var(--foreground);
+	--ink-secondary: var(--muted-foreground);
+	--ink-tertiary: color-mix(in oklab, var(--muted-foreground) 72%, var(--background));
+	--ink-on-accent: #ffffff;
+
+	/* Borders: quiet rule, structural rule, emphatic rule. */
+	--border-default: var(--border);
+	--border-subtle: color-mix(in oklab, var(--border) 82%, transparent);
+	--border-strong: color-mix(in oklab, var(--border) 55%, var(--foreground));
+
+	/* Accent family — the one sintered color the design leans on. */
+	--accent-solid: var(--lh-accent);
+	--accent-subtle: color-mix(in oklab, var(--lh-accent) 12%, transparent);
+	--accent-border: color-mix(in oklab, var(--lh-accent) 42%, transparent);
+	--accent-ink: var(--lh-accent);
+
+	/* Status family: fg ink, tinted surface, hairline border. */
+	--success-fg: var(--lh-success);
+	--success-subtle: color-mix(in oklab, var(--lh-success) 13%, transparent);
+	--success-border: color-mix(in oklab, var(--lh-success) 38%, transparent);
+	--warning-fg: var(--lh-warning);
+	--warning-subtle: color-mix(in oklab, var(--lh-warning) 14%, transparent);
+	--warning-border: color-mix(in oklab, var(--lh-warning) 40%, transparent);
+	--danger-fg: var(--lh-error);
+	--danger-subtle: color-mix(in oklab, var(--lh-error) 12%, transparent);
+	--danger-border: color-mix(in oklab, var(--lh-error) 40%, transparent);
+	--info-fg: var(--lh-accent);
+	--info-subtle: color-mix(in oklab, var(--lh-accent) 12%, transparent);
+	--info-border: color-mix(in oklab, var(--lh-accent) 42%, transparent);
+
+	/* Shape and elevation: 3 radii, 3 elevations. In-page elements are flat. */
+	--lh-radius-control: 6px;
+	--lh-radius-card: 10px;
+	--lh-radius-overlay: 14px;
+	--shadow-card: 0 1px 2px rgb(28 27 24 / 0.04);
+	--shadow-popover: 0 1px 2px rgb(0 0 0 / 0.06), 0 6px 20px -8px rgb(0 0 0 / 0.18);
+	--shadow-dialog: 0 2px 6px rgb(0 0 0 / 0.08), 0 24px 60px -18px rgb(0 0 0 / 0.34);
+}
+
+/* On a dark page the solid accent is a LIGHT ink: text on it must be the
+   canvas, not white. (The light page's accent is deep, so white wins.) */
+.dark,
+.lh-theme-dark {
+	--ink-on-accent: var(--background);
+	/* Dark pages have no white card: lift the card face toward the text
+	   ink just enough to read as a separate plane. */
+	--surface-elevated: color-mix(in oklab, var(--card) 92%, var(--foreground));
+	/* A black drop shadow on a dark page reads as grime, so dark cards
+	   separate by surface lift plus the hairline only. */
+	--shadow-card: none;
+}
+
+@theme inline {
+	--color-surface-canvas: var(--surface-canvas);
+	--color-surface-subtle: var(--surface-subtle);
+	--color-surface-elevated: var(--surface-elevated);
+	--color-surface-hover: var(--surface-hover);
+	--color-surface-active: var(--surface-active);
+	--color-ink-primary: var(--ink-primary);
+	--color-ink-secondary: var(--ink-secondary);
+	--color-ink-tertiary: var(--ink-tertiary);
+	--color-ink-on-accent: var(--ink-on-accent);
+	--color-border-default: var(--border-default);
+	--color-border-subtle: var(--border-subtle);
+	--color-border-strong: var(--border-strong);
+	--color-accent-solid: var(--accent-solid);
+	--color-accent-subtle: var(--accent-subtle);
+	--color-accent-border: var(--accent-border);
+	--color-accent-ink: var(--accent-ink);
+	--color-success-fg: var(--success-fg);
+	--color-success-subtle: var(--success-subtle);
+	--color-success-border: var(--success-border);
+	--color-warning-fg: var(--warning-fg);
+	--color-warning-subtle: var(--warning-subtle);
+	--color-warning-border: var(--warning-border);
+	--color-danger-fg: var(--danger-fg);
+	--color-danger-subtle: var(--danger-subtle);
+	--color-danger-border: var(--danger-border);
+	--radius-control: var(--lh-radius-control);
+	--radius-card: var(--lh-radius-card);
+	--radius-overlay: var(--lh-radius-overlay);
+	--color-info-fg: var(--info-fg);
+	--color-info-subtle: var(--info-subtle);
+	--color-info-border: var(--info-border);
+}
+
+
+/* The default rule color lives in @layer base so utilities win; the upstream
+   unlayered `* { border-color: ... }` is neutralised by the revert-layer rule
+   at the end of this file. */
+
+@layer base {
+	* {
+		border-color: var(--color-border);
+	}
+}
+
+/* Reading column (design system v2): transcript and composer share a 740px
+   axis; Appearance can narrow it, never widen it. */
+
+.lh-transcript-column {
+	/* Reading column (design system v2): the transcript and the composer
+	   share this exact 740px axis. The Appearance width slider can narrow
+	   it; nothing can widen it past the reading measure. Unset (the
+	   default) = 46.25rem = 740px. */
+	max-width: min(var(--lh-transcript-max, 46.25rem), 46.25rem);
+}
+
+
+/* Titles are UI text (design system v2): interface sans at 600. */
+
+/* Titles are UI text (design system v2): the interface sans at 600, never a
+   bundled serif. The class survives as the one title hook (headers, session
+   names, plugin views) so a future title-token change stays a one-liner. */
+.font-title {
+	font-family: var(--font-ui);
+	font-weight: 600;
+	letter-spacing: -0.011em;
+}
+
+
+/* Prose heading weight fallback matches the v2 650 rung. */
+
+.lh-prose :where(h1, h2, h3, h4, h5, h6, [data-lh-md-heading]) {
+	font-weight: var(--lh-heading-weight, 650);
+}
+
+
+/* Electron traffic-light clearance (Dtudy shell geometry). */
+
+.lh-electron[data-lh-platform="darwin"] .lh-rail-top-clearance {
+	height: calc(var(--lh-traffic-lights-height) / var(--lh-zoom));
+}
+.lh-electron[data-lh-platform="darwin"] .lh-lights-gutter {
+	padding-left: max(1rem, calc(var(--lh-traffic-lights-width) / var(--lh-zoom) - 3.5rem));
+}
+.lh-electron[data-lh-platform="darwin"] .lh-closed-toggle {
+	margin-left: max(0px, calc(var(--lh-traffic-lights-width) / var(--lh-zoom) - 3.5rem));
+}
+
+
+/* Runtime font contracts: reading family + UI title family. */
+
+/* Runtime font contracts: Appearance overrides the reading family and,
+   independently, whether titles use serif or the reading family. Non-inline
+   utilities read these vars; Source Sans 3 remains the default/loading face. */
+@theme {
+	--font-prose: var(--font-sans3), "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+	--font-title: var(--font-ui);
+}
+
+
+/* Dtudy-only graph canvas floor + Study Ledger utilities. */
+
+/* The graph canvas floor (polish P5): a barely-there dot lattice that gives
+   the empty/near-empty canvas a plane without competing with the nodes. */
+.lh-canvas-grid {
+	background-image: radial-gradient(color-mix(in oklab, var(--border) 70%, transparent) 1px, transparent 1px);
+	background-size: 20px 20px;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   STUDY LEDGER (Dtudy renewal): a restrained marginal rule and small state
+   ticks derived from real state — never decoration. Everything paints from
+   the semantic layer so all themes and custom overrides follow.
+   ───────────────────────────────────────────────────────────────────────── */
+.lh-ledger-spine {
+	position: relative;
+}
+.lh-ledger-spine::before {
+	content: "";
+	position: absolute;
+	left: 5px;
+	top: 4px;
+	bottom: 4px;
+	width: 1px;
+	background: var(--border-subtle);
+	pointer-events: none;
+}
+.lh-ledger-tick {
+	display: inline-block;
+	flex: none;
+	width: 2px;
+	height: 14px;
+	border-radius: 999px;
+	background: var(--border-strong);
+}
+.lh-ledger-tick[data-tone="accent"] {
+	background: var(--accent-solid);
+}
+.lh-ledger-tick[data-tone="pending"],
+.lh-ledger-tick[data-tone="warning"] {
+	background: var(--warning-fg);
+}
+.lh-ledger-tick[data-tone="overdue"],
+.lh-ledger-tick[data-tone="danger"] {
+	background: var(--danger-fg);
+}
+.lh-ledger-tick[data-tone="done"],
+.lh-ledger-tick[data-tone="success"] {
+	background: var(--success-fg);
+}
+.lh-sidebar-nav[aria-current="page"] {
+	box-shadow: inset 2px 0 0 var(--accent-solid);
+}
+.lh-command-item[aria-selected="true"],
+.lh-command-item[data-selected="true"] {
+	box-shadow: inset 2px 0 0 var(--accent-solid);
+}
+@media (prefers-reduced-motion: reduce) {
+	.sidebar-motion {
+		transition: none;
+	}
+}
+
+
+/* Neutralise upstream's UNLAYERED `* { border-color: var(--color-border) }`
+   (which would outrank every Tailwind border utility). revert-layer in the
+   implicit outer layer rolls each element back to the highest cascade layer
+   that declares border-color: a border-* utility when present, else the base
+   layer's default rule above. */
+* {
+	border-color: revert-layer;
+}

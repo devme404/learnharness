@@ -1,100 +1,4 @@
 {
-	"components/abort-turn-dialog.tsx": {
-		"surface-alpha": 2
-	},
-	"components/activity-dock.tsx": {
-		"uppercase": 1,
-		"surface-alpha": 4
-	},
-	"components/ai-elements/reasoning.tsx": {
-		"uppercase": 1
-	},
-	"components/artifacts/demo-card.tsx": {
-		"font-mono": 1,
-		"uppercase": 2
-	},
-	"components/artifacts/dispatch-card.tsx": {
-		"uppercase": 3
-	},
-	"components/artifacts/image-card.tsx": {
-		"uppercase": 1
-	},
-	"components/artifacts/job-card.tsx": {
-		"uppercase": 3
-	},
-	"components/artifacts/live-tool-card.tsx": {
-		"font-mono": 1,
-		"uppercase": 1
-	},
-	"components/artifacts/plugin-worker-card.tsx": {
-		"font-mono": 1
-	},
-	"components/artifacts/probe-done-card.tsx": {
-		"uppercase": 2,
-		"surface-alpha": 3
-	},
-	"components/artifacts/steer-card.tsx": {
-		"uppercase": 3
-	},
-	"components/artifacts/tool-call-card.tsx": {
-		"font-mono": 3,
-		"uppercase": 4
-	},
-	"components/artifacts/visual-card.tsx": {
-		"uppercase": 2
-	},
-	"components/artifacts/worker-result-presentation.tsx": {
-		"surface-alpha": 2
-	},
-	"components/chain-table.tsx": {
-		"uppercase": 1,
-		"surface-alpha": 7
-	},
-	"components/compaction-divider.tsx": {
-		"uppercase": 1,
-		"surface-alpha": 4
-	},
-	"components/composer-actions.tsx": {
-		"surface-alpha": 1
-	},
-	"components/composer.tsx": {
-		"uppercase": 1
-	},
-	"components/delete-node-dialog.tsx": {
-		"font-mono": 2,
-		"surface-alpha": 2
-	},
-	"components/delete-session-dialog.tsx": {
-		"font-mono": 1,
-		"surface-alpha": 4
-	},
-	"components/delete-source-dialog.tsx": {
-		"font-mono": 1,
-		"surface-alpha": 2
-	},
-	"components/dev-preview/preview-courses.tsx": {
-		"uppercase": 1
-	},
-	"components/dev-preview/preview-session.tsx": {
-		"font-mono": 4
-	},
-	"components/dev-preview/preview-today.tsx": {
-		"uppercase": 1
-	},
-	"components/extraction-coverage.tsx": {
-		"uppercase": 1
-	},
-	"components/file-path-drop-zone.tsx": {
-		"shadow-sm": 1,
-		"surface-alpha": 1
-	},
-	"components/graph-context-card.tsx": {
-		"font-mono": 1,
-		"surface-alpha": 3
-	},
-	"components/graph-folder-filter.tsx": {
-		"uppercase": 1
-	},
 	"components/harness/local-projects-drawer.tsx": {
 		"font-mono": 7
 	},
@@ -116,144 +20,6 @@
 	"components/harness/sidecar-promote-card.tsx": {
 		"font-mono": 1
 	},
-	"components/keyboard-shortcuts.tsx": {
-		"font-mono": 2,
-		"uppercase": 2,
-		"surface-alpha": 3
-	},
-	"components/malformed-question.tsx": {
-		"surface-alpha": 1
-	},
-	"components/mermaid-error.tsx": {
-		"font-mono": 3
-	},
-	"components/minimal-home.tsx": {
-		"surface-alpha": 1
-	},
-	"components/phase-divider.tsx": {
-		"surface-alpha": 2
-	},
-	"components/plan-block.tsx": {
-		"surface-alpha": 1
-	},
-	"components/plugin-chrome.tsx": {
-		"uppercase": 1
-	},
-	"components/plugin-problem-submitted.tsx": {
-		"uppercase": 1
-	},
-	"components/plugin-question-dock.tsx": {
-		"uppercase": 1,
-		"surface-alpha": 1
-	},
-	"components/plugin-question-slots.tsx": {
-		"uppercase": 1
-	},
-	"components/plugin-ui-host.tsx": {
-		"surface-alpha": 1
-	},
-	"components/practice-cards.tsx": {
-		"font-mono": 6,
-		"uppercase": 4,
-		"surface-alpha": 2
-	},
-	"components/practice-dock.tsx": {
-		"uppercase": 2,
-		"surface-alpha": 2
-	},
-	"components/question-preview.tsx": {
-		"font-mono": 1
-	},
-	"components/queued-steers.tsx": {
-		"surface-alpha": 1
-	},
-	"components/reading-thinking.tsx": {
-		"uppercase": 1,
-		"surface-alpha": 2
-	},
-	"components/selection-toolbar.tsx": {
-		"shadow-md": 1
-	},
-	"components/session-overlay.tsx": {
-		"surface-alpha": 1
-	},
-	"components/settings/agent-section.tsx": {
-		"uppercase": 1,
-		"surface-alpha": 1
-	},
-	"components/settings/appearance-section.tsx": {
-		"uppercase": 3,
-		"surface-alpha": 1
-	},
-	"components/settings/community-plugin-browser.tsx": {
-		"surface-alpha": 1
-	},
-	"components/settings/connection-controls.tsx": {
-		"surface-alpha": 1
-	},
-	"components/settings/keyboard-section.tsx": {
-		"uppercase": 2,
-		"surface-alpha": 5
-	},
-	"components/settings/keys-section.tsx": {
-		"font-mono": 13,
-		"surface-alpha": 18
-	},
-	"components/settings/local-engine-section.tsx": {
-		"font-mono": 13,
-		"uppercase": 1,
-		"surface-alpha": 13
-	},
-	"components/settings/model-menu.tsx": {
-		"font-mono": 1
-	},
-	"components/settings/plugins-section.tsx": {
-		"uppercase": 2,
-		"surface-alpha": 3
-	},
-	"components/settings/prompt-segment-dialog.tsx": {
-		"surface-alpha": 1
-	},
-	"components/settings/prompt-segment-row.tsx": {
-		"surface-alpha": 1
-	},
-	"components/settings/prompt-text.tsx": {
-		"font-mono": 1
-	},
-	"components/settings/settings-dialog.tsx": {
-		"surface-alpha": 1
-	},
-	"components/settings/subscription-connections.tsx": {
-		"font-mono": 1
-	},
-	"components/setup-dialog.tsx": {
-		"font-mono": 1,
-		"surface-alpha": 4
-	},
-	"components/source-folder-tree.tsx": {
-		"shadow-md": 1,
-		"surface-alpha": 2
-	},
-	"components/startup-message.tsx": {
-		"surface-alpha": 1
-	},
-	"components/thinking-block.tsx": {
-		"uppercase": 1,
-		"surface-alpha": 1
-	},
-	"components/tree-presentation.tsx": {
-		"uppercase": 1,
-		"surface-alpha": 2
-	},
-	"components/ui/button-group.tsx": {
-		"shadow-xs": 1
-	},
-	"components/ui/primitives.tsx": {
-		"font-mono": 1
-	},
-	"components/ui/tooltip.tsx": {
-		"surface-alpha": 1
-	},
 	"components/workspace/code-defense-diff-pane.tsx": {
 		"font-mono": 7
 	},
@@ -271,5 +37,19 @@
 	},
 	"components/workspace/courses-outline-revise.tsx": {
 		"font-mono": 1
+	},
+	"components/settings/local-engine-section.tsx": {
+		"font-mono": 13,
+		"uppercase": 1,
+		"surface-alpha": 13
+	},
+	"components/dev-preview/preview-courses.tsx": {
+		"uppercase": 1
+	},
+	"components/dev-preview/preview-session.tsx": {
+		"font-mono": 4
+	},
+	"components/dev-preview/preview-today.tsx": {
+		"uppercase": 1
 	}
 }

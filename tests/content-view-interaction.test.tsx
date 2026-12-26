@@ -64,7 +64,7 @@ for (const kind of ["chains", "diagram", "plan"] as const) {
 		const frame = layer.rootRef.current!;
 		assert.equal(frame.hasAttribute("data-page-surface-frame"), true);
 		assert.match(frame.className, /absolute inset-0 z-40/);
-		assert.match(frame.className, /bg-surface-canvas\/80/); assert.doesNotMatch(frame.className, /backdrop-blur/);
+		assert.match(frame.className, /bg-background\/80/); assert.match(frame.className, /backdrop-blur-sm/);
 		assert.equal(frame.hasAttribute("aria-modal"), false);
 		assert.equal(frame.getAttribute("role"), kind === "chains" ? null : "region");
 		const sidebar = document.querySelector<HTMLElement>('[data-testid="sidebar"]')!;

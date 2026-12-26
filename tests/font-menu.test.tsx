@@ -133,15 +133,20 @@ describe("the appearance section's font control (thin SSR)", () => {
 	});
 });
 
+const themeCss = () =>
+	["app/globals.css", "app/dtudy-theme.css"]
+		.map((file) => fs.readFileSync(file, "utf-8"))
+		.join("\n");
+
 describe("the emphasis-ink factory ruling (globals.css)", () => {
 	it("the old emphasis hexes are GONE from the ink token declarations", () => {
-		const css = fs.readFileSync("app/globals.css", "utf-8");
+		const css = themeCss();
 		assert.ok(!css.includes("--lh-ink-strong: #ee928c"), "bold factory is not the old orange");
 		assert.ok(!css.includes("--lh-ink-italic: #6fa9d6"), "italic factory is not the old blue");
 	});
 
 	it("the Default theme's inks match DEFAULT_THEME (app/globals.css)", () => {
-		const css = fs.readFileSync("app/globals.css", "utf-8");
+		const css = themeCss();
 		assert.ok(css.includes(`--foreground: ${DEFAULT_THEME.colors.text};`), "factory text color");
 		assert.ok(css.includes(`--lh-ink-strong: ${DEFAULT_THEME.colors.bold};`), "bold ink matches DEFAULT_THEME");
 		assert.ok(css.includes(`--lh-ink-italic: ${DEFAULT_THEME.colors.italic};`), "italic ink matches DEFAULT_THEME");

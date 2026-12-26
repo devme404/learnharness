@@ -83,12 +83,12 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 			{entries.map((entry, index) => {
 				const selected = active === entry.id, reserve = selected || fit.reserveInactive;
 				return <div key={entry.id} role="presentation" hidden={!fit.visible.has(entry.id)} data-right-panel-tab-slot={entry.id}
-					className={`group relative h-9 min-w-0 max-w-48 shrink overflow-hidden rounded-control transition-colors ${selected ? "bg-accent/70 text-foreground hover:bg-accent" : "text-muted-foreground hover:bg-accent hover:text-foreground focus-within:bg-accent focus-within:text-foreground"}`}
+					className={`group relative h-9 min-w-0 max-w-48 shrink overflow-hidden rounded-md transition-colors ${selected ? "bg-accent/70 text-foreground hover:bg-accent" : "text-muted-foreground hover:bg-accent hover:text-foreground focus-within:bg-accent focus-within:text-foreground"}`}
 					style={{ minWidth: fit.minWidth }}>
 					<span aria-hidden="true" className={`invisible block whitespace-nowrap px-2 text-xs ${reserve ? "pr-8" : ""}`}>{entry.title}</span>
 					<button id={`${state.region.id}-tab-${entry.id}`} role="tab" aria-selected={selected} aria-controls={entry.root.id}
 						data-right-panel-tab={entry.id} tabIndex={selected ? 0 : -1} type="button" title={entry.title}
-						className={`absolute inset-0 flex min-w-0 items-center rounded-control px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 ${reserve ? "pr-8" : "group-hover:pr-8 group-focus-within:pr-8"}`}
+						className={`absolute inset-0 flex min-w-0 items-center rounded-md px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 ${reserve ? "pr-8" : "group-hover:pr-8 group-focus-within:pr-8"}`}
 						onClick={() => state.select(entry.id)} onKeyDown={event => {
 							const count = entries.length;
 							const next = event.key === "ArrowLeft" ? (index + count - 1) % count : event.key === "ArrowRight" ? (index + 1) % count : event.key === "Home" ? 0 : event.key === "End" ? count - 1 : -1;
@@ -96,7 +96,7 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 							event.preventDefault(); event.stopPropagation(); state.select(entries[next]!.id, true);
 						}}><span className="min-w-0 truncate">{entry.title}</span></button>
 					<button type="button" aria-label={labelForClose(entry)} title="Close" data-right-panel-tab-close={entry.id}
-						className={`absolute right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-control text-current transition-[opacity,background-color] hover:bg-muted-foreground/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${selected ? "" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"}`}
+						className={`absolute right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-current transition-[opacity,background-color] hover:bg-muted-foreground/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${selected ? "" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"}`}
 						onClick={entry.close}><X className="size-3.5" aria-hidden="true" /></button>
 				</div>;
 			})}
@@ -104,11 +104,11 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 		{fit.hidden.length > 0 && <>
 			<Button ref={more} type="button" size="icon" variant="ghost" data-right-panel-more="" aria-label="More right panel tabs" title="More right panel tabs"
 				aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><EllipsisIcon className="size-4" aria-hidden="true" /></Button>
-			{menuOpen && <MenuShell anchorRef={more} preferredSide="down" align="right" testid="right-panel-more-menu" menuClass="lh-no-drag w-64 rounded-card border border-border bg-popover p-1 shadow-[var(--shadow-popover)]"
+			{menuOpen && <MenuShell anchorRef={more} preferredSide="down" align="right" testid="right-panel-more-menu" menuClass="lh-no-drag w-64 rounded-xl border border-border bg-popover p-1 shadow-lg"
 				onClose={reason => { setMenuOpen(false); if (reason === "escape") more.current?.focus(); return "closed"; }}>
 				<div role="menu" aria-label="More right panel tabs">
 					{entries.filter(entry => !fit.visible.has(entry.id)).map(entry => <button key={entry.id} type="button" role="menuitem" title={entry.title}
-						className="flex w-full min-w-0 items-center rounded-control px-2 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						className="flex w-full min-w-0 items-center rounded-md px-2 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						onClick={() => { setMenuOpen(false); state.select(entry.id, true); }}><span className="min-w-0 truncate">{entry.title}</span></button>)}
 				</div>
 			</MenuShell>}

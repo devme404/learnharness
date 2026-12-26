@@ -6,7 +6,7 @@ import { AnchoredPopover } from "./anchored-popover";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { formatTokens } from "@/components/usage-format";
 import { Hint } from "@/components/ui/hint";
-import { timeAgo } from "@/components/sidebar-session-rows";
+import { timeAgo } from "@/components/sidebar";
 import { resolveSettings } from "@/src/core";
 
 /**
@@ -291,7 +291,7 @@ export function CoverageMenuBody({
 			{visibleError && (
 				<span
 					data-testid="ctx-coverage-error"
-					className="text-xs leading-snug text-destructive break-words"
+					className="text-[11px] leading-snug text-destructive break-words"
 				>
 					{visibleError}
 				</span>
@@ -301,7 +301,7 @@ export function CoverageMenuBody({
 				data-testid="ctx-extract"
 				onClick={onExtract}
 				disabled={busy || complete}
-				className="flex items-center justify-center rounded-card border px-2 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent"
+				className="flex items-center justify-center rounded-lg border px-2 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent"
 			>
 				{busy ? "Running" : "Extract"}
 			</button>
@@ -409,7 +409,7 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 			{open && (
 				<AnchoredPopover anchorRef={anchorRef} insideRef={rootRef} title="Extraction coverage" role="region"
 					followAnchor focus="none" gap={6} testid="coverage-ring-popover" onClose={() => { setOpen(false); return "closed"; }}
-					className="w-64 rounded-card border bg-card p-3 text-xs shadow-[var(--shadow-popover)]">
+					className="w-64 rounded-xl border bg-card p-3 text-xs shadow-xl">
 					<CoverageRingDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
 				</AnchoredPopover>
 			)}
@@ -493,7 +493,7 @@ export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: Sessio
 				{!coverage.running && coverage.lastError && (
 					<div
 						data-testid="coverage-ring-error"
-						className="mt-1 border-t pt-1.5 text-xs leading-snug text-destructive break-words"
+						className="mt-1 border-t pt-1.5 text-[11px] leading-snug text-destructive break-words"
 					>
 						{coverage.lastError}
 					</div>

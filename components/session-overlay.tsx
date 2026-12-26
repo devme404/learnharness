@@ -18,8 +18,8 @@ import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
  * below the top bar, right of the sidebar, where the transcript and dock
  * live), so the 60px drag bar stays sharp, visible, and draggable and the X
  * can never land in drag territory — the old `fixed inset-0` overlays put it
- * exactly there, which is what drove this redesign. Surface: 80% background
- * scrim (user-decided) — the transcript ghosts through while the focus owns
+ * exactly there, which is what drove this redesign. Surface: 80% background +
+ * blur (user-decided) — the transcript ghosts through while the focus owns
  * the session area.
  *
  * The chart source registers from wherever it lives in the transcript
@@ -309,7 +309,7 @@ export function MermaidOverlay({
 									type="button"
 									aria-label="Zoom out"
 									onClick={() => stepZoom(1 / 1.25)}
-									className="pointer-events-auto flex size-7 items-center justify-center rounded-control border border-border-subtle bg-surface-elevated text-ink-secondary transition-colors hover:bg-accent hover:text-foreground"
+									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 								>
 									<MinusIcon className="size-3.5" />
 								</button>
@@ -319,7 +319,7 @@ export function MermaidOverlay({
 									type="button"
 									aria-label={fitLabel}
 									onClick={fitView}
-									className="pointer-events-auto flex size-7 items-center justify-center rounded-control border border-border-subtle bg-surface-elevated text-ink-secondary transition-colors hover:bg-accent hover:text-foreground"
+									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 								>
 									<MaximizeIcon className="size-3.5" />
 								</button>
@@ -329,7 +329,7 @@ export function MermaidOverlay({
 									type="button"
 									aria-label="Zoom in"
 									onClick={() => stepZoom(1.25)}
-									className="pointer-events-auto flex size-7 items-center justify-center rounded-control border border-border-subtle bg-surface-elevated text-ink-secondary transition-colors hover:bg-accent hover:text-foreground"
+									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 								>
 									<PlusIcon className="size-3.5" />
 								</button>

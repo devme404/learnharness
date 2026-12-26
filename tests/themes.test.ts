@@ -83,7 +83,7 @@ describe("presets", () => {
 
 /** The declarations of the block opening with `selector {`. */
 function cssBlock(css: string, selector: string): Map<string, string> {
-	const start = css.indexOf(`${selector} {`);
+	const start = css.lastIndexOf(`${selector} {`);
 	assert.ok(start >= 0, `missing ${selector}`);
 	const body = css.slice(start, css.indexOf("}", start));
 	const out = new Map<string, string>();
@@ -92,8 +92,13 @@ function cssBlock(css: string, selector: string): Map<string, string> {
 }
 
 describe("themeVars — the adapter", () => {
+	const themeCss = () =>
+		["../app/globals.css", "../app/dtudy-theme.css"]
+			.map((file) => fs.readFileSync(new URL(file, import.meta.url), "utf8"))
+			.join("\n");
+
 	it("Warm Paper reproduces app/globals.css's :root literals exactly", () => {
-		const css = fs.readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+		const css = themeCss();
 		const block = cssBlock(css, ":root");
 		for (const [token, value] of Object.entries(themeVars(DEFAULT_THEME.colors, DEFAULT_THEME.mode))) {
 			assert.equal(block.get(token), value, token);
@@ -101,7 +106,7 @@ describe("themeVars — the adapter", () => {
 	});
 
 	it("Warm Charcoal reproduces app/globals.css's .dark literals exactly", () => {
-		const css = fs.readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+		const css = themeCss();
 		const charcoal = BUILTIN_THEMES.find((t) => t.id === "warm-charcoal")!;
 		const block = cssBlock(css, ".dark");
 		for (const [token, value] of Object.entries(themeVars(charcoal.colors, "dark"))) {

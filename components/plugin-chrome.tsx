@@ -8,7 +8,7 @@ import type { FrontendPlugin, RegisteredTopBarItem } from "@/components/plugin-m
 import { AnchoredPopover } from "./anchored-popover";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary, type SurfaceBoundary } from "./plugin-surface-targets";
 import { usePlugins } from "@/components/plugins";
-import { useSidebar } from "@/components/sidebar-context";
+import { useSidebar } from "@/components/sidebar";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { MenuShell } from "@/components/menu-shell";
 import { Hint } from "@/components/ui/hint";
@@ -83,8 +83,8 @@ function ActionButton({ item, context, captureContext, className, iconOnly = fal
 
 const SIDEBAR_CONTEXT = { placement: "sidebar", surface: "sidebar" } as const;
 const GRAPH_CONTEXT = { placement: "graph", surface: "graph" } as const;
-const SIDEBAR_BUTTON = "flex min-w-0 w-full items-center gap-1.5 rounded-control px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
-const TOP_BUTTON = "flex h-9 min-w-0 max-w-48 shrink-0 items-center gap-1.5 rounded-control px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
+const SIDEBAR_BUTTON = "flex min-w-0 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
+const TOP_BUTTON = "flex h-9 min-w-0 max-w-48 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
 const topButtonClass = (item: PlacedPluginAction) => item.iconOnlyInTopBar ? `${TOP_BUTTON} w-9 justify-center` : TOP_BUTTON;
 
 /** Core teaching/practice children lead the same row-major grid as placed actions. */
@@ -111,7 +111,7 @@ export function PluginGraphActions({ folderFilterVisible = false }: { folderFilt
 	return <div data-testid="plugin-graph-actions" aria-label="Plugin graph actions"
 		className={`lh-plugin-scroll lh-no-drag pointer-events-none absolute bottom-0 left-0 z-10 flex w-[3.25rem] flex-col gap-2 overflow-y-auto p-2 ${open ? (folderFilterVisible ? "top-11" : "top-0") : "lh-plugin-graph-closed top-11"}`}>
 		{actions.map(item => <ActionButton key={item.key} item={item} context={GRAPH_CONTEXT} iconOnly
-			className="pointer-events-auto flex size-9 shrink-0 items-center justify-center rounded-card border border-border-subtle bg-surface-elevated text-ink-secondary shadow-[var(--shadow-popover)] transition-colors hover:bg-accent hover:text-foreground" />)}
+			className="pointer-events-auto flex size-9 shrink-0 items-center justify-center rounded-xl border bg-card/85 text-muted-foreground shadow-lg backdrop-blur transition-colors hover:bg-accent hover:text-foreground" />)}
 	</div>;
 }
 
@@ -144,7 +144,7 @@ export function PluginSessionTopBarActions({ readContext, captureContext, refres
 	return context ? <PluginTopBarActions context={context} captureContext={captureContext} /> : null;
 }
 
-const OVERFLOW_ACTION = "flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground";
+const OVERFLOW_ACTION = "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground";
 const LOCAL_CONTROL_KEYS = /^(?:[0-9 ]|Arrow(?:Up|Down|Left|Right)|Home|End)$/;
 
 function TopBarMount({ item, page, readContext }: { item: RegisteredTopBarItem; page: SurfaceBoundary; readContext: () => TopBarContext | undefined }) {
@@ -282,11 +282,11 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 		{page && items.slice(0, itemCount).map(item => <TopBarMount key={item.key} item={item} page={page} readContext={readContext} />)}
 		{hasOverflow && <Hint label="More plugin actions" side="bottom"><button ref={trigger} type="button" title="More plugin actions" aria-label="More plugin actions"
 			aria-haspopup={mixed ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}
-			className="flex size-9 shrink-0 items-center justify-center rounded-control text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"><EllipsisIcon className="size-4" /></button></Hint>}
+			className="flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"><EllipsisIcon className="size-4" /></button></Hint>}
 		{menuOpen && mixed && page && <AnchoredPopover anchorRef={trigger} title="More plugin actions" testid="plugin-top-bar-popover"
 			onClose={() => { setMenuOpen(false); return "closed"; }} returnFocus
 			initialFocusSelector="[data-plugin-overflow-actions] button[data-plugin-action]"
-			className="w-64 rounded-card border border-border bg-popover p-1 shadow-[var(--shadow-popover)]">
+			className="w-64 rounded-xl border border-border bg-popover p-1 shadow-lg">
 			{excess.length > 0 && <div data-plugin-overflow-actions="" onKeyDown={event => {
 				if (interactions.isElementEligible(event.currentTarget)) walkOverflowActions(event);
 			}}>
@@ -298,7 +298,7 @@ export function PluginTopBarActions({ context, captureContext, surfaceTarget }: 
 			</div>)}
 		</AnchoredPopover>}
 		{menuOpen && !mixed && excess.length > 0 && <MenuShell anchorRef={trigger} testid="plugin-top-bar-menu" onClose={(reason) => { setMenuOpen(false); if (reason === "escape") trigger.current?.focus(); return "closed"; }} preferredSide="down" align="right"
-			menuClass="lh-no-drag w-64 rounded-card border border-border bg-popover p-1 shadow-[var(--shadow-popover)]">
+			menuClass="lh-no-drag w-64 rounded-xl border border-border bg-popover p-1 shadow-lg">
 			<div role="menu" aria-label="More plugin actions">
 			{excess.map(item => <ActionButton key={item.key} item={item} context={context} captureContext={captureContext} menuItem onRun={() => setMenuOpen(false)}
 				className={OVERFLOW_ACTION} />)}

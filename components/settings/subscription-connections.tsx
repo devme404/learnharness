@@ -103,7 +103,7 @@ export function NativeSubscriptionUIProvider({ children }: { children: React.Rea
 					{interaction.browser && <Button variant="outline" size="sm" disabled={busy} onClick={() => bridge && void bridge.open(dialog, interaction.attemptId, interaction.browser!.id).catch(() => setError("The browser could not be opened. Try again."))}>Open browser</Button>}
 					{prompt && <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); if (bridge) void bridge.respond(dialog, interaction.attemptId, prompt.id, promptValue).catch(() => setError(CONTROL_ERROR)); }}>
 						<label className="block" htmlFor="subscription-auth-prompt">{prompt.message}</label>
-						{prompt.type === "select" ? <ThinSelect id="subscription-auth-prompt" ariaLabel={prompt.message} value={promptValue} onChange={setPromptValue} disabled={busy} className="w-full" options={[{ value: "", label: "Select…", disabled: true }, ...(prompt.options ?? []).map(option => ({ value: option.id, label: option.label }))]} /> : <input id="subscription-auth-prompt" type={prompt.type === "secret" ? "password" : "text"} autoComplete="off" value={promptValue} placeholder={prompt.placeholder} onChange={(event) => setPromptValue(event.target.value)} className="w-full rounded-control border border-border bg-background px-2 py-1.5" />}
+						{prompt.type === "select" ? <ThinSelect id="subscription-auth-prompt" ariaLabel={prompt.message} value={promptValue} onChange={setPromptValue} disabled={busy} className="w-full" options={[{ value: "", label: "Select…", disabled: true }, ...(prompt.options ?? []).map(option => ({ value: option.id, label: option.label }))]} /> : <input id="subscription-auth-prompt" type={prompt.type === "secret" ? "password" : "text"} autoComplete="off" value={promptValue} placeholder={prompt.placeholder} onChange={(event) => setPromptValue(event.target.value)} className="w-full rounded-sm border border-border bg-background px-2 py-1.5" />}
 						<Button type="submit" variant="outline" size="sm" disabled={busy || (prompt.type === "select" && !promptValue)}>Continue</Button>
 					</form>}
 				</div>}
@@ -132,7 +132,7 @@ export function NativeSubscriptionConnection({ providerId, labelClassName }: { p
 export function SubscriptionConnections({ setup = false }: { setup?: boolean }) {
 	// Providers uses ordinary settings-label typography. The setup surface
 	// keeps its existing compact labels; dialogs and actions are untouched.
-	const labelClassName = setup ? undefined : "text-base font-medium text-ink-primary";
+	const labelClassName = setup ? undefined : "font-prose text-(length:--lh-prose-size) text-foreground";
 	return <div className="space-y-3" data-testid="subscription-connections"><ChatGPTConnection setup={setup} labelClassName={labelClassName} />{NATIVE_SUBSCRIPTIONS.map((p) => <NativeSubscriptionConnection key={p.providerId} providerId={p.providerId} labelClassName={labelClassName} />)}</div>;
 }
 export function NativeSubscriptionBackgroundAccess({ provider }: { provider: string | undefined }) {

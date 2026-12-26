@@ -480,8 +480,8 @@ describe("session-scoped overlays (chrome-melt wave, 2026-09-19)", () => {
 		assert.match(html, /class="[^"]*absolute inset-0[^"]*z-40/, "absolute inset-0 — scoped, not fullscreen");
 		assert.match(html, /style="z-index:100"/, "native view participates in the shared ordered local paint stack");
 		assert.ok(html.includes("pointer-events-auto"), "the frame opts into hit testing inside the transparent stack");
-		assert.ok(html.includes("bg-surface-canvas/80"), "80% background: the transcript ghosts through");
-		assert.ok(!html.includes("backdrop-blur"), "no backdrop blur");
+		assert.ok(html.includes("bg-background/80"), "80% background: the transcript ghosts through");
+		assert.ok(html.includes("backdrop-blur-sm"), "upstream dimmed scrim keeps its backdrop blur");
 		assert.ok(!html.includes("fixed inset-0"), "never fixed — the drag bar stays uncovered");
 		assert.ok(html.includes('data-testid="mermaid-overlay-close"'), "the close X is present");
 		assert.match(html, /role="region" aria-label="Diagram focus"/, "named, nonmodal content-area semantics");
@@ -497,8 +497,8 @@ describe("session-scoped overlays (chrome-melt wave, 2026-09-19)", () => {
 		assert.match(html, /class="[^"]*absolute inset-0[^"]*z-40/, "absolute inset-0 — scoped, not fullscreen");
 		assert.match(html, /style="z-index:100"/, "plan views share the ordered local paint stack");
 		assert.ok(html.includes("pointer-events-auto"), "the frame remains interactive inside the transparent stack");
-		assert.ok(html.includes("bg-surface-canvas/80"), "80% background");
-		assert.ok(!html.includes("backdrop-blur"), "no backdrop blur");
+		assert.ok(html.includes("bg-background/80"), "80% background");
+		assert.ok(html.includes("backdrop-blur-sm"), "upstream dimmed scrim keeps its backdrop blur");
 		assert.ok(!html.includes("fixed inset-0"), "never fixed — the drag bar stays uncovered");
 	});
 

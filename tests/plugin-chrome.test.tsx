@@ -217,7 +217,7 @@ describe("explicit plugin chrome", () => {
 			assert.ok(rail.classList.contains("overflow-y-auto"), "bounded rail remains a scroll ancestor for wheel input over buttons");
 			const graphButton = rail.querySelector<HTMLButtonElement>("button")!;
 			assert.ok(graphButton.classList.contains("pointer-events-auto"), "buttons opt back into hit testing and wheel events bubble to the rail");
-			assert.ok(graphButton.className.includes("size-9") && graphButton.className.includes("bg-surface-elevated"));
+			assert.ok(graphButton.className.includes("size-9") && graphButton.className.includes("bg-card/85"));
 			assert.equal(graphButton.getAttribute("title"), "Fixture action");
 			assert.ok(await waitForPluginIcon(() => f.document.querySelector('[data-plugin-action="fixture/fallback"] .lucide-layers')));
 			assert.ok(graphButton.querySelector("[data-fixture-svg]"));

@@ -70,7 +70,9 @@ it("the appearance mapping sets the transcript variable only when capped", () =>
 });
 
 it("the transcript column shares the composer's 740px reading axis and honors a narrower setting", () => {
-	const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+	const css = ["../app/globals.css", "../app/dtudy-theme.css"]
+		.map((file) => readFileSync(new URL(file, import.meta.url), "utf8"))
+		.join("\n");
 	assert.match(css, /max-width: min\(var\(--lh-transcript-max, 46\.25rem\), 46\.25rem\);/);
 	const chat = readFileSync(new URL("../components/chat.tsx", import.meta.url), "utf8");
 	assert.match(chat, /const COLUMN = "lh-transcript-column mx-auto w-full px-4";/);

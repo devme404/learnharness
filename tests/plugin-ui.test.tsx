@@ -420,8 +420,8 @@ describe("controlled plugin UI", () => {
 		const { document } = parseHTML(renderToStaticMarkup(<ModelPickerPill>Fixture model</ModelPickerPill>));
 		const trigger = document.querySelector("button")!;
 		for (const token of ["font-ui", "text-xs"]) assert.ok(trigger.classList.contains(token), token);
-		assert.equal(trigger.querySelector("span")!.className, "text-ink-primary", "label uses the primary ink token");
-		assert.equal(trigger.querySelector("[aria-hidden]")!.className, "text-xs text-ink-tertiary");
+		assert.equal(trigger.querySelector("span")!.className, "text-card-foreground", "label uses the card ink token");
+		assert.equal(trigger.querySelector("[aria-hidden]")!.className, "text-xs text-muted-foreground");
 	});
 
 	it("standard composer keeps only the input row inside the frame and controls below it", () => {
@@ -436,8 +436,8 @@ describe("controlled plugin UI", () => {
 		const frame = preset.children[0]!, controls = preset.children[1]!;
 		assert.equal(preset.children.length, 2);
 		assert.ok(!preset.classList.contains("border"));
-		for (const token of ["rounded-overlay", "border", "bg-card"]) assert.ok(frame.classList.contains(token), token);
-		assert.ok(frame.className.includes("shadow-[var(--shadow-popover)]"));
+		for (const token of ["rounded-2xl", "border", "bg-card"]) assert.ok(frame.classList.contains(token), token);
+		assert.ok(frame.className.includes("shadow-lg"));
 		assert.ok(frame.querySelector('[data-testid="composer"]'));
 		assert.equal(frame.querySelector("[data-testid=plugin-dictation-control], [data-plugin-model-picker], [data-plugin-thinking-picker]"), null);
 		for (const selector of ["[data-testid=plugin-dictation-control]", "[data-plugin-model-picker]", "[data-plugin-thinking-picker]"]) assert.ok(controls.querySelector(selector), selector);

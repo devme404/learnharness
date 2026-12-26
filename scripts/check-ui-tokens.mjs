@@ -16,7 +16,19 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const SCAN_DIRS = ["app", "components"];
+/** Dtudy-owned UI surfaces only: stock upstream components keep upstream's
+ *  own style contract instead of this design system's token rules. */
+const SCAN_TARGETS = [
+	"components/harness",
+	"components/workspace",
+	"components/session",
+	"components/settings/local-engine-section.tsx",
+	"components/dev-preview",
+	"app/courses",
+	"app/drills",
+	"app/code",
+	"app/dev",
+];
 const BASELINE_PATH = path.join(ROOT, "scripts", "ui-token-baseline.json");
 
 /** Renderers that paint literal colors into canvas/SVG by design, and the
@@ -33,17 +45,21 @@ const ALLOW_SOFT = new Set([
 	"components/dev-preview/preview-shell.tsx", // prototype shell documents state
 ]);
 
-/** Every color the theme actually defines (`--color-*` in app/globals.css).
+/** Every color the theme actually defines (`--color-*` in app/globals.css and,
+ *  when present, the Dtudy override sheet app/dtudy-theme.css).
  *  A utility naming any other token emits NO css at all: the paint silently
  *  disappears. Added after a mechanical rename shipped
  *  `bg-surface-hover-subtle` (an invisible progress-bar fill) past eslint,
  *  the type checker and the whole test suite. */
+const THEME_CSS_FILES = ["globals.css", "dtudy-theme.css"];
 const KNOWN_COLORS = new Set(
-	[
-		...fs
-			.readFileSync(path.join(ROOT, "app", "globals.css"), "utf8")
-			.matchAll(/--color-([a-z0-9-]+):/g),
-	].map((match) => match[1]),
+	THEME_CSS_FILES.flatMap((name) => {
+		const file = path.join(ROOT, "app", name);
+		if (!fs.existsSync(file)) return [];
+		return [...fs.readFileSync(file, "utf8").matchAll(/--color-([a-z0-9-]+):/g)].map(
+			(match) => match[1],
+		);
+	}),
 );
 /** The token families this design system owns; everything else (white,
  *  green-500, transparent) is a Tailwind builtin and out of scope. */
@@ -112,11 +128,15 @@ const HARD = [
 	},
 ];
 
-function* walk(dir) {
-	const absolute = path.join(ROOT, dir);
+function* walk(target) {
+	const absolute = path.join(ROOT, target);
 	if (!fs.existsSync(absolute)) return;
+	if (fs.statSync(absolute).isFile()) {
+		if (/\.(?:ts|tsx)$/.test(absolute)) yield target.split(path.sep).join("/");
+		return;
+	}
 	for (const entry of fs.readdirSync(absolute, { withFileTypes: true })) {
-		const rel = path.join(dir, entry.name);
+		const rel = path.join(target, entry.name);
 		if (entry.isDirectory()) {
 			if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
 			yield* walk(rel);
@@ -147,7 +167,7 @@ let failures = 0;
 const nextBaseline = {};
 const stale = [];
 
-for (const file of SCAN_DIRS.flatMap((dir) => [...walk(dir)])) {
+for (const file of SCAN_TARGETS.flatMap((target) => [...walk(target)])) {
 	const raw = fs.readFileSync(path.join(ROOT, file), "utf8");
 	const source = classSurface(raw);
 	const soft = {};
@@ -166,7 +186,7 @@ for (const file of SCAN_DIRS.flatMap((dir) => [...walk(dir)])) {
 	for (const [token, n] of unknownColorTokens(source)) {
 		failures += n;
 		console.error(
-			`${file}: ${n} × unknown-color-token (${token}) — no --color-${token} in app/globals.css; this utility emits no css`,
+			`${file}: ${n} × unknown-color-token (${token}) — no --color-${token} in app/globals.css or app/dtudy-theme.css; this utility emits no css`,
 		);
 	}
 

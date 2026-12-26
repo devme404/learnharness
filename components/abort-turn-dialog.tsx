@@ -66,7 +66,7 @@ export function AbortTurnBody({
 	const copy = COPY[mode];
 	const frame = (
 			<div
-				className="mx-4 w-full max-w-sm rounded-card border bg-card p-5 shadow-[var(--shadow-popover)]"
+				className="mx-4 w-full max-w-sm rounded-xl border bg-card p-5 shadow-lg"
 				onClick={(e) => e.stopPropagation()}
 			>
 				<h2 className="text-sm font-semibold text-card-foreground" data-testid="abort-turn-title">
@@ -81,7 +81,7 @@ export function AbortTurnBody({
 						type="button"
 						data-testid="abort-turn-cancel"
 						onClick={onClose}
-						className="rounded-control px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+						className="rounded-sm px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
 					>
 						Cancel
 					</button>
@@ -89,8 +89,8 @@ export function AbortTurnBody({
 						type="button"
 						data-testid="abort-turn-confirm"
 						onClick={onConfirm}
-						// Danger tokens — the app's established destructive pair.
-						className="rounded-control border border-danger-border bg-danger-subtle px-3 py-1.5 text-xs text-danger-fg transition-colors hover:bg-danger-subtle"
+						// Destructive red — the app's established destructive pair.
+						className="rounded-sm border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20"
 					>
 						{copy.action}
 					</button>
@@ -99,7 +99,7 @@ export function AbortTurnBody({
 	);
 	if (renderFrame) return renderFrame(frame);
 	return <div role="dialog" aria-modal="true" aria-label={copy.title} data-testid="abort-turn-dialog"
-		className="fixed inset-0 z-50 flex items-center justify-center bg-background/80"
+		className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm"
 		{...backdropDismiss}>{frame}</div>;
 }
 
@@ -119,7 +119,7 @@ export function AbortTurnDialog({
 	return <AbortTurnBody mode={mode} onClose={onClose} onConfirm={() => onConfirm(mode)} busy={busy}
 		renderFrame={(frame) => <HostDialog open frame={frame} aria-label={COPY[mode].title}
 			onClose={() => { onClose(); return "closed"; }}
-			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80", "data-testid": "abort-turn-dialog" }}>
+			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm", "data-testid": "abort-turn-dialog" }}>
 			{frame.props.children}
 		</HostDialog>} />;
 }

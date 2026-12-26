@@ -71,7 +71,7 @@ export function TreeCell({ widthClassName, grow, align, className, style, ...pro
 }
 
 export function TreeHeader({ sticky = false, className, ...props }: HTMLAttributes<HTMLDivElement> & { sticky?: boolean }) {
-	return <div {...props} className={classes(sticky && "sticky top-0 z-10", "flex shrink-0 items-center gap-1 border-b border-border-subtle bg-surface-subtle px-3 py-1.5 text-xs uppercase tracking-widest text-ink-tertiary", className)} />;
+	return <div {...props} className={classes(sticky && "sticky top-0 z-10", "flex shrink-0 items-center gap-1 border-b border-border/60 bg-background/80 px-3 py-1.5 text-[11px] uppercase tracking-widest text-muted-foreground/70 backdrop-blur", className)} />;
 }
 
 /** `through`: the rail runs to the branch's bottom rule instead of stopping at
@@ -87,5 +87,5 @@ export function TreeGuide({ depth = 0, selectionColumn, variant = "branch", thro
 export function TreeSeparator({ inset = 0, outside = false, className, style, ...props }: HTMLAttributes<HTMLDivElement> & {
 	inset?: number; outside?: boolean;
 }) {
-	return <div {...props} className={classes("pointer-events-none absolute", outside ? "bottom-[-1px]" : "bottom-0", "right-0 border-b border-border-subtle", className)} style={{ left: inset, ...style }} />;
+	return <div {...props} className={classes("pointer-events-none absolute", outside ? "bottom-[-1px]" : "bottom-0", "right-0 border-b border-border/60", className)} style={{ left: inset, ...style }} />;
 }

@@ -41,10 +41,10 @@ function DictationChoiceMenu({ label, selected, choices, placeholder, testid, di
 			aria-label={label} aria-expanded={open && !disabled} data-testid={testid} disabled={disabled}
 			className="min-w-20 max-w-[65%]" onClick={() => setOpen(value => !value)} />
 		{open && !disabled && <MenuShell anchorRef={triggerRef} testid={`${testid}-menu`} preferredSide="down"
-			menuClass="flex w-64 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-card border border-border bg-card p-2 text-xs shadow-[var(--shadow-popover)]"
+			menuClass="flex w-64 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 			onClose={reason => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}>
 			{choices.map(choice => <button type="button" key={choice.id} data-testid={`${testid}-${choice.id}`}
-				className={`flex w-full items-center justify-between gap-2 rounded-control px-2 py-1.5 text-left text-card-foreground ${selected === choice.id ? "bg-muted" : ""}`}
+				className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-card-foreground ${selected === choice.id ? "bg-muted/60" : ""}`}
 				onClick={() => { setOpen(false); triggerRef.current?.focus(); onPick(choice.id); }}>
 				<span>{choice.label}</span>{selected === choice.id && <span aria-hidden>✓</span>}
 			</button>)}
@@ -81,8 +81,8 @@ export function GroqDictationModelSetting() {
 	</SettingsRow>;
 }
 
-const actionClass = "shrink-0 rounded-control border border-border px-2 py-1 text-xs hover:border-muted-foreground disabled:opacity-40";
-const inputClass = "min-w-0 w-48 max-w-[65%] rounded-control border border-border bg-background px-2 py-1 text-xs";
+const actionClass = "shrink-0 rounded-sm border border-border px-2 py-1 text-xs hover:border-muted-foreground disabled:opacity-40";
+const inputClass = "min-w-0 w-48 max-w-[65%] rounded-sm border border-border bg-background px-2 py-1 text-xs";
 function mb(bytes: number) { return `${Math.round(bytes / 1_000_000)} MB`; }
 
 export function ParakeetDictationSettings() {
@@ -139,7 +139,7 @@ export function ParakeetDictationSettings() {
 		</SettingsRow>
 		{model?.state === "downloading" && <progress aria-label="Speech model download" className="h-1 w-full" max={model.totalBytes} value={model.receivedBytes} />}
 		<SettingsRow label="Dictation language" hint="25 European languages"><span className="text-xs text-muted-foreground">Automatic</span></SettingsRow>
-		<p className="text-xs text-muted-foreground">Audio is processed on the machine running LearnHarness, without a cloud transcription service.</p>
+		<p className="text-[11px] text-muted-foreground/70">Audio is processed on the machine running LearnHarness, without a cloud transcription service.</p>
 		{(error || (model?.state === "missing" && model.error)) && <p role="alert" className="text-xs text-destructive">{error || (model?.state === "missing" && model.error)}</p>}
 	</>;
 }
@@ -228,9 +228,9 @@ export function CustomDictationSettings({ shown, expanded, onToggle, onFold }: {
 	if (!shown) return null;
 	return <div>
 		<button ref={triggerRef} type="button" data-testid="dictation-custom-editor-toggle" aria-expanded={editing} onClick={onToggle}
-			className="flex w-full items-center justify-between gap-3 rounded-control px-1 py-1.5 text-left text-xs transition-colors hover:bg-accent/50">
+			className="flex w-full items-center justify-between gap-3 rounded-sm px-1 py-1.5 text-left text-xs transition-colors hover:bg-accent/50">
 			<span className="font-ui text-foreground">Transcription server</span>
-			<span className="max-w-[60%] truncate font-ui text-xs text-muted-foreground">{savedUrl || "Not configured"}</span>
+			<span className="max-w-[60%] truncate font-mono text-[11px] text-muted-foreground">{savedUrl || "Not configured"}</span>
 		</button>
 		{editing && <div data-testid="dictation-custom-editor" className="flex flex-col gap-2">
 			<SettingsRow label="Base URL" hint="OpenAI-compatible API base, including /v1 if required">
@@ -250,7 +250,7 @@ export function CustomDictationSettings({ shown, expanded, onToggle, onFold }: {
 				</div>
 			</>}
 			<div className="flex justify-end"><button type="button" className={actionClass} disabled={locked} onClick={cancel}>Cancel</button></div>
-			<p className="text-xs text-muted-foreground">Audio is sent to this server. Localhost refers to the machine running LearnHarness.</p>
+			<p className="text-[11px] text-muted-foreground/70">Audio is sent to this server. Localhost refers to the machine running LearnHarness.</p>
 			{error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 		</div>}
 	</div>;

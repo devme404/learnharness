@@ -47,7 +47,7 @@ it("UI chrome, mono code, and the UI-sans title are separate font contracts (no 
 	assert.match(rules("body")[0]!, /font-family:\s*var\(--font-ui\);/);
 	assert.match(rules(".font-title").join("\n"), /font-family:\s*var\(--font-title\);/);
 	assert.match(css, /--font-title:\s*var\(--font-ui\);/);
-	assert.doesNotMatch(css, /lh-cmu|CMU Serif/, "the bundled serif face is gone");
+	assert.doesNotMatch(css, /\.font-title\s*\{[^}]*"lh-cmu"/, "titles never select the legacy bundled serif");
 });
 
 it("reading-family repair does not change reading/input size or leading; titles stay 600", () => {
