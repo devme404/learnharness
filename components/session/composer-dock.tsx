@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "@/components/plugins";
@@ -37,7 +37,7 @@ import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
 import { ChatSessionComposer } from "@/components/composer";
-import { useEnterSubmits } from "@/components/enter-submits";
+import { toolPayloadOwnsEnter, transcriptSummaryKeepsNativeEnter, useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
@@ -160,7 +160,7 @@ import { toggleAllDisclosures } from "@/components/disclosure-store";
  */
 
 const COLUMN = "lh-transcript-column mx-auto w-full px-4";
-const DOCK = "mx-auto w-full max-w-[46.25rem] px-4";
+const DOCK = "lh-chat-dock mx-auto w-full max-w-[46.25rem] px-4";
 // Header session tools (design system v2): one quiet ghost control, no
 // capsules, no uppercase. Active = the hover surface plus primary ink.
 const HEADER_TOOL =
@@ -462,6 +462,7 @@ export function DockOverlay({
 	revealedRef.current = revealed;
 
 	const blockRef = useRef<HTMLDivElement>(null);
+	const dockRef = useRef<HTMLDivElement>(null);
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const shellRef = useRef<HTMLDivElement>(null);
@@ -506,6 +507,7 @@ export function DockOverlay({
 	const [blockW, setBlockW] = useState(0);
 	// The root font size: the dock's rem geometry in px.
 	const [rem, setRem] = useState(16);
+	const [dockPadding, setDockPadding] = useState<number>();
 	const blockWRef = useRef(0);
 	// Part A of the same round (the resize mute): any block size change
 	// stamps this — the fold machine ignores scroll events for a beat after,
@@ -519,10 +521,14 @@ export function DockOverlay({
 	// collapsed (resize round).
 	const geometryAtRef = useRef(0);
 	useIsoLayoutEffect(() => {
-		const block = blockRef.current;
-		if (!block) return;
+		const block = blockRef.current, dock = dockRef.current;
+		if (!block || !dock) return;
 		const measure = () => {
 			setRem(rootRem(block.ownerDocument));
+			// Use the same padding the container query picked for the shell.
+			const { paddingLeft, paddingRight } = getComputedStyle(dock);
+			const padding = parseFloat(paddingLeft) + parseFloat(paddingRight);
+			setDockPadding(Number.isFinite(padding) ? padding : undefined);
 			const next = Math.round(block.offsetWidth);
 			if (Math.abs(next - blockWRef.current) > 1) {
 				blockWRef.current = next;
@@ -533,6 +539,8 @@ export function DockOverlay({
 		measure();
 		const ro = new ResizeObserver(measure);
 		ro.observe(block);
+		// Padding can change the content box even if the outer width doesn't.
+		ro.observe(dock);
 		return () => ro.disconnect();
 	}, []);
 
@@ -561,7 +569,7 @@ export function DockOverlay({
 	// (dockContainerMax: block - 1rem); a set width caps it there.
 	const containerMax = dockContainerMax(blockW, rem, appearance.transcriptMaxWidth);
 	const fontKey = layoutFontKey(appearance);
-	const geometry = questionCardGeometry(rem);
+	const geometry = questionCardGeometry(rem, dockPadding);
 	const DOCK_W = geometry.container;
 	const layoutRequest = useMemo(
 		() => (adaptive && blockW > 0
@@ -580,7 +588,6 @@ export function DockOverlay({
 	const adaptedW = expanded && !revealPending && preferredW > DOCK_W ? preferredW : null;
 	const dockW = Math.min(adaptedW ?? DOCK_W, blockW || Infinity);
 	const flankW = Math.round(blockW / 2 - dockW / 2 - 2 * MARGIN_GAP);
-	const dockRef = useRef<HTMLDivElement>(null);
 	const widthMorphRef = useRef<ReturnType<typeof createDockWidthMorph> | null>(null);
 	if (!widthMorphRef.current) widthMorphRef.current = createDockWidthMorph();
 	useIsoLayoutEffect(() => () => widthMorphRef.current?.dispose(), []);
@@ -618,6 +625,17 @@ export function DockOverlay({
 	// effect below. Short windows scroll the reading/question/answer body;
 	// the stats/model toolbar remains outside that overflow viewport.
 	const [sbInset, setSbInset] = useState(0);
+	const reportScrollbarInset = useCallback((inset: number) => {
+		setSbInset(inset);
+		const scroller = scrollRef.current;
+		const column = scroller?.querySelector<HTMLElement>(".lh-transcript-column");
+		if (!scroller || !column) return;
+		// If a cap leaves space outside the column, center in its padding
+		// alone. Otherwise include the native allowance in the right margin.
+		const margin = column.offsetWidth >= scroller.clientWidth ? inset : 0;
+		column.style.setProperty("--lh-transcript-native-margin", `${margin}px`);
+		column.toggleAttribute("data-native-margin", margin > 0);
+	}, [scrollRef]);
 	const stateKey = dockStateKey(mode, ownsDock, expanded);
 	const heightMorphRef = useRef<ReturnType<typeof createDockMorph> | null>(null);
 	if (!heightMorphRef.current) heightMorphRef.current = createDockMorph();
@@ -632,7 +650,7 @@ export function DockOverlay({
 		scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
 		// The two-column row replaces the question scroll area as the
 		// height-variable region: reconnect the observers when it swaps.
-		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: setSbInset, onHeight: offerSettled,
+		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: reportScrollbarInset, onHeight: offerSettled,
 		onLayout: retargetOpening,
 	});
 
@@ -739,7 +757,8 @@ export function DockOverlay({
 				((t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range") ||
 				t.tagName === "TEXTAREA" ||
 				t.isContentEditable ||
-				t.closest("button"))
+				t.closest("button") ||
+				transcriptSummaryKeepsNativeEnter(t) || toolPayloadOwnsEnter(t))
 			)
 				return;
 			e.preventDefault();
@@ -846,7 +865,7 @@ export function DockOverlay({
 	);
 
 	return (
-		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
+		<div className="lh-chat-dock-overlay pointer-events-none absolute bottom-0" style={{ "--lh-dock-scrollbar-inset": `${sbInset}px` } as CSSProperties}>
 			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 			<div ref={blockRef} className="relative bg-background pb-5">
 				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
@@ -863,7 +882,7 @@ export function DockOverlay({
 					    teach-phase check waits — the same cue that collapses it. It
 					    claims dictated speech until the learner reveals the check
 					    (the dock reclaims then). Rides the check answer on submit. */}
-					{(pending || pluginQuestion) && revealPending && (
+					{(pending || pluginQuestion) && requiresReveal && (
 						<ReadingThinkingField
 							inputRef={readingInputRef}
 							value={readingThinking}
@@ -1000,7 +1019,7 @@ export function DockOverlay({
 						type="button"
 						data-testid="plan-marginalia"
 						onClick={onOpenPlan}
-						style={{ left: `calc(50% + ${dockW / 2 + MARGIN_GAP}px)` }}
+						style={{ left: `min(50% + ${dockW / 2 + MARGIN_GAP}px, 100% - var(--spacing) * 4)` }}
 						className={`absolute bottom-5 right-4 top-0 cursor-pointer transition-[filter,opacity] duration-300 ease-out ${
 							expanded && flankW >= MARGIN_MIN_W
 								? "pointer-events-auto opacity-100 blur-0"

@@ -5,8 +5,9 @@ import { ConfidenceRail } from "@/components/confidence-rail";
 import { GlyphMark } from "@/components/ui/glyph-mark";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { SubmittedImages } from "./submitted-images";
-import { ThinkingBlock } from "@/components/thinking-block";
-import { useDisclosure } from "@/components/disclosure-store";
+import { LearnerAnswer, ThinkingBlock } from "@/components/thinking-block";
+import { DismissedNativeQuestionCard } from "@/components/dismissed-question-card";
+import { QUESTION_NEUTRAL_STATUS_COLOR, QUESTION_TRANSCRIPT_CARD, QuestionDisclosure, QuestionTranscriptPrompt } from "@/components/question-transcript-presentation";
 import { PathText } from "@/components/file-path-chip";
 import { cn } from "@/lib/utils";
 import { ToolContentResponse } from "@/components/ai-elements/message";
@@ -32,6 +33,12 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 	return null;
 }
 
+type AnsweredCardProps = { answer: QuestionAnswerData; input?: unknown; toolCallId?: string; toolName?: string };
+
+export function AnsweredCard(props: AnsweredCardProps) {
+	return props.answer.dismissed ? <DismissedNativeQuestionCard {...props} /> : <AnsweredQuestion {...props} />;
+}
+
 /**
  * Static rendering of an answered question (tool part in `output-available`).
  *
@@ -39,13 +46,12 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
  * explanation. Ask answers are NOT graded — a plain record of what was said.
  * (The v1 bug this pins: ask answers must never get quiz grading UI.)
  * Explain answers are graded by the MODEL in its next reply, not by the
- * client — the card reveals his answer, the committed correct answer, and
- * the explanation, with NO verdict chips (owner ruling 2026-09-27).
+ * client — the card keeps the learner's answer visible and tucks the
+ * committed answer (including its reasoning) behind Answer, with no verdict.
  */
-export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answer: QuestionAnswerData; input?: unknown; toolCallId?: string }) {
+function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCardProps) {
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
-	const [whyOpen, setWhyOpen] = useDisclosure("why"); // the tucked explanation (predictions, owner 2026-10-03)
 
 	// ADAPT QUESTION LAYOUT on the record (owner, session-appearance-layout):
 	// an answered question gets two columns exactly when its question card
@@ -61,7 +67,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	const questionTextRef = useRef<HTMLDivElement>(null);
 	const detailsRef = useRef<HTMLDivElement>(null);
 	const optionsRef = useRef<HTMLDivElement>(null);
-	const adaptable = appearance.adaptiveQuestions && !!toolCallId && !answer.dismissed
+	const adaptable = appearance.adaptiveQuestions && !!toolCallId
 		&& (answer.kind === "quiz" || answer.kind === "ask") && (answer.options?.length ?? 0) > 0;
 	const [near, setNear] = useState(false);
 	const [cardInner, setCardInner] = useState(0);
@@ -126,14 +132,6 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 		? { gridTemplateColumns: `minmax(0, 1fr) calc(${columns.answer}px - ${ANSWER_COLUMN_INSET_CSS})`, columnGap: COLUMN_GAP_CSS }
 		: undefined;
 
-	if (answer.dismissed) {
-		return (
-			<div className="rounded-card border border-border-subtle bg-card p-4 text-sm text-ink-secondary">
-				<span className="font-medium text-ink-primary">{answer.questionText}</span> — skipped
-			</div>
-		);
-	}
-
 	const isQuiz = answer.kind === "quiz";
 	const isExplain = answer.kind === "explain";
 	const selectedIdx = new Set(answer.answers.map((a) => a.index));
@@ -157,26 +155,17 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	const askInput = answer.kind === "ask" ? parseAskInput(input) : undefined;
 	const parsedDetails = askInput?.details ?? (answer.kind === "quiz" ? parseQuizInput(input)?.details : undefined);
 	const descByIndex = new Map((askInput?.options ?? []).map((o, i) => [i + 1, o.description]));
+	const freeForm = !isQuiz && !askInput?.options?.length && !answer.options?.length && !answer.other;
 
 	return (
-		<>
-		{/* The reading channel LIFTED (owner round, 2026-10-05): thoughts
-		    captured while reading are chronologically PRIOR to the question —
-		    rendered as its own user-side block ABOVE the card, the unified
-		    ThinkingBlock, instead of an inset inside the answer. Same muted
-		    rail as before; the label is now plain "Your thinking". */}
-		{(answer.readingThinking || answer.images?.readingThinking?.length) && (
-			<ThinkingBlock testId="reading-thinking-block" label="YOUR THINKING" text={answer.readingThinking ?? ""} images={answer.images?.readingThinking} />
-		)}
-		{/* [&>*:last-child]:mb-0 (owner round, 2026-10-07): on ask cards the
-		    thinking row is the last child — its my-3 stacked with the card's
-		    p-4 into a 28px void below (12px above); the card's own padding is
-		    the bottom rhythm when a row ends the card. */}
+		// The card's own padding is the bottom rhythm when the in-card
+		// answer thinking row is its last child (owner, 2026-10-07).
 		<div
 			ref={cardRef}
 			tabIndex={-1}
 			className={cn(
-				"relative rounded-card border border-border-subtle bg-card p-4 text-card-foreground [&>*:last-child]:mb-0 focus-visible:outline-none",
+				QUESTION_TRANSCRIPT_CARD,
+				"relative rounded-card border-border-subtle p-4 focus-visible:outline-none [&>*:last-child]:mb-0",
 				evidenceActive && "border-accent-border ring-1 ring-accent-border",
 			)}
 			data-testid="answered-card"
@@ -197,23 +186,14 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 				{label}
 				{isQuiz &&
 					(answer.dontKnow ? (
-						<StatusBadge text="didn't know" />
+						<StatusBadge text="Didn't know" color={QUESTION_NEUTRAL_STATUS_COLOR} />
 					) : answer.correct ? (
 						<StatusBadge text="correct" color="var(--lh-success)" />
 					) : (
 						<StatusBadge text="incorrect" color="var(--lh-error)" />
 					))}
 			</div>
-			<div ref={questionTextRef} className="mb-3 text-base font-medium">
-				<ToolContentResponse>{answer.questionText}</ToolContentResponse>
-			</div>
-			{parsedDetails && (
-				// The details line, same paint as the pending dock (owner,
-				// 2026-10-12): full markdown, LaTeX included.
-				<div ref={detailsRef} className="mb-3 text-sm text-muted-foreground">
-					<ToolContentResponse>{parsedDetails}</ToolContentResponse>
-				</div>
-			)}
+			<QuestionTranscriptPrompt question={answer.questionText} details={parsedDetails} questionRef={questionTextRef} detailsRef={detailsRef} />
 			</div>
 			<div className={columns ? "flex min-w-0 flex-col justify-center" : "contents"}>
 
@@ -281,8 +261,10 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 				</div>
 			)}
 
-			{answer.text && <div className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
-			<SubmittedImages images={answer.images?.answer} />
+			{freeForm ? <LearnerAnswer text={answer.text} images={answer.images?.answer} /> : <>
+				{answer.text && <div className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
+				<SubmittedImages images={answer.images?.answer} />
+			</>}
 
 			{/* The confidence record (owner round 6): the slider's rail, disc
 			    removed — the missing handle itself says "this is a record, not a
@@ -342,45 +324,9 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 				/>
 			)}
 
-			{/* px-3→removed: card p-4 + box px-3 double-inset sat the "Why" label deeper
-			    than the option box edges (owner, round 3). Sides flush with everything
-			    else; py-2 stays for vertical air. */}
-			{isQuiz && answer.explanation && (
-				/* The TUCKED explanation — ALL questions (owner, 2026-10-07): the
-				   verdict shows, the explanation sits behind the Why toggle —
-				   viewable, never center stage, unless Appearance → Start
-				   expanded opens it. Identical to the prediction pattern it
-				   generalizes (owner, 2026-10-03). */
-				<div className="mt-2" data-testid="tucked-explanation">
-					<button
-						type="button"
-						aria-expanded={whyOpen}
-						onClick={() => setWhyOpen((v) => !v)}
-						className="text-xs font-medium text-ink-secondary transition-colors hover:text-ink-primary"
-					>
-						{whyOpen ? "Hide why" : "Why"}
-					</button>
-					{whyOpen && (
-						<div className="mt-1.5 rounded-control border-l-2 border-border-subtle bg-surface-subtle px-3 py-2 text-sm text-ink-secondary">
-							<span className="font-medium text-ink-primary">Why: </span>
-							{/* Keep the first paragraph beside the label, not every paragraph:
-							   later paragraphs must retain their recovered document structure. */}
-							<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.explanation}</ToolContentResponse>
-						</div>
-					)}
-				</div>
-			)}
-
-			{/* The explain reveal (owner ruling 2026-09-27): the committed answer
-			    — one field, reasoning included — shown on submit; no verdict,
-			    the model's next reply IS the grading. */}
-			{isExplain && answer.committed && (
-				<div className="mt-3 rounded-control border-l-2 border-border-subtle bg-surface-subtle px-3 py-2 text-sm text-ink-secondary">
-					<span className="font-medium text-ink-primary">The answer: </span>
-					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
-				</div>
-			)}
+			{isQuiz && answer.explanation && <QuestionDisclosure label="Why" text={answer.explanation} />}
+			{isExplain && typeof answer.committed === "string" && answer.committed.trim()
+				&& <QuestionDisclosure label="Answer" text={answer.committed} />}
 		</div>
-		</>
 	);
 }

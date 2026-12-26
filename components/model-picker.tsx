@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { resolveConversationRoleSpecFromModels, type ChatSettings, type ConversationModelRole, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
@@ -15,6 +15,30 @@ import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-sig
 import { useModelCatalog } from "@/components/model-catalog";
 export { useModelCatalog } from "@/components/model-catalog";
 import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
+
+/** A server-read display seed, not the record which authorizes sends/picks. */
+type ModelDisplaySeed = ChatSettings & { levels?: readonly ThinkingLevel[] };
+export const ComposerModelSeed = createContext<ModelDisplaySeed | undefined>(undefined);
+
+export function ComposerModelDisplay({ seed, children }: { seed: ModelDisplaySeed; children: ReactNode }) {
+	return <ComposerModelSeed.Provider value={seed}>{children}</ComposerModelSeed.Provider>;
+}
+
+export function composerModelLabel(id?: string) {
+	return id ? prettyModel(id) : "—";
+}
+
+/** The UI uses a monospace font. For an id that needs font fallback, budget
+ * two cells per non-ASCII code point; the stacked pill still fits the real
+ * painted name and applies ellipsis only when that space actually runs out. */
+export function modelLabelCells(label: string) {
+	return [...label].reduce((cells, char) => cells + (/^[\x20-\x7e—]$/.test(char) ? 1 : 2), 0);
+}
+
+export function longestThinkingLabel(levels?: readonly ThinkingLevel[], level?: ThinkingLevel) {
+	return Math.max(1, level ? (THINKING_LABEL[level] ?? level).length : 0,
+		...(levels ?? Object.keys(THINKING_LABEL)).map(item => (THINKING_LABEL[item] ?? item).length));
+}
 
 /** provider:id → known contextWindow over the cached catalog, mirroring
  * the server's catalogContextLimits join. CLI aliases have no global
@@ -42,9 +66,15 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  * touching Strong or the other role. Unpicked reads "—" (the
  * no-factory-fallback language: the UI never presents a default model).
  */
-export function ModelControl({ chatId, conversationRole = "teacher", onModelChange }: { chatId?: string; conversationRole?: ConversationModelRole; onModelChange?: (model: string | undefined) => void }) {
+export function ModelControl({ chatId, conversationRole = "teacher", onModelChange, seed, onFit }: {
+	chatId?: string;
+	conversationRole?: ConversationModelRole;
+	onModelChange?: (model: string | undefined) => void;
+	seed?: ModelDisplaySeed;
+	onFit?: (modelCells: number, thinkingCells: number) => void;
+}) {
 	const { catalog, refresh } = useModelCatalog();
-	const [models, setModels] = useState<ModelsSettings | undefined>();
+	const [models, setModels] = useState<ModelsSettings | null>();
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
 	const [session, setSession] = useState<{ settings?: ChatSettings }>();
@@ -71,12 +101,8 @@ export function ModelControl({ chatId, conversationRole = "teacher", onModelChan
 		}
 		fetch("/api/settings")
 			.then((r) => r.json() as Promise<{ settings: { models?: ModelsSettings } | null }>)
-			.then((body) => setModels(body.settings?.models ?? undefined))
-			.catch(() => {
-				/* the record fetch failing leaves the control read-only
-				   ("—" triggers, closed menus) — same posture as a
-				   catalog failure */
-			});
+			.then((body) => setModels(body.settings?.models ?? null))
+			.catch(() => { /* Keep the last confirmed settings, if any. */ });
 	}, [chatId]);
 
 	useEffect(() => {
@@ -95,7 +121,7 @@ export function ModelControl({ chatId, conversationRole = "teacher", onModelChan
 	// resolves its conversation role over Strong (teacher/examiner optional
 	// pins, never a phantom default).
 	const strong = models?.strong;
-	const draftSpec = chatId ? null : resolveConversationRoleSpecFromModels(conversationRole, models);
+	const draftSpec = chatId ? null : resolveConversationRoleSpecFromModels(conversationRole, models ?? undefined);
 	const override: ChatSettings | undefined = chatId
 		? session ? {
 				model: session.settings?.model ?? strong?.model,
@@ -120,6 +146,29 @@ export function ModelControl({ chatId, conversationRole = "teacher", onModelChan
 	// — because that is exactly what the engine build would run. Display-
 	// only: the record stays unset until a fresh pick populates it.
 	const effectiveLevel = storedLevel ?? (entry ? defaultOrderLevel(levels) : undefined);
+
+	// Catalog validation and shortcuts still use the live record above. Seed
+	// the paint and row budget together so even the pre-hydration toolbar has
+	// the right height. Learning a ladder from GET /api/models must not restack
+	// it; a different model is the only thing that starts a different budget.
+	const recordReady = chatId
+		? !!(session && (models !== undefined || (session.settings?.model && session.settings.thinkingLevel !== undefined)))
+		: models !== undefined;
+	const displayModel = recordReady ? override?.model : seed?.model;
+	const displayId = displayModel?.id;
+	const displayProvider = displayModel?.provider;
+	const seededLevel = seed?.levels && displayId === seed.model?.id && displayProvider === seed.model?.provider
+		? defaultOrderLevel(seed.levels) : undefined;
+	const displayLevel = (recordReady ? effectiveLevel : seed?.thinkingLevel) ?? seededLevel;
+	const displayLabel = composerModelLabel(displayId);
+	const thinkingLabel = displayLevel === undefined ? "—" : (THINKING_LABEL[displayLevel] ?? displayLevel);
+	const fitIdentity = useRef(seed?.model ? `${seed.model.provider}:${seed.model.id}` : undefined);
+	useLayoutEffect(() => {
+		const identity = displayProvider && displayId ? `${displayProvider}:${displayId}` : undefined;
+		if (fitIdentity.current === identity) return;
+		fitIdentity.current = identity;
+		onFit?.(modelLabelCells(displayLabel), longestThinkingLabel(entry?.supportedLevels, displayLevel));
+	}, [displayProvider, displayId, displayLabel, entry, displayLevel, onFit]);
 
 	// The intuitive dropdown contract (owner, stats-control round 1): any
 	// click outside the open menu — or an Esc keypress — closes it. The
@@ -227,11 +276,11 @@ export function ModelControl({ chatId, conversationRole = "teacher", onModelChan
 				if (!roleModel && provider && id && strong && provider === strong.model?.provider && id === strong.model.id) {
 					// A thinking-level edit riding the Strong fallback: preserve
 					// inheritance instead of freezing Strong into the role pin.
-					void save(composeSlotModel(models, conversationRole, "", "", level ?? ""));
+					void save(composeSlotModel(models ?? undefined, conversationRole, "", "", level ?? ""));
 				} else if (!roleModel && (!provider || !id)) {
-					void save(composeSlotModel(models, conversationRole, "", "", level ?? ""));
+					void save(composeSlotModel(models ?? undefined, conversationRole, "", "", level ?? ""));
 				} else {
-					void save(composeSlotModel(models, conversationRole, provider, id, level ?? ""));
+					void save(composeSlotModel(models ?? undefined, conversationRole, provider, id, level ?? ""));
 				}
 			}
 		},
@@ -292,13 +341,14 @@ export function ModelControl({ chatId, conversationRole = "teacher", onModelChan
 	};
 
 	return (
-		<div ref={containerRef} className="relative flex items-center gap-1.5" data-testid="model-control">
+		<div ref={containerRef} className="lh-composer-model relative flex items-center gap-1.5" data-testid="model-control"
+			style={{ "--lh-thinking-label-width": `${modelLabelCells(thinkingLabel)}ch` } as CSSProperties}>
 			{/* The unselected state names the field (polish P3): a bare "— ▾" says
 			    nothing. The label stays OUTSIDE the pill so the pill's own text
 			    keeps its one value + chevron contract. */}
-			{!effectiveId && <span className="shrink-0 font-ui text-xs text-ink-tertiary">Model</span>}
+			{!displayId && <span className="shrink-0 font-ui text-xs text-ink-tertiary">Model</span>}
 			<Hint
-				label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
+				label={displayId ? `${displayProvider ? `${displayProvider}:` : ""}${displayId}` : "Model selector"}
 				action="open-model-picker"
 				side="bottom"
 			>
@@ -306,10 +356,10 @@ export function ModelControl({ chatId, conversationRole = "teacher", onModelChan
 					data-testid="stats-model"
 					onClick={() => openMenu("model")}
 					aria-expanded={open === "model"}
-				>{effectiveId ? prettyModel(effectiveId) : "—"}</ModelPickerPill>
+				>{displayLabel}</ModelPickerPill>
 			</Hint>
 			{/* The thinking level only needs naming while it is unset. */}
-			{effectiveLevel === undefined && <span className="shrink-0 font-ui text-xs text-ink-tertiary">Thinking</span>}
+			{displayLevel === undefined && <span className="shrink-0 font-ui text-xs text-ink-tertiary">Thinking</span>}
 			<Hint
 				// "Thinking" + its real shortcut via the registry (owner interlude
 				// 2026-09-25): ⇧⇥ cycles the level, so "Thinking (⇧⇥)" —
@@ -325,7 +375,7 @@ export function ModelControl({ chatId, conversationRole = "teacher", onModelChan
 						openMenu("thinking");
 					}}
 					aria-expanded={open === "thinking"}
-				>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</ModelPickerPill>
+				>{thinkingLabel}</ModelPickerPill>
 			</Hint>
 
 			{/* The shared dropdown body (extracted 2026-09-20): the agent
@@ -336,7 +386,8 @@ export function ModelControl({ chatId, conversationRole = "teacher", onModelChan
 					anchorRef={containerRef}
 					testid="model-menu" onClose={() => { setOpen(null); return "closed"; }}
 					preferredSide="up"
-					menuClass="flex w-[22rem] flex-col rounded-card border border-border-subtle bg-surface-elevated p-2 text-xs shadow-[var(--shadow-popover)]"
+					fitViewport
+					menuClass="flex w-[22rem] max-w-[calc(100vw-1rem)] flex-col rounded-card border border-border-subtle bg-surface-elevated p-2 text-xs shadow-[var(--shadow-popover)]"
 				>
 					{error && <div className="mb-1.5 text-destructive">{error}</div>}
 					<ModelMenuList
@@ -358,7 +409,8 @@ export function ModelControl({ chatId, conversationRole = "teacher", onModelChan
 					anchorRef={containerRef}
 					testid="thinking-menu" onClose={() => { setOpen(null); return "closed"; }}
 					preferredSide="up"
-					menuClass="flex w-44 flex-col gap-0.5 rounded-card border border-border-subtle bg-surface-elevated p-2 text-xs shadow-[var(--shadow-popover)]"
+					fitViewport
+					menuClass="flex w-44 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-card border border-border-subtle bg-surface-elevated p-2 text-xs shadow-[var(--shadow-popover)]"
 				>
 					<ThinkingMenuList
 						levels={catalog ? levels : []}

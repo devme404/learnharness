@@ -106,9 +106,12 @@ for (const { surface, mode, text, refuseStorage: refuse, outcome } of openingCas
 		await fixture.render(destination);
 		assertForkComposerShell(field());
 		assert.deepEqual(openings, [{ chatId, input: { type: "text", text, images: [image] } }]);
-		assert.deepEqual(names(), ["opening.gif"]);
+		assert.ok(fixture.document.querySelector('[data-testid="user-message"] [data-testid="submitted-images"] img'));
+		assert.deepEqual(names(), [], "the opening attachments move to the transcript before acceptance");
+		assert.equal(field().textContent, "");
+		assert.deepEqual([...session.values()].map(entry => JSON.parse(entry)), [{ text, attempted: true, imageCount: 1 }], "the in-flight opening is still recoverable");
 		await paste("newer.gif");
-		assert.deepEqual(names(), ["opening.gif", "newer.gif"], "the opening in flight does not turn paste off");
+		assert.deepEqual(names(), ["newer.gif"], "the opening in flight does not turn paste off");
 		if (outcome === "accept") {
 			await act(async () => reply(Response.json({ ok: true })));
 			assert.deepEqual(names(), ["newer.gif"], "acceptance clears only the captured opening attachments");

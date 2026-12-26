@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { finishDictation } from "@/components/dictation";
+import { afterPathInputComposition, isPathInputComposing } from "@/components/path-input";
+import { restoreSubmittedText } from "@/components/plugin-submission-adapters";
 import { cn } from "@/lib/utils";
 import { PracticeTimer, type PracticeTimerView } from "@/components/practice-timer";
 import type { useLearnerImageClipboard } from "@/components/learner-image-clipboard";
@@ -98,6 +100,7 @@ export function useDtudyPracticeDock({
 	thinkingRef,
 	editRevision,
 	clipboard,
+	inputRef,
 }: {
 	props: PracticeDockProps;
 	thinking: string;
@@ -106,6 +109,7 @@ export function useDtudyPracticeDock({
 	thinkingRef: { current: string };
 	editRevision: { current: number };
 	clipboard: LearnerClipboard;
+	inputRef: { current: HTMLDivElement | null };
 }) {
 	const {
 		problemCallId,
@@ -325,10 +329,31 @@ export function useDtudyPracticeDock({
 					return formatParsonsSubmissionText(parsonsItemsRef.current ?? items, sequenceIds, excludedIds, thinkingText);
 				},
 				() => {
-					if (captured && captured.key === key) {
-						applyParsonsPrimaryAccepted(key, captured);
-					}
+					const prior = captured;
+					if (!prior || prior.key !== key || parsonsDraftKeyRef.current !== key) return;
+					const orderMatches = sameList(parsonsSequenceRef.current, prior.sequenceIds) && sameList(parsonsExcludedRef.current, prior.excludedIds);
+					const thinkingMatches = thinkingRef.current.trim() === prior.thinking;
+					if (!orderMatches && !thinkingMatches) return;
+					const priorSequence = [...parsonsSequenceRef.current];
+					const priorExcluded = [...parsonsExcludedRef.current];
+					const priorThinking = thinkingRef.current;
+					const priorGraded = parsonsGraded;
+					const priorRecorded = parsonsRecordedKey;
+					applyParsonsPrimaryAccepted(key, prior);
 					endSubmission();
+					return (settled: () => void) => {
+						if (parsonsDraftKeyRef.current === key) {
+							parsonsSequenceRef.current = priorSequence;
+							parsonsExcludedRef.current = priorExcluded;
+							thinkingRef.current = priorThinking;
+							setParsonsSequence(priorSequence);
+							setParsonsExcluded(priorExcluded);
+							setThinking(priorThinking);
+							setParsonsGraded(priorGraded);
+							setParsonsRecordedKey(priorRecorded);
+						}
+						settled();
+					};
 				},
 				clipboard.capture,
 			);
@@ -371,10 +396,19 @@ export function useDtudyPracticeDock({
 					return thinkingText;
 				},
 				() => {
-					if (captured && captured.key === key) {
-						applyParsonsThinkingOnlyAccepted(key, captured.thinking);
-					}
+					const prior = captured;
+					if (!prior || prior.key !== key || parsonsDraftKeyRef.current !== key) return;
+					if (thinkingRef.current.trim() !== prior.thinking) return;
+					const priorThinking = thinkingRef.current;
+					applyParsonsThinkingOnlyAccepted(key, prior.thinking);
 					endSubmission();
+					return (settled: () => void) => {
+						if (parsonsDraftKeyRef.current === key) {
+							thinkingRef.current = priorThinking;
+							setThinking(priorThinking);
+						}
+						settled();
+					};
 				},
 				clipboard.capture,
 			);
@@ -402,11 +436,17 @@ export function useDtudyPracticeDock({
 			let failure: unknown;
 			try {
 				const result = prepare(() => { capturedRevision = editRevision.current; return customInput ? thinkingRef.current : thinkingRef.current.trim(); }, captured => {
-					if (editRevision.current === capturedRevision && (customInput ? thinkingRef.current : thinkingRef.current.trim()) === captured) {
-						thinkingRef.current = ""; setThinking("");
-						if (!customInput) onClearNativeThinking?.();
-					}
+					if (isPathInputComposing(inputRef.current) || editRevision.current !== capturedRevision || (customInput ? thinkingRef.current : thinkingRef.current.trim()) !== captured) return;
+					const previous = thinkingRef.current;
+					thinkingRef.current = "";
+					setThinking("");
+					if (!customInput) onClearNativeThinking?.();
 					endSubmission();
+					return (settled: () => void) => afterPathInputComposition(inputRef.current, () => {
+						thinkingRef.current = restoreSubmittedText(previous, thinkingRef.current);
+						setThinking(thinkingRef.current);
+						settled();
+					});
 				}, customInput ? undefined : clipboard.capture);
 				settlePrepareResult(result);
 			} catch (error) {

@@ -47,6 +47,11 @@ Object.assign(globalThis, {
 		unobserve() {}
 		disconnect() {}
 	},
+	MutationObserver: class {
+		observe() {}
+		disconnect() {}
+		takeRecords() { return []; }
+	},
 	IntersectionObserver: class {
 		observe() {}
 		unobserve() {}
@@ -64,6 +69,7 @@ Object.assign(globalThis, {
 Object.assign(dom.window, {
 	location: (globalThis as Record<string, unknown>).location,
 	ResizeObserver: (globalThis as Record<string, unknown>).ResizeObserver,
+	MutationObserver: (globalThis as Record<string, unknown>).MutationObserver,
 	IntersectionObserver: (globalThis as Record<string, unknown>).IntersectionObserver,
 	getComputedStyle: (globalThis as Record<string, unknown>).getComputedStyle,
 });

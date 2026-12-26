@@ -1,5 +1,6 @@
 import type { Phase3 } from "@/src/core";
 import { CheckCircle2Icon } from "lucide-react";
+import { TranscriptCut } from "@/components/transcript-entry";
 
 /**
  * The in-session phase presentation (owner, minimal-color round —
@@ -66,13 +67,7 @@ export function PhaseDivider({ phase, nodeCount }: { phase: Phase3; nodeCount?: 
 		phase === "plan" && nodeCount
 			? `Plan · ${nodeCount} node${nodeCount === 1 ? "" : "s"}`
 			: CHIP_LABEL[phase];
-	return (
-		<div className="my-4 flex w-full items-center gap-3" data-testid={`phase-divider-${phase}`}>
-			<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />
-			<span className="text-xs font-medium text-ink-tertiary">{label}</span>
-			<span className="h-0 flex-1 border-t-2 border-dotted border-border/50" aria-hidden />
-		</div>
-	);
+	return <TranscriptCut testId={`phase-divider-${phase}`}>{label}</TranscriptCut>;
 }
 
 /**

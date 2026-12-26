@@ -1,7 +1,7 @@
 # Dtudy guide
 
 Dtudy is the local-first fork of LearnHarness focused on long-term course study.
-The fork app version is `0.9.2`, aligned with the integrated LearnHarness `0.9.2`
+The fork app version is `0.9.3`, aligned with the integrated LearnHarness `0.9.3`
 upstream runtime. See [Syncing upstream LearnHarness](upstream-sync.md) for merge
 and version policy.
 

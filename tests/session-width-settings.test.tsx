@@ -73,10 +73,10 @@ it("the transcript column shares the composer's 740px reading axis and honors a 
 	const css = ["../app/globals.css", "../app/dtudy-theme.css"]
 		.map((file) => readFileSync(new URL(file, import.meta.url), "utf8"))
 		.join("\n");
-	assert.match(css, /max-width: min\(var\(--lh-transcript-max, 46\.25rem\), 46\.25rem\);/);
+	assert.match(css, /max-width: min\(var\(--lh-transcript-max, 46\.25rem\), 46\.25rem\)/);
 	const chat = readFileSync(new URL("../components/chat.tsx", import.meta.url), "utf8");
-	assert.match(chat, /const COLUMN = "lh-transcript-column mx-auto w-full px-4";/);
-	assert.match(chat, /const DOCK = "mx-auto w-full max-w-\[46\.25rem\] px-4";/);
+	assert.match(chat, /const COLUMN = "lh-transcript-column mx-auto w-full";/);
+	assert.match(chat, /const DOCK = "lh-chat-dock mx-auto w-full max-w-\[46\.25rem\] px-4";/);
 });
 
 it("session inline code, math and glued punctuation share a bounded box, except in the single-line preview", () => {

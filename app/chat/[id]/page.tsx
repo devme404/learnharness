@@ -1,13 +1,17 @@
 import { notFound } from "next/navigation";
-import { Chat } from "@/components/chat";
+import { ChatFromSeed } from "@/components/chat";
 import { buildPracticeReasoningCandidates } from "@/components/flashcards/candidate-source";
+import { serializeSessionSeed } from "@/components/session-seed";
 import type { CodeDefenseContext } from "@/components/workspace/code-defense-diff-pane";
 import { slotsConfigured } from "@/src/core";
 import {
 	compactionInFlight,
+	firstComposerModel,
 	getChat,
 	isTurnRunning,
 	localProjectService,
+	projectNativePoseMessages,
+	readDispatchJobStatuses,
 	readSettingsRecord,
 	resolveActiveChatScope,
 	stores,
@@ -75,16 +79,20 @@ export default async function ChatPage({
 		}
 	}
 
+	const inFlight = isTurnRunning(chat.id);
+	const seedJson = serializeSessionSeed({
+		// Same projection and JSON representation as GET /api/chats/[id].
+		messages: projectNativePoseMessages(chat, inFlight),
+		jobs: readDispatchJobStatuses(chat.id),
+		modelDisplay: firstComposerModel(record?.models, chat.settings),
+	});
 	return (
-		<Chat
+		<ChatFromSeed
 			key={chat.id}
 			chatId={chat.id}
 			title={chat.title}
 			kind={chat.kind ?? "teach"}
-			// Wave D: the record IS native agent history — the client view is
-			// derived app-side (core/view.ts projectView; GET serves the same
-			// native messages).
-			initialMessages={chat.messages}
+			seedJson={seedJson}
 			initialError={turnFailure(chat.id)}
 			initialConfigured={slotsConfigured(record?.models)}
 			initialPrompt={prompt}
@@ -94,7 +102,7 @@ export default async function ChatPage({
 			initialSettings={chat.settings}
 			// A teacher turn that outlived its client: the remounted view must
 			// attach (busy shimmer + poll), never resurrect the stale record.
-			initiallyInFlight={isTurnRunning(chat.id)}
+			initiallyInFlight={inFlight}
 			initiallyCompacting={compactionInFlight(chat.id)}
 			codeDefenseContext={codeDefenseContext}
 			learningContext={chat.learningContext}

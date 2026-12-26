@@ -16,8 +16,8 @@ commit described as a merge.
 
 1. Start from a clean fork tip and create a sync branch.
 2. Obtain the exact upstream source commit locally by fetching upstream or from
-   an existing local fetch. For example, the 0.9.2 sync source is
-   `99b94760a4719e939d20a8347c38c2bd2e6ccf72` (`release: prepare 0.9.2`).
+   an existing local fetch. For example, the 0.9.3 sync source is
+   `0f4252e283bce5b37b1f91fe8e6f505287e307d5` (`Preserve chat page seed values across React Flight (#1662)`).
 3. Resolve and inspect that commit before merging:
 
    ```sh
@@ -50,7 +50,7 @@ required behavior from each, and stage only the files each change owns.
 The fork owns the app shell version independently from upstream releases. Keep
 `package.json`, `package-lock.json` (both the top-level `version` and
 `packages[""].version`), and packaging metadata on one deliberate app version.
-The current app version is `0.9.2`, adopted to match the integrated upstream
+The current app version is `0.9.3`, adopted to match the integrated upstream
 runtime and satisfy Core plugins whose `minAppVersion` baseline requires
 `0.9.0`, such as Session Notes. Do not copy an upstream version change without
 making and recording that decision.
@@ -68,9 +68,10 @@ compatible with the fork's supported runtime. Update `package.json` and
 `package.json`, `package-lock.json`, and `manifest.json` versions remain
 independent of the app version. A new upstream Core plugin may declare a higher
 `minAppVersion` than the current app version, and Core staging validates that
-baseline. Decide explicitly whether to raise the app version, as this sync
-adopted `0.9.2` to satisfy Session Notes' `0.9.0` minimum, or to adjust or omit
-the plugin before running build gates. Do not silently rewrite a plugin or app
+baseline. Decide explicitly whether to raise the app version, as the 0.9.2
+sync adopted `0.9.2` and this 0.9.3 sync adopted `0.9.3` to match the
+integrated upstream, or to adjust or omit the plugin before running build
+gates. Do not silently rewrite a plugin or app
 version to bypass validation.
 
 Verify the package files after conflict resolution:
@@ -170,7 +171,7 @@ behavior.
 
 Keep Dtudy-specific behavior in sibling `dtudy-*` modules and leave stock
 upstream files as close to upstream as possible. The thin seams established
-for the 0.9.2 sync are:
+for the 0.9.2 sync and retained in the 0.9.3 sync are:
 
 - **Styles:** `app/dtudy-theme.css` imported from `app/globals.css` (+4
   lines: comment and import). Keep `scripts/check-ui-tokens.mjs` scoped to

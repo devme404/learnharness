@@ -9,8 +9,8 @@ import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
-import { PathInput } from "@/components/path-input";
-import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
+import { afterPathInputComposition, isPathInputComposing, PathInput } from "@/components/path-input";
+import { restoreSubmittedText, type PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { cn } from "@/lib/utils";
 import { useDtudyPracticeDock, DtudyPracticeParsons, DtudyPracticeTimer, DtudyPracticeSkipButton, DtudyPracticeThinkingOnly, type PracticeDockInput, type DtudyPracticeDockExtProps } from "./harness/dtudy-practice-dock-ext";
@@ -82,6 +82,7 @@ export function PracticeDock(props: PracticeDockProps) {
 	// the tail, never a stale closure.
 	const thinkingRef = useRef(thinking); thinkingRef.current = thinking;
 	const editRevision = useRef(0);
+	const inputRef = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		if (!viewReader) return;
 		const read = () => thinkingRef.current;
@@ -102,7 +103,7 @@ export function PracticeDock(props: PracticeDockProps) {
 	);
 
 	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, thinking]);
-	const dtudy = useDtudyPracticeDock({ props, thinking, setThinking, setNativeThinking, thinkingRef, editRevision, clipboard });
+	const dtudy = useDtudyPracticeDock({ props, thinking, setThinking, setNativeThinking, thinkingRef, editRevision, clipboard, inputRef });
 	const submit = dtudy.submit;
 
 	/* ENTER SUBMITS FROM ANYWHERE (owner round 6, 2026-10-05): dictation
@@ -159,6 +160,7 @@ export function PracticeDock(props: PracticeDockProps) {
 				</div>
 				<LearnerImageStrip clipboard={clipboard} />
 				<PathInput
+					ref={inputRef}
 					onPasteImages={clipboard.onPasteImages}
 					value={thinking}
 					onValueChange={(value) => {
