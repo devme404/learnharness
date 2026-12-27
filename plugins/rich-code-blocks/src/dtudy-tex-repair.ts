@@ -110,6 +110,11 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 /** Dtudy silent TeX repair orchestration with persistent sha256 repair cache. */
 export class DtudyTexRepair {
   private readonly repairs = new Map<string, string>();
+  private readonly inFlightRepairs = new Map<string, {
+    waiters: number;
+    controller: AbortController;
+    promise: Promise<{ output: string; safe?: Node; repair: { hash: string; source: string } }>;
+  }>();
   private readonly loadRepairsFn?: () => Promise<Record<string, string>>;
   private readonly repairTexFn?: (input: TexRepairInput) => Promise<TexRepairOutput>;
   private readonly saveRepairFn?: (input: { hash: string; source: string }) => Promise<void>;
@@ -145,7 +150,12 @@ export class DtudyTexRepair {
     return this.repairs.get(hash);
   }
 
-  stopTex(): void { this.tex?.dispose(); this.tex = undefined; }
+  stopTex(): void {
+    for (const entry of this.inFlightRepairs.values()) entry.controller.abort();
+    this.inFlightRepairs.clear();
+    this.tex?.dispose();
+    this.tex = undefined;
+  }
 
   admit(output: string, language: Language): Node {
     checkSvgSize(output);
@@ -187,6 +197,7 @@ export class DtudyTexRepair {
   }
 
   async commitRepair(hash: string, source: string): Promise<void> {
+    if (this.repairs.get(hash) === source) return;
     this.repairs.set(hash, source);
     try { await this.saveRepairFn?.({ hash, source }); }
     catch { /* The admitted render remains usable; persistence is best-effort. */ }
@@ -240,13 +251,64 @@ export class DtudyTexRepair {
     status.textContent = "正在修复图表语法…";
     root.prepend(status);
 
+    let entry = this.inFlightRepairs.get(hash);
+    if (!entry) {
+      const controller = new AbortController();
+      const promise = this.runRepairLoop(hash, source, originalError, controller.signal);
+      entry = { waiters: 0, controller, promise };
+      this.inFlightRepairs.set(hash, entry);
+      const current = entry;
+      promise.then(
+        () => { if (this.inFlightRepairs.get(hash) === current) this.inFlightRepairs.delete(hash); },
+        () => { if (this.inFlightRepairs.get(hash) === current) this.inFlightRepairs.delete(hash); },
+      );
+    }
+
+    const activeEntry = entry;
+    activeEntry.waiters++;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      activeEntry.waiters--;
+      if (activeEntry.waiters === 0) activeEntry.controller.abort();
+    };
+    signal.addEventListener("abort", release, { once: true });
+    try {
+      const resolved = await abortable(activeEntry.promise, signal);
+      if (this.isDisposed() || signal.aborted) throw cancelled();
+      let safe: Node;
+      if (resolved.safe !== undefined) {
+        safe = resolved.safe;
+        resolved.safe = undefined;
+      } else {
+        try {
+          safe = this.admit(resolved.output, "tikz");
+        } catch {
+          throw this.repairFailure(originalError, "limit");
+        }
+      }
+      return { output: resolved.output, safe, repair: resolved.repair };
+    } finally {
+      signal.removeEventListener("abort", release);
+      release();
+    }
+  }
+
+  private async runRepairLoop(
+    hash: string,
+    source: string,
+    originalError: unknown,
+    signal: AbortSignal,
+  ): Promise<{ output: string; safe?: Node; repair: { hash: string; source: string } }> {
+    const cancelled = () => new DOMException("Rendering cancelled.", "AbortError");
     let lastCompileError: unknown = originalError;
     let previousSource: string | undefined;
     for (let attempt = 1; attempt <= MAX_TEX_REPAIR_ATTEMPTS; attempt++) {
       if (this.isDisposed() || signal.aborted) throw cancelled();
       let repaired: TexRepairOutput;
       try {
-        repaired = await abortable(this.repairTexFn({
+        repaired = await abortable(this.repairTexFn!({
           hash,
           source,
           stderr: lastCompileError instanceof Error ? lastCompileError.message : String(lastCompileError),
@@ -272,7 +334,7 @@ export class DtudyTexRepair {
 
       try {
         const admitted = await this.compileAndAdmit(candidate, signal);
-        return { ...admitted, repair: { hash, source: candidate } };
+        return { output: admitted.output, safe: admitted.safe, repair: { hash, source: candidate } };
       } catch (candidateError) {
         if (this.isDisposed() || signal.aborted) throw cancelled();
         const kind = classifyTexError(candidateError);

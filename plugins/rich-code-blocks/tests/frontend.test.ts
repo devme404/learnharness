@@ -482,3 +482,99 @@ test("frontend activate wires get-repairs and repair-tex without adding extra st
   assert.ok(renderers.has("tikz"));
   dispose();
 });
+
+test("concurrent mounts for the same broken TikZ hash deduplicate in-flight repairs and keep distinct DOM nodes", async () => {
+  await withStubDocument(async () => {
+    const broken = "\\begin{document}\\broken-shared\\end{document}";
+    const fixed = "\\begin{document}\\fixed-shared\\end{document}";
+    const gate = deferred<{ source: string }>();
+    let repairCalls = 0;
+    let saveCalls = 0;
+    let admitCalls = 0;
+    const svc = new RenderService({
+      repairTex: async () => {
+        repairCalls++;
+        return gate.promise;
+      },
+      createTexRunner: () => ({
+        async render(src: string) {
+          if (src === broken) throw compileFailure("SHARED_ERROR");
+          if (src === fixed) return "<svg>shared-ok</svg>";
+          throw new Error(`Unexpected source: ${src}`);
+        },
+        dispose() {},
+      }),
+      sanitizeOutput: () => {
+        admitCalls++;
+        return new StubElement(`svg-${admitCalls}`) as unknown as Node;
+      },
+      saveRepair: async () => { saveCalls++; },
+    });
+
+    const c1 = new StubElement("div") as unknown as HTMLElement;
+    const c2 = new StubElement("div") as unknown as HTMLElement;
+    const a1 = new AbortController();
+    const a2 = new AbortController();
+
+    const p1 = svc.mount(c1, { language: "tikz", source: broken, meta: "", incomplete: false, signal: a1.signal });
+    const p2 = svc.mount(c2, { language: "tikz", source: broken, meta: "", incomplete: false, signal: a2.signal });
+
+    for (let i = 0; i < 10 && repairCalls === 0; i++) await flush();
+    assert.equal(repairCalls, 1);
+
+    // Aborting one waiter must NOT cancel the shared repair for the remaining waiter.
+    a1.abort();
+    const d1 = await p1;
+    d1();
+
+    gate.resolve({ source: fixed });
+    const d2 = await p2;
+    assert.equal(repairCalls, 1);
+    assert.equal(saveCalls, 1);
+    assert.equal((c2 as unknown as StubElement).children.length, 1);
+    const renderedNode2 = (c2 as unknown as StubElement).children[0]!.children[0]!;
+    assert.ok(renderedNode2.tagName.startsWith("svg-"));
+    d2();
+
+    // Verify two live concurrent waiters both get distinct admitted DOM nodes and save once.
+    const broken2 = "\\begin{document}\\broken-both\\end{document}";
+    const fixed2 = "\\begin{document}\\fixed-both\\end{document}";
+    const gate2 = deferred<{ source: string }>();
+    let repairCalls2 = 0;
+    let saveCalls2 = 0;
+    const svc2 = new RenderService({
+      repairTex: async () => {
+        repairCalls2++;
+        return gate2.promise;
+      },
+      createTexRunner: () => ({
+        async render(src: string) {
+          if (src === broken2) throw compileFailure("BOTH_ERROR");
+          if (src === fixed2) return "<svg>both-ok</svg>";
+          throw new Error(`Unexpected source: ${src}`);
+        },
+        dispose() {},
+      }),
+      sanitizeOutput: () => {
+        admitCalls++;
+        return new StubElement(`svg-${admitCalls}`) as unknown as Node;
+      },
+      saveRepair: async () => { saveCalls2++; },
+    });
+    const cb1 = new StubElement("div") as unknown as HTMLElement;
+    const cb2 = new StubElement("div") as unknown as HTMLElement;
+    const pb1 = svc2.mount(cb1, { language: "tikz", source: broken2, meta: "", incomplete: false, signal: new AbortController().signal });
+    const pb2 = svc2.mount(cb2, { language: "tikz", source: broken2, meta: "", incomplete: false, signal: new AbortController().signal });
+    for (let i = 0; i < 10 && repairCalls2 === 0; i++) await flush();
+    assert.equal(repairCalls2, 1);
+    gate2.resolve({ source: fixed2 });
+    const [db1, db2] = await Promise.all([pb1, pb2]);
+    assert.equal(saveCalls2, 1);
+    const node1 = (cb1 as unknown as StubElement).children[0]!.children[0]!;
+    const node2 = (cb2 as unknown as StubElement).children[0]!.children[0]!;
+    assert.notEqual(node1, node2);
+    db1(); db2();
+    svc.dispose();
+    svc2.dispose();
+  });
+});

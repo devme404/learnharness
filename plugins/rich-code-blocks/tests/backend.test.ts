@@ -375,3 +375,51 @@ test("repair selection skips background-ineligible subscription slots and keeps 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("repair-tex extracts embedded fenced blocks, sets low thinkingLevel on reasoning fallback, and includes engine rules", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-rich-repair-hardening-"));
+  const broken = String.raw`\begin{document}\x\end{document}`;
+  try {
+    const antigravityModel = { id: "agy", name: "ACP", provider: "antigravity", reasoning: false, input: ["text"], supportedLevels: ["off"], cost: null, contextWindow: null, maxTokens: null };
+    const freeReasoning = { id: "free-reasoner", name: "Free", provider: "openai", reasoning: true, input: ["text"], supportedLevels: ["low", "medium", "high"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 8192 };
+
+    const host = repairHost(path.join(root, "data"), {
+      catalog: () => ({
+        models: [antigravityModel, freeReasoning],
+        defaults: null,
+        slots: { cheap: { model: { provider: "antigravity", id: "agy" } }, strong: null, vision: null },
+        providers: [
+          { id: "antigravity", envVar: "", keyPresent: true },
+          { id: "openai", envVar: "OPENAI_API_KEY", keyPresent: true, backgroundAllowed: true },
+        ],
+      }),
+      complete: () => ({
+        role: "assistant",
+        content: [{
+          type: "text",
+          text: "Here is the fixed diagram:\n```tikz\n\\usepackage{tikz}\n\\begin{document}\\begin{tikzpicture}\\draw (0,0)--(1,1);\\end{tikzpicture}\\end{document}\n```\nHope this helps!",
+        }],
+        stopReason: "stop",
+        timestamp: Date.now(),
+      }),
+    });
+
+    const result = await host.call<RepairTexResult>("repair-tex", { source: broken });
+    assert.equal(
+      result.source,
+      "\\usepackage{tikz}\n\\begin{document}\\begin{tikzpicture}\\draw (0,0)--(1,1);\\end{tikzpicture}\\end{document}",
+    );
+    const req = host.completeCalls[0] as {
+      model: { provider: string; id: string; thinkingLevel?: string };
+      context: { systemPrompt: string };
+    };
+    assert.equal(req.model.id, "free-reasoner");
+    assert.equal(req.model.thinkingLevel, "low");
+    assert.match(req.context.systemPrompt, /pgfmathfloatparse/);
+    assert.match(req.context.systemPrompt, /amssymb/);
+    assert.match(req.context.systemPrompt, /cmmib5/);
+    host.dispose();
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

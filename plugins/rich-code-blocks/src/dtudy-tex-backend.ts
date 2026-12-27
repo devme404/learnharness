@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { ModelCatalogResponse, PluginBackendContext, PluginModelSpec } from "learnharness-plugin-api";
+type ModelCatalogEntry = NonNullable<ModelCatalogResponse["models"]>[number];
 import { checkSource, texRepairFailure } from "./contract.ts";
 
 type InferenceRequest = Parameters<PluginBackendContext["inference"]["complete"]>[0];
@@ -61,6 +62,14 @@ function rawRepairEligible(catalog: ModelCatalogResponse, spec: PluginModelSpec)
   return !!model && Array.isArray(model.input) && model.input.includes("text");
 }
 
+function fallbackThinkingLevel(model: ModelCatalogEntry): PluginModelSpec["thinkingLevel"] | undefined {
+  if (!model.reasoning || !Array.isArray(model.supportedLevels)) return undefined;
+  for (const level of ["low", "minimal", "off"] as const) {
+    if (model.supportedLevels.includes(level)) return level;
+  }
+  return undefined;
+}
+
 function selectRepairModel(catalog: ModelCatalogResponse): PluginModelSpec {
   const preferred = [
     slotSpec(catalog.slots?.cheap),
@@ -79,14 +88,21 @@ function selectRepairModel(catalog: ModelCatalogResponse): PluginModelSpec {
   });
   const chosen = candidates[0];
   if (!chosen) throw texRepairFailure("unavailable", "No eligible raw-inference model is available for TeX repair.");
-  return { provider: chosen.provider, id: chosen.id };
+  const thinkingLevel = fallbackThinkingLevel(chosen);
+  return {
+    provider: chosen.provider,
+    id: chosen.id,
+    ...(thinkingLevel ? { thinkingLevel } : {}),
+  };
 }
 
 function extractRepairedTex(raw: string): string {
   const trimmed = raw.trim();
-  const fenced = /^```(?:tikz|tex|latex)?\s*\r?\n([\s\S]*?)\r?\n```\s*$/i.exec(trimmed);
-  const body = fenced ? fenced[1]!.trim() : trimmed;
-  return body;
+  const exact = /^```(?:tikz|tex|latex|pgfplots|circuitikz)?[ \t]*\r?\n([\s\S]*?)\r?\n```\s*$/i.exec(trimmed);
+  if (exact) return exact[1]!.trim();
+  const embedded = /```(?:tikz|tex|latex|pgfplots|circuitikz)?[ \t]*\r?\n([\s\S]*?)\r?\n```/i.exec(trimmed);
+  if (embedded) return embedded[1]!.trim();
+  return trimmed;
 }
 
 function parseRepairInput(value: unknown): {
@@ -198,10 +214,14 @@ export function installTexRepairs(ctx: PluginBackendContext, assertActive: () =>
         "You repair broken LaTeX/TikZ/PGFPlots/CircuiTikZ/tikz-cd code blocks for standalone TikZJax compilation.",
         "Rules:",
         "1. Do NOT include \\documentclass or \\documentstyle.",
-        "2. Load required packages before \\begin{document} (e.g. tikz, circuitikz, tikz-cd, pgfplots, amsmath).",
+        "2. Load required packages before \\begin{document} (e.g. tikz, circuitikz, tikz-cd, pgfplots, amsmath, amssymb).",
         "3. Use \\pgfplotsset{compat=1.16} for pgfplots.",
         "4. Place tikzpicture/circuitikz/tikzcd directly inside \\begin{document}...\\end{document}, never wrapped in \\[...\\] or $$.",
-        "5. Output ONLY the repaired TeX document text, with no commentary.",
+        "5. Keep all non-math node/label text strictly ASCII (English or math; no CJK/Chinese characters).",
+        "6. Load \\usepackage{amssymb} when using \\mathbb, \\mathfrak, \\leqslant, \\geqslant, or similar AMS symbols.",
+        "7. Inside PGFPlots axis environments (compat=1.16), never use legacy `circle (2pt)` or `ellipse (a and b)` syntax (which triggers `! Argument of \\pgfmathfloatparse@@ has an extra }` at `\\end{axis}`); use `circle [radius=2pt]` / `ellipse [x radius=..., y radius=...]` or `\\addplot[only marks, mark=*, ...] coordinates {...}`.",
+        "8. If a missing font error occurs (e.g. `cmmib5` or `cmbsy5`), avoid `\\boldsymbol`/`\\bm` and use `\\mathbf` or standard math symbols instead.",
+        "9. Output ONLY the repaired TeX document text, with no commentary.",
       ].join("\n"),
       messages: [
         {
