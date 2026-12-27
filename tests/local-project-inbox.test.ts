@@ -12,6 +12,7 @@ const TMP_DATA = path.join(TMP_ROOT, "data");
 process.env.LH_DATA_DIR = TMP_DATA;
 
 const { LOCAL_PROJECT_FILES } = await import("../config.ts");
+const { formatCodeDefenseCliCommands } = await import("../src/core/code-defense/index.ts");
 const { createLocalProjectStore, writeInboxSnapshotAtomic } = await import(
 	"../src/store/local-project.ts"
 );
@@ -351,6 +352,133 @@ describe("bin/dtudy.ts CLI (capture, hook-install, post-commit, defend)", () => 
 		// 7. Zero workspace pollution check (no .dtudy-active-probe.bak anywhere in repoDir)
 		const repoEntries = fs.readdirSync(repoDir);
 		assert.ok(!repoEntries.some((name) => name.includes(".dtudy-active-probe")));
+	});
+
+	it("formats CLI commands safely and handles positional <repoPath> plus --data-dir", async () => {
+		const defaultCmds = formatCodeDefenseCliCommands();
+		assert.equal(
+			defaultCmds.hookInstall,
+			"npm run dtudy -- hook-install --repo <repoPath>",
+		);
+		assert.equal(
+			defaultCmds.capture,
+			"npm run dtudy -- capture --repo <repoPath> -- <command>",
+		);
+		assert.equal(
+			defaultCmds.defend,
+			"npm run dtudy -- defend --repo <repoPath>",
+		);
+
+		const quotedCmds = formatCodeDefenseCliCommands({
+			repoPath: "/tmp/my repo",
+			dataDir: "/tmp/dtudy data",
+		});
+		assert.equal(
+			quotedCmds.hookInstall,
+			'npm run dtudy -- hook-install --repo "/tmp/my repo" --data-dir "/tmp/dtudy data"',
+		);
+		assert.equal(
+			quotedCmds.capture,
+			'npm run dtudy -- capture --repo "/tmp/my repo" --data-dir "/tmp/dtudy data" -- <command>',
+		);
+		assert.equal(
+			quotedCmds.defend,
+			'npm run dtudy -- defend --repo "/tmp/my repo" --data-dir "/tmp/dtudy data"',
+		);
+
+		const repoDir = path.join(TMP_ROOT, "cli-positional-repo");
+		const otherCwd = path.join(TMP_ROOT, "cli-other-cwd");
+		const customDataA = path.join(TMP_ROOT, "custom-data-a");
+		const customDataB = path.join(TMP_ROOT, "custom-data-b");
+		fs.mkdirSync(repoDir, { recursive: true });
+		fs.mkdirSync(otherCwd, { recursive: true });
+		execFileSync("git", ["init"], { cwd: repoDir });
+		execFileSync("git", ["config", "user.email", "dev@example.com"], { cwd: repoDir });
+		execFileSync("git", ["config", "user.name", "Dev"], { cwd: repoDir });
+		execFileSync("git", ["config", "commit.gpgsign", "false"], { cwd: repoDir });
+
+		const srcFile = path.join(repoDir, "queue.c");
+		fs.writeFileSync(srcFile, "int q_init(int n) { return n; }\n", "utf-8");
+		execFileSync("git", ["add", "."], { cwd: repoDir });
+		execFileSync("git", ["commit", "-m", "initial"], { cwd: repoDir });
+
+		fs.writeFileSync(
+			srcFile,
+			[
+				"#include <pthread.h>",
+				"static pthread_mutex_t mu;",
+				"int q_push(int *buf, int v, int i) {",
+				"  pthread_mutex_lock(&mu);",
+				"  buf[i] = v;",
+				"  pthread_mutex_unlock(&mu);",
+				"  return i;",
+				"}",
+			].join("\n"),
+			"utf-8",
+		);
+		execFileSync("git", ["add", "queue.c"], { cwd: repoDir });
+		execFileSync("git", ["commit", "-m", "feat: add q_push"], { cwd: repoDir });
+
+		const prevCwd = process.cwd();
+		try {
+			process.chdir(otherCwd);
+
+			// Positional <repoPath> + --data-dir on capture, post-commit, defend, hook-install
+			assert.equal(
+				await runCli([
+					"capture",
+					repoDir,
+					"--data-dir",
+					customDataA,
+					"--",
+					process.execPath,
+					"-e",
+					"console.error('boom'); process.exit(3);",
+				]),
+				3,
+			);
+			const telemetryDirA = path.join(customDataA, "local-projects", "telemetry");
+			assert.equal(
+				fs.readdirSync(telemetryDirA).length,
+				1,
+				"capture --data-dir should write telemetry into custom data dir",
+			);
+
+			assert.equal(await runCli(["post-commit", repoDir, "--data-dir", customDataA]), 0);
+			const customStoreA = createLocalProjectStore({
+				registry: path.join(customDataA, "local-projects", "registry.json"),
+				snapshots: path.join(customDataA, "local-projects", "snapshots.jsonl"),
+				inboxDir: path.join(customDataA, "local-projects", "inbox"),
+			});
+			const postCommitFiles = customStoreA.listInboxFiles();
+			assert.equal(postCommitFiles.length, 1, "post-commit should write snapshot into customDataA inbox");
+			assert.equal(customStoreA.readInboxSnapshot(postCommitFiles[0]!)?.source, "post_commit");
+
+			assert.equal(await runCli(["defend", repoDir, "--data-dir", customDataA]), 0);
+			assert.equal(customStoreA.listInboxFiles().length, 2, "defend should write manual snapshot into customDataA inbox");
+
+			assert.equal(await runCli(["hook-install", repoDir, "--data-dir", customDataA]), 0);
+			const hookPath = path.join(repoDir, ".git", "hooks", "post-commit");
+			assert.ok(fs.existsSync(hookPath), "hook must be installed in target repo, not cwd");
+			assert.equal(fs.existsSync(path.join(otherCwd, ".git")), false);
+			const hookA = fs.readFileSync(hookPath, "utf-8");
+			assert.ok(hookA.includes(`--repo ${JSON.stringify(path.resolve(repoDir))}`));
+			assert.ok(hookA.includes(`--data-dir ${JSON.stringify(path.resolve(customDataA))}`));
+
+			// Re-running hook-install with a new --data-dir updates the block idempotently
+			assert.equal(await runCli(["hook-install", repoDir, "--data-dir", customDataB]), 0);
+			const hookB = fs.readFileSync(hookPath, "utf-8");
+			assert.equal(hookB.split(">>> dtudy-code-defense >>>").length - 1, 1);
+			assert.ok(!hookB.includes(path.resolve(customDataA)));
+			assert.ok(hookB.includes(`--data-dir ${JSON.stringify(path.resolve(customDataB))}`));
+
+			// Inheriting LH_DATA_DIR when --data-dir is omitted embeds LH_DATA_DIR in hook
+			assert.equal(await runCli(["hook-install", repoDir]), 0);
+			const hookEnv = fs.readFileSync(hookPath, "utf-8");
+			assert.ok(hookEnv.includes(`--data-dir ${JSON.stringify(path.resolve(TMP_DATA))}`));
+		} finally {
+			process.chdir(prevCwd);
+		}
 	});
 });
 

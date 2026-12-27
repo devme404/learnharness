@@ -51,16 +51,53 @@ export interface CliRunOptions {
 	snapshotsFile?: string;
 	telemetryDir?: string;
 	cliEntryPath?: string;
+	dataDir?: string;
 }
 
-function resolvePaths(opts: CliRunOptions = {}) {
+function resolvePaths(
+	opts: CliRunOptions = {},
+	flags: Record<string, string | boolean> = {},
+) {
+	const flagDataDir =
+		typeof flags["data-dir"] === "string" && flags["data-dir"].trim()
+			? flags["data-dir"].trim()
+			: undefined;
+	const rawDataDir = opts.dataDir?.trim() || flagDataDir;
+	const explicitDataDir = rawDataDir ? path.resolve(rawDataDir) : undefined;
+	const envDataDir = process.env.LH_DATA_DIR?.trim()
+		? path.resolve(process.env.LH_DATA_DIR.trim())
+		: undefined;
+
+	if (explicitDataDir) {
+		const localProjectsDir = path.join(explicitDataDir, "local-projects");
+		return {
+			inboxDir: opts.inboxDir ?? path.join(localProjectsDir, "inbox"),
+			registryFile: opts.registryFile ?? path.join(localProjectsDir, "registry.json"),
+			snapshotsFile: opts.snapshotsFile ?? path.join(localProjectsDir, "snapshots.jsonl"),
+			telemetryDir: opts.telemetryDir ?? path.join(localProjectsDir, "telemetry"),
+			hookDataDir: explicitDataDir,
+		};
+	}
+
 	const inboxDir = opts.inboxDir ?? LOCAL_PROJECT_FILES.inboxDir;
 	const registryFile = opts.registryFile ?? LOCAL_PROJECT_FILES.registry;
 	const snapshotsFile = opts.snapshotsFile ?? LOCAL_PROJECT_FILES.snapshots;
 	const telemetryDir =
 		opts.telemetryDir ??
 		path.join(path.dirname(snapshotsFile), "telemetry");
-	return { inboxDir, registryFile, snapshotsFile, telemetryDir };
+	return { inboxDir, registryFile, snapshotsFile, telemetryDir, hookDataDir: envDataDir };
+}
+
+function resolveRepoPath(
+	flags: Record<string, string | boolean>,
+	positionals: string[],
+): string {
+	const flagRepo =
+		typeof flags.repo === "string" && flags.repo.trim()
+			? flags.repo.trim()
+			: undefined;
+	const posRepo = positionals[0]?.trim() ? positionals[0].trim() : undefined;
+	return path.resolve(flagRepo ?? posRepo ?? process.cwd());
 }
 
 function runGit(repoPath: string, args: string[]): { ok: boolean; stdout: string; stderr: string } {
@@ -216,15 +253,23 @@ function buildBoundedDiffSlices(
 	return out;
 }
 
-function parseFlagArgs(argv: string[]): { flags: Record<string, string | boolean>; commandArgs: string[] } {
+function parseFlagArgs(argv: string[]): {
+	flags: Record<string, string | boolean>;
+	positionals: string[];
+	commandArgs: string[];
+} {
 	const dashDash = argv.indexOf("--");
 	const flagTokens = dashDash >= 0 ? argv.slice(0, dashDash) : argv;
 	const commandArgs = dashDash >= 0 ? argv.slice(dashDash + 1) : [];
 	const flags: Record<string, string | boolean> = {};
+	const positionals: string[] = [];
 
 	for (let i = 0; i < flagTokens.length; i++) {
 		const tok = flagTokens[i] ?? "";
-		if (!tok.startsWith("--")) continue;
+		if (!tok.startsWith("--")) {
+			positionals.push(tok);
+			continue;
+		}
 		const eqIdx = tok.indexOf("=");
 		if (eqIdx > 2) {
 			flags[tok.slice(2, eqIdx)] = tok.slice(eqIdx + 1);
@@ -240,11 +285,11 @@ function parseFlagArgs(argv: string[]): { flags: Record<string, string | boolean
 		}
 	}
 
-	return { flags, commandArgs };
+	return { flags, positionals, commandArgs };
 }
 
 /**
- * `dtudy capture --repo <path> -- <cmd...>`
+ * `dtudy capture [--repo <path> | <path>] [--data-dir <dir>] -- <cmd...>`
  * Transparently executes the user's test command, records exit code, failure
  * trace truncated to 8 KiB, and consecutive failure count `attemptsBeforePass`.
  */
@@ -252,15 +297,13 @@ export async function runCaptureCommand(
 	argv: string[],
 	opts: CliRunOptions = {},
 ): Promise<number> {
-	const { flags, commandArgs } = parseFlagArgs(argv);
+	const { flags, positionals, commandArgs } = parseFlagArgs(argv);
 	if (commandArgs.length === 0) {
-		process.stderr.write("Usage: dtudy capture [--repo <path>] -- <cmd...>\n");
+		process.stderr.write("Usage: dtudy capture [--repo <path> | <path>] [--data-dir <dir>] -- <cmd...>\n");
 		return 2;
 	}
-	const repoPath = path.resolve(
-		typeof flags.repo === "string" ? flags.repo : process.cwd(),
-	);
-	const paths = resolvePaths(opts);
+	const repoPath = resolveRepoPath(flags, positionals);
+	const paths = resolvePaths(opts, flags);
 	const projectId = resolveProjectId(
 		repoPath,
 		paths.registryFile,
@@ -353,10 +396,8 @@ export function runPostCommitCommand(
 	argv: string[],
 	opts: CliRunOptions = {},
 ): number {
-	const { flags } = parseFlagArgs(argv);
-	const repoPath = path.resolve(
-		typeof flags.repo === "string" ? flags.repo : process.cwd(),
-	);
+	const { flags, positionals } = parseFlagArgs(argv);
+	const repoPath = resolveRepoPath(flags, positionals);
 	const headRef = typeof flags.head === "string" ? flags.head : "HEAD";
 	const headRes = runGit(repoPath, ["rev-parse", headRef]);
 	if (!headRes.ok) return 0;
@@ -390,7 +431,7 @@ export function runPostCommitCommand(
 	const filtered = filterDiffEntries(slices, { commitMessage });
 	if (filtered.accepted.length === 0) return 0;
 
-	const paths = resolvePaths(opts);
+	const paths = resolvePaths(opts, flags);
 	const projectId = resolveProjectId(
 		repoPath,
 		paths.registryFile,
@@ -451,10 +492,9 @@ export function runHookInstallCommand(
 	argv: string[],
 	opts: CliRunOptions = {},
 ): number {
-	const { flags } = parseFlagArgs(argv);
-	const repoPath = path.resolve(
-		typeof flags.repo === "string" ? flags.repo : process.cwd(),
-	);
+	const { flags, positionals } = parseFlagArgs(argv);
+	const repoPath = resolveRepoPath(flags, positionals);
+	const paths = resolvePaths(opts, flags);
 	const gitDirRes = runGit(repoPath, ["rev-parse", "--git-dir"]);
 	const gitDir = gitDirRes.ok
 		? path.resolve(repoPath, gitDirRes.stdout.trim())
@@ -471,9 +511,10 @@ export function runHookInstallCommand(
 	const cliEntry = opts.cliEntryPath ?? fileURLToPath(import.meta.url);
 	const quotedCli = JSON.stringify(cliEntry);
 	const quotedRepo = JSON.stringify(repoPath);
+	const dataDirFlag = paths.hookDataDir ? ` --data-dir ${JSON.stringify(paths.hookDataDir)}` : "";
 	const block = [
 		HOOK_MARKER_START,
-		`(node ${quotedCli} post-commit --repo ${quotedRepo} >/dev/null 2>&1 &)`,
+		`(node ${quotedCli} post-commit --repo ${quotedRepo}${dataDirFlag} >/dev/null 2>&1 &)`,
 		HOOK_MARKER_END,
 	].join("\n");
 
@@ -521,11 +562,9 @@ export function runDefendCommand(
 	argv: string[],
 	opts: CliRunOptions = {},
 ): number {
-	const { flags } = parseFlagArgs(argv);
-	const repoPath = path.resolve(
-		typeof flags.repo === "string" ? flags.repo : process.cwd(),
-	);
-	const paths = resolvePaths(opts);
+	const { flags, positionals } = parseFlagArgs(argv);
+	const repoPath = resolveRepoPath(flags, positionals);
+	const paths = resolvePaths(opts, flags);
 	const projectId = resolveProjectId(
 		repoPath,
 		paths.registryFile,
@@ -619,7 +658,7 @@ export async function runCli(argv: string[], opts: CliRunOptions = {}): Promise<
 			return runDefendCommand(rest, opts);
 		default:
 			process.stdout.write(
-				"Usage: dtudy <capture|post-commit|hook-install|defend> [--repo <path>] ...\n",
+				"Usage: dtudy <capture|post-commit|hook-install|defend> [--repo <path> | <path>] [--data-dir <dir>] ...\n",
 			);
 			return subcommand ? 2 : 0;
 	}

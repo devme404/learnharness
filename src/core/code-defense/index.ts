@@ -8,3 +8,4 @@
 export * from "./slicer.ts";
 export * from "./filter.ts";
 export * from "./hotspot.ts";
+export * from "./cli-commands.ts";

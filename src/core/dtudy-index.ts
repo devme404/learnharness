@@ -141,3 +141,8 @@ export {
 } from "./search/index.ts";
 export * from "./scheduler/index.ts";
 export * from "./assessment/index.ts";
+export {
+	formatCodeDefenseCliCommands,
+	type CodeDefenseCliCommands,
+	type FormatCodeDefenseCliCommandsOptions,
+} from "./code-defense/cli-commands.ts";
