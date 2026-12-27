@@ -70,7 +70,19 @@ export class TexRunner {
             this.finish(undefined, new TexRenderError(boundTexError(event.data.error), kind), true);
           } else this.finish(undefined, new TexRenderError("Invalid TeX worker result.", "infrastructure"), true);
         };
-        worker.onerror = event => { event.preventDefault(); if (this.worker === worker) this.finish(undefined, new TexRenderError("The TeX worker failed.", "infrastructure"), true); };
+        worker.onerror = event => {
+          event.preventDefault();
+          if (this.worker !== worker) return;
+          const errMessage = typeof (event as { message?: unknown })?.message === "string"
+            ? (event as { message: string }).message
+            : "";
+          const missingFont = /\bCould not find font\s+[^\s.,;:'"]+/i.exec(errMessage);
+          if (missingFont) {
+            this.finish(undefined, new TexRenderError(boundTexError(`TeX compilation failed: ${missingFont[0]}`), "compile"), true);
+            return;
+          }
+          this.finish(undefined, new TexRenderError("The TeX worker failed.", "infrastructure"), true);
+        };
         worker.onmessageerror = () => { if (this.worker === worker) this.finish(undefined, new TexRenderError("The TeX worker returned an unreadable result.", "infrastructure"), true); };
       }
       this.worker.postMessage({ id: job.id, source: job.source, resourcesUrl: this.resourcesUrl.href });

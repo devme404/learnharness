@@ -197,3 +197,71 @@ test("prepareTexSource injects missing circuitikz, pgfplots, and tikz-cd package
     "\\usepackage{tikz, circuitikz}\n\\usepackage{amsmath}" + circuit,
   );
 });
+
+test("prepareTexSource injects missing amssymb for AMS symbols and skips comments or existing declarations", () => {
+  const withBb = [
+    String.raw`\usepackage{tikz}`,
+    String.raw`\usepackage{amsmath}`,
+    String.raw`\begin{document}`,
+    String.raw`\begin{tikzpicture}\node {$\mathbb{R}$};\end{tikzpicture}`,
+    String.raw`\end{document}`,
+  ].join("\n");
+  const prepared = prepareTexSource(withBb);
+  assert.match(prepared, /\\usepackage\{amssymb\}(?:\\usepackage\{amsmath\})?\\begin\{document\}/);
+  assert.equal(lineCount(prepared), lineCount(withBb));
+
+  const withFrak = "\\usepackage{tikz}\n\\begin{document}\\begin{tikzpicture}\\node {$\\mathfrak{g}$};\\end{tikzpicture}\\end{document}";
+  assert.match(prepareTexSource(withFrak), /\\usepackage\{amssymb\}/);
+
+  const alreadyAmssymb = "\\usepackage{amssymb}\n" + withBb.replace("\\usepackage{tikz}\n", "");
+  assert.equal(prepareTexSource(alreadyAmssymb).includes("\\usepackage{amssymb}\\begin{document}"), false);
+
+  const alreadyAmfonts = "\\usepackage{amsfonts}\n\\begin{document}\\begin{tikzpicture}\\node {$\\mathbb{C}$};\\end{tikzpicture}\\end{document}";
+  assert.equal(prepareTexSource(alreadyAmfonts).includes("\\usepackage{amssymb}"), false);
+
+  const commentedOnly = "\\usepackage{tikz}\n\\begin{document}\n% \\mathbb{R}\n\\begin{tikzpicture}\\node {$x$};\\end{tikzpicture}\n\\end{document}";
+  assert.equal(prepareTexSource(commentedOnly).includes("\\usepackage{amssymb}"), false);
+});
+
+test("prepareTexSource injects bold-math font remap for \\boldsymbol/\\bm while preserving line counts", () => {
+  const source = [
+    String.raw`\usepackage{tikz}`,
+    String.raw`\usepackage{amsmath}`,
+    String.raw`\begin{document}`,
+    String.raw`\begin{tikzpicture}\node {$\hat{\boldsymbol{\theta}}$};\end{tikzpicture}`,
+    String.raw`\end{document}`,
+  ].join("\n");
+  const prepared = prepareTexSource(source);
+  assert.match(prepared, /\\DeclareFontShape\{OML\}\{cmm\}\{b\}\{it\}\{<5>cmmib6/);
+  assert.match(prepared, /\\DeclareFontShape\{OMS\}\{cmsy\}\{b\}\{n\}\{<5>cmbsy6/);
+  assert.equal(lineCount(prepared), lineCount(source));
+
+  const bmSource = "\\usepackage{tikz}\n\\begin{document}\\begin{tikzpicture}\\node {$\\bm{v}$};\\end{tikzpicture}\\end{document}";
+  assert.match(prepareTexSource(bmSource), /<5>cmmib6/);
+
+  const alreadyRemapped = "\\DeclareFontShape{OML}{cmm}{b}{it}{<5>cmmib6}{}\n" + source;
+  assert.equal((prepareTexSource(alreadyRemapped).match(/\\DeclareFontShape\{OML\}\{cmm\}\{b\}\{it\}/g) ?? []).length, 1);
+});
+
+test("prepareTexSource rewrites legacy circle/ellipse syntax inside PGFPlots axis environments only", () => {
+  const source = [
+    String.raw`\usepackage{pgfplots}`,
+    String.raw`\pgfplotsset{compat=1.16}`,
+    String.raw`\begin{document}`,
+    String.raw`\begin{tikzpicture}`,
+    String.raw`\draw (0,0) circle (2pt);`,
+    String.raw`\begin{axis}[xmin=-2, xmax=2]`,
+    String.raw`\fill[red] (axis cs:0,0) circle (2pt);`,
+    String.raw`\draw (axis cs:1,0) ellipse (1pt and 2pt);`,
+    String.raw`\node {label circle (2pt)};`,
+    String.raw`\end{axis}`,
+    String.raw`\end{tikzpicture}`,
+    String.raw`\end{document}`,
+  ].join("\n");
+  const prepared = prepareTexSource(source);
+  assert.equal(lineCount(prepared), lineCount(source));
+  assert.match(prepared, /\\draw \(0,0\) circle \(2pt\);/);
+  assert.match(prepared, /\\fill\[red\] \(axis cs:0,0\) circle \[radius=2pt\];/);
+  assert.match(prepared, /\\draw \(axis cs:1,0\) ellipse \[x radius=1pt, y radius=2pt\];/);
+  assert.match(prepared, /\\node \{label circle \(2pt\)\};/);
+});

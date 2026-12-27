@@ -64,3 +64,10 @@ test("typed failure classification separates genuine compiler errors from infras
   assert.equal(classifyTexError(new DOMException("Rendering cancelled.", "AbortError")), "cancelled");
   assert.equal(classifyTexError(new Error("unrelated failure")), "infrastructure");
 });
+
+test("missing TFM font errors classify as retryable compile failures with bounded diagnostic text", () => {
+  const err = new Error("Could not find font cmmib5");
+  assert.equal(isTexCompilationFailure(err), true);
+  assert.equal(texErrorMessage(err, ""), "TeX compilation failed: Could not find font cmmib5");
+  assert.equal(classifyTexError(new TexRenderError(texErrorMessage(err, ""), "compile")), "compile");
+});

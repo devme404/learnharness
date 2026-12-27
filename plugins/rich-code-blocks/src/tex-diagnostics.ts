@@ -1,4 +1,5 @@
 export const TEX_ERROR_BYTES = 2048;
+const MISSING_FONT_RE = /\bCould not find font\s+([^\s.,;:'"]+)/i;
 
 /** Diagnostics cross the worker boundary as bounded plain text, never markup or
  * a full TeX transcript. The host already renders errors beside the raw block. */
@@ -13,7 +14,11 @@ export function texErrorMessage(error: unknown, source: string): string {
   const log = error && typeof error === "object" && "texLog" in error && typeof error.texLog === "string" ? error.texLog : "";
   const lines = log.slice(0, 4096).split(/\r\n|[\r\n]/);
   const first = lines.findIndex(line => line.startsWith("! "));
-  if (first < 0) return boundTexError(message);
+  if (first < 0) {
+    const missingFont = MISSING_FONT_RE.exec(message);
+    if (missingFont) return boundTexError(`TeX compilation failed: ${missingFont[0]}`);
+    return boundTexError(message);
+  }
   const details = [lines[first]!.slice(2).trim()];
   let lineNumber: number | undefined;
   let excerpt = "";
@@ -49,8 +54,10 @@ export class TexRenderError extends Error {
   }
 }
 
-/** The pinned engine attaches the bounded TeX log only when compilation failed. */
+/** The pinned engine attaches the bounded TeX log only when compilation failed.
+ * Missing TFM font errors are also TeX-source-triggered compilation failures. */
 export function isTexCompilationFailure(error: unknown): boolean {
+  if (error instanceof Error && MISSING_FONT_RE.test(error.message)) return true;
   if (!error || typeof error !== "object" || !("texLog" in error)) return false;
   const log = (error as { texLog?: unknown }).texLog;
   if (typeof log !== "string") return false;

@@ -1,6 +1,23 @@
 /** Dtudy deterministic TeX pre-cleaning for common model omissions.
  * Keep line breaks intact so TeX's input line numbers still identify the saved
  * source. This scans literal preamble commands, not expanded TeX/macros. */
+const AMSSYMB_COMMAND_RE =
+  /\\(?:mathbb|mathfrak|leqslant|geqslant|varnothing|therefore|because|blacksquare|lesssim|gtrsim|nexists|triangleq|subsetneq|supsetneq|nmid|nparallel|sphericalangle|measuredangle|checkmark)\b/;
+const BOLD_MATH_RE = /\\(?:boldsymbol|bm|pmb)\b|\\mathversion\s*\{\s*bold\s*\}/;
+const BOLD_MATH_FONT_REMAP =
+  "\\DeclareFontFamily{OML}{cmm}{\\skewchar\\font127}" +
+  "\\DeclareFontShape{OML}{cmm}{b}{it}{<5>cmmib6<6><7><8><9>gen*cmmib<10><10.95><12><14.4><17.28><20.74><24.88>cmmib10}{}" +
+  "\\DeclareFontFamily{OMS}{cmsy}{\\skewchar\\font48}" +
+  "\\DeclareFontShape{OMS}{cmsy}{b}{n}{<5>cmbsy6<6><7><8><9>gen*cmbsy<10><10.95><12><14.4><17.28><20.74><24.88>cmbsy10}{}";
+const PGFPLOTS_AXIS_ENVS = new Set([
+  "axis",
+  "semilogxaxis",
+  "semilogyaxis",
+  "loglogaxis",
+  "polaraxis",
+  "groupplot",
+]);
+
 export function enhanceTexSource(source: string): string {
   const replacements: { start: number; end: number; text: string }[] = [];
   const declaredPackages = new Set<string>();
@@ -97,22 +114,42 @@ export function enhanceTexSource(source: string): string {
       collectOuterDisplayMathStrips(source, documentBodyStart, endDocumentStart, replacements);
     }
 
+    // Rewrite legacy circle (<r>) / ellipse (<rx> and <ry>) inside PGFPlots axis environments.
+    collectAxisCircleRewrites(source, documentBodyStart, endDocumentStart ?? source.length, replacements);
+
+    const activeBody = stripLineComments(bodyRegion);
+
     // Supply missing common packages without introducing extra newlines.
     const missingPackages: string[] = [];
-    if ((/\\begin\{circuitikz\}|\\ctikzset\b/.test(bodyRegion)) && !declaredPackages.has("circuitikz")) {
+    if ((/\\begin\{circuitikz\}|\\ctikzset\b/.test(activeBody)) && !declaredPackages.has("circuitikz")) {
       missingPackages.push("circuitikz");
     }
     if (
-      (sawPgfplotsset || /\\begin\{(?:axis|semilogxaxis|loglogaxis|semilogyaxis|polaraxis|groupplot)\}|\\pgfplotsset\b/.test(bodyRegion))
+      (sawPgfplotsset || /\\begin\{(?:axis|semilogxaxis|loglogaxis|semilogyaxis|polaraxis|groupplot)\}|\\pgfplotsset\b/.test(activeBody))
       && !declaredPackages.has("pgfplots")
     ) {
       missingPackages.push("pgfplots");
     }
-    if (/\\begin\{tikzcd\}/.test(bodyRegion) && !declaredPackages.has("tikz-cd")) {
+    if (/\\begin\{tikzcd\}/.test(activeBody) && !declaredPackages.has("tikz-cd")) {
       missingPackages.push("tikz-cd");
     }
-    const injectedPreamble = missingPackages.map(pkg => `\\usepackage{${pkg}}`).join("");
+    if (
+      AMSSYMB_COMMAND_RE.test(activeBody)
+      && !declaredPackages.has("amssymb")
+      && !declaredPackages.has("amsfonts")
+    ) {
+      missingPackages.push("amssymb");
+    }
+    let injectedPreamble = missingPackages.map(pkg => `\\usepackage{${pkg}}`).join("");
+    if (
+      BOLD_MATH_RE.test(activeBody)
+      && !source.includes("\\DeclareFontShape{OML}{cmm}{b}{it}")
+    ) {
+      injectedPreamble += BOLD_MATH_FONT_REMAP;
+    }
     if (injectedPreamble) replacements.push({ start: documentStart, end: documentStart, text: injectedPreamble });
+  } else {
+    collectAxisCircleRewrites(source, 0, source.length, replacements);
   }
 
   // Apply replacements from back to front so earlier offsets stay valid.
@@ -232,6 +269,124 @@ function collectOuterDisplayMathStrips(
 
   replacements.push({ start: firstTokenAt, end: firstTokenAt + openDelim.length, text: "  " });
   replacements.push({ start: closeAt, end: closeAt + closeDelim.length, text: "  " });
+}
+
+function stripLineComments(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length;) {
+    const ch = text[i]!;
+    if (ch === "\\") {
+      out += ch + (text[i + 1] ?? "");
+      i += 2;
+      continue;
+    }
+    if (ch === "%") {
+      i = commentEnd(text, i);
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function collectAxisCircleRewrites(
+  source: string,
+  startOffset: number,
+  endOffset: number,
+  replacements: { start: number; end: number; text: string }[],
+): void {
+  let axisDepth = 0;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  const depthStack: { braceDepth: number; bracketDepth: number }[] = [];
+
+  for (let i = startOffset; i < endOffset;) {
+    const ch = source[i]!;
+    if (ch === "%") { i = Math.min(endOffset, commentEnd(source, i)); continue; }
+    if (ch === "\\") {
+      const cmd = /^\\([a-zA-Z@]+|[^\r\n])/.exec(source.slice(i, endOffset));
+      if (!cmd) { i++; continue; }
+      const name = cmd[1]!;
+      if (name === "verb") {
+        const delim = source[i + cmd[0].length];
+        if (delim && i + cmd[0].length < endOffset) {
+          const close = source.indexOf(delim, i + cmd[0].length + 1);
+          i = close >= 0 && close < endOffset ? close + 1 : endOffset;
+          continue;
+        }
+      }
+      if (name === "begin") {
+        const arg = group(source, whitespace(source, i + cmd[0].length), "{", "}");
+        if (arg && arg.end <= endOffset && PGFPLOTS_AXIS_ENVS.has(arg.value)) {
+          depthStack.push({ braceDepth, bracketDepth });
+          axisDepth++;
+          braceDepth = 0;
+          bracketDepth = 0;
+          i = arg.end;
+          continue;
+        }
+      } else if (name === "end") {
+        const arg = group(source, whitespace(source, i + cmd[0].length), "{", "}");
+        if (arg && arg.end <= endOffset && PGFPLOTS_AXIS_ENVS.has(arg.value) && axisDepth > 0) {
+          axisDepth--;
+          const prev = depthStack.pop();
+          braceDepth = prev?.braceDepth ?? 0;
+          bracketDepth = prev?.bracketDepth ?? 0;
+          i = arg.end;
+          continue;
+        }
+      }
+      i += cmd[0].length;
+      continue;
+    }
+
+    if (axisDepth > 0) {
+      if (ch === "{") { braceDepth++; i++; continue; }
+      if (ch === "}") { if (braceDepth > 0) braceDepth--; i++; continue; }
+      if (braceDepth === 0) {
+        if (ch === "[") { bracketDepth++; i++; continue; }
+        if (ch === "]") { if (bracketDepth > 0) bracketDepth--; i++; continue; }
+      }
+      if (braceDepth === 0 && bracketDepth === 0 && (ch === "c" || ch === "e")) {
+        const prev = i > 0 ? source[i - 1]! : "";
+        if (!/[a-zA-Z@\\]/.test(prev)) {
+          const kwMatch = /^(circle|ellipse)(?=[ \t]*\()/.exec(source.slice(i, endOffset));
+          if (kwMatch) {
+            const keyword = kwMatch[1]!;
+            let parenStart = i + keyword.length;
+            while (parenStart < endOffset && (source[parenStart] === " " || source[parenStart] === "\t")) parenStart++;
+            const arg = group(source, parenStart, "(", ")");
+            if (arg && arg.end <= endOffset && !/[\r\n=,]/.test(arg.value)) {
+              const inner = arg.value.trim();
+              if (inner.length > 0) {
+                const andMatch = /^(.+?)\s+and\s+(.+)$/.exec(inner);
+                if (andMatch) {
+                  replacements.push({
+                    start: parenStart,
+                    end: arg.end,
+                    text: `[x radius=${andMatch[1]!.trim()}, y radius=${andMatch[2]!.trim()}]`,
+                  });
+                  i = arg.end;
+                  continue;
+                }
+                if (keyword === "circle") {
+                  replacements.push({
+                    start: parenStart,
+                    end: arg.end,
+                    text: `[radius=${inner}]`,
+                  });
+                  i = arg.end;
+                  continue;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    i++;
+  }
 }
 
 function commentEnd(source: string, at: number): number {

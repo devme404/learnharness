@@ -126,3 +126,20 @@ test("runner failures carry explicit compile, limit and infrastructure kinds", a
   });
   tight.runner.dispose();
 });
+
+test("worker onerror for missing TFM font is classified as compile and terminates the worker", async () => {
+  const host = fixture();
+  const pending = assert.rejects(host.render(), error => {
+    assert.ok(error instanceof TexRenderError);
+    assert.equal(error.kind, "compile");
+    assert.equal(error.message, "TeX compilation failed: Could not find font cmmib5");
+    return true;
+  });
+  host.workers[0]!.onerror?.call(
+    host.workers[0] as unknown as Worker,
+    { preventDefault() {}, message: "Uncaught Error: Could not find font cmmib5" } as unknown as ErrorEvent,
+  );
+  await pending;
+  assert.equal(host.workers[0]!.terminated, 1);
+  host.runner.dispose();
+});
