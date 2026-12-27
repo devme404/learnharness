@@ -28,16 +28,17 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
-import type { LocalProjectRegistration, LocalProjectSnapshot } from "@/src/core";
+import {
+	formatCodeDefenseCliCommands,
+	type LocalProjectRegistration,
+	type LocalProjectSnapshot,
+} from "@/src/core";
 
 export interface CodeWorkspaceProps {
 	initialData?: LocalProjectsOverviewData | null;
 }
 
-const DEFAULT_CLI_COMMANDS = {
-	hookInstall: "npm run dtudy -- hook-install <repoPath>",
-	capture: "npm run dtudy -- capture -- <command>",
-};
+const DEFAULT_CLI_COMMANDS = formatCodeDefenseCliCommands();
 
 function formatTimestamp(iso: string): string {
 	const parsed = Date.parse(iso);
@@ -159,7 +160,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 		return firstId ? { [firstId]: true } : {};
 	});
 	const [defendingKey, setDefendingKey] = useState<string | null>(null);
-	const [copiedKey, setCopiedKey] = useState<"hookInstall" | "capture" | null>(null);
+	const [copiedKey, setCopiedKey] = useState<"hookInstall" | "capture" | "defend" | null>(null);
 
 	const fetchOverview = useCallback(async () => {
 		setLoading(true);
@@ -197,7 +198,30 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 	const projects = useMemo(() => overview?.projects ?? [], [overview?.projects]);
 	const snapshots = useMemo(() => overview?.snapshots ?? [], [overview?.snapshots]);
 	const dailySummary = overview?.dailySummary;
-	const cliCommands = overview?.cliCommands ?? DEFAULT_CLI_COMMANDS;
+	const selectedProject = useMemo(
+		() =>
+			selectedProjectId
+				? projects.find((p) => p.projectId === selectedProjectId) ?? null
+				: null,
+		[projects, selectedProjectId],
+	);
+	const cliCommands = useMemo(() => {
+		if (selectedProject) {
+			return formatCodeDefenseCliCommands({
+				repoPath: selectedProject.repoPath,
+				dataDir: overview?.dataDir,
+			});
+		}
+		if (overview?.cliCommands) {
+			const fallback = formatCodeDefenseCliCommands({ dataDir: overview.dataDir });
+			return {
+				hookInstall: overview.cliCommands.hookInstall,
+				capture: overview.cliCommands.capture,
+				defend: overview.cliCommands.defend ?? fallback.defend,
+			};
+		}
+		return DEFAULT_CLI_COMMANDS;
+	}, [selectedProject, overview?.cliCommands, overview?.dataDir]);
 
 	const projectNameById = useMemo(() => {
 		const map = new Map<string, string>();
@@ -289,7 +313,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 		}
 	};
 
-	const handleCopyCommand = async (key: "hookInstall" | "capture", command: string) => {
+	const handleCopyCommand = async (key: "hookInstall" | "capture" | "defend", command: string) => {
 		try {
 			await navigator.clipboard?.writeText(command);
 			setCopiedKey(key);
@@ -654,6 +678,23 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 								<p className="leading-relaxed text-ink-secondary">
 									Capture snapshots from git post-commit hooks or wrapped test/build runs without modifying your workspace:
 								</p>
+								{(selectedProject || overview?.dataDir) && (
+									<div
+										data-testid="code-cli-context"
+										className="flex flex-col gap-1 text-xs text-ink-tertiary"
+									>
+										{selectedProject && (
+											<p className="truncate">
+												Target: <span className="font-medium text-ink-secondary">{selectedProject.name}</span>
+											</p>
+										)}
+										{overview?.dataDir && (
+											<p className="truncate">
+												Data dir: {overview.dataDir}
+											</p>
+										)}
+									</div>
+								)}
 								<div className="flex flex-col gap-2.5">
 									{(
 										[
@@ -666,6 +707,11 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 												key: "capture",
 												label: "Capture command run",
 												cmd: cliCommands.capture,
+											},
+											{
+												key: "defend",
+												label: "Queue manual defense",
+												cmd: cliCommands.defend,
 											},
 										] as const
 									).map((item) => (

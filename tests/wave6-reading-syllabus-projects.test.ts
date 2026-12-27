@@ -9,6 +9,8 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "lh-wave6-rsp-"));
 const TMP_DATA = path.join(TMP_ROOT, "data");
 process.env.LH_DATA_DIR = TMP_DATA;
 
+const { PATHS } = await import("../config.ts");
+const { formatCodeDefenseCliCommands } = await import("../src/core/code-defense/index.ts");
 const { subscribe } = await import("../src/core/events.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { submitSectionReadingSummary } = await import("../src/server/queue-service.ts");
@@ -302,17 +304,16 @@ describe("Wave 6A: Reading Summary Evaluation, Syllabus PDF Upload & Local Proje
 				projects: Array<{ projectId: string; name: string }>;
 				snapshots: unknown[];
 				dailySummary: { date: string; hasRecommendation: boolean };
-				cliCommands: { hookInstall: string; capture: string };
+				cliCommands: { hookInstall: string; capture: string; defend: string };
+				dataDir?: string;
 			};
 			assert.equal(getBody.projects.length, 1);
 			assert.equal(getBody.projects[0]?.projectId, postBody.project.projectId);
 			assert.ok(Array.isArray(getBody.snapshots));
 			assert.equal(typeof getBody.dailySummary.hasRecommendation, "boolean");
-			assert.equal(
-				getBody.cliCommands.hookInstall,
-				"npm run dtudy -- hook-install <repoPath>",
-			);
-			assert.equal(getBody.cliCommands.capture, "npm run dtudy -- capture -- <command>");
+			const expectedCommands = formatCodeDefenseCliCommands({ dataDir: PATHS.data });
+			assert.equal(getBody.dataDir, PATHS.data);
+			assert.deepEqual(getBody.cliCommands, expectedCommands);
 		} finally {
 			unsub();
 		}

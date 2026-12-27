@@ -9,7 +9,13 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { LocalProjectRegistration, LocalProjectSnapshot } from "../core/index.ts";
+import { PATHS, ROOT } from "../../config.ts";
+import {
+	formatCodeDefenseCliCommands,
+	type CodeDefenseCliCommands,
+	type LocalProjectRegistration,
+	type LocalProjectSnapshot,
+} from "../core/index.ts";
 import { emit } from "../core/events.ts";
 import { localProjectService, type DailyDefenseSummary } from "./local-project-service.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
@@ -30,10 +36,8 @@ export interface LocalProjectsOverview {
 	projects: LocalProjectRegistration[];
 	snapshots: LocalProjectSnapshot[];
 	dailySummary: DailyDefenseSummary;
-	cliCommands: {
-		hookInstall: string;
-		capture: string;
-	};
+	cliCommands: CodeDefenseCliCommands;
+	dataDir?: string;
 }
 
 export interface RegisterLocalProjectInput {
@@ -59,15 +63,15 @@ export async function getLocalProjectsOverview(): Promise<LocalProjectsOverview>
 		.sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))
 		.slice(0, 50);
 	const dailySummary = await localProjectService.getDailyDefenseSummary({ flush: false });
+	const defaultDataDir = path.join(/* turbopackIgnore: true */ ROOT, "data");
+	const customDataDir = PATHS.data !== defaultDataDir ? PATHS.data : undefined;
 
 	return {
 		projects,
 		snapshots,
 		dailySummary,
-		cliCommands: {
-			hookInstall: "npm run dtudy -- hook-install <repoPath>",
-			capture: "npm run dtudy -- capture -- <command>",
-		},
+		cliCommands: formatCodeDefenseCliCommands({ dataDir: customDataDir }),
+		...(customDataDir ? { dataDir: customDataDir } : {}),
 	};
 }
 

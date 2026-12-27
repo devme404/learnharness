@@ -771,6 +771,59 @@ describe("Editorial Overhaul — DrillsWorkspace & CodeWorkspace", () => {
 		assert.ok(html.includes("src/raft/election.rs"));
 		assert.ok(html.includes("reset_election_timeout();"));
 	});
+
+	it("renders all 3 Quick CLI setup commands and substitutes the selected repository path and dataDir", async () => {
+		const base = sampleCodeOverview();
+		const overview: LocalProjectsOverviewData = {
+			...base,
+			dataDir: "/home/user/.config/LearnHarness/data",
+			cliCommands: {
+				hookInstall:
+					"npm run dtudy -- hook-install --repo <repoPath> --data-dir /home/user/.config/LearnHarness/data",
+				capture:
+					"npm run dtudy -- capture --repo <repoPath> --data-dir /home/user/.config/LearnHarness/data -- <command>",
+				defend:
+					"npm run dtudy -- defend --repo <repoPath> --data-dir /home/user/.config/LearnHarness/data",
+			},
+		};
+
+		await mountNode(
+			wrapApp(<CodeWorkspace initialData={overview} />, { pathname: "/code" }),
+		);
+
+		assert.ok(document.querySelector('[data-testid="code-cli-copy-hookInstall"]'));
+		assert.ok(document.querySelector('[data-testid="code-cli-copy-capture"]'));
+		assert.ok(document.querySelector('[data-testid="code-cli-copy-defend"]'));
+
+		const cliCard = document.querySelector('[data-testid="code-cli-setup"]');
+		assert.ok(cliCard);
+		assert.ok(cliCard.textContent?.includes("--repo <repoPath> --data-dir /home/user/.config/LearnHarness/data"));
+		assert.ok(cliCard.textContent?.includes("Data dir: /home/user/.config/LearnHarness/data"));
+
+		const repoBtn = document.querySelector<HTMLButtonElement>('[data-testid="code-repo-proj_raft"]');
+		assert.ok(repoBtn);
+		await act(async () => {
+			repoBtn.click();
+		});
+
+		const updatedText = cliCard.textContent ?? "";
+		assert.ok(updatedText.includes("Target: raft-kv"));
+		assert.ok(
+			updatedText.includes(
+				"npm run dtudy -- hook-install --repo /home/user/projects/raft-kv --data-dir /home/user/.config/LearnHarness/data",
+			),
+		);
+		assert.ok(
+			updatedText.includes(
+				"npm run dtudy -- capture --repo /home/user/projects/raft-kv --data-dir /home/user/.config/LearnHarness/data -- <command>",
+			),
+		);
+		assert.ok(
+			updatedText.includes(
+				"npm run dtudy -- defend --repo /home/user/projects/raft-kv --data-dir /home/user/.config/LearnHarness/data",
+			),
+		);
+	});
 });
 
 describe("Editorial Overhaul — SessionStudioPanel & CodeDefenseDiffPane", () => {

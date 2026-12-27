@@ -23,5 +23,7 @@ export interface LocalProjectsOverviewData {
 	cliCommands: {
 		hookInstall: string;
 		capture: string;
+		defend?: string;
 	};
+	dataDir?: string;
 }
