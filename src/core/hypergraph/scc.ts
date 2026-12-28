@@ -200,3 +200,39 @@ export function foldSccEquivalenceCliques<T extends { id: string }>(
 		dagEdges,
 	};
 }
+
+/**
+ * Returns true if adding `candidate` (premises -> conclusion) to `existingChains`
+ * would introduce a directed cycle (including a self-loop).
+ */
+export function wouldIntroduceCycle(
+	existingChains: ReadonlyArray<{ premises: ReadonlyArray<string>; conclusion: string }>,
+	candidate: { premises: ReadonlyArray<string>; conclusion: string },
+): boolean {
+	if (candidate.premises.includes(candidate.conclusion)) return true;
+	if (candidate.premises.length === 0) return false;
+
+	const targetPremises = new Set(candidate.premises);
+	const adj = new Map<string, string[]>();
+	for (const chain of existingChains) {
+		for (const premise of chain.premises) {
+			const list = adj.get(premise);
+			if (list) list.push(chain.conclusion);
+			else adj.set(premise, [chain.conclusion]);
+		}
+	}
+
+	const visited = new Set<string>([candidate.conclusion]);
+	const stack: string[] = [candidate.conclusion];
+	while (stack.length > 0) {
+		const current = stack.pop()!;
+		for (const next of adj.get(current) ?? []) {
+			if (targetPremises.has(next)) return true;
+			if (!visited.has(next)) {
+				visited.add(next);
+				stack.push(next);
+			}
+		}
+	}
+	return false;
+}

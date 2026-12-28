@@ -66,6 +66,7 @@ import type {
 } from "./contracts.ts";
 import { MIN_CLUSTER_SIZE } from "./clusters.ts";
 import { formatChainLine } from "./chains.ts";
+import { wouldIntroduceCycle } from "./hypergraph/scc.ts";
 import { attachImpToCommunities, birthSessionOf, birthSessionPartition } from "./session-clusters.ts";
 import { sourceFileLabel } from "./source-label.ts";
 import type { ChatStore, GraphStore } from "./ports.ts";
@@ -233,10 +234,12 @@ export function mergeFindings(
 	//    line's premises/createdAt stand at read time).
 	const assertedByChat = new Set<string>();
 	const idOfKey = new Map<string, string>();
+	const activeChains: Array<{ premises: ReadonlyArray<string>; conclusion: string }> = [];
 	for (const line of ledgers.readChains()) {
 		const key = chainKey(line.premises, line.conclusion);
 		if (!idOfKey.has(key)) idOfKey.set(key, line.id);
 		if (line.provenance.some((pt) => pt.chatId === chatId)) assertedByChat.add(key);
+		activeChains.push({ premises: line.premises, conclusion: line.conclusion });
 	}
 	const emitChain = (chain: ExtractedChain): void => {
 		// Mixed namespace (digest-aware extraction, 2026-09-30): an
@@ -259,8 +262,10 @@ export function mergeFindings(
 		if (premises.length === 0) return; // a chain IS an argument — bare propositions ride the node ledger alone
 		const key = chainKey(premises, conclusion);
 		if (assertedByChat.has(key)) return; // this chat already asserted this argument
+		if (wouldIntroduceCycle(activeChains, { premises, conclusion })) return; // cycle guard
 		const id = idOfKey.get(key) ?? newGraphChainId();
 		ledgers.appendChain({ id, premises, conclusion, createdAt: now, provenance: pointOf(chatId) });
+		activeChains.push({ premises, conclusion });
 		idOfKey.set(key, id);
 		assertedByChat.add(key);
 		stats.chains!++;
