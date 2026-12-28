@@ -528,6 +528,16 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 			if (!existing || !watermarkEqual(existing, wm)) return false;
 		}
 
+		if (input.vectors === undefined) {
+			for (const id of Object.keys(state.nodeVectors)) {
+				if (!desiredNodes.has(id)) return false;
+			}
+			for (const id of Object.keys(state.passageVectors)) {
+				if (!desiredPassages.has(id)) return false;
+			}
+			return true;
+		}
+
 		const desiredNodeVectors = new Map<string, DesiredVector>();
 		const desiredPassageVectors = new Map<string, DesiredVector>();
 		for (const entry of input.vectors ?? []) {
@@ -1002,7 +1012,10 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 
 		rebuildAll(input: DerivedIndexRebuildInput): DerivedIndexStatus {
 			if (rebuildMatchesCurrent(input)) return driver.getStatus();
+			const preserveExistingVectors = input.vectors === undefined;
 			const prevGen = state.generation;
+			const prevNodeVectors = state.nodeVectors;
+			const prevPassageVectors = state.passageVectors;
 			state = emptyState();
 			state.generation = prevGen;
 
@@ -1028,7 +1041,21 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 			nodeVecDirty = true;
 
 			stateDirty = true;
-			writeVectorGeneration(input.vectors ?? [], true);
+			if (preserveExistingVectors) {
+				const retainedNodeVectors: Record<string, VectorFileMeta> = {};
+				for (const [id, meta] of Object.entries(prevNodeVectors)) {
+					if (id in state.nodes) retainedNodeVectors[id] = meta;
+				}
+				const retainedPassageVectors: Record<string, VectorFileMeta> = {};
+				for (const [id, meta] of Object.entries(prevPassageVectors)) {
+					if (id in state.passages) retainedPassageVectors[id] = meta;
+				}
+				state.nodeVectors = retainedNodeVectors;
+				state.passageVectors = retainedPassageVectors;
+				saveState();
+			} else {
+				writeVectorGeneration(input.vectors ?? [], true);
+			}
 			return driver.getStatus();
 		},
 

@@ -917,6 +917,7 @@ export function createSqliteDriver(
 		for (const wm of input.watermarks ?? []) {
 			desiredWatermarks.set(wm.ledgerName, wm);
 		}
+		const preserveExistingVectors = input.vectors === undefined;
 		const desiredNodeVectors = new Map<string, DesiredVector>();
 		const desiredPassageVectors = new Map<string, DesiredVector>();
 		for (const entry of input.vectors ?? []) {
@@ -1217,33 +1218,42 @@ export function createSqliteDriver(
 				.all() as unknown as StoredVectorRow[]) {
 				existingNodeVectors.set(row.id, row);
 			}
-			for (const [id, desired] of desiredNodeVectors) {
-				const existing = existingNodeVectors.get(id);
-				if (
-					existing &&
-					existing.model === desired.model &&
-					existing.dims === desired.dims &&
-					existing.text_hash === desired.textHash &&
-					bytesEqual(existing.vector, desired.bytes)
-				) {
-					continue;
+			if (preserveExistingVectors) {
+				for (const id of existingNodeVectors.keys()) {
+					if (desiredNodes.has(id)) continue;
+					deleteNodeVecStmt.run(id);
+					writes += 1;
+					nodeVectorsChanged = true;
 				}
-				upsertNodeVecStmt.run(
-					id,
-					desired.model,
-					desired.dims,
-					desired.textHash,
-					desired.bytes,
-					nowIso,
-				);
-				writes += 1;
-				nodeVectorsChanged = true;
-			}
-			for (const id of existingNodeVectors.keys()) {
-				if (desiredNodeVectors.has(id)) continue;
-				deleteNodeVecStmt.run(id);
-				writes += 1;
-				nodeVectorsChanged = true;
+			} else {
+				for (const [id, desired] of desiredNodeVectors) {
+					const existing = existingNodeVectors.get(id);
+					if (
+						existing &&
+						existing.model === desired.model &&
+						existing.dims === desired.dims &&
+						existing.text_hash === desired.textHash &&
+						bytesEqual(existing.vector, desired.bytes)
+					) {
+						continue;
+					}
+					upsertNodeVecStmt.run(
+						id,
+						desired.model,
+						desired.dims,
+						desired.textHash,
+						desired.bytes,
+						nowIso,
+					);
+					writes += 1;
+					nodeVectorsChanged = true;
+				}
+				for (const id of existingNodeVectors.keys()) {
+					if (desiredNodeVectors.has(id)) continue;
+					deleteNodeVecStmt.run(id);
+					writes += 1;
+					nodeVectorsChanged = true;
+				}
 			}
 
 			const existingPassageVectors = new Map<string, StoredVectorRow>();
@@ -1252,31 +1262,39 @@ export function createSqliteDriver(
 				.all() as unknown as StoredVectorRow[]) {
 				existingPassageVectors.set(row.id, row);
 			}
-			for (const [id, desired] of desiredPassageVectors) {
-				const existing = existingPassageVectors.get(id);
-				if (
-					existing &&
-					existing.model === desired.model &&
-					existing.dims === desired.dims &&
-					existing.text_hash === desired.textHash &&
-					bytesEqual(existing.vector, desired.bytes)
-				) {
-					continue;
+			if (preserveExistingVectors) {
+				for (const id of existingPassageVectors.keys()) {
+					if (desiredPassages.has(id)) continue;
+					deletePassageVecStmt.run(id);
+					writes += 1;
 				}
-				upsertPassageVecStmt.run(
-					id,
-					desired.model,
-					desired.dims,
-					desired.textHash,
-					desired.bytes,
-					nowIso,
-				);
-				writes += 1;
-			}
-			for (const id of existingPassageVectors.keys()) {
-				if (desiredPassageVectors.has(id)) continue;
-				deletePassageVecStmt.run(id);
-				writes += 1;
+			} else {
+				for (const [id, desired] of desiredPassageVectors) {
+					const existing = existingPassageVectors.get(id);
+					if (
+						existing &&
+						existing.model === desired.model &&
+						existing.dims === desired.dims &&
+						existing.text_hash === desired.textHash &&
+						bytesEqual(existing.vector, desired.bytes)
+					) {
+						continue;
+					}
+					upsertPassageVecStmt.run(
+						id,
+						desired.model,
+						desired.dims,
+						desired.textHash,
+						desired.bytes,
+						nowIso,
+					);
+					writes += 1;
+				}
+				for (const id of existingPassageVectors.keys()) {
+					if (desiredPassageVectors.has(id)) continue;
+					deletePassageVecStmt.run(id);
+					writes += 1;
+				}
 			}
 
 			db.exec("COMMIT");
