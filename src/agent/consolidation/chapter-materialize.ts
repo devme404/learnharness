@@ -18,7 +18,6 @@ import type { NaturalChapter } from "../../core/contracts/curriculum.ts";
 import type { MaterialExtractionSource } from "../../core/contracts/materials.ts";
 import type { GraphChain } from "../../core/contracts/graph.ts";
 import type {
-  BearerKind,
   CrossScopeEdge,
   CrossScopeEdgeKind,
   KliType,
@@ -28,10 +27,14 @@ import type {
   SurfaceTerm,
 } from "../../core/contracts/hypergraph.ts";
 import {
+  inferBearerKind,
+  normalizeKliType,
+  resolveTombstoneChain,
+  sanitizeAliases,
   validateGraphProposal,
+  wouldIntroduceCycle,
   type GraphCiViolation,
-} from "../../core/hypergraph/graph-ci.ts";
-import { resolveTombstoneChain } from "../../core/hypergraph/tombstones.ts";
+} from "../../core/hypergraph/index.ts";
 import {
   buildExternalCoverageEvents,
   isChapterLectureCovered,
@@ -146,15 +149,6 @@ export interface ChapterMaterializeResult {
   violations: GraphCiViolation[];
 }
 
-const VALID_BEARER_KINDS: ReadonlySet<BearerKind> = new Set([
-  "abstract_formal",
-  "physical_device",
-  "software_system",
-  "social_economic_entity",
-  "biological_system",
-  "other",
-]);
-
 function newId(prefix: "n" | "arg" | "ce"): string {
   return `${prefix}_${randomBytes(6).toString("hex")}`;
 }
@@ -170,10 +164,13 @@ function toSnakeCaseKey(raw: string, fallback: string): string {
 }
 
 function normalizeBearer(bearer: NodeBearer | undefined): NodeBearer {
-  const kind =
-    bearer && VALID_BEARER_KINDS.has(bearer.kind) ? bearer.kind : "other";
   const entity = toSnakeCaseKey(bearer?.entity ?? "", "unknown");
-  return { kind, entity };
+  return { kind: inferBearerKind(entity, bearer?.kind), entity };
+}
+
+function chainKey(premises: ReadonlyArray<string>, conclusion: string): string {
+  const sortedUnique = [...new Set(premises)].sort();
+  return `${sortedUnique.join("+")}=>${conclusion}`;
 }
 
 function mergeSurfaceTerms(
@@ -291,8 +288,12 @@ export async function materializeNaturalChapter(
     const merged: ScopedGraphNode = prev
       ? {
           ...prev,
+          nodeRole:
+            prev.nodeRole === "concept" || node.nodeRole === "concept"
+              ? "concept"
+              : prev.nodeRole,
           courseIds: [...new Set([...prev.courseIds, ...node.courseIds])],
-          aliases: [...new Set([...prev.aliases, ...node.aliases])],
+          aliases: sanitizeAliases([...prev.aliases, ...node.aliases]),
           surfaceTerms: mergeSurfaceTerms(prev.surfaceTerms, node.surfaceTerms),
           provenance: [...prev.provenance, ...node.provenance],
         }
@@ -395,6 +396,7 @@ export async function materializeNaturalChapter(
       finalNodeId = matchedExisting.id;
       if (!linkedNodeIds.includes(finalNodeId)) linkedNodeIds.push(finalNodeId);
       const needsCourseOrTermAppend =
+        matchedExisting.nodeRole === "supporting" ||
         !matchedExisting.courseIds.includes(chapter.courseId) ||
         surfaceTerms.some(
           (st) =>
@@ -405,6 +407,24 @@ export async function materializeNaturalChapter(
       if (needsCourseOrTermAppend) {
         const linkLine: ScopedGraphNode = {
           ...matchedExisting,
+          nodeRole:
+            matchedExisting.nodeRole === "supporting"
+              ? "concept"
+              : matchedExisting.nodeRole,
+          bearer: {
+            ...matchedExisting.bearer,
+            kind: inferBearerKind(
+              matchedExisting.bearer.entity,
+              matchedExisting.bearer.kind === "other"
+                ? normalizedBearer.kind
+                : matchedExisting.bearer.kind,
+            ),
+          },
+          kliType: normalizeKliType(
+            matchedExisting.nodeRole === "supporting"
+              ? (rawNode.kliType ?? matchedExisting.kliType)
+              : matchedExisting.kliType,
+          ),
           courseIds: [
             ...new Set([...matchedExisting.courseIds, chapter.courseId]),
           ],
@@ -412,12 +432,10 @@ export async function materializeNaturalChapter(
             matchedExisting.surfaceTerms,
             surfaceTerms,
           ),
-          aliases: [
-            ...new Set([
-              ...matchedExisting.aliases,
-              ...(rawNode.aliases ?? []),
-            ]),
-          ],
+          aliases: sanitizeAliases([
+            ...matchedExisting.aliases,
+            ...(rawNode.aliases ?? []),
+          ]),
           provenance: [
             ...matchedExisting.provenance,
             { chatId: provenanceChatId, messageId: provenanceMessageId },
@@ -425,6 +443,7 @@ export async function materializeNaturalChapter(
         };
         nodesToAppend.push(linkLine);
         activeNodeById.set(finalNodeId, linkLine);
+        activeNodeByCanonicalKey.set(matchedExisting.canonicalKey, linkLine);
       }
     } else {
       finalNodeId = newId("n");
@@ -442,10 +461,10 @@ export async function materializeNaturalChapter(
           ...new Set(rawNode.regime.map((r) => r.trim()).filter(Boolean)),
         ],
         corePolarity: rawNode.corePolarity.trim() || rawNode.statement.trim(),
-        kliType: rawNode.kliType ?? "principle",
+        kliType: normalizeKliType(rawNode.kliType),
         repTags: [...(rawNode.repTags ?? [])],
         surfaceTerms,
-        aliases: [...new Set(rawNode.aliases ?? [])],
+        aliases: sanitizeAliases(rawNode.aliases ?? []),
         provenance: [
           { chatId: provenanceChatId, messageId: provenanceMessageId },
         ],
@@ -477,20 +496,60 @@ export async function materializeNaturalChapter(
 
   const scopedEndpoint = (id: string): boolean =>
     sameCourseNodeIds.has(id) || chapterNodeIds.includes(id);
-  const chainsToAppend: GraphChain[] = (proposal.chains ?? [])
+
+  // Seed duplicate & cycle checks from active existing chains (endpoints resolved via tombstones).
+  const existingChains = deps.hypergraphStore
+    .readChains()
     .map((ch) => ({
-      id: ch.id?.trim() || newId("arg"),
-      premises: ch.premises.map(resolveNodeRef),
-      conclusion: resolveNodeRef(ch.conclusion),
-      provenance: [{ chatId: provenanceChatId, messageId: provenanceMessageId }],
-      createdAt: timestamp,
+      premises: [
+        ...new Set(ch.premises.map((p) => resolveTombstoneChain(p, tombstones))),
+      ],
+      conclusion: resolveTombstoneChain(ch.conclusion, tombstones),
     }))
     .filter(
-      (chain) =>
-        chain.premises.length > 0 &&
-        chain.premises.every(scopedEndpoint) &&
-        scopedEndpoint(chain.conclusion),
+      (ch) =>
+        ch.premises.length > 0 && !ch.premises.includes(ch.conclusion),
     );
+  const seenChainKeys = new Set<string>(
+    existingChains.map((ch) => chainKey(ch.premises, ch.conclusion)),
+  );
+  const accumulatedChains: Array<{
+    premises: string[];
+    conclusion: string;
+  }> = [...existingChains];
+
+  const chainsToAppend: GraphChain[] = [];
+  for (const ch of proposal.chains ?? []) {
+    const premises = [...new Set(ch.premises.map(resolveNodeRef))];
+    const conclusion = resolveNodeRef(ch.conclusion);
+    if (
+      premises.length === 0 ||
+      !premises.every(scopedEndpoint) ||
+      !scopedEndpoint(conclusion)
+    ) {
+      continue;
+    }
+    const isSelfLoop = premises.includes(conclusion);
+    const key = chainKey(premises, conclusion);
+    if (!isSelfLoop) {
+      if (seenChainKeys.has(key)) continue;
+      if (wouldIntroduceCycle(accumulatedChains, { premises, conclusion })) {
+        continue;
+      }
+    }
+    const chain: GraphChain = {
+      id: ch.id?.trim() || newId("arg"),
+      premises,
+      conclusion,
+      provenance: [{ chatId: provenanceChatId, messageId: provenanceMessageId }],
+      createdAt: timestamp,
+    };
+    if (!isSelfLoop) {
+      seenChainKeys.add(key);
+      accumulatedChains.push({ premises, conclusion });
+    }
+    chainsToAppend.push(chain);
+  }
 
   const crossEdgesToAppend: CrossScopeEdge[] = (proposal.crossEdges ?? [])
     .map((edge) => ({

@@ -37,6 +37,11 @@ import type {
   ProposedScopedNodeInput,
 } from "../agent/consolidation/chapter-materialize.ts";
 import {
+  buildConsolidationPrompt,
+  parseConsolidationProposalOutput,
+  type ConsolidationProposeFn,
+} from "../agent/consolidation/night-consolidate.ts";
+import {
   buildDeterministicDrillCandidates,
   buildStrongDrillGenerationPrompt,
   normalizeGeneratedDrillCandidates,
@@ -159,6 +164,8 @@ export type RunMaintenanceTaskInput = (
       kind: "consolidation_batch";
       nowIso?: string;
       nowMs?: number;
+      deterministic?: boolean;
+      proposeFn?: ConsolidationProposeFn;
     }
   | {
       kind: "chapter_materialize";
@@ -495,7 +502,11 @@ function stripJsonCodeFences(raw: string): string {
 export const CHAPTER_EXTRACTOR_SYSTEM_PROMPT = [
   "You extract canonical English knowledge-graph propositions as strict JSON only. No markdown commentary outside JSON.",
   "Granularity: emit 4 to 7 cohesive core concept nodes for the whole chapter, aligned with its key points. Merge tightly related definitions, parameters, and formulas into ONE teachable unit (amplitude, angular frequency, period, and phase belong to one node, not four).",
-  'Dependencies: fill `chains` with the prerequisite/derivation relations among this chapter\'s nodes and, where real, toward existing candidate nodes. Use localId values or existing node ids, form an acyclic DAG (never a self-loop or cycle), and return `"chains": []` only when the chapter really teaches a single isolated idea.',
+  'Conciseness: each `statement` must be 1–2 crisp, self-contained sentences (target ≤ 300 chars) — never multi-paragraph lecturing.',
+  'Dependencies: fill `chains` with the prerequisite/derivation relations among this chapter\'s nodes and, where real, toward existing candidate nodes. Cross-chapter premises must only reference earlier prerequisite chapters, never later chapters. Use localId values or existing node ids, form an acyclic DAG (never a self-loop or cycle), and return `"chains": []` only when the chapter really teaches a single isolated idea.',
+  'Allowed `kliType` values: "fact", "procedure", "principle", "strategy".',
+  'Allowed `bearer.kind` values: "abstract_formal", "physical_device", "software_system", "social_economic_entity", "biological_system", "other". Classify accurately — never default everything to "other".',
+  'Include `repTags` as lowercase snake_case representation tags (e.g. ["symbolic", "verbal"], "graphical", "diagrammatic").',
   'corePolarity must be a short English polarity token ("positive", "negative", "neutral", or a short snake_case label) — never a full statement.',
   'When the source text carries Chinese titles or key points, copy the matching Chinese terms into surfaceTerms with lang "zh".',
 ].join("\n");
@@ -518,15 +529,42 @@ export function buildChapterExtractionPrompt(
     ...(input.chapter.keyPoints && input.chapter.keyPoints.length > 0
       ? [`Key points:`, ...input.chapter.keyPoints.map((point) => `- ${point}`)]
       : []),
-    `Existing candidate nodes (reuse via linkToNodeId when identical):`,
+    `Existing candidate nodes (reuse via linkToNodeId when identical; reference only earlier prerequisite chapters as chain premises, never later chapters):`,
     JSON.stringify(existingSummary, null, 2),
     "",
     "Source text:",
     input.sourceText,
     "",
     "Return strict JSON matching:",
-    '{"nodes":[{"localId":"p1","linkToNodeId":"optional_existing_n_id","canonicalKey":"snake_case_key","name":"Short English Title","statement":"Self-contained English proposition.","bearer":{"kind":"other","entity":"snake_case_entity"},"regime":["applicability_condition"],"corePolarity":"positive","kliType":"principle","surfaceTerms":[{"term":"中文术语","lang":"zh"}]}],"chains":[{"premises":["p1"],"conclusion":"p2"}]}',
+    '{"nodes":[{"localId":"p1","linkToNodeId":"optional_existing_n_id","canonicalKey":"snake_case_key","name":"Short English Title","statement":"1–2 crisp self-contained English sentences (≤ 300 chars).","bearer":{"kind":"abstract_formal","entity":"snake_case_entity"},"regime":["applicability_condition"],"corePolarity":"positive","kliType":"principle","repTags":["symbolic","verbal"],"surfaceTerms":[{"term":"中文术语","lang":"zh"}]}],"chains":[{"premises":["p1"],"conclusion":"p2"}]}',
   ].join("\n");
+}
+
+function buildStrongModelConsolidationProposer():
+  | ConsolidationProposeFn
+  | undefined {
+  const strongSpec = effectiveSettings().models.strong;
+  if (!strongSpec) return undefined;
+  const engine = piEngineForSpec(strongSpec, true);
+
+  return async (input) => {
+    try {
+      const { systemPrompt, prompt } = buildConsolidationPrompt(input);
+      const res = await runSubagent([], {
+        engine,
+        systemPrompt,
+        prompt,
+        maxTurns: 1,
+      });
+      return parseConsolidationProposalOutput(res.text);
+    } catch (err) {
+      console.warn(
+        "[maintenance] consolidation strong-model proposer failed; continuing with deterministic rebuild:",
+        err,
+      );
+      return {};
+    }
+  };
 }
 
 function buildStrongModelChapterExtractor(): ChapterExtractFn {
@@ -948,9 +986,15 @@ export async function runMaintenanceTask(
         break;
       }
       case "consolidation_batch": {
+        const proposeFn =
+          input.proposeFn ??
+          (input.deterministic
+            ? undefined
+            : buildStrongModelConsolidationProposer());
         result = await dispatchMaintenanceJob("consolidation_batch", {
           nowIso: input.nowIso ? () => input.nowIso! : undefined,
           nowMs: input.nowMs,
+          ...(proposeFn ? { proposeFn } : {}),
           ...(input.summary ? { skipCandidateDiscovery: true } : {}),
         });
         emit("sources-changed", {});

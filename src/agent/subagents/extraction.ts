@@ -33,7 +33,7 @@ import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts"
 import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.ts";
 import { prepareAuditorReview } from "../tools/graph.ts";
 import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
-import { DTUDY_EXTRACTOR_SELECTION, dtudyAuditorMetadata, dtudyFindingsToolDescription, dtudyMergeScopeOption, dtudyPersistStructuredMetadata, dtudyPropositionProps, dtudySessionScopeStart, dtudySyncDerivedIndex, dtudyValidateSessionBeforeMerge, type DtudyExtractionDeps, type StructuredSessionFindings } from "./dtudy-extraction.ts";
+import { DTUDY_EXTRACTOR_SELECTION, dtudyAuditorMetadata, dtudyFillExactAuditLinks, dtudyFindingsToolDescription, dtudyMergeScopeOption, dtudyPersistStructuredMetadata, dtudyPropositionProps, dtudySessionScopeStart, dtudySyncDerivedIndex, dtudyValidateSessionBeforeMerge, type DtudyExtractionDeps, type ExtractionScope, type StructuredSessionFindings } from "./dtudy-extraction.ts";
 import type { ToolScope } from "../../core/session-scope.ts";
 export { normalizeCorePolarity, resolveSessionExtractionScope, type ExtractionScope, type ExtractedStructuredProposition, type StructuredSessionFindings } from "./dtudy-extraction.ts";
 
@@ -1130,7 +1130,13 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		return findings;
 	}
 
-	async function audit(jobKey: string, sourceId: string, findings: StructuredSessionFindings, scope?: ToolScope): Promise<AuditVerdicts> {
+	async function audit(
+		jobKey: string,
+		sourceId: string,
+		findings: StructuredSessionFindings,
+		scope?: ToolScope,
+		extractionScope?: ExtractionScope,
+	): Promise<AuditVerdicts> {
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during the extract→audit gap ends here
 		const graph = getGraph(graphStore);
@@ -1147,7 +1153,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		// IDENTITY-only and never sees the passages, so anchors are useless
 		// to it — they add cognitive load, not signal.
 		const review = prepareAuditorReview({ chatStore, graphStore, ...(scope ? { scope } : {}) }, findings.propositions);
-		const auditResult = await runAuditor(
+		const rawAuditResult = await runAuditor(
 			stageEngine("auditor", deps.auditor),
 			sourceId,
 			`Review these proposed findings against the supplied existing records. matches points from finding ids to candidateIds; candidates contains those records:\n\n` +
@@ -1172,6 +1178,14 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			},
 			review.tools,
 		);
+		const auditResult = extractionScope?.isCourseBound
+			? dtudyFillExactAuditLinks(findings, rawAuditResult, graphStore, extractionScope)
+			: rawAuditResult;
+		if (auditResult.links.length > rawAuditResult.links.length) {
+			console.info(
+				`[extraction ${jobKey}] exact-link backfill added ${auditResult.links.length - rawAuditResult.links.length} link(s)`,
+			);
+		}
 		console.info(
 			`[extraction ${jobKey}] audit: ${findings.propositions.length} propositions through, ` +
 				`${auditResult.links.length} linked to existing nodes`,
@@ -1308,7 +1322,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 							// Audit through merge is one process-wide critical section.
 							return withAuditLock(jobKey, "chat", undefined, async () => {
 								setPhase(jobKey, "auditing", "chat", undefined, part);
-								const auditResult = await audit(jobKey, chatId, findings, sessionScope.toolScope);
+								const auditResult = await audit(jobKey, chatId, findings, sessionScope.toolScope, sessionScope);
 								setPhase(jobKey, "merging", "chat", undefined, part);
 								// Never merge for a session deleted during a run.
 								if (!chatStore.getChat(chatId)) {

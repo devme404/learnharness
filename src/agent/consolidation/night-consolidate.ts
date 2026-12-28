@@ -25,12 +25,15 @@ import type {
 } from "../../core/contracts/hypergraph.ts";
 import { replayEpistemicState } from "../../core/epistemic/replay.ts";
 import {
+	inferBearerKind,
+	normalizeKliType,
+	projectHypergraphView,
+	sanitizeAliases,
 	validateGraphProposal,
+	collectRetiredNodeIds,
+	type EquivalenceClique,
 	type GraphCiViolation,
-} from "../../core/hypergraph/graph-ci.ts";
-import { projectHypergraphView } from "../../core/hypergraph/projection.ts";
-import type { EquivalenceClique } from "../../core/hypergraph/scc.ts";
-import { collectRetiredNodeIds } from "../../core/hypergraph/tombstones.ts";
+} from "../../core/hypergraph/index.ts";
 import { tokenizeMultilingual } from "../../core/search/tokenize.ts";
 import type {
 	DerivedIndexPort,
@@ -49,14 +52,19 @@ export interface NodeLockChecker {
 }
 
 export interface CrossCourseDiscoveryCandidate {
-	suggestedKind: Extract<
-		CrossScopeEdgeKind,
-		"isomorphic_to" | "confusable_with" | "homonym_conflict"
-	>;
+	suggestedKind: CrossScopeEdgeKind;
 	fromNodeId: string;
 	toNodeId: string;
 	sharedTerms: string[];
 	reason: string;
+}
+
+export interface WithinCourseDuplicateCandidate {
+	courseId: string;
+	nodeAId: string;
+	nodeBId: string;
+	reason: string;
+	score: number;
 }
 
 export interface ConsolidationProposalInput {
@@ -65,6 +73,7 @@ export interface ConsolidationProposalInput {
 	cliques: EquivalenceClique[];
 	existingCrossEdges: CrossScopeEdge[];
 	crossCourseCandidates: CrossCourseDiscoveryCandidate[];
+	withinCourseDuplicateCandidates?: WithinCourseDuplicateCandidate[];
 	pendingEnrichmentNodes: ScopedGraphNode[];
 }
 
@@ -216,9 +225,193 @@ function areDistinctBearers(a: ScopedGraphNode, b: ScopedGraphNode): boolean {
 	return a.bearer.kind !== b.bearer.kind || entA !== entB;
 }
 
+const SHARED_CORE_MATH_PHYSICS_TERMS: ReadonlyArray<string> = [
+	"gradient",
+	"divergence",
+	"curl",
+	"gauss",
+	"flux",
+	"laplace",
+	"poisson",
+	"harmonic",
+	"wave equation",
+	"fourier",
+	"stokes",
+	"solenoidal",
+	"irrotational",
+	"conservative",
+	"potential",
+	"helmholtz",
+];
+
+const DUPLICATE_STOPWORDS: ReadonlySet<string> = new Set([
+	"the",
+	"and",
+	"for",
+	"with",
+	"from",
+	"that",
+	"this",
+	"are",
+	"was",
+	"were",
+	"has",
+	"have",
+	"had",
+	"not",
+	"but",
+	"all",
+	"can",
+	"may",
+	"its",
+	"into",
+	"over",
+	"under",
+	"between",
+	"when",
+	"where",
+	"which",
+	"who",
+	"how",
+	"used",
+	"given",
+]);
+
+function normalizeMatchText(value: string): string {
+	return value
+		.normalize("NFKC")
+		.toLowerCase()
+		.replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
+		.trim();
+}
+
+function nodeCoreTerminologySet(node: ScopedGraphNode): Set<string> {
+	const raw = [
+		node.canonicalKey.replace(/_/g, " "),
+		node.name,
+		node.statement,
+		...node.surfaceTerms.map((s) => s.term),
+	].join(" ");
+	const normalized = ` ${normalizeMatchText(raw)} `;
+	const matched = new Set<string>();
+	for (const term of SHARED_CORE_MATH_PHYSICS_TERMS) {
+		if (normalized.includes(` ${term} `)) {
+			matched.add(term);
+		}
+	}
+	return matched;
+}
+
+function duplicateTokenSet(node: ScopedGraphNode): Set<string> {
+	const tokens = tokenizeMultilingual(`${node.name} ${node.canonicalKey.replace(/_/g, " ")}`);
+	return new Set(tokens.filter((t) => t.length >= 3 && !DUPLICATE_STOPWORDS.has(t)));
+}
+
+function jaccardSimilarity(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
+	if (a.size === 0 || b.size === 0) return 0;
+	let intersection = 0;
+	for (const item of a) {
+		if (b.has(item)) intersection++;
+	}
+	if (intersection === 0) return 0;
+	const union = a.size + b.size - intersection;
+	return union === 0 ? 0 : intersection / union;
+}
+
 /**
- * Discovers candidate cross-course `homonym_conflict`, `confusable_with`, and
- * `isomorphic_to` pairs among active hypergraph nodes.
+ * Discovers candidate within-course duplicate node pairs using exact normalized
+ * `name`, exact `canonicalKey`, or token Jaccard >= 0.7. When one node is
+ * `supporting` and the other is `concept`, `supporting` is ordered first as
+ * `nodeAId` so merge proposals default to merging into the canonical concept.
+ */
+export function discoverWithinCourseDuplicateCandidates(
+	activeNodes: ReadonlyArray<ScopedGraphNode>,
+): WithinCourseDuplicateCandidate[] {
+	const tokenSets = new Map<string, Set<string>>();
+	const normNames = new Map<string, string>();
+	const normKeys = new Map<string, string>();
+	const nodesByCourse = new Map<string, ScopedGraphNode[]>();
+
+	for (const node of activeNodes) {
+		tokenSets.set(node.id, duplicateTokenSet(node));
+		normNames.set(node.id, normalizeMatchText(node.name));
+		normKeys.set(node.id, normalizeToken(node.canonicalKey));
+		for (const courseId of new Set(node.courseIds)) {
+			const bucket = nodesByCourse.get(courseId);
+			if (bucket) bucket.push(node);
+			else nodesByCourse.set(courseId, [node]);
+		}
+	}
+
+	const bestByPair = new Map<string, WithinCourseDuplicateCandidate>();
+	const courseIds = [...nodesByCourse.keys()].sort();
+
+	for (const courseId of courseIds) {
+		const nodes = nodesByCourse.get(courseId)!;
+		const sorted = [...nodes].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+		for (let i = 0; i < sorted.length; i++) {
+			for (let j = i + 1; j < sorted.length; j++) {
+				const a = sorted[i]!;
+				const b = sorted[j]!;
+				const nameA = normNames.get(a.id)!;
+				const nameB = normNames.get(b.id)!;
+				const keyA = normKeys.get(a.id)!;
+				const keyB = normKeys.get(b.id)!;
+
+				let score = 0;
+				let reason = "";
+				if (nameA.length > 0 && nameA === nameB) {
+					score = 1.0;
+					reason = `Exact normalized name match ("${a.name}")`;
+				} else if (keyA.length > 0 && keyA === keyB) {
+					score = 0.95;
+					reason = `Exact canonicalKey match ("${a.canonicalKey}")`;
+				} else {
+					const jaccard = jaccardSimilarity(tokenSets.get(a.id)!, tokenSets.get(b.id)!);
+					if (jaccard >= 0.7) {
+						score = Number(jaccard.toFixed(4));
+						reason = `High title/key token overlap (Jaccard=${score})`;
+					}
+				}
+				if (score <= 0) continue;
+
+				const pairKey = a.id < b.id ? `${a.id}\u0000${b.id}` : `${b.id}\u0000${a.id}`;
+				const existing = bestByPair.get(pairKey);
+				if (existing && existing.score >= score) continue;
+
+				let nodeAId = a.id;
+				let nodeBId = b.id;
+				if (a.nodeRole === "concept" && b.nodeRole === "supporting") {
+					nodeAId = b.id;
+					nodeBId = a.id;
+				} else if (a.nodeRole === "supporting" && b.nodeRole === "concept") {
+					nodeAId = a.id;
+					nodeBId = b.id;
+				}
+
+				bestByPair.set(pairKey, {
+					courseId,
+					nodeAId,
+					nodeBId,
+					reason,
+					score,
+				});
+			}
+		}
+	}
+
+	return [...bestByPair.values()].sort(
+		(a, b) =>
+			b.score - a.score ||
+			a.nodeAId.localeCompare(b.nodeAId) ||
+			a.nodeBId.localeCompare(b.nodeBId),
+	);
+}
+
+/**
+ * Discovers candidate cross-course `homonym_conflict`, `confusable_with`,
+ * `refines` (shared core math/physics terminology), and `isomorphic_to` pairs
+ * among active hypergraph nodes.
  */
 export function discoverCrossCourseCandidates(
 	activeNodes: ReadonlyArray<ScopedGraphNode>,
@@ -231,12 +424,16 @@ export function discoverCrossCourseCandidates(
 	}
 
 	const termSets = new Map<string, Set<string>>();
+	const coreTermSets = new Map<string, Set<string>>();
 	for (const node of activeNodes) {
 		termSets.set(node.id, nodeTermSet(node));
+		coreTermSets.set(node.id, nodeCoreTerminologySet(node));
 	}
 
 	const candidates: CrossCourseDiscoveryCandidate[] = [];
 	const sorted = [...activeNodes].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+	const MAX_CORE_REFINES_CANDIDATES = 200;
+	let coreRefinesCount = 0;
 
 	for (let i = 0; i < sorted.length; i++) {
 		for (let j = i + 1; j < sorted.length; j++) {
@@ -247,8 +444,30 @@ export function discoverCrossCourseCandidates(
 			const termsA = termSets.get(a.id)!;
 			const termsB = termSets.get(b.id)!;
 			const sharedTerms = [...termsA].filter((t) => termsB.has(t));
+			const coreA = coreTermSets.get(a.id)!;
+			const coreB = coreTermSets.get(b.id)!;
+			const sharedCoreTerms = [...coreA].filter((t) => coreB.has(t));
 			const sameName = normalizeToken(a.name) === normalizeToken(b.name);
 			const sameKey = normalizeToken(a.canonicalKey) === normalizeToken(b.canonicalKey);
+
+			if (
+				sharedCoreTerms.length > 0 &&
+				!sameName &&
+				!sameKey &&
+				coreRefinesCount < MAX_CORE_REFINES_CANDIDATES
+			) {
+				if (!existingPairs.has(`refines:${a.id}:${b.id}`)) {
+					coreRefinesCount++;
+					candidates.push({
+						suggestedKind: "refines",
+						fromNodeId: a.id,
+						toNodeId: b.id,
+						sharedTerms: sharedCoreTerms,
+						reason: `Shared core mathematical/physical terminology across courses (${sharedCoreTerms.join(", ")})`,
+					});
+				}
+				continue;
+			}
 
 			if (areDistinctBearers(a, b) && (sameName || sameKey || sharedTerms.length >= 2)) {
 				const kind = sameName || sameKey ? "homonym_conflict" : "confusable_with";
@@ -296,6 +515,285 @@ export function discoverCrossCourseCandidates(
 	}
 
 	return candidates;
+}
+
+const VALID_CROSS_EDGE_KINDS: ReadonlySet<CrossScopeEdgeKind> = new Set([
+	"refines",
+	"isomorphic_to",
+	"confusable_with",
+	"homonym_conflict",
+]);
+
+function stripJsonCodeFences(raw: string): string {
+	const trimmed = raw.trim();
+	const match = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+	return match && match[1] !== undefined ? match[1].trim() : trimmed;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/**
+ * Builds the bounded LLM prompt for nightly graph consolidation (cross-course
+ * top 30, within-course duplicates top 20, pending enrichment top 20).
+ */
+export function buildConsolidationPrompt(input: ConsolidationProposalInput): {
+	systemPrompt: string;
+	prompt: string;
+} {
+	const nodeById = new Map(input.activeNodes.map((n) => [n.id, n]));
+	const summarizeNode = (id: string) => {
+		const n = nodeById.get(id);
+		if (!n) return { id };
+		return {
+			id: n.id,
+			canonicalKey: n.canonicalKey,
+			name: n.name,
+			statement: n.statement.slice(0, 260),
+			courseIds: n.courseIds,
+			nodeRole: n.nodeRole,
+			bearer: n.bearer,
+			kliType: n.kliType,
+			regime: n.regime,
+			corePolarity: n.corePolarity,
+		};
+	};
+
+	const crossCourseTop = input.crossCourseCandidates.slice(0, 30).map((c) => ({
+		suggestedKind: c.suggestedKind,
+		sharedTerms: c.sharedTerms,
+		reason: c.reason,
+		from: summarizeNode(c.fromNodeId),
+		to: summarizeNode(c.toNodeId),
+	}));
+
+	const duplicatesTop = (input.withinCourseDuplicateCandidates ?? [])
+		.slice(0, 20)
+		.map((d) => ({
+			courseId: d.courseId,
+			score: d.score,
+			reason: d.reason,
+			from: summarizeNode(d.nodeAId),
+			to: summarizeNode(d.nodeBId),
+		}));
+
+	const pendingTop = input.pendingEnrichmentNodes.slice(0, 20).map((n) => ({
+		id: n.id,
+		canonicalKey: n.canonicalKey,
+		name: n.name,
+		statement: n.statement.slice(0, 260),
+		courseIds: n.courseIds,
+		bearer: n.bearer,
+		kliType: n.kliType,
+		regime: n.regime,
+		corePolarity: n.corePolarity,
+	}));
+
+	const systemPrompt = [
+		"You are the nightly knowledge-graph consolidation reviewer. Return strict JSON only — no markdown commentary outside JSON.",
+		'Output shape: {"crossEdges":[],"tombstones":[],"enrichedNodes":[]}.',
+		'Allowed crossEdges[].kind values: "refines", "isomorphic_to", "confusable_with", "homonym_conflict".',
+		'For "confusable_with" and "homonym_conflict", a non-empty English "separatingFeature" string is REQUIRED.',
+		'Allowed bearer.kind values: "abstract_formal", "physical_device", "software_system", "social_economic_entity", "biological_system", "other".',
+		'Allowed kliType values: "fact", "procedure", "principle", "strategy".',
+		'Tombstones merge ONLY genuine duplicate restatements of the same proposition (kind: "merge_into", fromIds: [...], toId: "...", reason: "...").',
+		"Never merge distinct definitions with derived theorems, or nodes with different bearers, regimes, or polarities.",
+		"For pending enrichment nodes, return enrichedNodes with corrected bearer (never default known math/physics/device concepts to other), canonicalKey, kliType, and concise corePolarity token.",
+		"If a section has no high-confidence proposals, return an empty array for that section.",
+	].join("\n");
+
+	const prompt = [
+		"Cross-course relation candidates (top 30):",
+		JSON.stringify(crossCourseTop, null, 2),
+		"",
+		"Within-course duplicate candidates (top 20; merge from -> to when truly identical):",
+		JSON.stringify(duplicatesTop, null, 2),
+		"",
+		"Pending enrichment nodes (top 20):",
+		JSON.stringify(pendingTop, null, 2),
+		"",
+		"Return strict JSON matching:",
+		'{"crossEdges":[{"kind":"refines","fromNodeId":"n_a","toNodeId":"n_b","separatingFeature":"optional unless confusable_with or homonym_conflict"}],"tombstones":[{"kind":"merge_into","fromIds":["n_dup"],"toId":"n_canon","reason":"Duplicate restatement"}],"enrichedNodes":[{"id":"n_x","canonicalKey":"snake_case","name":"Title","statement":"Statement","courseIds":["course"],"nodeRole":"concept","bearer":{"kind":"abstract_formal","entity":"vector_field"},"regime":[],"corePolarity":"positive","kliType":"principle","repTags":[],"surfaceTerms":[],"aliases":[],"provenance":[],"createdAt":"2026-01-01T00:00:00.000Z"}]}',
+	].join("\n");
+
+	return { systemPrompt, prompt };
+}
+
+/**
+ * Safely parses and normalizes raw LLM JSON output for nightly consolidation.
+ * Never throws: returns `{}` on invalid JSON or unexpected root types.
+ */
+export function parseConsolidationProposalOutput(
+	rawText: string,
+): ConsolidationProposalBatch {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(stripJsonCodeFences(rawText));
+	} catch {
+		return {};
+	}
+	if (!isPlainObject(parsed)) return {};
+
+	const crossEdges: ProposedCrossScopeEdge[] = [];
+	if (Array.isArray(parsed.crossEdges)) {
+		for (const item of parsed.crossEdges) {
+			if (!isPlainObject(item)) continue;
+			const kind = item.kind;
+			const fromNodeId = typeof item.fromNodeId === "string" ? item.fromNodeId.trim() : "";
+			const toNodeId = typeof item.toNodeId === "string" ? item.toNodeId.trim() : "";
+			if (
+				typeof kind !== "string" ||
+				!VALID_CROSS_EDGE_KINDS.has(kind as CrossScopeEdgeKind) ||
+				!fromNodeId ||
+				!toNodeId ||
+				fromNodeId === toNodeId
+			) {
+				continue;
+			}
+			const separatingFeature =
+				typeof item.separatingFeature === "string" ? item.separatingFeature.trim() : undefined;
+			if (
+				(kind === "confusable_with" || kind === "homonym_conflict") &&
+				(!separatingFeature || separatingFeature.length === 0)
+			) {
+				continue;
+			}
+			const edge: ProposedCrossScopeEdge = {
+				kind: kind as CrossScopeEdgeKind,
+				fromNodeId,
+				toNodeId,
+				...(separatingFeature ? { separatingFeature } : {}),
+			};
+			if (Array.isArray(item.mappingSpec)) {
+				const spec = item.mappingSpec
+					.filter(
+						(m): m is { fromRole: string; toRole: string } =>
+							isPlainObject(m) &&
+							typeof m.fromRole === "string" &&
+							typeof m.toRole === "string",
+					)
+					.map((m) => ({ fromRole: m.fromRole, toRole: m.toRole }));
+				if (spec.length > 0) edge.mappingSpec = spec;
+			}
+			crossEdges.push(edge);
+		}
+	}
+
+	const tombstones: ProposedTombstoneInput[] = [];
+	if (Array.isArray(parsed.tombstones)) {
+		for (const item of parsed.tombstones) {
+			if (!isPlainObject(item)) continue;
+			if (item.kind === "merge_into") {
+				const fromIds = Array.isArray(item.fromIds)
+					? [...new Set(item.fromIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0).map((id) => id.trim()))]
+					: [];
+				const toId = typeof item.toId === "string" ? item.toId.trim() : "";
+				const reason = typeof item.reason === "string" ? item.reason.trim() : "";
+				if (fromIds.length === 0 || !toId || !reason) continue;
+				tombstones.push({ kind: "merge_into", fromIds, toId, reason });
+			} else if (item.kind === "split_into") {
+				const fromId = typeof item.fromId === "string" ? item.fromId.trim() : "";
+				const coreId = typeof item.coreId === "string" ? item.coreId.trim() : "";
+				const deltaId = typeof item.deltaId === "string" ? item.deltaId.trim() : "";
+				const reason = typeof item.reason === "string" ? item.reason.trim() : "";
+				if (!fromId || !coreId || !deltaId || !reason) continue;
+				tombstones.push({ kind: "split_into", fromId, coreId, deltaId, reason });
+			} else if (item.kind === "regime_narrowed") {
+				const nodeId = typeof item.nodeId === "string" ? item.nodeId.trim() : "";
+				const addedRegimes = Array.isArray(item.addedRegimes)
+					? item.addedRegimes.filter((r): r is string => typeof r === "string" && r.trim().length > 0).map((r) => r.trim())
+					: [];
+				if (!nodeId || addedRegimes.length === 0) continue;
+				tombstones.push({ kind: "regime_narrowed", nodeId, addedRegimes });
+			}
+		}
+	}
+
+	const enrichedNodes: ScopedGraphNode[] = [];
+	if (Array.isArray(parsed.enrichedNodes)) {
+		for (const item of parsed.enrichedNodes) {
+			if (!isPlainObject(item)) continue;
+			const id = typeof item.id === "string" ? item.id.trim() : "";
+			const name = typeof item.name === "string" ? item.name.trim() : "";
+			const statement = typeof item.statement === "string" ? item.statement.trim() : "";
+			if (!id || !name || !statement) continue;
+			const rawBearer = isPlainObject(item.bearer) ? item.bearer : {};
+			const entity =
+				typeof rawBearer.entity === "string" && rawBearer.entity.trim().length > 0
+					? rawBearer.entity.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "unknown"
+					: "unknown";
+			const rawRole = item.nodeRole;
+			const nodeRole: ScopedGraphNode["nodeRole"] =
+				rawRole === "concept" || rawRole === "language_semantic_rule" || rawRole === "supporting"
+					? rawRole
+					: "concept";
+			enrichedNodes.push({
+				id,
+				canonicalKey:
+					typeof item.canonicalKey === "string" && item.canonicalKey.trim().length > 0
+						? item.canonicalKey.trim()
+						: name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, ""),
+				name,
+				statement,
+				courseIds: Array.isArray(item.courseIds)
+					? item.courseIds.filter((c): c is string => typeof c === "string" && c.trim().length > 0)
+					: [],
+				nodeRole,
+				bearer: { kind: inferBearerKind(entity, rawBearer.kind), entity },
+				regime: Array.isArray(item.regime)
+					? item.regime.filter((r): r is string => typeof r === "string" && r.trim().length > 0)
+					: [],
+				corePolarity:
+					typeof item.corePolarity === "string" && item.corePolarity.trim().length > 0
+						? item.corePolarity.trim()
+						: "positive",
+				kliType: normalizeKliType(item.kliType),
+				repTags: Array.isArray(item.repTags)
+					? item.repTags.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+					: [],
+				surfaceTerms: Array.isArray(item.surfaceTerms)
+					? item.surfaceTerms
+							.filter(
+								(s): s is { term: string; lang: string; courseId?: string } =>
+									isPlainObject(s) && typeof s.term === "string" && typeof s.lang === "string",
+							)
+							.map((s) => ({
+								term: s.term,
+								lang: s.lang,
+								...(typeof s.courseId === "string" ? { courseId: s.courseId } : {}),
+							}))
+					: [],
+				aliases: sanitizeAliases(
+					Array.isArray(item.aliases)
+						? item.aliases.filter((a): a is string => typeof a === "string")
+						: [],
+				),
+				provenance: Array.isArray(item.provenance)
+					? item.provenance
+							.filter(
+								(p): p is { chatId: string; messageId?: unknown } =>
+									isPlainObject(p) && typeof p.chatId === "string",
+							)
+							.map((p) => ({
+								chatId: p.chatId,
+								messageId: typeof p.messageId === "string" ? p.messageId : "",
+							}))
+					: [],
+				createdAt:
+					typeof item.createdAt === "string" && item.createdAt.trim().length > 0
+						? item.createdAt.trim()
+						: new Date().toISOString(),
+				enrichmentStatus: entity !== "unknown" ? "complete" : "pending_enrichment",
+			});
+		}
+	}
+
+	const batch: ConsolidationProposalBatch = {};
+	if (crossEdges.length > 0) batch.crossEdges = crossEdges;
+	if (tombstones.length > 0) batch.tombstones = tombstones;
+	if (enrichedNodes.length > 0) batch.enrichedNodes = enrichedNodes;
+	return batch;
 }
 
 function tombstoneParticipatingNodeIds(entry: TombstoneEntry): string[] {
@@ -367,6 +865,9 @@ export async function runNightConsolidationBatch(
 				projected.resolvedCrossEdges,
 			)
 		: [];
+	const withinCourseDuplicateCandidates = discoverCandidates
+		? discoverWithinCourseDuplicateCandidates(projected.activeNodes)
+		: [];
 	const pendingEnrichmentNodes = projected.activeNodes.filter(
 		(node) => node.enrichmentStatus === "pending_enrichment",
 	);
@@ -378,6 +879,7 @@ export async function runNightConsolidationBatch(
 				cliques: projected.folded.cliques,
 				existingCrossEdges: projected.resolvedCrossEdges,
 				crossCourseCandidates,
+				withinCourseDuplicateCandidates,
 				pendingEnrichmentNodes,
 			})
 		: undefined;

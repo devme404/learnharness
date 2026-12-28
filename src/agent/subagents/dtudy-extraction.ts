@@ -1,5 +1,7 @@
 import { Type, type TSchema } from "typebox";
 import type {
+	AuditVerdicts,
+	BearerKind,
 	ChatRecord,
 	ExtractedProposition,
 	GraphNode,
@@ -8,7 +10,13 @@ import type {
 	SessionFindings,
 	SurfaceTerm,
 } from "../../core/contracts.ts";
-import { upgradeLegacyGraphNode } from "../../core/hypergraph/projection.ts";
+import {
+	inferBearerKind,
+	normalizeKliType,
+	resolveTombstoneChain,
+	sanitizeAliases,
+	upgradeLegacyGraphNode,
+} from "../../core/hypergraph/index.ts";
 import type {
 	ChatStore,
 	CurriculumStore,
@@ -64,6 +72,22 @@ export function dtudyPropositionProps<T extends Record<string, TSchema>>(base: T
 					"Optional English snake_case carrier/bearer entity (e.g. 'mosfet', 'posix_mutex', 'differentiable_function').",
 			}),
 		),
+		bearerKind: Type.Optional(
+			Type.Union(
+				[
+					Type.Literal("abstract_formal"),
+					Type.Literal("physical_device"),
+					Type.Literal("software_system"),
+					Type.Literal("social_economic_entity"),
+					Type.Literal("biological_system"),
+					Type.Literal("other"),
+				],
+				{
+					description:
+						'Optional carrier/bearer kind: "abstract_formal", "physical_device", "software_system", "social_economic_entity", "biological_system", or "other".',
+				},
+			),
+		),
 		regime: Type.Optional(
 			Type.Array(Type.String(), {
 				description:
@@ -95,12 +119,18 @@ export function dtudyPropositionProps<T extends Record<string, TSchema>>(base: T
 				},
 			),
 		),
+		repTags: Type.Optional(
+			Type.Array(Type.String(), {
+				description:
+					'Optional representation tags in lowercase snake_case (e.g. ["symbolic", "verbal", "graphical"]).',
+			}),
+		),
 	};
 }
 
 export function dtudyFindingsToolDescription(subject: "session" | "notes"): string {
 	return `Submit the ${subject} findings with English-first canonical proposition name/statement and optional ` +
-		"structured metadata (canonicalKey, bearerEntity, regime, surfaceTerms, kliType).";
+		"structured metadata (canonicalKey, bearerEntity, bearerKind, regime, surfaceTerms, kliType, repTags).";
 }
 
 export const DTUDY_EXTRACTOR_SELECTION = `Extract the load-bearing ideas of the subject — what a reference on it would teach. Stay tight: at most 3 to 5
@@ -116,19 +146,23 @@ export function dtudyAuditorMetadata(p: ExtractedStructuredProposition) {
 	return {
 		...(p.canonicalKey ? { canonicalKey: p.canonicalKey } : {}),
 		...(p.bearerEntity ? { bearerEntity: p.bearerEntity } : {}),
+		...(p.bearerKind ? { bearerKind: p.bearerKind } : {}),
 		...(p.regime?.length ? { regime: p.regime } : {}),
 		...(p.surfaceTerms?.length ? { surfaceTerms: p.surfaceTerms } : {}),
 		...(p.kliType ? { kliType: p.kliType } : {}),
+		...(p.repTags?.length ? { repTags: p.repTags } : {}),
 	};
 }
 
 export type ExtractedStructuredProposition = ExtractedProposition & {
 	canonicalKey?: string;
 	bearerEntity?: string;
+	bearerKind?: BearerKind;
 	regime?: string[];
 	corePolarity?: string;
 	surfaceTerms?: string[];
 	kliType?: KliType;
+	repTags?: string[];
 };
 
 export interface StructuredSessionFindings extends SessionFindings {
@@ -156,6 +190,19 @@ function normalizeRegimes(raw: ReadonlyArray<string> | undefined): string[] {
 	for (const item of raw) {
 		const trimmed = item.trim();
 		if (trimmed.length > 0 && !out.includes(trimmed)) out.push(trimmed);
+	}
+	return out;
+}
+
+function normalizeRepTags(raw: ReadonlyArray<string> | undefined): string[] {
+	if (!raw) return [];
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const item of raw) {
+		const tag = normalizeSnakeCase(item);
+		if (tag.length === 0 || seen.has(tag)) continue;
+		seen.add(tag);
+		out.push(tag);
 	}
 	return out;
 }
@@ -229,10 +276,12 @@ function hasStructuredMetadata(p: ExtractedStructuredProposition): boolean {
 	return (
 		p.canonicalKey !== undefined ||
 		p.bearerEntity !== undefined ||
+		p.bearerKind !== undefined ||
 		p.regime !== undefined ||
 		p.corePolarity !== undefined ||
 		p.surfaceTerms !== undefined ||
-		p.kliType !== undefined
+		p.kliType !== undefined ||
+		p.repTags !== undefined
 	);
 }
 
@@ -268,20 +317,34 @@ function buildScopedNodeFromExtraction(
 		const prev = upgradeLegacyGraphNode(prevRaw);
 		const prevHasBearer = prev.bearer.entity.trim().length > 0 && prev.bearer.entity.trim().toLowerCase() !== "unknown";
 		const bearer = prevHasBearer
-			? prev.bearer
+			? {
+					...prev.bearer,
+					kind:
+						prev.bearer.kind === "other"
+							? inferBearerKind(prev.bearer.entity, p.bearerKind ?? prev.bearer.kind)
+							: prev.bearer.kind,
+				}
 			: incomingBearer
-				? { kind: "other" as const, entity: incomingBearer }
-				: prev.bearer;
+				? { kind: inferBearerKind(incomingBearer, p.bearerKind), entity: incomingBearer }
+				: {
+						...prev.bearer,
+						kind: inferBearerKind(prev.bearer.entity, p.bearerKind ?? prev.bearer.kind),
+					};
 		const canonicalKey = prevHasBearer ? prev.canonicalKey : (incomingKey || prev.canonicalKey);
-		const kliType = prevHasBearer ? prev.kliType : (p.kliType ?? prev.kliType);
-		// Alternate phrasings the extractor attached to this known idea are
-		// aliases, never a replacement for the canonical identity.
+		const kliType = prevHasBearer
+			? normalizeKliType(prev.kliType)
+			: normalizeKliType(p.kliType ?? prev.kliType);
+		// Alternate short labels the extractor attached to this known idea are
+		// aliases, never a replacement for the canonical identity and never full
+		// paragraph statements.
 		const alternates: string[] = [];
-		if (appended.statement.trim().length > 0 && appended.statement.trim() !== prev.statement.trim()) {
-			alternates.push(appended.statement);
+		const appendedName = appended.name.trim();
+		if (appendedName.length > 0 && appendedName !== prev.name.trim() && appendedName.length <= 80) {
+			alternates.push(appendedName);
 		}
-		if (appended.name.trim().length > 0 && appended.name.trim() !== prev.name.trim()) {
-			alternates.push(appended.name);
+		const appendedStatement = appended.statement.trim();
+		if (appendedStatement.length > 0 && appendedStatement !== prev.statement.trim()) {
+			alternates.push(...sanitizeAliases([appendedStatement], 80));
 		}
 		const corePolarity = isRetainableCorePolarity(prev.corePolarity, prev.statement)
 			? prev.corePolarity
@@ -298,8 +361,9 @@ function buildScopedNodeFromExtraction(
 			regime: [...new Set([...prev.regime, ...incomingRegime])],
 			corePolarity,
 			kliType,
+			repTags: normalizeRepTags([...(prev.repTags ?? []), ...(p.repTags ?? [])]),
 			surfaceTerms: mergeSurfaceTerms(prev.surfaceTerms, incomingSurface),
-			aliases: mergeAliases(prev.aliases, appended.aliases, alternates),
+			aliases: sanitizeAliases(mergeAliases(prev.aliases, appended.aliases, alternates)),
 			provenance: [...appended.provenance],
 			createdAt: appended.createdAt,
 			enrichmentStatus: bearer.entity !== "unknown" ? "complete" : "pending_enrichment",
@@ -315,13 +379,13 @@ function buildScopedNodeFromExtraction(
 		statement: appended.statement,
 		courseIds: [...(scope?.courseIds ?? [])],
 		nodeRole: scope?.isCourseBound ? "supporting" : "concept",
-		bearer: { kind: "other", entity: bearerEntity },
+		bearer: { kind: inferBearerKind(bearerEntity, p.bearerKind), entity: bearerEntity },
 		regime: incomingRegime,
 		corePolarity: normalizeCorePolarity(p.corePolarity),
-		kliType: p.kliType ?? "principle",
-		repTags: [],
+		kliType: normalizeKliType(p.kliType),
+		repTags: normalizeRepTags(p.repTags),
 		surfaceTerms: incomingSurface,
-		aliases: [...appended.aliases],
+		aliases: sanitizeAliases(appended.aliases),
 		provenance: [...appended.provenance],
 		createdAt: appended.createdAt,
 		enrichmentStatus: bearerEntity !== "unknown" ? "complete" : "pending_enrichment",
@@ -485,16 +549,21 @@ function mergeScopedRowsForIndex(rows: ReadonlyArray<ScopedGraphNode>): ScopedGr
 	}
 	const alternates: string[] = [];
 	for (const row of rows.slice(1)) {
-		if (row.name.trim().length > 0 && row.name.trim() !== base.name.trim()) alternates.push(row.name);
-		if (row.statement.trim().length > 0 && row.statement.trim() !== base.statement.trim()) {
-			alternates.push(row.statement);
+		const rowName = row.name.trim();
+		if (rowName.length > 0 && rowName !== base.name.trim() && rowName.length <= 80) {
+			alternates.push(rowName);
+		}
+		const rowStatement = row.statement.trim();
+		if (rowStatement.length > 0 && rowStatement !== base.statement.trim()) {
+			alternates.push(...sanitizeAliases([rowStatement], 80));
 		}
 	}
 	return {
 		...base,
 		bearer,
 		canonicalKey,
-		aliases: mergeAliases(...rows.map((row) => row.aliases), alternates),
+		repTags: normalizeRepTags(rows.flatMap((row) => row.repTags ?? [])),
+		aliases: sanitizeAliases(mergeAliases(...rows.map((row) => row.aliases), alternates)),
 		surfaceTerms: rows.reduce<SurfaceTerm[]>(
 			(acc, row) => mergeSurfaceTerms(acc, row.surfaceTerms),
 			[],
@@ -615,6 +684,97 @@ export function dtudyPersistStructuredMetadata(
 	scope?: ExtractionScope,
 ): void {
 	persistStructuredPropositionMetadata(graphStore, findings, beforeNodes, scope);
+}
+
+function normalizeExactMatchName(raw: string): string {
+	return raw
+		.normalize("NFKC")
+		.toLowerCase()
+		.replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
+		.trim();
+}
+
+/**
+ * Deterministic exact-match link backfill for course-bound extraction sessions:
+ * when the auditor leaves a proposition unlinked even though an active in-scope
+ * node shares its exact normalized `name` or `canonicalKey`, fill the link
+ * (preferring `concept` over `supporting`, and only when the preferred match is unique).
+ */
+export function dtudyFillExactAuditLinks(
+	findings: StructuredSessionFindings,
+	verdicts: AuditVerdicts,
+	graphStore: GraphStore,
+	scope?: ExtractionScope,
+): AuditVerdicts {
+	if (!scope?.isCourseBound) return verdicts;
+
+	const store = graphStore as Partial<HypergraphStore>;
+	const tombstones =
+		typeof store.readTombstones === "function" ? store.readTombstones() : [];
+	const rawNodes =
+		typeof store.readScopedNodes === "function"
+			? store.readScopedNodes()
+			: graphStore.readNodes().map((node) => upgradeLegacyGraphNode(node));
+
+	const allowed = scope.allowedNodeIds ?? null;
+	const activeById = new Map<string, ScopedGraphNode>();
+	for (const node of rawNodes) {
+		if (resolveTombstoneChain(node.id, tombstones) !== node.id) continue;
+		if (allowed !== null && !allowed.has(node.id)) continue;
+		const prev = activeById.get(node.id);
+		if (!prev) {
+			activeById.set(node.id, node);
+		} else {
+			activeById.set(node.id, {
+				...prev,
+				nodeRole:
+					prev.nodeRole === "concept" || node.nodeRole === "concept"
+						? "concept"
+						: prev.nodeRole,
+			});
+		}
+	}
+
+	const activeNodes = [...activeById.values()];
+	const alreadyLinked = new Set(verdicts.links.map((link) => link.id));
+	const addedLinks: AuditVerdicts["links"] = [];
+
+	for (const p of findings.propositions) {
+		if (alreadyLinked.has(p.id)) continue;
+		const propNormName = normalizeExactMatchName(p.name);
+		const propNormKey = normalizeSnakeCase(p.canonicalKey);
+		if (!propNormName && !propNormKey) continue;
+
+		const matches = activeNodes.filter((node) => {
+			if (propNormName && normalizeExactMatchName(node.name) === propNormName) {
+				return true;
+			}
+			if (propNormKey && normalizeSnakeCase(node.canonicalKey) === propNormKey) {
+				return true;
+			}
+			return false;
+		});
+		if (matches.length === 0) continue;
+
+		const conceptMatches = matches.filter((m) => m.nodeRole === "concept");
+		const supportingMatches = matches.filter((m) => m.nodeRole === "supporting");
+		let chosen: ScopedGraphNode | undefined;
+		if (conceptMatches.length === 1) {
+			chosen = conceptMatches[0];
+		} else if (conceptMatches.length === 0 && supportingMatches.length === 1) {
+			chosen = supportingMatches[0];
+		}
+		if (chosen) {
+			alreadyLinked.add(p.id);
+			addedLinks.push({ id: p.id, linkTo: chosen.id });
+		}
+	}
+
+	if (addedLinks.length === 0) return verdicts;
+	return {
+		...verdicts,
+		links: [...verdicts.links, ...addedLinks],
+	};
 }
 
 export async function dtudySyncDerivedIndex(
