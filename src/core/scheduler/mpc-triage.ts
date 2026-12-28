@@ -915,7 +915,15 @@ function runSimulationCore(
 		milestoneForecasts.every((forecast) => forecast.status === "feasible");
 	let triageProposal: TriageProposal | null = null;
 
-	if ((deficitMinutes > 0 || atRiskMilestoneIds.length > 0) && includeTriage) {
+	const allDaysConfirmedEmptySlots =
+		dayBudgets.length > 0 &&
+		dayBudgets.every((d) => d.slotsConfirmed === true && d.slotMinutes === 0);
+
+	if (
+		deficitMinutes > 0 &&
+		!(totalAvailableMinutes <= 0 && allDaysConfirmedEmptySlots) &&
+		includeTriage
+	) {
 		const { outDegreeByNode, downstreamReachByNode } = computeDagMetrics(
 			activeNodes,
 			input.chains,
@@ -1016,28 +1024,28 @@ function runSimulationCore(
 					reason: "MPC horizon triage: defer peripheral nodes to protect core hubs.",
 				}));
 
-			const atRiskTitles = milestoneDefs
-				.filter((def) => atRiskMilestoneIds.includes(def.m.milestoneId))
-				.map((def) => def.m.title);
-			const proposalDigest = stableDigest({
-				date: todayIso,
-				horizonDays,
-				operations,
-			});
-			const suggestedPatch: SchedulePatch = {
-				patchId: `triage_${horizonDays}d_${proposalDigest}`,
-				summary: `Defer ${recommendedDeferrals.length} peripheral node(s) (~${estimatedMinutesSaved} min) to protect ${preservedHubNodeIds.length} core hub(s).`,
-				reason:
-					atRiskMilestoneIds.length > 0
-						? `Milestone${atRiskMilestoneIds.length === 1 ? "" : "s"} at risk within ${horizonDays} days: ${atRiskTitles.join(", ")}`
-						: `${horizonDays}-day plan is over budget by ${deficitMinutes} min`,
-				operations,
-				estimatedDeltaMinutes: -estimatedMinutesSaved,
-				createdAt: new Date(nowMs).toISOString(),
-			};
-
-			let projectedReadinessAfterTriage: number | null = null;
 			if (operations.length > 0) {
+				const atRiskTitles = milestoneDefs
+					.filter((def) => atRiskMilestoneIds.includes(def.m.milestoneId))
+					.map((def) => def.m.title);
+				const proposalDigest = stableDigest({
+					date: todayIso,
+					horizonDays,
+					operations,
+				});
+				const suggestedPatch: SchedulePatch = {
+					patchId: `triage_${horizonDays}d_${proposalDigest}`,
+					summary: `Defer ${recommendedDeferrals.length} peripheral node(s) (~${estimatedMinutesSaved} min) to protect ${preservedHubNodeIds.length} core hub(s).`,
+					reason:
+						atRiskMilestoneIds.length > 0
+							? `Milestone${atRiskMilestoneIds.length === 1 ? "" : "s"} at risk within ${horizonDays} days: ${atRiskTitles.join(", ")}`
+							: `${horizonDays}-day plan is over budget by ${deficitMinutes} min`,
+					operations,
+					estimatedDeltaMinutes: -estimatedMinutesSaved,
+					createdAt: new Date(nowMs).toISOString(),
+				};
+
+				let projectedReadinessAfterTriage: number | null = null;
 				const nextCurriculum = applySchedulePatch(
 					{
 						terms: [],
@@ -1073,22 +1081,22 @@ function runSimulationCore(
 						readinessValues.length
 					).toFixed(4);
 				}
-			}
 
-			triageProposal = {
-				proposalId: suggestedPatch.patchId,
-				reason: suggestedPatch.reason ?? "Horizon capacity exceeded",
-				horizonDays,
-				totalRequiredMinutes,
-				totalAvailableMinutes,
-				deficitMinutes,
-				atRiskMilestoneIds,
-				preservedHubNodeIds: preservedHubNodeIds.sort(),
-				recommendedDeferrals,
-				estimatedMinutesSaved,
-				projectedReadinessAfterTriage,
-				suggestedPatch,
-			};
+				triageProposal = {
+					proposalId: suggestedPatch.patchId,
+					reason: suggestedPatch.reason ?? "Horizon capacity exceeded",
+					horizonDays,
+					totalRequiredMinutes,
+					totalAvailableMinutes,
+					deficitMinutes,
+					atRiskMilestoneIds,
+					preservedHubNodeIds: preservedHubNodeIds.sort(),
+					recommendedDeferrals,
+					estimatedMinutesSaved,
+					projectedReadinessAfterTriage,
+					suggestedPatch,
+				};
+			}
 		}
 	}
 
