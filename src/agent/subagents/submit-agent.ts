@@ -13,6 +13,7 @@ import type { TSchema } from "typebox";
 import { invalidInputResult, toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
 import type { PiEngine } from "../models.ts";
+import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
 import { runSubagent } from "./pi-run.ts";
 import { healToolRecord } from "../tools/heal.ts";
 import { healEncodedArguments } from "../../core/argument-heal.ts";
@@ -77,6 +78,8 @@ export async function runSubmitAgent<T>(opts: {
 	validate?: (value: T) => string | null;
 }): Promise<T> {
 	let submitted: T | undefined;
+	const nativeAcp = opts.engine?.model.provider === ANTIGRAVITY_PROVIDER;
+	let acpStep = 0;
 	const result = await runSubagent(
 		[
 			// healToolRecord (owner, 2026-10-09): the standard argument heal
@@ -113,7 +116,22 @@ export async function runSubmitAgent<T>(opts: {
 			maxTurns: opts.maxTurns,
 			abortSignal: opts.signal,
 			chatId: opts.chatId,
-			onAssistantMessage: (message, step) =>
+			...(nativeAcp
+				? {
+						onUsage: (usage) => {
+							acpStep++;
+							opts.onStep(
+								usage,
+								`${opts.engine!.model.provider}:${opts.engine!.model.id}`,
+								acpStep,
+								"stop",
+								"(acp)",
+							);
+						},
+					}
+				: {}),
+			onAssistantMessage: (message, step) => {
+				if (nativeAcp) return;
 				opts.onStep(
 					message.usage,
 					// Provider-qualified stamp (model slots wave, 2026-09-20):
@@ -123,7 +141,8 @@ export async function runSubmitAgent<T>(opts: {
 					step,
 					message.stopReason,
 					message.content.filter((c) => c.type === "toolCall").map((c) => (c as { name: string }).name).join(", ") || "(none)",
-				),
+				);
+			},
 			shouldStop: (_message, toolResults) => toolResults.some((r) => r.toolName === opts.toolName && !r.isError),
 		},
 	);

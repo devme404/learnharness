@@ -420,6 +420,9 @@ export interface AcpFrontendOptions {
 	invalidateResume?: () => void;
 	normalizeAssistant?: (message: AssistantMessage) => AssistantMessage;
 	onPromptDispatched?: (messages: readonly AgentMessage[]) => void;
+	/** Optional host hook invoked once when a native prompt stops with `end_turn`
+	 *  and empty queues — returning a message queues it as a steering nudge. */
+	onBeforeStop?: (assistant: AssistantMessage, messages: readonly AgentMessage[]) => AgentMessage | undefined;
 	/** Managed plugin host's declared input tools, not plugin-supplied predicates. */
 	externalInputToolNames?: readonly string[];
 	/** Main tutoring host only: a successful turn must have visible text or an
@@ -1045,6 +1048,10 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				if (request !== latest) continue;
 				await updateTail;
 				if (updateError) throw updateError;
+				if (!appStopped && !signal.aborted && !steering.length && !followUps.length && acpStopReason(result?.stopReason) === "stop" && current && opts.onBeforeStop) {
+					const nudge = opts.onBeforeStop(current, state.messages);
+					if (nudge) steering.push(nudge);
+				}
 				if (!appStopped && !signal.aborted && (steering.length || followUps.length) && acpStopReason(result?.stopReason) === "stop") {
 					const decision = current ? await finishTurn(await flushAssistant("stop", undefined, result?.usage)) : undefined;
 					if (decision?.action === "end") { appStopped = true; break; }

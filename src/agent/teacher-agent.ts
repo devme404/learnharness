@@ -36,6 +36,7 @@ import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
+import { createMissedQuizGuard } from "./dtudy-missed-quiz-guard.ts";
 import { DTUDY_CONVERSATION_POSTLUDE, DTUDY_CONVERSATION_PRELUDE, dtudyAgentExtension, dtudyComposeInstructions, dtudyModelRole, dtudyPluginAgent, dtudyPracticeAgentOptions, dtudyPreparePrompt, dtudySidecarAgent, type DtudyAgentBuildOptions, type DtudyPracticeAgentOptions, type RequestFootprintContext, type SidecarToolContext } from "./dtudy-agent-extensions.ts";
 import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
@@ -361,6 +362,8 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const providerEvents = opts.chatId ? providerEventObserver(opts.chatId, kind) : undefined;
 	const seenInputs = new Set((opts.messages ?? []).map((m) => (m as { id?: string }).id).filter(Boolean));
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
+	const missedQuizGuard = createMissedQuizGuard(kind);
+	let agentRef: ReturnType<typeof createAppAgent> | undefined;
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
 		sessionId: opts.chatId,
@@ -390,7 +393,19 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// exits BEFORE the steering poll — the parked-marker stranding our
 		// Wave C registerLiveAgent-before-runPiTurn design depends on.
 		// undefined preserves normal scheduling (the old boolean false).
-		finishTurn: (turn) => (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn) ? { action: "end" } : undefined),
+		finishTurn: (turn) => {
+			if (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn)) {
+				return { action: "end" };
+			}
+			if (!nativeAcp && agentRef && turn.toolResults.length === 0) {
+				const nudge = missedQuizGuard.maybeNudge(agentRef.state.messages, turn.message);
+				if (nudge) {
+					agentRef.steer(nudge);
+					return { action: "continue" };
+				}
+			}
+			return undefined;
+		},
 		// Wave C (2026-09-26, owner correction same day): markers handed to a
 		// live run drain from pi's STEERING queue — the lesson loop is one
 		// continuous teach→quiz→teach run, so delivery must inject at turn
@@ -436,6 +451,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		},
 	}, {
 		chatId: opts.chatId, onUsage: dtudyExt.onUsage(opts.onUsage), runAcp: opts.runAcp, ...opts.acpResume,
+		onBeforeStop: nativeAcp ? (assistant, messages) => missedQuizGuard.maybeNudge(messages, assistant) : undefined,
 		// Main tutoring/practice turns must actually reply or call a LearnHarness
 		// tool. Background and worker adapters have independent completion rules.
 		requireVisibleReply: nativeAcp && !!opts.chatId,
@@ -446,6 +462,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		} : {}),
 		normalizeAssistant: (message) => normalizeEmptyLengthResponse(message, engine.model),
 	});
+	agentRef = agent;
 	questionLedger?.bind(agent);
 	dtudyExt.subscribe(agent);
 	// ACP reports aggregate prompt usage after streamed tool-call snapshots
