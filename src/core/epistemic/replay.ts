@@ -39,6 +39,7 @@ const GENERIC_ERROR_KIND_TAGS: ReadonlySet<string> = new Set([
 	"cue_miss",
 	"execution_slip",
 	"careless",
+	"discrimination_error",
 ]);
 
 export function createInitialDerivedNodeState(nodeId: string): DerivedNodeState {
@@ -89,8 +90,20 @@ function isCounterexampleEvent(event: EpistemicEvent): boolean {
 
 function updateFluencySample(event: EpistemicEvent): number {
 	switch (event.status) {
-		case "demonstrated":
-			return event.hintRung === 0 ? 1.0 : Math.max(0.4, 1.0 - 0.12 * event.hintRung);
+		case "demonstrated": {
+			const base = event.hintRung === 0 ? 1.0 : Math.max(0.4, 1.0 - 0.12 * event.hintRung);
+			if (
+				typeof event.latencyMs === "number" &&
+				Number.isFinite(event.latencyMs) &&
+				event.latencyMs > 600_000
+			) {
+				// Gentle bounded damping for very slow solves (>10 min -> min 0.75x at >=20 min).
+				const extraMin = (event.latencyMs - 600_000) / 60_000;
+				const timeFactor = clamp(1 - 0.025 * extraMin, 0.75, 1.0);
+				return base * timeFactor;
+			}
+			return base;
+		}
 		case "slipped":
 			return 0.35;
 		case "bypassed":
@@ -108,6 +121,39 @@ function updateHintSample(event: EpistemicEvent): number {
 	return base;
 }
 
+function isCleanUnassistedDemo(event: EpistemicEvent): boolean {
+	return (
+		event.status === "demonstrated" &&
+		event.directAttempt &&
+		event.hintRung === 0 &&
+		!event.errorKind
+	);
+}
+
+/**
+ * Applies a diagnostic-only verified `section_summary` regime signal without
+ * altering FSRS state, grounding, tier, fluency, or hint reliance.
+ */
+function applySectionSummaryRegimeSignal(
+	prev: DerivedNodeState,
+	event: EpistemicEvent,
+): DerivedNodeState {
+	if (event.sourceKind !== "section_summary" || event.status !== "demonstrated" || !event.regimeTag) {
+		return prev;
+	}
+	if (prev.regimeVerified && !prev.activeMisconceptions.includes("regime_bypassed")) {
+		return prev;
+	}
+	const activeMisconceptions = prev.activeMisconceptions.filter((t) => t !== "regime_bypassed");
+	return {
+		...prev,
+		regimeVerified: true,
+		fsrs: { ...prev.fsrs },
+		repCoverage: { ...prev.repCoverage },
+		activeMisconceptions,
+	};
+}
+
 /**
  * Pure single-event state transition shared by full replay and $O(1)$ incremental refresh.
  */
@@ -116,7 +162,11 @@ export function reduceNodeStateWithEvent(
 	event: EpistemicEvent,
 	nowMs: number,
 	confusableNeighborIds: ReadonlyArray<string> = [],
+	cleanDemoStreak: number = 0,
 ): DerivedNodeState {
+	if (event.sourceKind === "section_summary") {
+		return applySectionSummaryRegimeSignal(prev, event);
+	}
 	if (!isMasteryEvidenceEvent(event)) return prev;
 	const eventMs = parseTimestampMs(event.timestamp, nowMs);
 	const fsrs = { ...prev.fsrs };
@@ -218,6 +268,14 @@ export function reduceNodeStateWithEvent(
 				// A generic error-class tag must not pin the node in micro_repair forever.
 				for (let i = activeMisconceptions.length - 1; i >= 0; i--) {
 					if (GENERIC_ERROR_KIND_TAGS.has(activeMisconceptions[i]!)) {
+						activeMisconceptions.splice(i, 1);
+					}
+				}
+				// Retire stale named misconceptions after 2 consecutive clean unassisted demos.
+				if (cleanDemoStreak >= 2 && !event.errorKind) {
+					for (let i = activeMisconceptions.length - 1; i >= 0; i--) {
+						const tag = activeMisconceptions[i]!;
+						if (tag === "regime_bypassed" || tag.startsWith("confusable:")) continue;
 						activeMisconceptions.splice(i, 1);
 					}
 				}
@@ -360,11 +418,18 @@ function replayPlainSequence(
 	confusableNeighbors: ReadonlyArray<string>,
 ): DerivedNodeState {
 	let state = createInitialDerivedNodeState(nodeId);
+	let cleanDemoStreak = 0;
 	const sorted = [...events].sort((a, b) =>
 		parseTimestampMs(a.timestamp, nowMs) - parseTimestampMs(b.timestamp, nowMs),
 	);
 	for (const event of sorted) {
-		state = reduceNodeStateWithEvent(state, event, nowMs, confusableNeighbors);
+		if (event.sourceKind === "section_summary") {
+			state = applySectionSummaryRegimeSignal(state, event);
+			continue;
+		}
+		if (isCleanUnassistedDemo(event)) cleanDemoStreak += 1;
+		else cleanDemoStreak = 0;
+		state = reduceNodeStateWithEvent(state, event, nowMs, confusableNeighbors, cleanDemoStreak);
 	}
 	return state;
 }
@@ -394,7 +459,11 @@ export function replayEpistemicState(
 	const dedupedEvents: EpistemicEvent[] = [];
 	const seenEventIds = new Set<string>();
 	for (const event of events) {
-		if (!isMasteryEvidenceEvent(event)) continue;
+		const isVerifiedSummary =
+			event.sourceKind === "section_summary" &&
+			event.status === "demonstrated" &&
+			Boolean(event.regimeTag);
+		if (!isMasteryEvidenceEvent(event) && !isVerifiedSummary) continue;
 		if (options.courseId !== undefined && event.courseId !== options.courseId) continue;
 		if (
 			options.allowedNodeIds !== undefined &&
@@ -438,14 +507,27 @@ export function replayEpistemicState(
 
 	const states = new Map<string, DerivedNodeState>();
 	const historyByNode = new Map<string, EpistemicEvent[]>();
+	const cleanStreakByNode = new Map<string, number>();
 	const redirectMap = new Map<string, string>();
 
 	for (const item of timeline) {
 		if (item.kind === "event") {
 			const targetId = resolveDynamicId(item.event.nodeId, redirectMap);
 			const prev = states.get(targetId) ?? createInitialDerivedNodeState(targetId);
+			if (item.event.sourceKind === "section_summary") {
+				const next = applySectionSummaryRegimeSignal(prev, item.event);
+				if (next !== prev) states.set(targetId, next);
+				const hist = historyByNode.get(targetId);
+				if (hist) hist.push(item.event);
+				else historyByNode.set(targetId, [item.event]);
+				continue;
+			}
+			const nextStreak = isCleanUnassistedDemo(item.event)
+				? (cleanStreakByNode.get(targetId) ?? 0) + 1
+				: 0;
+			cleanStreakByNode.set(targetId, nextStreak);
 			const neighbors = confusableMap.get(targetId) ?? [];
-			const next = reduceNodeStateWithEvent(prev, item.event, nowMs, neighbors);
+			const next = reduceNodeStateWithEvent(prev, item.event, nowMs, neighbors, nextStreak);
 			states.set(targetId, next);
 
 			const hist = historyByNode.get(targetId);

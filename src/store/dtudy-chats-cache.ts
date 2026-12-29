@@ -701,5 +701,12 @@ export function decorateChatStore<T extends DecoratedChatStoreBase>(
 			emit("chats-changed", {});
 			return internals.publicChat(record);
 		},
+		saveRecallSummary(id: string, summary: ChatRecord["recallSummary"]): void {
+			const record = internals.getStoredChat(id);
+			if (!record) throw new Error(`Chat not found: ${id}`);
+			if (summary) record.recallSummary = summary;
+			else delete record.recallSummary;
+			internals.writeChat(record);
+		},
 	};
 }

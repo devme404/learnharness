@@ -25,6 +25,7 @@ import type {
 	TombstoneEntry,
 } from "../core/contracts.ts";
 import { quizConfidence } from "../core/epistemic/quiz-confidence.ts";
+import { readPracticeTiming } from "./practice-timing.ts";
 import { emit } from "../core/events.ts";
 import {
 	INTERRUPTED_TEXT,
@@ -216,7 +217,7 @@ function hasFormalLearnerSubmission(
 function findPrecedingPracticeProblemPose(
 	messages: readonly LhMessage[],
 	concludeCallId: string,
-): { messageIndex: number; native: boolean } | undefined {
+): { messageIndex: number; toolCallId: string; native: boolean } | undefined {
 	let mi = messages.findIndex(
 		(m) =>
 			m.role === "assistant" &&
@@ -252,6 +253,7 @@ function findPrecedingPracticeProblemPose(
 			if (!problem) continue;
 			return {
 				messageIndex: mi,
+				toolCallId: block.id,
 				native: block.name === "problem" && !problem.pluginProblem,
 			};
 		}
@@ -463,6 +465,7 @@ export function extractEffectiveChatEpistemicRecords(
 	knownGraphNodes?: ReadonlyArray<Pick<GraphNode, "id" | "name">>,
 	scope?: ResolvedSessionScope,
 	chains?: ReadonlyArray<GraphChain>,
+	practiceTimings?: ReadonlyArray<{ problemCallId: string; activeMs: number }>,
 ): ExtractedEpistemicArtifacts {
 	const events: EpistemicEvent[] = [];
 	const recurringErrors: RecurringErrorEntry[] = [];
@@ -508,6 +511,55 @@ export function extractEffectiveChatEpistemicRecords(
 		return id;
 	};
 	const courseTag = scope?.courseId ? { courseId: scope.courseId } : {};
+	const timingByProblemCallId = new Map<string, number>();
+	for (const timing of practiceTimings ?? []) {
+		if (
+			typeof timing.problemCallId === "string" &&
+			timing.problemCallId.length > 0 &&
+			typeof timing.activeMs === "number" &&
+			Number.isFinite(timing.activeMs) &&
+			timing.activeMs > 0
+		) {
+			timingByProblemCallId.set(timing.problemCallId, Math.round(timing.activeMs));
+		}
+	}
+	const knownNodeNameById = new Map<string, string>();
+	for (const node of knownGraphNodes ?? []) {
+		knownNodeNameById.set(resolveId(node.id), node.name);
+	}
+	const HIGH_SIGNAL_ERROR_KINDS = new Set<ErrorKind>([
+		"structural",
+		"regime_bypassed",
+		"discrimination_error",
+	]);
+	const maybePushNonCodingError = (params: {
+		idPrefix: string;
+		nodeId: string;
+		status: AttributionStatus;
+		errorKind?: ErrorKind;
+		misconceptionTag?: string;
+		timestamp: string;
+	}) => {
+		if (params.status === "demonstrated") return;
+		const tag = params.misconceptionTag?.trim();
+		const ek = params.errorKind;
+		if (!tag && (!ek || !HIGH_SIGNAL_ERROR_KINDS.has(ek))) return;
+		const resolvedEk: ErrorKind = ek ?? "structural";
+		const label = tag || `${resolvedEk}:${knownNodeNameById.get(params.nodeId) ?? params.nodeId}`;
+		const errId = `${params.idPrefix}:${slugPattern(label)}`;
+		if (seenErrorIds.has(errId)) return;
+		seenErrorIds.add(errId);
+		recurringErrors.push({
+			id: errId,
+			...courseTag,
+			nodeId: params.nodeId,
+			errorKind: resolvedEk,
+			pattern: label,
+			count: 1,
+			firstSeenAt: params.timestamp,
+			lastSeenAt: params.timestamp,
+		});
+	};
 
 	for (let mi = 0; mi < messages.length; mi++) {
 		const msg = messages[mi]!;
@@ -605,8 +657,13 @@ export function extractEffectiveChatEpistemicRecords(
 						let errorKind: ErrorKind | undefined =
 							typeof attr.errorKind === "string"
 								? (attr.errorKind as ErrorKind)
-								: baseErrorKind;
+								: status === "demonstrated"
+									? undefined
+									: baseErrorKind;
 
+						if (status === "demonstrated" && errorKind && errorKind !== "regime_bypassed") {
+							errorKind = undefined;
+						}
 						if (exactQuoteDowngraded && status === "demonstrated") {
 							status = "bypassed";
 							errorKind = errorKind ?? "structural";
@@ -644,6 +701,10 @@ export function extractEffectiveChatEpistemicRecords(
 								: lockedChainId,
 						);
 
+						const latencyMs = problemPose?.toolCallId
+							? timingByProblemCallId.get(problemPose.toolCallId)
+							: undefined;
+
 						events.push({
 							eventId,
 							timestamp: eventTimestamp,
@@ -655,12 +716,22 @@ export function extractEffectiveChatEpistemicRecords(
 							...(targetChainId ? { targetChainId } : {}),
 							tierEvaluated,
 							...(repUsed ? { repUsed } : {}),
+							...(latencyMs !== undefined ? { latencyMs } : {}),
 							directAttempt: hintRung === 0 && outcome !== "surrendered",
 							hintRung,
 							...(typeof attr.regimeTag === "string" ? { regimeTag: attr.regimeTag } : {}),
 							...(typeof attr.misconceptionTag === "string"
 								? { misconceptionTag: attr.misconceptionTag }
 								: {}),
+						});
+						maybePushNonCodingError({
+							idPrefix: `${record.id}:${block.id}:${resolvedNodeId}`,
+							nodeId: resolvedNodeId,
+							status,
+							errorKind,
+							misconceptionTag:
+								typeof attr.misconceptionTag === "string" ? attr.misconceptionTag : undefined,
+							timestamp: eventTimestamp,
 						});
 					}
 				} else if (
@@ -677,7 +748,10 @@ export function extractEffectiveChatEpistemicRecords(
 								: baseErrorKind === "execution_slip"
 									? "slipped"
 									: "failed";
-						let fallbackErrorKind = baseErrorKind;
+						let fallbackErrorKind =
+							fallbackStatus === "demonstrated" && baseErrorKind !== "regime_bypassed"
+								? undefined
+								: baseErrorKind;
 						if (exactQuoteDowngraded && fallbackStatus === "demonstrated") {
 							fallbackStatus = "bypassed";
 							fallbackErrorKind = fallbackErrorKind ?? "structural";
@@ -690,6 +764,7 @@ export function extractEffectiveChatEpistemicRecords(
 						);
 						const scopedLockedChainId = chainAllowed(lockedChainId);
 						const eventId = `${record.id}:${block.id}:${fallbackNodeId}`;
+						const fallbackLatencyMs = timingByProblemCallId.get(problemPose.toolCallId);
 						if (!seenEventIds.has(eventId)) {
 							seenEventIds.add(eventId);
 							events.push({
@@ -702,8 +777,16 @@ export function extractEffectiveChatEpistemicRecords(
 								...(fallbackErrorKind ? { errorKind: fallbackErrorKind } : {}),
 								...(scopedLockedChainId ? { targetChainId: scopedLockedChainId } : {}),
 								tierEvaluated,
+								...(fallbackLatencyMs !== undefined ? { latencyMs: fallbackLatencyMs } : {}),
 								directAttempt: hintRung === 0 && outcome !== "surrendered",
 								hintRung,
+							});
+							maybePushNonCodingError({
+								idPrefix: `${record.id}:${block.id}:${fallbackNodeId}`,
+								nodeId: fallbackNodeId,
+								status: fallbackStatus,
+								errorKind: fallbackErrorKind,
+								timestamp: eventTimestamp,
 							});
 						}
 					}
@@ -787,6 +870,8 @@ export function extractEffectiveChatEpistemicRecords(
 					qType === "predict" || qType === "apply" ? 2 : 1;
 				const confidence = dontKnow ? undefined : quizConfidence(details.confidence);
 
+				const teachErrorKind: ErrorKind | undefined =
+					status === "failed" ? (dontKnow ? "cue_miss" : "structural") : undefined;
 				events.push({
 					eventId,
 					timestamp: eventTimestamp,
@@ -794,11 +879,18 @@ export function extractEffectiveChatEpistemicRecords(
 					sourceKind: "teach_check",
 					nodeId: resolvedNodeId,
 					status,
-					...(status === "failed" ? { errorKind: dontKnow ? "cue_miss" : "structural" } : {}),
+					...(teachErrorKind ? { errorKind: teachErrorKind } : {}),
 					tierEvaluated,
 					directAttempt: !dontKnow,
 					hintRung: 0,
 					...(confidence !== undefined ? { confidence } : {}),
+				});
+				maybePushNonCodingError({
+					idPrefix: `${record.id}:${block.id}:${resolvedNodeId}`,
+					nodeId: resolvedNodeId,
+					status,
+					errorKind: teachErrorKind,
+					timestamp: eventTimestamp,
 				});
 			}
 		}
@@ -910,12 +1002,20 @@ export async function syncChatEpistemicEvents(
 		(edge) => allowedId(edge.fromNodeId) && allowedId(edge.toNodeId),
 	);
 
+	let practiceTimings: ReadonlyArray<{ problemCallId: string; activeMs: number }> = [];
+	try {
+		practiceTimings = readPracticeTiming(chatId);
+	} catch {
+		practiceTimings = [];
+	}
+
 	const extracted = extractEffectiveChatEpistemicRecords(
 		record,
 		tombstones,
 		readNodesSafe(deps.graphStore),
 		scope,
 		allChains,
+		practiceTimings,
 	);
 	if (extracted.events.length === 0 && extracted.recurringErrors.length === 0) {
 		return {

@@ -108,6 +108,19 @@ function resolveCourseId(
 	return fallbackCourseId;
 }
 
+function hasCjk(text: string): boolean {
+	return /[\u4e00-\u9fff]/.test(text);
+}
+
+function cjkBigrams(text: string): Set<string> {
+	const chars = text.replace(/[^\u4e00-\u9fff]+/g, "");
+	const out = new Set<string>();
+	for (let i = 0; i < chars.length - 1; i++) {
+		out.add(chars.slice(i, i + 2));
+	}
+	return out;
+}
+
 function buildDeterministicEvaluation(
 	sectionTitle: string,
 	learnerSummary: string,
@@ -115,6 +128,8 @@ function buildDeterministicEvaluation(
 ): SectionSummaryEvaluatorOutput {
 	const summaryTokens = new Set(tokenizeMultilingual(learnerSummary));
 	const lowerSummary = learnerSummary.toLowerCase();
+	const summaryIsCjk = hasCjk(learnerSummary);
+	const summaryBigrams = summaryIsCjk ? cjkBigrams(learnerSummary) : new Set<string>();
 	const uncertaintyCue =
 		/not sure|unsure|uncertain|confused|maybe|guess|不清楚|不确定|拿不准|忘了|好像/i.test(
 			learnerSummary,
@@ -141,17 +156,31 @@ function buildDeterministicEvaluation(
 		const nodeId = resolvePropNodeId(prop);
 		if (!nodeId) continue;
 
-		const propText = [
-			prop.name,
-			prop.statement,
+		const aliasTexts = [
 			...(prop.aliases ?? []),
 			...(prop.surfaceTerms ?? []).map((s) => s.term),
-		].join(" ");
+		];
+		const propText = [prop.name, prop.statement, ...aliasTexts].join(" ");
 		const propTokens = tokenizeMultilingual(propText).filter((t) => t.length >= 2);
 		const overlapCount = propTokens.filter((t) => summaryTokens.has(t)).length;
 		const overlapRatio = propTokens.length > 0 ? overlapCount / propTokens.length : 0;
 
+		const surfaceHit = aliasTexts.some((term) => {
+			const clean = term.trim().toLowerCase();
+			if (clean.length < 2) return false;
+			if (lowerSummary.includes(clean)) return true;
+			if (summaryIsCjk && hasCjk(clean)) {
+				const grams = cjkBigrams(clean);
+				if (grams.size === 0) return false;
+				let hit = 0;
+				for (const g of grams) if (summaryBigrams.has(g)) hit++;
+				return hit >= Math.min(2, grams.size);
+			}
+			return false;
+		});
+
 		const mentioned =
+			surfaceHit ||
 			overlapCount >= 2 ||
 			overlapRatio >= 0.25 ||
 			lowerSummary.includes(prop.name.toLowerCase());
@@ -167,6 +196,9 @@ function buildDeterministicEvaluation(
 
 		const regimes = prop.regime ?? [];
 		const missingRegimes = regimes.filter((reg) => {
+			// Deterministic lexical matching cannot fairly grade English-only regime
+			// strings against a Chinese summary — leave cross-lingual regime checks to LLM.
+			if (summaryIsCjk && !hasCjk(reg)) return false;
 			const regTokens = tokenizeMultilingual(reg.replace(/_/g, " ")).filter(
 				(t) => t.length >= 2,
 			);
@@ -352,14 +384,23 @@ export async function evaluateSectionReadingSummary(
 		}
 	}
 
-	// Ensure regime violations, omitted premises, uncertain nodes, and covered nodes
-	// all produce consistent `section_summary` epistemic events.
+	// Emit explicit regime violations first, then covered nodes so an LLM-verified
+	// covered node is never overwritten into `failed: cue_miss` by generic omitted/uncertain notes.
 	for (const [nodeId, rv] of regimeViolatedById.entries()) {
 		pushEvent(nodeId, "bypassed", {
 			errorKind: "regime_bypassed",
 			tierEvaluated: 1,
 			regimeTag: rv.regimeTag,
 			misconceptionTag: "regime_bypassed",
+		});
+	}
+
+	for (const coveredId of coveredNodeIds) {
+		const prop = propById.get(coveredId)!;
+		const regimeTag = prop.regime?.[0];
+		pushEvent(coveredId, "demonstrated", {
+			tierEvaluated: regimeTag ? 2 : 1,
+			...(regimeTag ? { regimeTag } : {}),
 		});
 	}
 
@@ -387,15 +428,6 @@ export async function evaluateSectionReadingSummary(
 			errorKind: "structural",
 			tierEvaluated: 1,
 			hintRung: 1,
-		});
-	}
-
-	for (const coveredId of coveredNodeIds) {
-		const prop = propById.get(coveredId)!;
-		const regimeTag = prop.regime?.[0];
-		pushEvent(coveredId, "demonstrated", {
-			tierEvaluated: regimeTag ? 2 : 1,
-			...(regimeTag ? { regimeTag } : {}),
 		});
 	}
 

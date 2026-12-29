@@ -52,6 +52,18 @@ export interface LearningContext {
 /** One persisted native session under data/chats/<id>.json. Messages retain
  * native agent history; transcript rendering groups them into a separate view.
  * Usage, images, plan state and side conversations are session-owned records. */
+export interface ChatRecallSummary {
+	summaryText: string;
+	confidence?: number;
+	recordedAt: string;
+	evaluation?: {
+		mode: "llm" | "deterministic";
+		coveredPoints: string[];
+		missedPoints: string[];
+		followUpPrompt: string | null;
+	};
+}
+
 export interface ChatRecord {
 	id: string;
 	title: string;
@@ -78,6 +90,8 @@ export interface ChatRecord {
 	 * absent/undefined while active. Absence reads as in-progress — old
 	 * records need no migration. */
 	completedAt?: string;
+	/** Persisted section-end recall summary submitted by the learner. */
+	recallSummary?: ChatRecallSummary;
 	/** Durable clarification threads. Each explanation and associated check
 	 * shares one thread. Every main request appends new raw exchanges across
 	 * all threads; already-recorded teacher history is never rewritten. */

@@ -172,6 +172,16 @@ export async function migrateLegacyGraphAndFlashcards(
 			return scoped;
 		});
 
+		const courseIdsByNode = new Map<string, string[]>();
+		for (const node of upgradedNodes) {
+			const resolvedId = resolveTombstoneChain(node.id, tombstones);
+			const existing = courseIdsByNode.get(resolvedId) ?? [];
+			for (const cid of node.courseIds ?? []) {
+				if (cid && !existing.includes(cid)) existing.push(cid);
+			}
+			courseIdsByNode.set(resolvedId, existing);
+		}
+
 		if (upgradedNodeLines > 0) {
 			hypergraphStore.rewriteHypergraphLedgers({ nodes: upgradedNodes });
 		}
@@ -216,9 +226,13 @@ export async function migrateLegacyGraphAndFlashcards(
 				);
 				const status = state === 3 ? "failed" : "demonstrated";
 
+				const nodeCourses = courseIdsByNode.get(resolvedNodeId) ?? [];
+				const attributedCourseId = nodeCourses.length === 1 ? nodeCourses[0] : undefined;
+
 				seedEvents.push({
 					eventId: `v1_flashcard_seed:${resolvedNodeId}`,
 					timestamp,
+					...(attributedCourseId ? { courseId: attributedCourseId } : {}),
 					sourceKind: "flashcard",
 					nodeId: resolvedNodeId,
 					status,

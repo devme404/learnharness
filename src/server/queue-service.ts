@@ -2432,6 +2432,16 @@ function stripJsonCodeFences(raw: string): string {
 	return match && match[1] !== undefined ? match[1].trim() : trimmed;
 }
 
+function extractFirstJsonObject(raw: string): string {
+	const fenced = stripJsonCodeFences(raw);
+	const trimmed = fenced.trim();
+	if (trimmed.startsWith("{") && trimmed.endsWith("}")) return trimmed;
+	const start = trimmed.indexOf("{");
+	const end = trimmed.lastIndexOf("}");
+	if (start >= 0 && end > start) return trimmed.slice(start, end + 1);
+	return trimmed;
+}
+
 function buildLlmReadingSummaryEvaluator(engine: PiEngine): SectionSummaryEvaluateFn {
 	return async ({ sectionTitle, learnerSummary, chapterPropositions }) => {
 		const propPayload = chapterPropositions.map((p) => ({
@@ -2445,7 +2455,7 @@ function buildLlmReadingSummaryEvaluator(engine: PiEngine): SectionSummaryEvalua
 			"Target propositions:",
 			JSON.stringify(propPayload, null, 2),
 			"",
-			"Learner summary:",
+			"Learner summary (may be written in Chinese while propositions/regimes are in English — judge semantic equivalence across languages):",
 			learnerSummary,
 			"",
 			'Return JSON matching {"coveredNodeIds": string[], "omittedPremises": [{"nodeId": string, "missingRegimes": string[], "reason": string}], "uncertainNodes": [{"nodeId": string, "reason": string, "suggestedAction": string}], "regimeViolations": [{"nodeId": string, "regimeTag": string, "reason": string}], "summaryFeedback": string}',
@@ -2454,11 +2464,11 @@ function buildLlmReadingSummaryEvaluator(engine: PiEngine): SectionSummaryEvalua
 		const res = await runSubagent([], {
 			engine,
 			systemPrompt:
-				"You evaluate a learner's reading summary against target propositions and applicability regimes. Respond with raw JSON only.",
+				"You evaluate a learner's reading summary against target propositions and applicability regimes. The learner summary may be in Chinese while target propositions and regimes are in English: match meaning semantically across languages, never penalize language difference alone. Respond with raw JSON only.",
 			prompt,
 			maxTurns: 1,
 		});
-		const parsed: unknown = JSON.parse(stripJsonCodeFences(res.text));
+		const parsed: unknown = JSON.parse(extractFirstJsonObject(res.text));
 		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
 			throw new Error("Reading summary evaluator returned invalid JSON object");
 		}
@@ -2780,7 +2790,11 @@ export async function submitSectionReadingSummary(
 					evaluateFn: buildLlmReadingSummaryEvaluator(engine),
 				});
 				evalMode = "llm";
-			} catch {
+			} catch (err) {
+				console.warn(
+					"[reading-summary] LLM evaluator failed, falling back to deterministic evaluation:",
+					err instanceof Error ? err.message : String(err),
+				);
 				evalResult = null;
 				evalMode = "deterministic";
 			}
@@ -3007,6 +3021,22 @@ export async function submitSectionReadingSummary(
 			writtenNodeIds = freshEvents.slice(0, appended).map((event) => event.nodeId);
 			return appended;
 		});
+	}
+
+	if (input.chatId && typeof stores.chatStore.saveRecallSummary === "function") {
+		try {
+			stores.chatStore.saveRecallSummary(input.chatId, {
+				summaryText: trimmedSummary,
+				...(confidence !== undefined ? { confidence } : {}),
+				recordedAt,
+				evaluation,
+			});
+		} catch (err) {
+			console.warn(
+				`[reading-summary] failed to persist recallSummary on chat ${input.chatId}:`,
+				err instanceof Error ? err.message : String(err),
+			);
+		}
 	}
 
 	if (recordedEvents > 0) {

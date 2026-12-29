@@ -84,6 +84,8 @@ export interface ChatStore {
 	appendTurnUsage(id: string, entry: TurnUsage, options?: ChatWriteOptions): void;
 	/** Append one extraction-run usage entry — idempotent per startedAt. */
 	appendExtractionUsage(id: string, entry: ExtractionRunUsage): void;
+	/** Persist the learner's section-end recall summary without bumping updatedAt. */
+	saveRecallSummary?(id: string, summary: import("./contracts/chat.ts").ChatRecallSummary): void;
 	/** Persist the per-chat model/thinking settings (the model control).
 	 *  Replace-whole: the picker sends the complete settings object. */
 	saveSettings(id: string, settings: ChatSettings): void;
