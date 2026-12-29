@@ -7,6 +7,7 @@
 - [CallUsage](#callusage) — supporting declaration
 - [ChatKind](#chatkind) — supporting declaration
 - [ChatListItem](#chatlistitem)
+- [ChatRecallSummary](#chatrecallsummary) — supporting declaration
 - [ChatRecord](#chatrecord)
 - [ChatSettings](#chatsettings) — supporting declaration
 - [ChatSummary](#chatsummary) — supporting declaration
@@ -145,13 +146,95 @@ Supplied by the live compaction registry, not by saved compaction markers.
 compacting: boolean;
 ```
 
-## ChatRecord
+## ChatRecallSummary
 
-Public SDK type, exported as `ChatRecord`. Import with `import type`; the SDK has no runtime exports.
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
 
 One persisted native session under data/chats/<id>.json. Messages retain
 native agent history; transcript rendering groups them into a separate view.
 Usage, images, plan state and side conversations are session-owned records.
+
+```ts
+export interface ChatRecallSummary {
+    summaryText: string;
+    confidence?: number;
+    recordedAt: string;
+    evaluation?: {
+        mode: "llm" | "deterministic";
+        coveredPoints: string[];
+        missedPoints: string[];
+        followUpPrompt: string | null;
+    };
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [summaryText](#chatrecallsummary-summarytext)
+- [confidence](#chatrecallsummary-confidence)
+- [recordedAt](#chatrecallsummary-recordedat)
+- [evaluation](#chatrecallsummary-evaluation)
+- [evaluation.mode](#chatrecallsummary-evaluationmode)
+- [evaluation.coveredPoints](#chatrecallsummary-evaluationcoveredpoints)
+- [evaluation.missedPoints](#chatrecallsummary-evaluationmissedpoints)
+- [evaluation.followUpPrompt](#chatrecallsummary-evaluationfollowupprompt)
+
+### ChatRecallSummary summaryText
+
+```ts
+summaryText: string;
+```
+
+### ChatRecallSummary confidence
+
+```ts
+confidence?: number;
+```
+
+### ChatRecallSummary recordedAt
+
+```ts
+recordedAt: string;
+```
+
+### ChatRecallSummary evaluation
+
+```ts
+evaluation?: {
+    mode: "llm" | "deterministic";
+    coveredPoints: string[];
+    missedPoints: string[];
+    followUpPrompt: string | null;
+};
+```
+
+### ChatRecallSummary evaluation.mode
+
+```ts
+mode: "llm" | "deterministic";
+```
+
+### ChatRecallSummary evaluation.coveredPoints
+
+```ts
+coveredPoints: string[];
+```
+
+### ChatRecallSummary evaluation.missedPoints
+
+```ts
+missedPoints: string[];
+```
+
+### ChatRecallSummary evaluation.followUpPrompt
+
+```ts
+followUpPrompt: string | null;
+```
+
+## ChatRecord
+
+Public SDK type, exported as `ChatRecord`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
 export interface ChatRecord {
@@ -167,6 +250,7 @@ export interface ChatRecord {
     extractions?: ExtractionRunUsage[];
     settings?: ChatSettings;
     completedAt?: string;
+    recallSummary?: ChatRecallSummary;
     sideChats?: SideChatThread[];
     learningContext?: LearningContext;
     activityRef?: string;
@@ -174,7 +258,7 @@ export interface ChatRecord {
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LearningContext](contracts-chat.md#learningcontext), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatRecallSummary](contracts-chat.md#chatrecallsummary), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LearningContext](contracts-chat.md#learningcontext), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -190,6 +274,7 @@ export interface ChatRecord {
 - [extractions](#chatrecord-extractions)
 - [settings](#chatrecord-settings)
 - [completedAt](#chatrecord-completedat)
+- [recallSummary](#chatrecord-recallsummary)
 - [sideChats](#chatrecord-sidechats)
 - [learningContext](#chatrecord-learningcontext)
 - [activityRef](#chatrecord-activityref)
@@ -285,6 +370,14 @@ records need no migration.
 
 ```ts
 completedAt?: string;
+```
+
+### ChatRecord recallSummary
+
+Persisted section-end recall summary submitted by the learner.
+
+```ts
+recallSummary?: ChatRecallSummary;
 ```
 
 ### ChatRecord sideChats

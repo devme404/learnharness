@@ -52,9 +52,9 @@ export const RULE_SOURCE_DIGESTS: Readonly<Record<RuleSourceFile, string>> = Obj
 	"teacher/55-images.md": "65a7f02069f50d30a15df6ddcdcd9d6e3cf650907ad353619346d3dbb81be94e",
 	"shared/40-formatting.md": "361bd910b55daaf1187f869346d309fc61b79d4572a38b49ea70ee0a72751332",
 	"shared/20-question-tools.md": "e30744303d4c737d7376fb85d9278119374e82c323515fa8759ec7d3dffcbdba",
-	"teacher/10-planning.md": "a026d9840cacc35de4cbfa85122e62ffb9747e42c07c8c1e2ad3a9e1b024e8e7",
+	"teacher/10-planning.md": "b56113308d6b0a37b290150e6eae911221a5543c5345dc79e9e6017ecd7f6cc9",
 	"teacher/28-predictions.md": "f44f6fc9d04053a0815984ca834c12a27ac2c8438b49b9ce9f1c0d243c4fff89",
-	"teacher/20-teaching.md": "f9d5c702acb8f09ed5ed6293a13fed27bef09eba5d879609d559adfd71025d0f",
+	"teacher/20-teaching.md": "ae8ef5768c5a3f195199cfbc73fe3f1608df77fca143d0b4139085413dcacad6",
 	"teacher/05-method.md": "7ff091e5c8a752aa54249c51ebbc31fdb1f07df52f61e7653f94300242517b07",
 	"practice/10-doctrine.md": "d3724c845191db254227ee26ada5ea8cbb3b916d3ce2cb01d2a5bafbd71dbaaf",
 });

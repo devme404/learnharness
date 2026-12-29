@@ -561,7 +561,7 @@ export function CoursesChapterList({
               </Button>
             ) : !isCompleted &&
               chapter.materializationStatus === "materialized" &&
-              (progress?.uncoveredNodeIds.length ?? 0) >= 2 ? (
+              (progress?.uncoveredNodeIds?.length ?? 0) >= 2 ? (
               <Button
                 type="button"
                 size="xs"

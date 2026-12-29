@@ -384,14 +384,22 @@ export async function evaluateSectionReadingSummary(
 		}
 	}
 
-	// Emit explicit regime violations first, then covered nodes so an LLM-verified
-	// covered node is never overwritten into `failed: cue_miss` by generic omitted/uncertain notes.
+	// Emit explicit regime violations and uncertainty cues before covered nodes,
+	// and keep omittedPremises last so a covered node is never overwritten into `failed: cue_miss`.
 	for (const [nodeId, rv] of regimeViolatedById.entries()) {
 		pushEvent(nodeId, "bypassed", {
 			errorKind: "regime_bypassed",
 			tierEvaluated: 1,
 			regimeTag: rv.regimeTag,
 			misconceptionTag: "regime_bypassed",
+		});
+	}
+
+	for (const uncertain of uncertainNodes) {
+		pushEvent(uncertain.nodeId, "slipped", {
+			errorKind: "structural",
+			tierEvaluated: 1,
+			hintRung: 1,
 		});
 	}
 
@@ -420,14 +428,6 @@ export async function evaluateSectionReadingSummary(
 		pushEvent(omitted.nodeId, "failed", {
 			errorKind: "cue_miss",
 			tierEvaluated: 1,
-		});
-	}
-
-	for (const uncertain of uncertainNodes) {
-		pushEvent(uncertain.nodeId, "slipped", {
-			errorKind: "structural",
-			tierEvaluated: 1,
-			hintRung: 1,
 		});
 	}
 

@@ -269,7 +269,7 @@ test("evaluateSectionReadingSummary supports bilingual CJK deterministic fallbac
 		],
 		evaluateFn: () => ({
 			coveredNodeIds: ["n_gauss"],
-			uncertainNodes: [{ nodeId: "n_gauss", reason: "Minor phrasing note" }],
+			omittedPremises: [{ nodeId: "n_gauss", reason: "Minor phrasing note" }],
 		}),
 		nowIso: "2026-12-29T08:00:00.000Z",
 	});
