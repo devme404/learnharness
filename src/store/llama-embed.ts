@@ -400,6 +400,98 @@ export function createLlamaEmbedClient(
 		);
 	}
 
+	function isCudaOomError(message: string): boolean {
+		return /cudaMalloc failed|out of memory|failed to allocate CUDA|failed to allocate buffer for kv cache/i.test(
+			message,
+		);
+	}
+
+	function replaceNglWithCpu(extraArgs: ReadonlyArray<string>): string[] | null {
+		const next = [...extraArgs];
+		let found = false;
+		let changed = false;
+		for (let i = 0; i < next.length; i++) {
+			const arg = next[i]!;
+			if ((arg === "-ngl" || arg === "--n-gpu-layers") && i + 1 < next.length) {
+				found = true;
+				if (next[i + 1] !== "0") {
+					next[i + 1] = "0";
+					changed = true;
+				}
+				i += 1;
+			} else if (arg.startsWith("--n-gpu-layers=")) {
+				found = true;
+				if (arg !== "--n-gpu-layers=0") {
+					next[i] = "--n-gpu-layers=0";
+					changed = true;
+				}
+			}
+		}
+		if (!found) {
+			next.push("-ngl", "0");
+			return next;
+		}
+		return changed ? next : null;
+	}
+
+	async function launchManagedServer(
+		resolvedBinary: string,
+		resolvedModel: string,
+		extraArgs: ReadonlyArray<string>,
+		signal?: AbortSignal,
+	): Promise<string> {
+		const port = await getFreePort();
+		const url = `http://127.0.0.1:${port}`;
+		const args = [
+			"--host",
+			"127.0.0.1",
+			"--port",
+			String(port),
+			"--model",
+			resolvedModel,
+			"--embedding",
+			...extraArgs,
+		];
+
+		const child = spawn(/*turbopackIgnore: true*/ resolvedBinary, args, {
+			stdio: ["ignore", "ignore", "pipe"],
+			windowsHide: true,
+		});
+		let stderrTail = "";
+		let spawnError: Error | null = null;
+		child.stderr?.on("data", (chunk: Buffer | string) => {
+			stderrTail += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+			if (stderrTail.length > STDERR_TAIL_BYTES) {
+				stderrTail = stderrTail.slice(-STDERR_TAIL_BYTES);
+			}
+		});
+		child.once("error", (err) => {
+			spawnError = err;
+		});
+
+		managedChild = child;
+		managedUrl = url;
+		child.once("exit", () => {
+			if (managedChild === child) {
+				managedChild = null;
+				managedUrl = null;
+			}
+		});
+
+		try {
+			await waitForReady(
+				url,
+				() => stderrTail.trim(),
+				() => spawnError,
+				signal,
+			);
+			return url;
+		} catch (err) {
+			await stopManagedChild();
+			throw err;
+		}
+	}
+
 	async function ensureEndpoint(signal?: AbortSignal): Promise<string> {
 		const { effectiveEndpoint, resolvedBinary, resolvedModel } = resolveTargets();
 		if (effectiveEndpoint) return effectiveEndpoint;
@@ -418,55 +510,17 @@ export function createLlamaEmbedClient(
 				);
 			}
 
-			const port = await getFreePort();
-			const url = `http://127.0.0.1:${port}`;
-			const args = [
-				"--host",
-				"127.0.0.1",
-				"--port",
-				String(port),
-				"--model",
-				resolvedModel,
-				"--embedding",
-				...(options.extraArgs ?? []),
-			];
-
-			const child = spawn(/*turbopackIgnore: true*/ resolvedBinary, args, {
-				stdio: ["ignore", "ignore", "pipe"],
-				windowsHide: true,
-			});
-			let stderrTail = "";
-			let spawnError: Error | null = null;
-			child.stderr?.on("data", (chunk: Buffer | string) => {
-				stderrTail += typeof chunk === "string" ? chunk : chunk.toString("utf8");
-				if (stderrTail.length > STDERR_TAIL_BYTES) {
-					stderrTail = stderrTail.slice(-STDERR_TAIL_BYTES);
-				}
-			});
-			child.once("error", (err) => {
-				spawnError = err;
-			});
-
-			managedChild = child;
-			managedUrl = url;
-			child.once("exit", () => {
-				if (managedChild === child) {
-					managedChild = null;
-					managedUrl = null;
-				}
-			});
-
+			const initialExtraArgs = [...(options.extraArgs ?? [])];
 			try {
-				await waitForReady(
-					url,
-					() => stderrTail.trim(),
-					() => spawnError,
-					signal,
-				);
-				return url;
+				return await launchManagedServer(resolvedBinary, resolvedModel, initialExtraArgs, signal);
 			} catch (err) {
-				await stopManagedChild();
-				throw err;
+				const message = err instanceof Error ? err.message : String(err);
+				const cpuArgs = isCudaOomError(message) ? replaceNglWithCpu(initialExtraArgs) : null;
+				if (!cpuArgs || signal?.aborted) throw err;
+				console.warn(
+					"[llama-embed] CUDA OOM detected while launching llama-server; retrying once on CPU (-ngl 0).",
+				);
+				return await launchManagedServer(resolvedBinary, resolvedModel, cpuArgs, signal);
 			} finally {
 				startingPromise = null;
 			}

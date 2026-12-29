@@ -181,6 +181,10 @@ export function createDerivedIndex(options: DerivedIndexOptions = {}): DerivedIn
 			return invoke("upsertVectors", entries);
 		},
 
+		getNodeVectors(nodeIds?: ReadonlyArray<string>): Promise<Record<string, Float32Array>> {
+			return invoke("getNodeVectors", { nodeIds });
+		},
+
 		getMissingVectorTargets(
 			model: string,
 			targetKind?: "node" | "passage",

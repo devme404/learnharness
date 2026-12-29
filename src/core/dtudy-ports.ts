@@ -272,6 +272,8 @@ export interface DerivedIndexPort {
 	upsertNodeStateDelta(states: ReadonlyArray<DerivedNodeState>, courseId?: string): Promise<number>;
 	upsertVectors(entries: ReadonlyArray<VectorUpsertEntry>): Promise<number>;
 	getMissingVectorTargets(model: string, targetKind?: "node" | "passage", limit?: number): Promise<VectorTargetRecord[]>;
+	/** Optional bulk read of stored normalized/raw node embedding vectors. */
+	getNodeVectors?(nodeIds?: ReadonlyArray<string>): Promise<Record<string, Float32Array>>;
 	rebuildAll(input: DerivedIndexRebuildInput): Promise<DerivedIndexStatus>;
 	close(): Promise<void>;
 }

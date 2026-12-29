@@ -962,6 +962,32 @@ export function createFallbackDriver(indexDir: string): DerivedIndexDriver {
 			return writeVectorGeneration(entries, false);
 		},
 
+		getNodeVectors(nodeIds?: ReadonlyArray<string>): Record<string, Float32Array> {
+			const out: Record<string, Float32Array> = {};
+			const binFile = vectorBinPath(indexDir, state.generation);
+			if (!fs.existsSync(/* turbopackIgnore: true */ binFile)) return out;
+			const filter = nodeIds ? new Set(nodeIds) : null;
+			const fd = fs.openSync(/* turbopackIgnore: true */ binFile, "r");
+			try {
+				for (const [id, meta] of Object.entries(state.nodeVectors)) {
+					if (filter && !filter.has(id)) continue;
+					const byteLen = meta.dims * 4;
+					if (!Number.isInteger(meta.dims) || meta.dims <= 0) continue;
+					const buf = Buffer.allocUnsafe(byteLen);
+					const read = fs.readSync(fd, buf, 0, byteLen, meta.offset);
+					if (read !== byteLen) continue;
+					out[id] = new Float32Array(buf.buffer, buf.byteOffset, meta.dims).slice();
+				}
+			} finally {
+				try {
+					fs.closeSync(fd);
+				} catch {
+					// Ignore close error.
+				}
+			}
+			return out;
+		},
+
 		getMissingVectorTargets(
 			model: string,
 			targetKind?: "node" | "passage",

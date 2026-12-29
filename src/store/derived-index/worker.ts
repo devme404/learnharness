@@ -45,6 +45,7 @@ export interface DerivedIndexWorkerRequest {
 		| "upsertNodeStateDelta"
 		| "upsertVectors"
 		| "getMissingVectorTargets"
+		| "getNodeVectors"
 		| "rebuildAll"
 		| "close";
 	payload?: unknown;
@@ -111,6 +112,10 @@ function handleRequest(driver: DerivedIndexDriver, req: DerivedIndexWorkerReques
 			return driver.upsertNodeStateDelta(req.payload as ReadonlyArray<DerivedNodeState>);
 		case "upsertVectors":
 			return driver.upsertVectors(req.payload as ReadonlyArray<VectorUpsertEntry>);
+		case "getNodeVectors": {
+			const p = req.payload as { nodeIds?: ReadonlyArray<string> } | undefined;
+			return driver.getNodeVectors(p?.nodeIds);
+		}
 		case "getMissingVectorTargets": {
 			const p = req.payload as {
 				model: string;

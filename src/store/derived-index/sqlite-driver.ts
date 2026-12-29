@@ -70,6 +70,7 @@ export interface DerivedIndexDriver {
 		targetKind?: "node" | "passage",
 		limit?: number,
 	): VectorTargetRecord[];
+	getNodeVectors(nodeIds?: ReadonlyArray<string>): Record<string, Float32Array>;
 	rebuildAll(input: DerivedIndexRebuildInput): DerivedIndexStatus;
 	close(): void;
 }
@@ -1733,6 +1734,23 @@ export function createSqliteDriver(
 			if (touchedNodeVecs) nodeVecDirty = true;
 			maybeCheckpoint(false, writes);
 			return count;
+		},
+
+		getNodeVectors(nodeIds?: ReadonlyArray<string>): Record<string, Float32Array> {
+			const out: Record<string, Float32Array> = {};
+			const rows = db
+				.prepare("SELECT id, dims, vector FROM node_vectors")
+				.all() as Array<{ id: string; dims: number; vector: Uint8Array }>;
+			const filter = nodeIds ? new Set(nodeIds) : null;
+			for (const row of rows) {
+				if (filter && !filter.has(row.id)) continue;
+				const byteLen = row.dims * 4;
+				if (!Number.isInteger(row.dims) || row.dims <= 0 || row.vector.byteLength !== byteLen) continue;
+				const copy = new Uint8Array(byteLen);
+				copy.set(row.vector);
+				out[row.id] = new Float32Array(copy.buffer);
+			}
+			return out;
 		},
 
 		getMissingVectorTargets(

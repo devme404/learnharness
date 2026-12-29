@@ -639,14 +639,16 @@ function buildStrongModelDrillGenerator(): DrillGenerateFn {
   };
 }
 
-function resolveDrillTargets(input: {
+export function resolveDrillTargets(input: {
   targets?: DrillCompilationTarget[];
   courseId?: string;
   nodeIds?: string[];
+  limit?: number;
 }): DrillCompilationTarget[] {
   if (Array.isArray(input.targets) && input.targets.length > 0) {
     return input.targets;
   }
+  const limit = Math.max(1, Math.min(30, input.limit ?? 10));
   const nodeFilter = input.nodeIds ? new Set(input.nodeIds) : null;
   const retired = new Set<string>();
   for (const tb of stores.graphStore.readTombstones()) {
@@ -657,16 +659,72 @@ function resolveDrillTargets(input: {
     }
   }
 
-  const candidates = stores.graphStore
-    .readScopedNodes()
-    .filter((node) => {
-      if (retired.has(node.id)) return false;
-      if (nodeFilter && !nodeFilter.has(node.id)) return false;
-      if (input.courseId && !node.courseIds.includes(input.courseId))
-        return false;
-      return true;
-    })
-    .slice(0, 10);
+  // Skip nodes that already have full compiled drill coverage (>= 4 drills).
+  const existingDrillCounts = new Map<string, number>();
+  try {
+    for (const drill of stores.drillBankStore.readDrills()) {
+      existingDrillCounts.set(drill.nodeId, (existingDrillCounts.get(drill.nodeId) ?? 0) + 1);
+    }
+  } catch {
+    // Missing drill bank simply means no existing coverage.
+  }
+
+  const studiedNodeIds = new Set<string>();
+  try {
+    for (const ev of stores.epistemicStore.readEvents()) {
+      if (ev.sourceKind !== "section_summary") studiedNodeIds.add(ev.nodeId);
+    }
+  } catch {
+    // Optional prioritization signal.
+  }
+
+  const pool = stores.graphStore.readScopedNodes().filter((node) => {
+    if (retired.has(node.id)) return false;
+    if (nodeFilter && !nodeFilter.has(node.id)) return false;
+    if (input.courseId && !node.courseIds.includes(input.courseId)) return false;
+    if (!nodeFilter && (existingDrillCounts.get(node.id) ?? 0) >= 4) return false;
+    return true;
+  });
+
+  // Prioritize concept nodes, studied/weak nodes first, and round-robin across courses.
+  const rank = (node: (typeof pool)[number]): number => {
+    const studied = studiedNodeIds.has(node.id) ? 0 : 1;
+    const role = node.nodeRole === "supporting" ? 1 : 0;
+    const existing = existingDrillCounts.get(node.id) ?? 0;
+    return studied * 10 + role * 5 + Math.min(existing, 4);
+  };
+
+  let candidates: typeof pool;
+  if (input.courseId || nodeFilter) {
+    candidates = [...pool].sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id)).slice(0, limit);
+  } else {
+    const byCourse = new Map<string, typeof pool>();
+    for (const node of pool) {
+      const cid = node.courseIds[0] ?? "default";
+      const bucket = byCourse.get(cid);
+      if (bucket) bucket.push(node);
+      else byCourse.set(cid, [node]);
+    }
+    const courseQueues = [...byCourse.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, list]) => list.sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id)));
+
+    candidates = [];
+    let idx = 0;
+    while (candidates.length < limit) {
+      let added = false;
+      for (const q of courseQueues) {
+        const item = q[idx];
+        if (item) {
+          candidates.push(item);
+          added = true;
+          if (candidates.length >= limit) break;
+        }
+      }
+      if (!added) break;
+      idx++;
+    }
+  }
 
   return candidates.map((node) => ({
     nodeId: node.id,

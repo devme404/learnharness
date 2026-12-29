@@ -196,7 +196,7 @@ export function PracticeDock(props: PracticeDockProps) {
 				    field 10 − p-1 (4) = button 6. */}
 				<div className="flex min-w-0 flex-wrap items-center justify-between gap-2 p-1">
 					<span aria-hidden className="min-w-0 flex-1 basis-40 pl-1.5 text-xs text-muted-foreground sm:flex-none">
-						{compactionRunning ? "compacting session…" : dtudy.parsonsItems ? "↵ submits order · ⇧↵ newline" : "↵ submits · ⇧↵ newline"}
+						{compactionRunning ? "compacting session…" : dtudy.parsonsItems ? "↵ submits order & thinking · ⇧↵ newline" : "↵ submits · ⇧↵ newline"}
 					</span>
 					<DtudyPracticeSkipButton dtudy={dtudy} />
 					<DtudyPracticeThinkingOnly dtudy={dtudy} />
@@ -207,7 +207,7 @@ export function PracticeDock(props: PracticeDockProps) {
 						onClick={() => submit()}
 						className="h-9 rounded-control px-3.5 text-sm font-medium"
 					>
-						{dtudy.parsonsItems ? "Submit order" : customInput ? "Submit" : "Submit thinking"}
+						{dtudy.parsonsItems ? "Submit order & thinking" : customInput ? "Submit" : "Submit thinking"}
 					</Button>
 				</div>
 			</div>

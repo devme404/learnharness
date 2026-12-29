@@ -115,6 +115,8 @@ export interface NightConsolidationDeps {
 	writeLock: <T>(fn: () => Promise<T> | T) => Promise<T>;
 	proposeFn?: ConsolidationProposeFn;
 	proposals?: ConsolidationProposalBatch;
+	/** Optional pre-loaded embedding vectors keyed by nodeId for semantic ranking. */
+	nodeVectors?: Readonly<Record<string, Float32Array>>;
 	passages?: ReadonlyArray<IndexedPassageRecord>;
 	vectors?: ReadonlyArray<VectorUpsertEntry>;
 	watermarks?: ReadonlyArray<IndexWatermark>;
@@ -204,14 +206,47 @@ function hasDisjointOrCrossCourses(a: ScopedGraphNode, b: ScopedGraphNode): bool
 	return a.courseIds.some((c) => !setB.has(c)) && b.courseIds.some((c) => !setA.has(c));
 }
 
+const CROSS_COURSE_STOPWORDS: ReadonlySet<string> = new Set([
+	"the", "and", "for", "with", "from", "that", "this", "are", "was", "were",
+	"has", "have", "had", "not", "but", "all", "can", "may", "its", "into",
+	"over", "under", "between", "when", "where", "which", "who", "how", "used",
+	"given", "using", "based", "defined", "define", "definition", "test",
+	"positive", "negative", "neutral", "rule", "value", "values", "function",
+	"functions", "point", "points", "set", "sets", "number", "numbers", "system",
+	"systems", "condition", "conditions", "property", "properties", "form", "forms",
+	"type", "types", "case", "cases", "equal", "equals", "zero", "real", "general",
+	"standard", "basic", "two", "one", "three", "only", "same", "other", "such",
+	"each", "every", "both", "than", "then", "also", "must", "will", "does", "via",
+	"law", "theorem", "formula", "method", "model", "space", "order", "total",
+]);
+
 function nodeTermSet(node: ScopedGraphNode): Set<string> {
 	const raw = [
 		node.canonicalKey.replace(/_/g, " "),
 		node.name,
-		node.statement,
 		...node.surfaceTerms.map((s) => s.term),
 	].join(" ");
-	return new Set(tokenizeMultilingual(raw).filter((t) => t.length >= 2));
+	return new Set(
+		tokenizeMultilingual(raw).filter(
+			(t) => t.length >= 3 && !CROSS_COURSE_STOPWORDS.has(t),
+		),
+	);
+}
+
+function cosineSimilarity(a: Float32Array | undefined, b: Float32Array | undefined): number | null {
+	if (!a || !b || a.length === 0 || a.length !== b.length) return null;
+	let dot = 0;
+	let normA = 0;
+	let normB = 0;
+	for (let i = 0; i < a.length; i++) {
+		const av = a[i]!;
+		const bv = b[i]!;
+		dot += av * bv;
+		normA += av * av;
+		normB += bv * bv;
+	}
+	if (normA <= 0 || normB <= 0) return null;
+	return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
 function normalizeToken(value: string): string {
@@ -326,6 +361,7 @@ function jaccardSimilarity(a: ReadonlySet<string>, b: ReadonlySet<string>): numb
  */
 export function discoverWithinCourseDuplicateCandidates(
 	activeNodes: ReadonlyArray<ScopedGraphNode>,
+	nodeVectors?: Readonly<Record<string, Float32Array>>,
 ): WithinCourseDuplicateCandidate[] {
 	const tokenSets = new Map<string, Set<string>>();
 	const normNames = new Map<string, string>();
@@ -368,7 +404,11 @@ export function discoverWithinCourseDuplicateCandidates(
 					reason = `Exact canonicalKey match ("${a.canonicalKey}")`;
 				} else {
 					const jaccard = jaccardSimilarity(tokenSets.get(a.id)!, tokenSets.get(b.id)!);
-					if (jaccard >= 0.7) {
+					const cos = cosineSimilarity(nodeVectors?.[a.id], nodeVectors?.[b.id]);
+					if (cos !== null && cos >= 0.85) {
+						score = Number(cos.toFixed(4));
+						reason = `High embedding similarity (cosine=${score})`;
+					} else if (jaccard >= 0.7) {
 						score = Number(jaccard.toFixed(4));
 						reason = `High title/key token overlap (Jaccard=${score})`;
 					}
@@ -416,6 +456,7 @@ export function discoverWithinCourseDuplicateCandidates(
 export function discoverCrossCourseCandidates(
 	activeNodes: ReadonlyArray<ScopedGraphNode>,
 	existingCrossEdges: ReadonlyArray<CrossScopeEdge>,
+	nodeVectors?: Readonly<Record<string, Float32Array>>,
 ): CrossCourseDiscoveryCandidate[] {
 	const existingPairs = new Set<string>();
 	for (const edge of existingCrossEdges) {
@@ -430,10 +471,11 @@ export function discoverCrossCourseCandidates(
 		coreTermSets.set(node.id, nodeCoreTerminologySet(node));
 	}
 
-	const candidates: CrossCourseDiscoveryCandidate[] = [];
+	const hasVectors = Boolean(nodeVectors && Object.keys(nodeVectors).length > 0);
+	const MAX_CROSS_COURSE_CANDIDATES = 200;
+	const MIN_VECTOR_SIMILARITY = 0.52;
+	const scored: Array<{ score: number; candidate: CrossCourseDiscoveryCandidate }> = [];
 	const sorted = [...activeNodes].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-	const MAX_CORE_REFINES_CANDIDATES = 200;
-	let coreRefinesCount = 0;
 
 	for (let i = 0; i < sorted.length; i++) {
 		for (let j = i + 1; j < sorted.length; j++) {
@@ -441,6 +483,7 @@ export function discoverCrossCourseCandidates(
 			const b = sorted[j]!;
 			if (!hasDisjointOrCrossCourses(a, b)) continue;
 
+			const cos = hasVectors ? cosineSimilarity(nodeVectors?.[a.id], nodeVectors?.[b.id]) : null;
 			const termsA = termSets.get(a.id)!;
 			const termsB = termSets.get(b.id)!;
 			const sharedTerms = [...termsA].filter((t) => termsB.has(t));
@@ -450,71 +493,85 @@ export function discoverCrossCourseCandidates(
 			const sameName = normalizeToken(a.name) === normalizeToken(b.name);
 			const sameKey = normalizeToken(a.canonicalKey) === normalizeToken(b.canonicalKey);
 
-			if (
-				sharedCoreTerms.length > 0 &&
-				!sameName &&
-				!sameKey &&
-				coreRefinesCount < MAX_CORE_REFINES_CANDIDATES
-			) {
-				if (!existingPairs.has(`refines:${a.id}:${b.id}`)) {
-					coreRefinesCount++;
-					candidates.push({
-						suggestedKind: "refines",
-						fromNodeId: a.id,
-						toNodeId: b.id,
-						sharedTerms: sharedCoreTerms,
-						reason: `Shared core mathematical/physical terminology across courses (${sharedCoreTerms.join(", ")})`,
-					});
-				}
-				continue;
-			}
-
-			if (areDistinctBearers(a, b) && (sameName || sameKey || sharedTerms.length >= 2)) {
-				const kind = sameName || sameKey ? "homonym_conflict" : "confusable_with";
+			if (sameName || sameKey) {
+				const kind = areDistinctBearers(a, b) ? "homonym_conflict" : "isomorphic_to";
 				if (!existingPairs.has(`${kind}:${a.id}:${b.id}`)) {
-					candidates.push({
-						suggestedKind: kind,
-						fromNodeId: a.id,
-						toNodeId: b.id,
-						sharedTerms,
-						reason: `Cross-course ${kind} across distinct bearers (${a.bearer.entity} vs ${b.bearer.entity})`,
+					scored.push({
+						score: 1.0 + (cos ?? 0.5),
+						candidate: {
+							suggestedKind: kind,
+							fromNodeId: a.id,
+							toNodeId: b.id,
+							sharedTerms: sharedTerms.length > 0 ? sharedTerms : sharedCoreTerms,
+							reason: `Exact ${sameName ? "name" : "canonicalKey"} match across courses`,
+						},
 					});
 				}
 				continue;
 			}
 
-			if (!areDistinctBearers(a, b) && sharedTerms.length >= 2) {
+			if (sharedCoreTerms.length > 0 && (cos === null || cos >= 0.42)) {
+				if (!existingPairs.has(`refines:${a.id}:${b.id}`)) {
+					const score = (cos ?? 0.45) + 0.15 * sharedCoreTerms.length;
+					scored.push({
+						score,
+						candidate: {
+							suggestedKind: "refines",
+							fromNodeId: a.id,
+							toNodeId: b.id,
+							sharedTerms: sharedCoreTerms,
+							reason: `Shared core mathematical/physical terminology across courses (${sharedCoreTerms.join(", ")})${cos !== null ? ` (cosine=${cos.toFixed(3)})` : ""}`,
+						},
+					});
+				}
+				continue;
+			}
+
+			if (cos !== null && cos >= MIN_VECTOR_SIMILARITY) {
+				const kind = areDistinctBearers(a, b)
+					? sharedTerms.length >= 2
+						? "confusable_with"
+						: "isomorphic_to"
+					: "refines";
+				if (!existingPairs.has(`${kind}:${a.id}:${b.id}`)) {
+					scored.push({
+						score: cos,
+						candidate: {
+							suggestedKind: kind,
+							fromNodeId: a.id,
+							toNodeId: b.id,
+							sharedTerms,
+							reason: `Semantic similarity across courses (cosine=${cos.toFixed(3)})`,
+						},
+					});
+				}
+				continue;
+			}
+
+			if (!hasVectors && areDistinctBearers(a, b) && sharedTerms.length >= 2) {
 				if (!existingPairs.has(`confusable_with:${a.id}:${b.id}`)) {
-					candidates.push({
-						suggestedKind: "confusable_with",
-						fromNodeId: a.id,
-						toNodeId: b.id,
-						sharedTerms,
-						reason: "Cross-course terminology overlap with same or unspecified bearer",
+					scored.push({
+						score: 0.1 * sharedTerms.length,
+						candidate: {
+							suggestedKind: "confusable_with",
+							fromNodeId: a.id,
+							toNodeId: b.id,
+							sharedTerms,
+							reason: `Cross-course confusable_with across distinct bearers (${a.bearer.entity} vs ${b.bearer.entity})`,
+						},
 					});
 				}
-				continue;
-			}
-
-			if (
-				areDistinctBearers(a, b) &&
-				a.kliType === b.kliType &&
-				normalizeToken(a.corePolarity) === normalizeToken(b.corePolarity) &&
-				normalizeToken(a.corePolarity).length > 0 &&
-				!existingPairs.has(`isomorphic_to:${a.id}:${b.id}`)
-			) {
-				candidates.push({
-					suggestedKind: "isomorphic_to",
-					fromNodeId: a.id,
-					toNodeId: b.id,
-					sharedTerms,
-					reason: `Shared structural polarity (${a.corePolarity}) across bearers (${a.bearer.entity}, ${b.bearer.entity})`,
-				});
 			}
 		}
 	}
 
-	return candidates;
+	scored.sort(
+		(a, b) =>
+			b.score - a.score ||
+			a.candidate.fromNodeId.localeCompare(b.candidate.fromNodeId) ||
+			a.candidate.toNodeId.localeCompare(b.candidate.toNodeId),
+	);
+	return scored.slice(0, MAX_CROSS_COURSE_CANDIDATES).map((entry) => entry.candidate);
 }
 
 const VALID_CROSS_EDGE_KINDS: ReadonlySet<CrossScopeEdgeKind> = new Set([
@@ -859,14 +916,23 @@ export async function runNightConsolidationBatch(
 
 	const discoverCandidates =
 		!deps.skipCandidateDiscovery || Boolean(deps.proposeFn);
+	let loadedNodeVectors: Readonly<Record<string, Float32Array>> | undefined = deps.nodeVectors;
+	if (discoverCandidates && !loadedNodeVectors && typeof deps.derivedIndex.getNodeVectors === "function") {
+		try {
+			loadedNodeVectors = await deps.derivedIndex.getNodeVectors();
+		} catch {
+			loadedNodeVectors = undefined;
+		}
+	}
 	const crossCourseCandidates = discoverCandidates
 		? discoverCrossCourseCandidates(
 				projected.activeNodes,
 				projected.resolvedCrossEdges,
+				loadedNodeVectors,
 			)
 		: [];
 	const withinCourseDuplicateCandidates = discoverCandidates
-		? discoverWithinCourseDuplicateCandidates(projected.activeNodes)
+		? discoverWithinCourseDuplicateCandidates(projected.activeNodes, loadedNodeVectors)
 		: [];
 	const pendingEnrichmentNodes = projected.activeNodes.filter(
 		(node) => node.enrichmentStatus === "pending_enrichment",

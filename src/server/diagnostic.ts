@@ -419,10 +419,28 @@ async function launchBatchSession(
 function publicSessionOverview(
 	session: StoredDiagnosticSession | undefined,
 	deps: ResolvedDeps,
+	options?: { hideCompleted?: boolean; events?: ReadonlyArray<EpistemicEvent>; tombstones?: ReadonlyArray<TombstoneEntry> },
 ): DiagnosticCourseOverview["mixed"] {
 	if (!session) return null;
 	const record = deps.chatStore.getChat(session.chatId);
 	if (!record) return null;
+	if (options?.hideCompleted && record.completedAt) {
+		const createdMs = Date.parse(session.createdAt);
+		const tombstones = options.tombstones ?? [];
+		const events = options.events ?? [];
+		const allCovered =
+			session.nodeIds.length > 0 &&
+			session.nodeIds.every((rawId) => {
+				const targetId = resolveTombstoneChain(rawId, tombstones);
+				return events.some((ev) => {
+					if (ev.sourceKind === "section_summary") return false;
+					if (resolveTombstoneChain(ev.nodeId, tombstones) !== targetId) return false;
+					const evMs = Date.parse(ev.timestamp);
+					return Number.isFinite(createdMs) && Number.isFinite(evMs) ? evMs >= createdMs : true;
+				});
+			});
+		if (allCovered) return null;
+	}
 	return {
 		chatId: session.chatId,
 		createdAt: session.createdAt,
@@ -558,7 +576,11 @@ function buildCourseOverview(
 		chapters,
 		run: latestRun ? buildRunOverview(latestRun, ctx) : null,
 		mixed: publicSessionOverview(courseState?.mixedSession, deps),
-		delayedRetest: publicSessionOverview(courseState?.delayedRetestSession, deps),
+		delayedRetest: publicSessionOverview(courseState?.delayedRetestSession, deps, {
+			hideCompleted: true,
+			events: ctx.events,
+			tombstones: ctx.tombstones,
+		}),
 		delayedRetestEntries: evidence.delayedRetestEntries,
 		stats: evidence.stats,
 		hasNodes: evidence.allNodeIds.length > 0,
