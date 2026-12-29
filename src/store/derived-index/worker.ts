@@ -105,11 +105,16 @@ function handleRequest(driver: DerivedIndexDriver, req: DerivedIndexWorkerReques
 		case "searchPassageCandidates":
 			return driver.searchPassageCandidates(req.payload as PassageCandidateQuery);
 		case "getCachedNodeStates": {
-			const p = req.payload as { nodeIds?: ReadonlyArray<string> } | undefined;
-			return driver.getCachedNodeStates(p?.nodeIds);
+			const p = req.payload as { nodeIds?: ReadonlyArray<string>; courseId?: string } | undefined;
+			return driver.getCachedNodeStates(p?.nodeIds, p?.courseId);
 		}
-		case "upsertNodeStateDelta":
-			return driver.upsertNodeStateDelta(req.payload as ReadonlyArray<DerivedNodeState>);
+		case "upsertNodeStateDelta": {
+			if (Array.isArray(req.payload)) {
+				return driver.upsertNodeStateDelta(req.payload as ReadonlyArray<DerivedNodeState>);
+			}
+			const p = req.payload as { states: ReadonlyArray<DerivedNodeState>; courseId?: string };
+			return driver.upsertNodeStateDelta(p.states, p.courseId);
+		}
 		case "upsertVectors":
 			return driver.upsertVectors(req.payload as ReadonlyArray<VectorUpsertEntry>);
 		case "getNodeVectors": {

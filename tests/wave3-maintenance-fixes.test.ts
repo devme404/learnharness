@@ -1,10 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import {
 	discoverCrossCourseCandidates,
 	discoverWithinCourseDuplicateCandidates,
+	runNightConsolidationBatch,
 } from "../src/agent/consolidation/night-consolidate.ts";
+import type { DerivedNodeState, EpistemicEvent } from "../src/core/contracts/epistemic.ts";
 import type { ScopedGraphNode } from "../src/core/contracts/hypergraph.ts";
+import { createInitialDerivedNodeState } from "../src/core/epistemic/replay.ts";
+import { createDerivedIndex } from "../src/store/derived-index/index.ts";
 
 function makeNode(overrides: Partial<ScopedGraphNode> & { id: string; name: string; courseIds: string[] }): ScopedGraphNode {
 	return {
@@ -93,4 +100,155 @@ test("discoverWithinCourseDuplicateCandidates detects high-cosine supporting->co
 	assert.equal(dups[0]!.nodeAId, "n_support");
 	assert.equal(dups[0]!.nodeBId, "n_concept");
 	assert.ok(dups[0]!.score >= 0.9);
+});
+
+test("createDerivedIndex forwards courseId across worker RPC for per-course state isolation", async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-course-rpc-"));
+	const index = createDerivedIndex({ indexDir: dir });
+	try {
+		const base = createInitialDerivedNodeState("n_shared");
+		const globalState: DerivedNodeState = {
+			...base,
+			tier: 3,
+			fsrs: { ...base.fsrs, reps: 5 },
+		};
+		const eeState: DerivedNodeState = {
+			...base,
+			tier: 2,
+			fsrs: { ...base.fsrs, reps: 2 },
+		};
+		const phyState: DerivedNodeState = {
+			...base,
+			tier: 1,
+			fsrs: { ...base.fsrs, reps: 1 },
+		};
+		await index.rebuildAll({
+			nodes: [
+				{
+					id: "n_shared",
+					name: "Shared",
+					statement: "Shared concept",
+					aliases: [],
+					courseIds: ["EE2303", "PHY1262"],
+					canonicalKey: "shared",
+					bearerEntity: "shared",
+					regime: ["general"],
+				},
+			],
+			nodeStates: [globalState],
+		});
+		await index.upsertNodeStateDelta([eeState], "EE2303");
+		await index.upsertNodeStateDelta([phyState], "PHY1262");
+
+		const g = await index.getCachedNodeStates(["n_shared"]);
+		const ee = await index.getCachedNodeStates(["n_shared"], "EE2303");
+		const phy = await index.getCachedNodeStates(["n_shared"], "PHY1262");
+		assert.equal(g.n_shared?.fsrs.reps, 5);
+		assert.equal(ee.n_shared?.fsrs.reps, 2);
+		assert.equal(phy.n_shared?.fsrs.reps, 1);
+	} finally {
+		await index.close();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("runNightConsolidationBatch repopulates per-course derived states after rebuildAll", async () => {
+	const node = makeNode({
+		id: "n_ee_a",
+		name: "Analytic Function",
+		courseIds: ["EE2303"],
+	});
+	const events: EpistemicEvent[] = [
+		{
+			eventId: "ev_ee_1",
+			timestamp: "2026-12-20T10:00:00.000Z",
+			courseId: "EE2303",
+			sourceKind: "practice",
+			nodeId: "n_ee_a",
+			status: "demonstrated",
+			directAttempt: true,
+			hintRung: 0,
+			tierEvaluated: 2,
+		},
+		{
+			eventId: "ev_phy_1",
+			timestamp: "2026-12-20T11:00:00.000Z",
+			courseId: "PHY1262",
+			sourceKind: "practice",
+			nodeId: "n_ee_a",
+			status: "demonstrated",
+			directAttempt: true,
+			hintRung: 0,
+			tierEvaluated: 1,
+		},
+	];
+	const calls: Array<{ courseId?: string; count: number }> = [];
+	const mockIndex = {
+		getStatus: async () => ({
+			level: 1 as const,
+			ready: true,
+			nodeCount: 1,
+			passageCount: 0,
+			nodeVectorCount: 0,
+			passageVectorCount: 0,
+			watermarks: {},
+		}),
+		syncIncremental: async () => ({
+			nodesIndexed: 0,
+			passagesIndexed: 0,
+			statesUpdated: 0,
+			status: {
+				level: 1 as const,
+				ready: true,
+				nodeCount: 1,
+				passageCount: 0,
+				nodeVectorCount: 0,
+				passageVectorCount: 0,
+				watermarks: {},
+			},
+		}),
+		searchNodeCandidates: async () => [],
+		searchPassageCandidates: async () => [],
+		getCachedNodeStates: async () => ({}),
+		upsertNodeStateDelta: async (states: ReadonlyArray<DerivedNodeState>, courseId?: string) => {
+			calls.push({ courseId, count: states.length });
+			return states.length;
+		},
+		upsertVectors: async () => 0,
+		getMissingVectorTargets: async () => [],
+		rebuildAll: async () => ({
+			level: 1 as const,
+			ready: true,
+			nodeCount: 1,
+			passageCount: 0,
+			nodeVectorCount: 0,
+			passageVectorCount: 0,
+			watermarks: {},
+		}),
+		close: async () => {},
+	};
+
+	await runNightConsolidationBatch({
+		hypergraphStore: {
+			readScopedNodes: () => [node],
+			readChains: () => [],
+			readCrossEdges: () => [],
+			readTombstones: () => [],
+			appendCrossEdge: () => {},
+			appendTombstone: () => {},
+			rewriteHypergraphLedgers: () => {},
+		} as never,
+		epistemicStore: {
+			readEvents: () => events,
+		} as never,
+		derivedIndex: mockIndex,
+		activeLockRegistry: { isNodeLocked: () => false },
+		writeLock: async <T>(fn: () => Promise<T> | T) => await fn(),
+		skipCandidateDiscovery: true,
+	});
+
+	assert.deepEqual(calls, [
+		{ courseId: "EE2303", count: 1 },
+		{ courseId: "PHY1262", count: 1 },
+	]);
 });

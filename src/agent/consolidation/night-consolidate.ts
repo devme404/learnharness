@@ -1139,6 +1139,30 @@ export async function runNightConsolidationBatch(
 		retiredNodeIds: [...retiredSet],
 	});
 
+	if (typeof deps.derivedIndex.upsertNodeStateDelta === "function") {
+		const courseIds = new Set<string>();
+		for (const ev of allEvents) {
+			if (typeof ev.courseId === "string" && ev.courseId.trim().length > 0) {
+				courseIds.add(ev.courseId.trim());
+			}
+		}
+		for (const courseId of [...courseIds].sort()) {
+			const courseStates = replayEpistemicState(
+				allEvents,
+				finalTombstones,
+				finalCrossEdges,
+				nowMs,
+				{ courseId },
+			);
+			if (courseStates.size > 0) {
+				await deps.derivedIndex.upsertNodeStateDelta(
+					[...courseStates.values()],
+					courseId,
+				);
+			}
+		}
+	}
+
 	return {
 		sccCliqueCount: projected.folded.cliques.length,
 		cliques: projected.folded.cliques,

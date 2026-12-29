@@ -169,12 +169,12 @@ export function createDerivedIndex(options: DerivedIndexOptions = {}): DerivedIn
 			return invoke("searchPassageCandidates", query);
 		},
 
-		getCachedNodeStates(nodeIds?: ReadonlyArray<string>): Promise<Record<string, DerivedNodeState>> {
-			return invoke("getCachedNodeStates", { nodeIds });
+		getCachedNodeStates(nodeIds?: ReadonlyArray<string>, courseId?: string): Promise<Record<string, DerivedNodeState>> {
+			return invoke("getCachedNodeStates", { nodeIds, courseId });
 		},
 
-		upsertNodeStateDelta(states: ReadonlyArray<DerivedNodeState>): Promise<number> {
-			return invoke("upsertNodeStateDelta", states);
+		upsertNodeStateDelta(states: ReadonlyArray<DerivedNodeState>, courseId?: string): Promise<number> {
+			return invoke("upsertNodeStateDelta", { states, courseId });
 		},
 
 		upsertVectors(entries: ReadonlyArray<VectorUpsertEntry>): Promise<number> {
