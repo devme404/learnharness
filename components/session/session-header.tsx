@@ -18,7 +18,6 @@ import {
 	ArrowRightIcon,
 	CheckCircle2Icon,
 	Code2Icon,
-	DumbbellIcon,
 	EllipsisIcon,
 	LockIcon,
 	PanelRightIcon,
@@ -27,6 +26,8 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
+import { SessionKindTag } from "@/components/session-kind-icon";
+import { TopBarRecordingSign } from "@/components/recording-sign";
 import { PhaseChip, PhaseStepper } from "@/components/phase-divider";
 import { CoverageRing } from "@/components/extraction-coverage";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
@@ -37,7 +38,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import type { InteractionLayersController } from "@/components/interaction-layers";
-import type { Phase3, TeachingPace } from "@/src/core";
+import { isPluginSessionKindId, type ChatKind, type Phase3, type PluginSessionShape, type TeachingPace } from "@/src/core";
 import type { StudioTab } from "@/components/workspace/session-studio-panel";
 
 // Header session tools: one quiet control per action on a hairline rail.
@@ -194,6 +195,10 @@ export function SessionHeader({
 	onOpenFinish,
 	onReopen,
 	companionReveal,
+	shape,
+	initialKindAppearance,
+	hasRecord,
+	structureButton,
 }: {
 	renaming: boolean;
 	titleDraft: string;
@@ -204,7 +209,11 @@ export function SessionHeader({
 	commitRename: (next: string) => void;
 	controller: InteractionLayersController | null | undefined;
 	chatId: string;
-	kind?: "teach" | "practice" | "code_defense" | "free_explore";
+	kind?: ChatKind;
+	shape?: PluginSessionShape;
+	initialKindAppearance?: ComponentProps<typeof SessionKindTag>["initialAppearance"];
+	hasRecord?: boolean;
+	structureButton?: ReactNode;
 	sidecarKind: "free_explore" | "code_defense" | null;
 	planTree: unknown;
 	planOpen: boolean;
@@ -289,8 +298,16 @@ export function SessionHeader({
 	// Exam mode always lives in the overflow menu, so More is always available.
 	const hasOverflow = true;
 	const showInlineScope = Boolean(scopeLabel) && layout.scopeInline;
-	const showPhaseChip = kind !== "practice" && !sidecarKind;
-	const phaseStatus = completedAt ? "Completed" : PHASE_LABEL[currentPhase];
+	const isPluginKind = Boolean(kind && isPluginSessionKindId(kind));
+	const effectiveShape: PluginSessionShape = shape ?? (kind === "practice" ? "practice" : "teaching");
+	const showPhaseChip = !isPluginKind && kind !== "practice" && !sidecarKind && effectiveShape === "teaching";
+	const phaseStatus = completedAt
+		? "Completed"
+		: effectiveShape === "free"
+			? "Free"
+			: kind === "practice" || effectiveShape === "practice"
+				? "Practice"
+				: PHASE_LABEL[currentPhase];
 
 	useEffect(() => {
 		setMenuOpen(false);
@@ -544,16 +561,8 @@ export function SessionHeader({
 						<LockIcon className="size-3.5" strokeWidth={1.6} aria-hidden />
 					</span>
 				) : null}
-				{kind === "practice" ? (
-					<span
-						data-testid="phase-chip"
-						data-phase="practice"
-						aria-hidden="true"
-						className="pointer-events-none flex shrink-0 select-none items-center gap-1 rounded-control border border-border-subtle bg-surface-subtle px-2 py-0.5 font-ui text-xs font-medium text-ink-secondary"
-					>
-						<DumbbellIcon className="size-3" strokeWidth={1.6} />
-						Practice
-					</span>
+				{kind === "practice" || isPluginKind ? (
+					<SessionKindTag kind={kind!} initialAppearance={initialKindAppearance} />
 				) : sidecarKind ? (
 					<span
 						data-testid="phase-chip"
@@ -568,19 +577,21 @@ export function SessionHeader({
 						)}
 						{sidecarKind === "code_defense" ? "Code Defense" : "Free Explore"}
 					</span>
-				) : layout.phase === "stepper" ? (
-					<PhaseStepper phase={currentPhase} completed={Boolean(completedAt)} />
-				) : completedAt ? (
-					<span
-						data-testid="session-completed-tick"
-						aria-label="Session completed"
-						title="Session completed"
-						className="flex shrink-0 items-center text-ink-primary"
-					>
-						<CheckCircle2Icon aria-hidden="true" className="size-3.5" strokeWidth={1.6} />
-					</span>
 				) : showPhaseChip ? (
-					<PhaseChip phase={currentPhase} />
+					layout.phase === "stepper" ? (
+						<PhaseStepper phase={currentPhase} completed={Boolean(completedAt)} />
+					) : completedAt ? (
+						<span
+							data-testid="session-completed-tick"
+							aria-label="Session completed"
+							title="Session completed"
+							className="flex shrink-0 items-center text-ink-primary"
+						>
+							<CheckCircle2Icon aria-hidden="true" className="size-3.5" strokeWidth={1.6} />
+						</span>
+					) : (
+						<PhaseChip phase={currentPhase} />
+					)
 				) : null}
 			</div>
 
@@ -595,9 +606,11 @@ export function SessionHeader({
 				data-session-toolbar=""
 				className="lh-no-drag flex min-w-0 shrink-0 items-center gap-1.5"
 			>
+				{structureButton}
+				<TopBarRecordingSign />
 				{/* Practice never extracts, so an ever-filling ring with no run
 				    behind it would lie. */}
-				{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
+				{hasRecord !== false && kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
 				{skipAvailable && layout.skipInline && (
 					<Button
 						type="button"

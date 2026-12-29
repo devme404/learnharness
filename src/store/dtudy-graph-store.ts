@@ -7,7 +7,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { HYPERGRAPH_FILES } from "../../config.ts";
+import { HYPERGRAPH_FILES, LEDGER_FILES } from "../../config.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 import { upgradeLegacyGraphNode } from "../core/hypergraph/projection.ts";
@@ -127,21 +127,19 @@ export function decorateGraphStore<T extends GraphStore>(base: T): HypergraphSto
 			const baseNext: {
 				nodes?: GraphNode[];
 				chains?: GraphChain[];
-				coverage?: CoverageEntry[];
 				checkpoints?: SessionCheckpoint[];
 			} = {};
 			if (next.nodes !== undefined) baseNext.nodes = next.nodes as GraphNode[];
 			if (next.chains !== undefined) baseNext.chains = next.chains;
-			if (next.coverage !== undefined) baseNext.coverage = next.coverage;
 			if (next.checkpoints !== undefined) baseNext.checkpoints = next.checkpoints;
 			if (
 				baseNext.nodes !== undefined ||
 				baseNext.chains !== undefined ||
-				baseNext.coverage !== undefined ||
 				baseNext.checkpoints !== undefined
 			) {
 				decorated.rewriteLedgers(baseNext);
 			}
+			if (next.coverage !== undefined) writeJsonlLedger(LEDGER_FILES.coverage, next.coverage);
 			if (next.crossEdges !== undefined) writeJsonlLedger(HYPERGRAPH_FILES.crossEdges, next.crossEdges);
 			if (next.tombstones !== undefined) writeJsonlLedger(HYPERGRAPH_FILES.tombstones, next.tombstones);
 		},

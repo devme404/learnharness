@@ -21,7 +21,7 @@
 		"start": "next start -H localhost",
 		"test": "NODE_ENV=test tsx --import \"$PWD/tests/setup/isolated-data.ts\" --test tests/*.test.ts tests/*.test.tsx",
 		"lint": "eslint . && node scripts/check-ui-tokens.mjs",
-		"typecheck": "tsc --noEmit",
+		"typecheck": "node --max-old-space-size=4096 node_modules/typescript/bin/tsc --noEmit",
 		"plugins:setup": "node scripts/setup-plugins.mjs",
 		"plugins:build-authoring": "node scripts/build-plugin-authoring.mjs",
 		"plugins:build-core": "node scripts/build-core-plugins.mjs",

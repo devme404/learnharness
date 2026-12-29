@@ -25,6 +25,7 @@ import { SessionEvidenceSummary } from "@/components/session/session-evidence";
 import type {
 	AutoCompletedChapterInfo,
 	ChapterProgress,
+	ChatKind,
 	DiagnosticBatchContext,
 	LearningContext,
 	QuestionAnswerData,
@@ -34,7 +35,7 @@ export interface FinishSessionDialogProps {
 	open: boolean;
 	onClose: () => void;
 	chatId: string;
-	kind: "teach" | "practice" | "code_defense" | "free_explore";
+	kind: ChatKind;
 	/** The session's REAL graph-bound targets (readable names for the card). */
 	targetNodes: ReadonlyArray<{ id: string; name: string }>;
 	/** Pending sidecar promotion candidates (code_defense / free_explore). */

@@ -111,6 +111,7 @@ export function createDerivedIndex(options: DerivedIndexOptions = {}): DerivedIn
 		const workerPath = resolveWorkerPath();
 		const spawned = new Worker(workerPath, {
 			workerData: workerConfig,
+			execArgv: [],
 		});
 		spawned.on("message", (msg: DerivedIndexWorkerResponse) => {
 			const call = pending.get(msg.id);

@@ -109,7 +109,7 @@ export function dtudyModelRole(kind: AgentKind): "prober" | "teacher" {
 }
 
 export function dtudyPluginAgent(kind: AgentKind): PluginAgentKind {
-	return kind === "prober" || kind === "teacher" || kind === "practice" ? kind : "teacher";
+	return kind === "prober" || kind === "teacher" || kind === "practice" || kind === "free" ? kind : "teacher";
 }
 
 function guidanceContext(kind: AgentKind, registeredTools: readonly string[] | undefined) {
@@ -302,8 +302,8 @@ export interface DtudyAgentExtension {
 	prepareRequest(request: { model: { provider: string; id: string }; context: RequestFootprintContext }): void;
 	onUsage(original: ((usage: Usage) => void) | undefined): ((usage: Usage) => void) | undefined;
 	onPromptDispatched(
-		original: ((messages: readonly AgentMessage[]) => void) | undefined,
-	): ((messages: readonly AgentMessage[]) => void) | undefined;
+		original: ((messages: readonly AgentMessage[], guarded: boolean, foregroundPrefix?: readonly AgentMessage[]) => void) | undefined,
+	): ((messages: readonly AgentMessage[], guarded: boolean, foregroundPrefix?: readonly AgentMessage[]) => void) | undefined;
 	subscribe(agent: { subscribe(listener: (event: AgentEvent) => void | Promise<void>): unknown }): void;
 }
 
@@ -430,11 +430,12 @@ export function dtudyAgentExtension(
 			try {
 				const live = request.context.messages.filter((message) => (message as { role?: string }).role !== "system");
 				const legacy = estimateContextTokens(live, opts.legacyEstimateModel);
+				const obsRole = kind === "free" ? "teacher" : kind;
 				const observation: BeginObservation = {
-					role: kind,
+					role: obsRole,
 					model: `${request.model.provider}:${request.model.id}`,
 					provider: request.model.provider,
-					footprint: measureRequestFootprint(request.context, { role: kind }),
+					footprint: measureRequestFootprint(request.context, { role: obsRole }),
 					legacyEstimateTokens: legacy.lastUsageIndex !== null
 						? legacy.tokens
 						: legacy.tokens + (opts.legacySystemPromptTokens ?? 0),
@@ -465,14 +466,14 @@ export function dtudyAgentExtension(
 		},
 		onPromptDispatched(original) {
 			return observer && nativeAcp
-				? (messages) => {
+				? (messages, guarded, foregroundPrefix) => {
 					const observation = pendingAcpObservation;
 					pendingAcpObservation = null;
 					if (observation) {
 						try { observer.begin(observation); }
 						catch { /* shadow only */ }
 					}
-					original?.(messages);
+					original?.(messages, guarded, foregroundPrefix);
 				}
 				: original;
 		},

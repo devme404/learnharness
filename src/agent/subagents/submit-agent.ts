@@ -78,8 +78,9 @@ export async function runSubmitAgent<T>(opts: {
 	validate?: (value: T) => string | null;
 }): Promise<T> {
 	let submitted: T | undefined;
-	const nativeAcp = opts.engine?.model.provider === ANTIGRAVITY_PROVIDER;
-	let acpStep = 0;
+	let nativeStep = 0;
+	const model = opts.engine?.model;
+	const native = model?.provider === ANTIGRAVITY_PROVIDER;
 	const result = await runSubagent(
 		[
 			// healToolRecord (owner, 2026-10-09): the standard argument heal
@@ -116,22 +117,10 @@ export async function runSubmitAgent<T>(opts: {
 			maxTurns: opts.maxTurns,
 			abortSignal: opts.signal,
 			chatId: opts.chatId,
-			...(nativeAcp
-				? {
-						onUsage: (usage) => {
-							acpStep++;
-							opts.onStep(
-								usage,
-								`${opts.engine!.model.provider}:${opts.engine!.model.id}`,
-								acpStep,
-								"stop",
-								"(acp)",
-							);
-						},
-					}
-				: {}),
-			onAssistantMessage: (message, step) => {
-				if (nativeAcp) return;
+			// AGY reports usage at the prompt boundary, not on tool snapshots.
+			// Keep the admitted accounting even if its output is discarded.
+			onUsage: native ? usage => opts.onStep(usage, `${model.provider}:${model.id}`, ++nativeStep, "native prompt", "(not reported)") : undefined,
+			onAssistantMessage: native ? undefined : (message, step) =>
 				opts.onStep(
 					message.usage,
 					// Provider-qualified stamp (model slots wave, 2026-09-20):
@@ -141,8 +130,7 @@ export async function runSubmitAgent<T>(opts: {
 					step,
 					message.stopReason,
 					message.content.filter((c) => c.type === "toolCall").map((c) => (c as { name: string }).name).join(", ") || "(none)",
-				);
-			},
+				),
 			shouldStop: (_message, toolResults) => toolResults.some((r) => r.toolName === opts.toolName && !r.isError),
 		},
 	);

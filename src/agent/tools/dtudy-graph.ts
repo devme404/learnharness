@@ -63,8 +63,6 @@ function scopedGraphStoreForTools(
 		readChains: () => (scope.graphReadable ? store.readChains().filter(chainAllowed).map(stripProvenance) : empty()),
 		appendCheckpoint: () => { throw new Error("Scoped graph facade is read-only"); },
 		readCheckpoints: () => (scope.graphReadable ? store.readCheckpoints() : empty()),
-		appendCoverage: () => { throw new Error("Scoped graph facade is read-only"); },
-		readCoverage: () => (scope.graphReadable ? store.readCoverage() : empty()),
 		upsertSource: () => { throw new Error("Scoped graph facade is read-only"); },
 		readSources: () => (scope.graphReadable ? store.readSources() : empty()),
 		deleteSources: () => 0,

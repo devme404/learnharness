@@ -85,7 +85,7 @@ export function readPromptOverride(segmentPath: string): string | null {
  *  the shared/ fragments (the 2026-09-27 reorder: the agent's job and
  *  method lead; the shared tool/file/format mechanics are an appendix).
  *  The exact order composeInstructions composes them in. */
-export function listSourceSegments(agent: PromptAgent): Array<{ path: string; shared: boolean; file: string }> {
+export function listSourceSegments(agent: PromptAgent | "free"): Array<{ path: string; shared: boolean; file: string }> {
 	// PRACTICE (owner, 2026-10-04): its own directory plus a CURATED
 	// shared appendix — the teaching base and the question/confidence/
 	// file mechanics stay out (the doctrine contradicts them; 00-base.md
@@ -95,6 +95,8 @@ export function listSourceSegments(agent: PromptAgent): Array<{ path: string; sh
 	const segments: Array<{ path: string; shared: boolean; file: string }> = agent === "practice" ? [] : [
 		{ path: "system-prompt.md", shared: true, file: PATHS.teacherPrompt },
 	];
+	// Free kinds get only the base unless they explicitly name segments.
+	if (agent === "free") return segments;
 	const dir = path.join(PROMPTS_DIR, agent);
 	if (fs.existsSync(dir)) {
 		const fragments = fs.readdirSync(dir).filter((f) => FRAGMENT_RE.test(f)).sort();
@@ -128,40 +130,59 @@ export function listSourceSegments(agent: PromptAgent): Array<{ path: string; sh
  * because it mirrors the on-disk override text).
  */
 export function effectivePromptSegments(
-	agent: PromptAgent,
+	agent: PromptAgent | "free",
 	switches: Record<string, boolean>,
 	options: { readDisabledOverrides?: boolean } = {},
 ): PromptSegmentInfo[] {
 	const readDisabledOverrides = options.readDisabledOverrides !== false;
-	return listSourceSegments(agent).map((segment) => {
-		const sourceText = readSourceText(segment.file);
-		const switchOn = switches[segment.path] === true;
-		const overrideText = switchOn || readDisabledOverrides ? readPromptOverride(segment.path) : null;
-		return {
-			path: segment.path,
-			sourceText,
-			overrideText,
-			enabled: switchOn && overrideText !== null,
-			shared: segment.shared,
-		};
-	});
+	return listSourceSegments(agent).map((segment) => readSegment(segment, switches, readDisabledOverrides));
+}
+
+type SourceSegment = ReturnType<typeof listSourceSegments>[number];
+
+function readSegment(segment: SourceSegment, switches: Record<string, boolean>, readDisabledOverrides: boolean): PromptSegmentInfo {
+	const sourceText = readSourceText(segment.file);
+	const switchOn = switches[segment.path] === true;
+	const overrideText = switchOn || readDisabledOverrides ? readPromptOverride(segment.path) : null;
+	return {
+		path: segment.path,
+		sourceText,
+		overrideText,
+		enabled: switchOn && overrideText !== null,
+		shared: segment.shared,
+	};
+}
+
+function allSourceSegments(): Map<string, SourceSegment> {
+	const segments = new Map<string, SourceSegment>();
+	for (const agent of ["prober", "teacher", "practice"] as const) {
+		for (const segment of listSourceSegments(agent)) segments.set(segment.path, segment);
+	}
+	return segments;
 }
 
 /** Read one source segment by its stable override key (ledger traceability).
  *  Uses the same stat-keyed source cache as prompt composition. */
 export function readPromptSourceSegment(segmentPath: string): string | null {
-	for (const agent of ["teacher", "prober", "practice"] as const) {
-		const segment = listSourceSegments(agent).find((candidate) => candidate.path === segmentPath);
-		if (segment) return readSourceText(segment.file) || null;
-	}
-	return null;
+	const segment = allSourceSegments().get(segmentPath);
+	return segment ? readSourceText(segment.file) || null : null;
 }
 
-/** Every known segment path across both agents (route validation). */
+/** Every known segment path across the native agents. */
 export function allSegmentPaths(): string[] {
-	const paths = new Set<string>();
-	for (const agent of ["prober", "teacher", "practice"] as const) {
-		for (const segment of listSourceSegments(agent)) paths.add(segment.path);
+	return [...allSourceSegments().keys()].sort();
+}
+
+/** Read only the shipped segments a plugin actually selected for its recipe. */
+export function referencedPromptTexts(paths: readonly string[], switches: Record<string, boolean>): ReadonlyMap<string, string> {
+	if (paths.length === 0) return new Map();
+	const sources = allSourceSegments();
+	const texts = new Map<string, string>();
+	for (const id of new Set(paths)) {
+		const segment = sources.get(id);
+		if (!segment) throw new Error(`Unknown host prompt segment: ${id}`);
+		const { enabled, overrideText, sourceText } = readSegment(segment, switches, true);
+		texts.set(id, enabled ? overrideText! : sourceText);
 	}
-	return [...paths].sort();
+	return texts;
 }

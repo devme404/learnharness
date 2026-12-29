@@ -112,11 +112,13 @@ For frontend failures, inspect the actual UI, requests, console, and state. A st
 
 ```sh
 npm test               # node:test via tsx; injected engines, fixtures, fake transports
-npm run typecheck      # tsc --noEmit
+npm run typecheck      # tsc --noEmit, with a 4 GB heap limit
 npm run lint           # ESLint (import restrictions) + the design-token guard
 npm run build          # Next production build
 npx tsx scripts/ui-snapshots.mjs   # 1440×900 screenshots per route × theme
 ```
+
+Type checking needs more than the 2 GB heap limit Node picks on smaller machines, so `typecheck` raises it to 4 GB (and upstream's `build-next.mjs` documents the same limit). Running `npx tsc` directly skips the higher limit.
 
 Cross-repository learning contracts run from the Personal System checkout with
 `DTUDY_REPO=/absolute/path/to/Dtudy` explicitly set; the Dtudy path is never
@@ -151,6 +153,7 @@ Additional runtime gates have prerequisites:
 | `node scripts/build-server.mjs` then `node scripts/smoke-server.mjs --isolated --browser` | Fresh build; assemble/verify a source-free standalone copy, installed plugin backends and browser UI. Add `--electron` for Electron's bundled Node; browser checks require local Chrome/Chromium. |
 | `node --test scripts/smoke-selection-boundaries.mjs` | Local Chrome/Chromium (`CHROME_PATH` if not the default macOS path); checks the selection projection with real DOM ranges, without a dev server. |
 | `node scripts/smoke-right-panel.mjs` | POSIX, local Chrome/Chromium (`CHROME_PATH` if not the default macOS path), installed unchanged-lockfile dependencies and regenerated SDKs; run `npm run plugins:build-core` and `npm --prefix plugins/ui-showcase run build` first. Starts its own loopback dev server with synthetic home/data/auth and browser profile, tests right-panel layout, tab/portal focus and navigation with no model or microphone calls, and cleans up owned processes/scratch on exit. Renderer chord checks are not proof of browser-chrome or Electron physical shortcut delivery. |
+| `node scripts/smoke-keyboard.mjs` | POSIX, `CHROME_PATH` set to Chrome for Testing or Chromium, installed unchanged-lockfile dependencies; run `npm run plugins:build-core` first. Starts its own loopback dev server with synthetic data and checks that Enter runs the page's main action from wherever focus is, that the panel focus and scroll shortcuts work and flash where they land, and that digits answer from the Drawing Pad, which needs a real browser's focus, layout and scrolling. Sends are cut off in the browser, so no model is called. |
 | `node scripts/smoke-desktop-ui-preferences.mjs` | Installed unchanged-lockfile Electron and a graphical session (including Windows/Linux). Starts the real development shell with a fresh scratch profile, a minimal loopback page using the real panel state, and two different renderer origins. Verifies that a cold first open, hide and close survive immediate normal quit and relaunch without waiting for a preference acknowledgment, while an unrelated saved view stays unchanged. No learning data, external requests or packaged update checks; removes the scratch profile on exit. |
 | `node --test scripts/smoke-session-scroll.mjs` | POSIX, local Chrome/Chromium (`CHROME_PATH` if needed), installed dependencies, no other dev server in the checkout. Starts its own scratch dev app and a keyless loopback fixture to check transcript scroll stability and layout, plus plan marginalia resizing without horizontal overflow. Set `LH_SCROLL_SMOKE_PORTS=FIRST-LAST` to use a loopback port range other than `3140-3149`. Set `LH_TRANSCRIPT_SURFACE_SHOTS` to an existing scratch directory to save the transcript's real-font Dark and Ivory screenshots, or `LH_NARROW_COMPOSER_SHOTS` to capture the composer stages in Dark. Set `LH_SCROLL_SMOKE_CASE=narrow-composer` to run only the composer check. It sweeps dock widths pixel by pixel and covers panel combinations and desktop CSS viewport floors; recording uses a synthetic audio source, not a microphone or speech-to-text provider. |
 | Other `scripts/smoke-*.mjs` | Standalone/native renderers, image workers, demo helper, compression, file paths, opening. Read each script and the [release guide](desktop-release.md) before running. |

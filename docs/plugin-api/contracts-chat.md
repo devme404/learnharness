@@ -5,7 +5,7 @@
 [API index](README.md) · [Data access and host boundaries](../plugin-authoring.md#backend-and-data)
 
 - [CallUsage](#callusage) — supporting declaration
-- [ChatKind](#chatkind) — supporting declaration
+- [ChatKind](#chatkind)
 - [ChatListItem](#chatlistitem)
 - [ChatRecallSummary](#chatrecallsummary) — supporting declaration
 - [ChatRecord](#chatrecord)
@@ -15,6 +15,7 @@
 - [ExtractionStageUsage](#extractionstageusage) — supporting declaration
 - [ImageSnapshot](#imagesnapshot) — supporting declaration
 - [LearningContext](#learningcontext) — supporting declaration
+- [PluginSessionKindId](#pluginsessionkindid)
 - [SessionCreationSource](#sessioncreationsource) — supporting declaration
 - [SideChatAnchor](#sidechatanchor) — supporting declaration
 - [SideChatMessage](#sidechatmessage) — supporting declaration
@@ -97,17 +98,21 @@ reasoningTokens: number | undefined;
 
 ## ChatKind
 
-Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+Public SDK type, exported as `ChatKind`. Import with `import type`; the SDK has no runtime exports.
 
-Session kind: teach is the default when a saved record omits kind.
-Practice uses the adaptive-practice agent without teaching extraction or
-graph writes; code_defense and free_explore are sidecar sessions isolated
-from teaching extraction and Today Queue. Reading an absent kind does not
-require a record migration.
+Session kind ID. A saved record that omits `kind` reads as `teach`,
+without migration. Native `practice` uses the adaptive-practice agent
+without teaching extraction or graph writes. `code_defense` and
+`free_explore` are Dtudy sidecar sessions isolated from teaching extraction
+and Today Queue. A plugin kind declares its teaching, practice, or free
+shape, prompts, and optional record. The suffix of the ID does not determine
+its shape.
 
 ```ts
-export type ChatKind = "teach" | "practice" | "code_defense" | "free_explore";
+export type ChatKind = "teach" | "practice" | "code_defense" | "free_explore" | PluginSessionKindId;
 ```
+
+**Related types:** [PluginSessionKindId](contracts-chat.md#pluginsessionkindid).
 
 ## ChatListItem
 
@@ -411,9 +416,9 @@ activityRef?: string;
 
 ### ChatRecord version
 
-Schema version. Absence denotes version 1; writes stamp the current
-supported version. Reads refuse records stamped newer than this build
-so a downgraded app cannot rewrite an unsupported record.
+Schema version. Absence denotes version 1. Dtudy writes stamp 3;
+newly bound plugin chats also stamp 3 and keep that stamp. Reads refuse
+records stamped newer than this build.
 
 ```ts
 version?: number;
@@ -511,6 +516,7 @@ export interface ChatSummary {
     phase: Phase3;
     pendingQuestion: boolean;
     pendingProblem: boolean;
+    hasRecord?: false;
     settings?: ChatSettings;
     completedAt?: string;
     learningContext?: LearningContext;
@@ -531,6 +537,7 @@ export interface ChatSummary {
 - [phase](#chatsummary-phase)
 - [pendingQuestion](#chatsummary-pendingquestion)
 - [pendingProblem](#chatsummary-pendingproblem)
+- [hasRecord](#chatsummary-hasrecord)
 - [settings](#chatsummary-settings)
 - [completedAt](#chatsummary-completedat)
 - [learningContext](#chatsummary-learningcontext)
@@ -597,6 +604,14 @@ A practice problem is posed but not concluded. False on teaching sessions.
 
 ```ts
 pendingProblem: boolean;
+```
+
+### ChatSummary hasRecord
+
+The saved plugin binding explicitly selects no record; omitted for older or record-bound sessions.
+
+```ts
+hasRecord?: false;
 ```
 
 ### ChatSummary settings
@@ -889,6 +904,17 @@ absent means an untimed session. The timer executor reads this value.
 
 ```ts
 budgetMinutes?: number;
+```
+
+## PluginSessionKindId
+
+Public SDK type, exported as `PluginSessionKindId`. Import with `import type`; the SDK has no runtime exports.
+
+A plugin-declared session kind's full id, "<pluginId>:<localId>"
+(bare names are reserved for native kinds).
+
+```ts
+export type PluginSessionKindId = `${string}:${string}`;
 ```
 
 ## SessionCreationSource

@@ -6,6 +6,7 @@
 import type {
 	ChatKind,
 	ChatRecord,
+	ChatSessionKindBinding,
 	JobRecord,
 	LearningContext,
 	GraphNode,
@@ -43,7 +44,7 @@ declare module "./ports.ts" {
 		/** Create a session record (persisted immediately); non-teach kinds
 		 *  ("practice" | "code_defense" | "free_explore") mark record.kind while
 		 *  "teach"/absent stays omitted on disk for backward compatibility. */
-		createChat(title: string, kind?: ChatKind, learningContext?: LearningContext, activityRef?: string): ChatRecord;
+		createChat(title: string, kind?: ChatKind, learningContext?: LearningContext, activityRef?: string, binding?: ChatSessionKindBinding): ChatRecord;
 		/** Mark a session completed (ISO timestamp) or reopen it (null). Like
 		 * saveSettings, this is NOT conversation activity: updatedAt stays put,
 		 * so finishing/reopening never churns sidebar order. */

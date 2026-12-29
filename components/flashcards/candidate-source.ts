@@ -452,7 +452,7 @@ export function buildPracticeReasoningCandidates(
       // carries the readable snapshot under details.pluginProblem.
       const rawPlugin = asRecord(result.details)?.pluginProblem;
       const plugin = rawPlugin ? readPluginProblemSnapshot(rawPlugin) : null;
-      if (plugin) {
+      if (plugin && plugin.protocolVersion === 1) {
         const input = plugin.input;
         if (input.statement.trim()) {
           active = {

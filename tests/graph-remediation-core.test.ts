@@ -35,10 +35,6 @@ function memoryGraphStore(): GraphStore {
 			checkpoints.push(cp);
 		},
 		readCheckpoints: () => [...checkpoints],
-		appendCoverage: (e) => {
-			coverage.push(e);
-		},
-		readCoverage: () => [...coverage],
 		upsertSource: (s) => {
 			const idx = sources.findIndex((x) => x.id === s.id);
 			if (idx >= 0) sources[idx] = s;
@@ -59,7 +55,6 @@ function memoryGraphStore(): GraphStore {
 			if (next.nodes !== undefined) nodes = [...next.nodes];
 			if (next.chains !== undefined) chains = [...next.chains];
 			if (next.checkpoints !== undefined) checkpoints = [...next.checkpoints];
-			if (next.coverage !== undefined) coverage = [...next.coverage];
 		},
 	};
 }
@@ -211,7 +206,14 @@ describe("wouldIntroduceCycle and mergeFindings cycle guard", () => {
 				],
 			},
 			{ links: [] },
-			deps,
+			{
+				...deps,
+				coverage: {
+					read: () => [],
+					append: () => {},
+					rewrite: () => {},
+				},
+			},
 			{ foldedAt: "2026-12-28T00:00:00.000Z" },
 		);
 

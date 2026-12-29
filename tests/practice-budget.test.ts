@@ -269,7 +269,7 @@ describe("hard deterministic problem guard", () => {
     assert.equal(unbudgeted.isError, undefined, "normal practice is unchanged without budgetMinutes");
 
     // Plugin path with budget absent stays safe; budgeted plugin gets the same guard.
-    assert.equal(admitPracticeProblem(createPracticeGate(gateCtx()), { statement: "(a) one (b) two", target: [] }, undefined, "coding_problem"), undefined);
+    assert.deepEqual(admitPracticeProblem(createPracticeGate(gateCtx()), { statement: "(a) one (b) two", target: [] }, undefined, "coding_problem"), { graphTarget: undefined });
     const pluginBudgetRejected = admitPracticeProblem(
       createPracticeGate(gateCtx()),
       { statement: "(a) one (b) two" },
@@ -278,7 +278,8 @@ describe("hard deterministic problem guard", () => {
       undefined,
       6,
     );
-    assert.equal(pluginBudgetRejected?.isError, true);
+    assert.ok("error" in pluginBudgetRejected);
+    assert.equal(pluginBudgetRejected.error.isError, true);
 
     const mid = "x".repeat(700); // too long for 6, allowed for 7/8
     assert.ok(practiceProblemBudgetProblems({ statement: mid }, 6).length > 0);

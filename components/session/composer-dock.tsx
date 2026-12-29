@@ -37,7 +37,7 @@ import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
 import { ChatSessionComposer } from "@/components/composer";
-import { toolPayloadOwnsEnter, transcriptSummaryKeepsNativeEnter, useEnterSubmits } from "@/components/enter-submits";
+import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
@@ -96,7 +96,7 @@ import { PluginQuestionPart } from "@/components/plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "@/components/plugin-question-keys";
 import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type PluginQuestionDismissalTarget } from "@/components/plugin-question-dismissal";
 import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
-import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
+import { pluginQuestionOccurrenceKey, type PluginSavedQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "@/components/session-core";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
@@ -209,7 +209,7 @@ export function DockOverlay({
 	pending,
 	onPrepareBuiltin, onBuiltinPendingInput, onPrepareThinking, pendingThinkingInput, onPreparePluginQuestion, preparing, preparationStatus,
 	answerImageDraft, practiceDraftKey,
-	pluginQuestion, pluginDraft, pluginAvailable, pluginReady, onPluginMicAvailable, onPluginSend, onPluginDismiss, unreadablePlugin, reconciliation, onRetrySync,
+	pluginQuestion, pluginDraft, pluginAvailable, pluginDismissOnly, pluginReadOnly, pluginReady, onPluginMicAvailable, onPluginSend, onPluginDismiss, unreadablePlugin, reconciliation, onRetrySync,
 	initialQuestionDraft,
 	onSaveQuestionDraft,
 	workingRef,
@@ -259,9 +259,11 @@ export function DockOverlay({
 	onPreparePluginQuestion: PreparePluginQuestionSubmission;
 	preparing: boolean;
 	preparationStatus: React.ReactNode;
-	pluginQuestion?: PluginQuestionSnapshot;
+	pluginQuestion?: PluginSavedQuestionSnapshot;
 	pluginDraft?: PluginQuestionDraft;
 	pluginAvailable: boolean;
+	pluginDismissOnly?: boolean;
+	pluginReadOnly?: boolean;
 	pluginReady: boolean;
 	onPluginMicAvailable(available: boolean): void;
 	onPluginSend(input: ChatInput): Promise<boolean>;
@@ -476,8 +478,10 @@ export function DockOverlay({
 	useLayoutEffect(() => {
 		if (!viewReader || !viewTargets) return;
 		const read = (): PluginSessionViewInput => {
-			if (pluginQuestion && pluginDraft && viewTargets.pluginQuestion) return { ...viewTargets.pluginQuestion, input: pluginQuestion.input, expanded, revealed: !revealPending,
-				available: customViewReader.current?.().available ?? false, draft: pluginDraft };
+			if (pluginQuestion && pluginDraft && viewTargets.pluginQuestion) {
+				const common = { ...viewTargets.pluginQuestion, expanded, revealed: !revealPending, available: customViewReader.current?.().available ?? false, draft: pluginDraft };
+				return pluginQuestion.protocolVersion === 3 ? { ...common, type: "selected-plugin-question-answer", input: pluginQuestion.input } : { ...common, input: pluginQuestion.input };
+			}
 			if (unreadablePlugin) return { type: "unavailable", ...(unavailableOccurrence ? { occurrence: unavailableOccurrence } : {}), expanded, revealed: !revealPending };
 			if (pending) {
 				const state = nativeViewReader.current?.();
@@ -485,8 +489,10 @@ export function DockOverlay({
 				return target && state ? { ...target, expanded, revealed: !revealPending, available: true, draft: { ...state.draft, readingThinking } }
 					: { type: "unavailable", occurrence: { messageId: pending.messageId, contentIndex: pending.contentIndex, toolCallId: pending.toolCallId, toolName: pending.tool }, expanded, revealed: !revealPending };
 			}
-			if (pluginPractice && viewTargets.pluginProblem) return { ...viewTargets.pluginProblem, input: pluginPractice.snapshot.input, expanded,
-				available: customViewReader.current?.().available ?? false, draft: pluginPractice.draft };
+			if (pluginPractice && viewTargets.pluginProblem) {
+				const common = { ...viewTargets.pluginProblem, expanded, available: customViewReader.current?.().available ?? false, draft: pluginPractice.draft };
+				return pluginPractice.snapshot.protocolVersion === 2 ? { ...common, type: "selected-plugin-problem-submission", input: pluginPractice.snapshot.input } : { ...common, input: pluginPractice.snapshot.input };
+			}
 			if (practice && viewTargets.thinking) return { ...viewTargets.thinking, expanded, draft: { thinking: practiceViewReader.current?.() ?? "" } };
 			return viewTargets.text;
 		};
@@ -746,29 +752,11 @@ export function DockOverlay({
 	// reading-thinking field opens from INSIDE when the check is closed;
 	// a focused button activates natively) — this listener claims only
 	// the dead case: plain focus with Enter doing nothing.
-	useEffect(() => {
-		if ((!pending && !pluginQuestion && !unreadablePlugin) || expanded) return;
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key !== "Enter" || e.altKey || e.defaultPrevented || rightPanelOrigin(e.target) || pluginQuestionKeySuppressed(e) || composingQuestionKey(e) || !isInteractionScopeEligible(blockRef.current, controller)) return;
-			if (e.shiftKey && !e.metaKey && !e.ctrlKey) return;
-			const t = e.target as HTMLElement | null;
-			if (
-				t &&
-				((t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range") ||
-				t.tagName === "TEXTAREA" ||
-				t.isContentEditable ||
-				t.closest("button") ||
-				transcriptSummaryKeepsNativeEnter(t) || toolPayloadOwnsEnter(t))
-			)
-				return;
-			e.preventDefault();
-			void finishDictation().then(() => {
-				expandAndRevealRef.current();
-			}, () => {});
-		};
-		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [pending, pluginQuestion, unreadablePlugin, expanded, controller]);
+	useEnterSubmits(() => {
+		void finishDictation().then(() => {
+			expandAndRevealRef.current();
+		}, () => {});
+	}, blockRef, { rank: "open", modified: true, enabled: (!!pending || !!pluginQuestion || unreadablePlugin) && !expanded });
 
 	useEffect(() => {
 		const el = scrollRef.current;
@@ -919,7 +907,7 @@ export function DockOverlay({
 							className={mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}
 						>
 							{pluginQuestion && pluginDraft ? (
-								<PluginQuestionDockContent viewReader={customViewReader} widthPreference={widthPreference} registration={questionRegistration} snapshot={pluginQuestion} chatId={chatId} draft={pluginDraft} expanded={expanded} reveal={revealPending} onExpand={expandAndReveal} ready={pluginReady} available={pluginAvailable} reconciliation={reconciliation} readingRef={readingInputRef} onMicAvailable={onPluginMicAvailable} send={onPluginSend} dismiss={onPluginDismiss} prepareSubmission={onPreparePluginQuestion} />
+								<PluginQuestionDockContent viewReader={customViewReader} widthPreference={widthPreference} registration={questionRegistration} snapshot={pluginQuestion} chatId={chatId} draft={pluginDraft} expanded={expanded} reveal={revealPending} onExpand={expandAndReveal} ready={pluginReady} available={pluginAvailable} dismissOnly={pluginDismissOnly} readOnly={pluginReadOnly} reconciliation={reconciliation} readingRef={readingInputRef} onMicAvailable={onPluginMicAvailable} send={onPluginSend} dismiss={onPluginDismiss} prepareSubmission={onPreparePluginQuestion} />
 							) : unreadablePlugin ? (
 								<div className="px-4 py-3">
 									{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
@@ -939,7 +927,7 @@ export function DockOverlay({
 									onPrepareSubmission={onPrepareBuiltin}
 									imageDraft={answerImageDraft}
 									hasPendingInput={onBuiltinPendingInput}
-									preparing={preparing}
+									preparing={preparing || pluginReadOnly}
 									initialDraft={initialQuestionDraft}
 									onSaveDraft={onSaveQuestionDraft}
 									workingRef={workingRef}
@@ -965,7 +953,7 @@ export function DockOverlay({
 									onSubmit={onSubmitThinking}
 									onPrepareSubmission={onPrepareThinking}
 									hasPendingInput={pendingThinkingInput}
-									preparing={preparing}
+									preparing={preparing || pluginReadOnly}
 									onEscape={dictationCancel}
 									compactionRunning={compactionRunning}
 									examMode={examShieldActive}

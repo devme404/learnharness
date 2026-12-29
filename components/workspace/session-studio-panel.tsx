@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import {
 	derivedNodeStatus,
 	derivePlanStatuses,
+	type ChatKind,
 	type LhViewMessage,
 	type PlanBlockData,
 	type PlanTree,
@@ -35,7 +36,7 @@ export interface SessionStudioPanelProps {
 	onTabChange: (tab: StudioTab) => void;
 	onClose: () => void;
 	chatId: string;
-	sessionKind?: "teach" | "practice" | "free_explore" | "code_defense";
+	sessionKind?: ChatKind;
 	sidecarKind: "free_explore" | "code_defense" | null;
 	planTree: PlanTree | null;
 	messages: ReadonlyArray<LhViewMessage>;

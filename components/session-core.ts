@@ -28,6 +28,7 @@ import {
 	newNextMessage,
 	newProblemDismissalUndoneMarker,
 	newProblemDismissedMarker,
+	newSelectedPracticeDismissedMarker,
 	newThinkingMessage,
 	newUserMessage,
 	projectView,
@@ -47,14 +48,18 @@ import {
 } from "../src/core";
 
 import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } from "../src/core/index.ts";
-import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQuestionAnswerState, type PluginQuestionSnapshot, type PluginQuestionOccurrence } from "../src/core/index.ts";
+import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQuestionAnswerState, type PluginSavedQuestionSnapshot, type PluginQuestionOccurrence } from "../src/core/index.ts";
 
-import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
+import type { PluginSavedProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
 import { ClipboardImageDraft } from "./clipboard-images";
 import { bindStoredReadContents } from "./stored-read-images";
+import { sessionKindRefusal, type SessionKindAdmission } from "./session-kind-admission";
 import { hasUnchangedTranscriptPrefix, isPlayableDemoSteer, keepAssistantTranscriptMounts } from "./transcript-entry-identity";
 
 type NativeQuestionDraft = QuestionDraft & { clipboard?: ClipboardImageDraft };
+class SessionKindUnavailableError extends Error {
+	constructor(reason: string, readonly refused?: (reason: string) => void) { super(reason); }
+}
 
 export interface PluginProblemAvailability { problemId: string; status: "available" | "unavailable" }
 export interface PluginProblemDraft { submission: PluginProblemSubmissionState; thinking: string }
@@ -303,6 +308,8 @@ export function visibleQueuedSteers(
 export interface SessionModelOptions extends SessionModelDeps {
 	chatId: string;
 	initialMessages: LhMessage[];
+	pluginRecordBoundPractice?: boolean;
+	kindAdmission?: SessionKindAdmission;
 	/** Retained, memory-only server failure when reopening a session. */
 	initialError?: string;
 	/** Fires on every state change (the hook re-renders). */
@@ -320,6 +327,8 @@ export class SessionModel {
 	private steerQueueValue: SteerQueueItem[] = [];
 	private readonly pollMs: number;
 	private readonly waitMaxMs: number;
+	private readonly pluginRecordBoundPractice: boolean;
+	private readonly kindAdmission?: SessionKindAdmission;
 	private onReattachSettled?: () => void;
 	/** The hook's re-render trigger (set by the adapter). */
 	onChange?: () => void;
@@ -387,6 +396,8 @@ export class SessionModel {
 
 	constructor(opts: SessionModelOptions) {
 		this.chatId = opts.chatId;
+		this.pluginRecordBoundPractice = opts.pluginRecordBoundPractice ?? false;
+		this.kindAdmission = opts.kindAdmission;
 		this.base = copyImmutableData(opts.initialMessages);
 		this.tail = copyImmutableData(this.tail);
 		if (pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) { this.reconciliationValue = "syncing"; this.readyRef = false; }
@@ -432,7 +443,7 @@ export class SessionModel {
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
 				? { message: latest.errorMessage ?? "An error occurred." }
 				: null;
-		const view = projectView(messages, live);
+		const view = projectView(messages, live, this.pluginRecordBoundPractice);
 		bindStoredReadContents(view, this.base);
 		const activeMessage = live && this.streamingMessageId !== null
 			? this.tail.findLast(m => m.id === this.streamingMessageId) : undefined;
@@ -594,13 +605,13 @@ export class SessionModel {
 		return task;
 	}
 
-	pluginProblemDraft(snapshot: PluginProblemSnapshot): PluginProblemDraft {
+	pluginProblemDraft(snapshot: PluginSavedProblemSnapshot): PluginProblemDraft {
 		let draft = this.pluginProblemDrafts.get(snapshot.problemId);
 		if (!draft) { draft = { submission: { status: "empty" }, thinking: "" }; this.pluginProblemDrafts.set(snapshot.problemId, draft); }
 		return draft;
 	}
 
-	pluginQuestionDraft(snapshot: PluginQuestionSnapshot): PluginQuestionDraft {
+	pluginQuestionDraft(snapshot: PluginSavedQuestionSnapshot): PluginQuestionDraft {
 		const key = pluginQuestionOccurrenceKey(snapshot.occurrence);
 		let draft = this.pluginQuestionDrafts.get(key);
 		if (!draft) { draft = { answer: { status: "empty" }, thinking: "", readingThinking: "" }; this.pluginQuestionDrafts.set(key, draft); }
@@ -636,9 +647,21 @@ export class SessionModel {
 			signal,
 		};
 		const post = async () => {
+			const blocked = this.kindAdmission?.readOnlyReason();
+			if (blocked != null) throw new SessionKindUnavailableError(blocked);
 			onPostPending?.(true);
-			try { return await this.fetch("/api/chat", init); }
-			finally { onPostPending?.(false); }
+			try {
+				const refused = this.kindAdmission?.beginPost();
+				const response = await this.fetch("/api/chat", init);
+				if (refused && response.status === 409) {
+					const reason = await sessionKindRefusal(response);
+					if (reason !== null) {
+						await response.body?.cancel().catch(() => {});
+						throw new SessionKindUnavailableError(reason, refused);
+					}
+				}
+				return response;
+			} finally { onPostPending?.(false); }
 		};
 		let response = await post();
 		if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") return response;
@@ -947,7 +970,7 @@ export class SessionModel {
 		const settleDelivery = () => { if (!deliverySettled) { deliverySettled = true; onDeliverySettled?.(); } };
 		const refused = () => { settleDelivery(); return false; };
 		const recovering = this.statusValue === "error";
-		if (this.reconciliationValue !== "ready" || (!this.readyRef && !recovering)) return refused();
+		if (this.kindAdmission?.readOnlyReason() != null || this.reconciliationValue !== "ready" || (!this.readyRef && !recovering)) return refused();
 		const pluginPending = pendingPluginQuestionOf(this.base);
 		if (!pluginPending && pluginQuestionCallsOf(this.base).some(call => call.status === "unreadable")) return refused();
 		if (pluginPending) {
@@ -1098,6 +1121,20 @@ export class SessionModel {
 		} catch (err) {
 			settleDelivery();
 			if (imageBearing && !accepted) this.retireImagePreview(controller);
+			if (err instanceof SessionKindUnavailableError) {
+				// This input was not accepted. Remove only its own preview, even
+				// if the view detached, and leave the learner's draft intact.
+				const ids = new Set(optimistic.map(m => m.id));
+				this.mutate(() => {
+					this.tail = this.tail.filter(m => !ids.has(m.id));
+					for (const id of ids) this.unconfirmedAnswers.delete(id);
+				});
+				// Refusal is not a failed model turn. Release readiness before
+				// the page resolves it and rechecks any owed continuation.
+				if (this.consumeAbort === controller) this.setStatus("ready");
+				err.refused?.(err.message);
+				return false;
+			}
 			const failedOpening = input.type === "text" && onAccepted !== undefined && !accepted;
 			if (failedOpening) {
 				// The POST outlives stop(), including StrictMode's cleanup. Remove
@@ -1149,7 +1186,7 @@ export class SessionModel {
 		let deliverySettled = false;
 		const settleDelivery = () => { if (!deliverySettled) { deliverySettled = true; onDeliverySettled?.(); } };
 		const t = text.trim();
-		if (!t && !images?.length) { settleDelivery(); return false; }
+		if (this.kindAdmission?.readOnlyReason() != null || (!t && !images?.length)) { settleDelivery(); return false; }
 		this.invalidateCanonicalReads();
 		const id = `steer_${localId()}`;
 		this.steerQueueValue = [...this.steerQueueValue, { id, text: t }];
@@ -1223,31 +1260,37 @@ export class SessionModel {
 	 *  thinking turn is streaming (the skip aborts it): the route parks the
 	 *  dismissal and the settle applies it, so the optimistic marker remains
 	 *  the honest local preview. Plugin problems keep their existing gate. */
-	async dismissProblem(problemCallId: string): Promise<void> {
+	async dismissProblem(problemCallId: string, selected?: { problemId: string; occurrence: PluginQuestionOccurrence }): Promise<void> {
 		if (this.pendingProblemUndo) await this.pendingProblemUndo;
 		const active = activeProblemOf(this.nativeHistory());
 		const ownTurn = (this.statusValue === "submitted" || this.statusValue === "streaming") && this.reconciliationValue === "ready";
-		if (!this.readyRef && !(ownTurn && active && !active.pluginProblem)) return;
+		if (!this.readyRef && !(ownTurn && !selected && active && !active.pluginProblem)) return;
 		this.invalidateCanonicalReads();
+		const marker = selected ? newSelectedPracticeDismissedMarker(selected.problemId, selected.occurrence) : newProblemDismissedMarker(problemCallId);
+		const optimisticId = localId();
 		this.mutate(() => {
-			this.tail = [...this.tail, { ...newProblemDismissedMarker(problemCallId), id: localId() }];
+			this.tail = [...this.tail, { ...marker, id: optimisticId }];
 		});
 		const pending = (async () => {
 			try {
 				const res = await this.fetch(`/api/chats/${this.chatId}/dismiss`, {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ input: { type: "dismiss-problem", problemCallId } }),
+					body: JSON.stringify({ input: { type: "dismiss-problem", problemCallId, ...(selected ? { selected } : {}) } }),
 				});
 				if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
 				this.invalidateCanonicalReads();
 			} catch (err) {
+				if (selected) this.mutate(() => { this.tail = this.tail.filter(message => message.id !== optimisticId); });
 				this.setError((err as Error).message);
 			}
 		})();
 		this.pendingProblemDismissal = { problemCallId, promise: pending };
 		try {
 			await pending;
+		} catch (err) {
+			if (selected) this.mutate(() => { this.tail = this.tail.filter(message => message.id !== optimisticId); });
+			this.setError((err as Error).message);
 		} finally {
 			if (this.pendingProblemDismissal?.promise === pending) this.pendingProblemDismissal = null;
 		}

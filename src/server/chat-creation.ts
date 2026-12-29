@@ -1,6 +1,7 @@
 import {
   chainsForSelection,
   formatChainLine,
+  isPluginSessionKindId,
   newGraphContextMessage,
   prepareSessionCreation,
   resolveChatCreationSettings,
@@ -15,6 +16,7 @@ export interface ChatCreationResult {
 import { getGraph } from "../core/graph.ts";
 import { MaterialError, resolveMaterialSelection } from "./course-materials.ts";
 import { createChat, titleFromPrompt } from "./chats.ts";
+import { createBoundPluginSession } from "./session-kinds.ts";
 import { stores } from "./stores.ts";
 import { readSettings as readSettingsRecord } from "../store/settings.ts";
 
@@ -35,14 +37,26 @@ export async function createChatFromBody(
   const title = typeof body.title === "string" ? body.title : "";
   // Non-teach sessions (practice, code_defense, free_explore) mark the
   // record — routed to their dedicated agents from turn 1, no extraction.
-  const ALLOWED_NON_TEACH_KINDS: ReadonlySet<ChatKind> = new Set([
+  const ALLOWED_NON_TEACH_KINDS: ReadonlySet<string> = new Set([
     "practice",
     "code_defense",
     "free_explore",
   ]);
+  const isPluginKind = typeof body.kind === "string" && isPluginSessionKindId(body.kind);
+  const sessionUnavailable = (): ChatCreationResult => ({
+    status: 400,
+    body: { error: "Unknown or unavailable session kind", code: "session-kind-unavailable" },
+  });
+  if (
+    body.kind !== undefined &&
+    body.kind !== "teach" &&
+    (typeof body.kind !== "string" || (!ALLOWED_NON_TEACH_KINDS.has(body.kind) && !isPluginKind))
+  ) {
+    return sessionUnavailable();
+  }
   const kind =
     typeof body.kind === "string" &&
-    ALLOWED_NON_TEACH_KINDS.has(body.kind as ChatKind)
+    (ALLOWED_NON_TEACH_KINDS.has(body.kind) || isPluginKind)
       ? (body.kind as ChatKind)
       : undefined;
 
@@ -203,12 +217,21 @@ export async function createChatFromBody(
     };
   }
 
-  const chat = createChat(
-    titleFromPrompt(title || "Untitled session"),
-    kind,
-    prepared.learningContext,
-    options.activityRef,
-  );
+  const chatTitle = titleFromPrompt(title || "Untitled session");
+  let chat;
+  if (isPluginKind && kind) {
+    chat = await createBoundPluginSession(kind as `${string}:${string}`, (pluginKind, binding) =>
+      stores.chatStore.createChat(chatTitle, pluginKind, prepared.learningContext, options.activityRef, binding),
+    );
+    if (!chat) return sessionUnavailable();
+  } else {
+    chat = createChat(
+      chatTitle,
+      kind,
+      prepared.learningContext,
+      options.activityRef,
+    );
+  }
   // PER-SESSION MODELS (owner, 2026-09-28; teacher/examiner split):
   // a session owns its model + thinking level from birth — teaching
   // chats stamp the optional teacher pin (fallback Strong) and native

@@ -32,12 +32,12 @@ import { allocateQuestionType, QUESTION_TYPE_CATALOG } from "../core/assessment/
 import { createInitialDerivedNodeState, replayEpistemicState } from "../core/epistemic/replay.ts";
 import { upgradeLegacyGraphNode } from "../core/hypergraph/projection.ts";
 import { collectRetiredNodeIds, resolveTombstoneChain } from "../core/hypergraph/tombstones.ts";
-import { type ResolvedSessionScope, type ToolScope, toolScopeFromResolved } from "../core/session-scope.ts";
+import { type ResolvedSessionScope, type ToolScope, resolveSessionScope, toolScopeFromResolved } from "../core/session-scope.ts";
 import { createCodeDefenseAgent, createFreeExploreAgent, type AgentBuildOptions, type AgentKind } from "../agent/teacher-agent.ts";
 import type { SidecarToolContext } from "../agent/tools.ts";
 import type { PiEngine } from "../agent/models.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
-import { activeLockRegistry, stores } from "./stores.ts";
+import { activeLockRegistry, effectiveSettings, stores } from "./stores.ts";
 import {
 	buildDynamicScopeNote,
 	checkChatMaterial,
@@ -628,7 +628,9 @@ export function compactionCapacityOptions(
 		configuredThresholdTokens,
 		contextWindowTokens: capacityWindow,
 		reserveTokens,
-		scopeNote: buildDynamicScopeNote(record, resolveChatScope(record), { includeHelper: false }),
+		scopeNote: effectiveSettings().graph.enabled
+			? buildDynamicScopeNote(record, resolveChatScope(record), { includeHelper: false })
+			: undefined,
 	};
 }
 
@@ -667,7 +669,9 @@ export async function resolveTurnScope(record: ChatRecord): Promise<{
 	toolScope: ToolScope;
 	narrowScope: boolean;
 }> {
-	const resolvedScope = await resolveActiveChatScope(record);
+	const resolvedScope = !effectiveSettings().graph.enabled && !record.learningContext
+		? resolveSessionScope({ record, graph: { nodes: [], chains: [] }, curriculum: { courses: [], chapters: [] }, tombstones: [] })
+		: await resolveActiveChatScope(record);
 	const toolScope = toolScopeFromResolved(resolvedScope);
 	const narrowScope = resolvedScope.status === "restricted" || resolvedScope.source === "material";
 	return { resolvedScope, toolScope, narrowScope };

@@ -17,6 +17,7 @@ import type {
 	LearningContext,
 } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
+import { hasNoBoundRecord } from "../core/session-kinds.ts";
 import type { StoredChatRecord, StoredSideChatThread } from "../core/antigravity-resume.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
@@ -191,7 +192,7 @@ function buildChatSummary(id: string, record: StoredChatRecord): ChatSummary | n
 		console.error(`[chat ${id}] expected updatedAt to be a string — skipping summary`);
 		return null;
 	}
-	const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, antigravityResume: _antigravityResume, ...summary } = record;
+	const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, sessionKindBinding: _sessionKindBinding, antigravityResume: _antigravityResume, hasRecord: _hasRecord, ...summary } = record as StoredChatRecord & { hasRecord?: unknown };
 	return {
 		// turns and extractions stay out of the list payload (list =
 		// summaries; usage aggregates ride the full record, the picker
@@ -199,6 +200,7 @@ function buildChatSummary(id: string, record: StoredChatRecord): ChatSummary | n
 		...summary,
 		// Normalized kind: absent record field reads as teach.
 		kind: summary.kind ?? "teach",
+		...(hasNoBoundRecord(record) ? { hasRecord: false as const } : {}),
 		messageCount: messages.length,
 		// Record-derived status for the session picker: phase from the
 		// transcript's explicit events (probe_done concluded / verdict

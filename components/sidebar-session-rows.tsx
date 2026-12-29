@@ -6,7 +6,9 @@ import { BrailleSpinner } from "@/components/braille-spinner";
 import { useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { SIDEBAR_COMPACT_ROW, sidebarNameFont, sidebarRowBox } from "@/components/sidebar-folders";
 import { cn } from "@/lib/utils";
-import type { ChatListItem } from "@/src/core";
+import { isPluginSessionKindId, type ChatListItem } from "@/src/core";
+import type { CatalogSessionKind } from "@/components/session-kind-catalog";
+import { SessionKindIcon } from "@/components/session-kind-icon";
 
 /**
  * The row's status indicator (owner, minimal-color round): the braille
@@ -51,13 +53,13 @@ export function timeAgo(iso: string, now = new Date()): string {
  *  typography round 5): it informed no decision — clutter. messageCount
  *  still rides the API payload, so this is a one-line flip back if it's
  *  ever wanted. */
-function sessionMeta(chat: ChatListItem): string {
+function sessionMeta(chat: ChatListItem, kind?: CatalogSessionKind): string {
 	if (chat.compacting) return `Compacting context · ${timeAgo(chat.updatedAt)}`;
 	if (chat.busy) return "Working…";
 	// Finished sessions say so — a completion is a real resting state.
 	if (chat.completedAt) return `Completed · ${timeAgo(chat.completedAt)}`;
 	if (chat.pendingQuestion) return `Waiting for input · ${timeAgo(chat.updatedAt)}`;
-	if ((chat.kind ?? "teach") === "practice" && chat.pendingProblem) {
+	if (((chat.kind ?? "teach") === "practice" || kind?.shape === "practice") && chat.pendingProblem) {
 		return `Problem waiting · ${timeAgo(chat.updatedAt)}`;
 	}
 	return timeAgo(chat.updatedAt);
@@ -77,6 +79,7 @@ function sessionMetaClass(chat: ChatListItem): string {
  */
 export function SessionRow({
 	chat,
+	kind,
 	active,
 	onOpen,
 	kbdSelected = false,
@@ -85,6 +88,7 @@ export function SessionRow({
 	compact = false,
 }: {
 	chat: ChatListItem;
+	kind?: CatalogSessionKind;
 	compact?: boolean;
 	active: boolean;
 	onOpen: () => void;
@@ -122,7 +126,7 @@ export function SessionRow({
 			<SessionStatus busy={chat.busy || chat.compacting} />
 			<span className="min-w-0 flex-1">
 				<span className={cn("block truncate", sidebarNameFont(compact))}>{chat.title}</span>
-				{!compact && <span className={cn("block text-xs", sessionMetaClass(chat))}>{sessionMeta(chat)}</span>}
+				{!compact && <span className={cn("block text-xs", sessionMetaClass(chat))}>{sessionMeta(chat, kind)}</span>}
 			</span>
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
 			    was left of the name; right-aligned keeps the titles flush with
@@ -138,6 +142,13 @@ export function SessionRow({
 			)}
 			{chat.kind === "free_explore" && (
 				<CompassIcon className="size-3.5 shrink-0 text-ink-tertiary" aria-label="Free explore session" />
+			)}
+			{!chat.completedAt && isPluginSessionKindId(chat.kind) && (
+				<SessionKindIcon
+					icon={kind?.icon}
+					label={kind ? `${kind.label} session` : "Plugin session (plugin unavailable)"}
+					className="size-3.5 shrink-0 text-ink-tertiary"
+				/>
 			)}
 		</button>
 	);

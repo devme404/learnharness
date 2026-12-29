@@ -461,7 +461,7 @@ export function buildCompactionPrompt(input: {
 	/** The plan tree rendered (planTreeToText) or null. */
 	planTreeText: string | null;
 	/** The session kind (wording: tutor vs practice agent). */
-	kind: "teach" | "practice" | "probe";
+	kind: import("./session-kinds.ts").ConversationPhase | "probe";
 	/** Fixed session scope (goal/allowed material/nodes/return rules) that
 	 *  must survive the cut even if recent messages do not mention it. */
 	scopeNote?: string;

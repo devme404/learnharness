@@ -37,6 +37,7 @@ import {
 	toolQuestionKind,
 	type AutoCompletedChapterInfo,
 	type ChapterProgress,
+	type ChatKind,
 	type ChatSettings,
 	type DiagnosticBatchContext,
 	type LearningContext,
@@ -149,7 +150,7 @@ export function useDtudySessionLifecycle({
 	callbacks,
 }: {
 	chatId: string;
-	kind: "teach" | "practice" | "free_explore" | "code_defense";
+	kind: ChatKind;
 	messages: ReadonlyArray<LhViewMessage>;
 	nativeMessages: readonly LhMessage[];
 	status: string;
@@ -604,7 +605,7 @@ export function useDtudySidecar({
 	messages,
 }: {
 	chatId: string;
-	kind: "teach" | "practice" | "free_explore" | "code_defense";
+	kind: ChatKind;
 	titleText: string;
 	messages: ReadonlyArray<LhViewMessage>;
 }) {
@@ -687,7 +688,7 @@ export function useDtudyWorkspace({
 	hasPlan: boolean;
 	planTree: PlanTree | null;
 	sidecarKind: "free_explore" | "code_defense" | null;
-	kind: "teach" | "practice" | "free_explore" | "code_defense";
+	kind: ChatKind;
 	sidecarCandidates: ReadonlyArray<SidecarPromoteCandidate>;
 }) {
 	const [diffOpen, setDiffOpen] = useState(() => Boolean(codeDefenseContext));
@@ -758,7 +759,7 @@ export function DtudyStudioPanel({
 	sidecar: DtudySidecarState;
 	lifecycle: DtudySessionLifecycleState;
 	chatId: string;
-	kind: "teach" | "practice" | "free_explore" | "code_defense";
+	kind: ChatKind;
 	planTree: PlanTree | null;
 	messages: ReadonlyArray<LhViewMessage>;
 	completed: boolean;
@@ -800,7 +801,7 @@ export function DtudySidecarSlots({
 }: {
 	sidecar: DtudySidecarState;
 	chatId: string;
-	kind: "teach" | "practice" | "free_explore" | "code_defense";
+	kind: ChatKind;
 	busy: boolean;
 	hasMessages: boolean;
 	studioOpen: boolean;
@@ -1109,7 +1110,7 @@ export function DtudyFinishSessionDialog({
 	lifecycle: DtudySessionLifecycleState;
 	workspace: DtudyWorkspaceState;
 	chatId: string;
-	kind: "teach" | "practice" | "free_explore" | "code_defense";
+	kind: ChatKind;
 	learningContext?: LearningContext;
 	sidecarCandidateCount: number;
 }) {
@@ -1339,7 +1340,7 @@ export function useDtudySkippedAnswerRecovery({
 	malformedQuestionsCount,
 	nativeMessages,
 }: {
-	kind: "teach" | "practice" | "free_explore" | "code_defense";
+	kind: ChatKind;
 	scopeRestricted: boolean;
 	examActive: boolean;
 	examShieldActive: boolean;

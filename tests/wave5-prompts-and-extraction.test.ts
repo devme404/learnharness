@@ -183,6 +183,7 @@ describe("extraction pipeline: legacy and English-first structured propositions"
 		const pipeline = createExtractionPipeline({
 			chatStore: stores.chatStore,
 			graphStore: stores.graphStore,
+			coverage: stores.coverage,
 			extractor: fauxEngine([
 				(context) => {
 					const system = context.messages.find((m) => m.role === "system");
@@ -256,6 +257,7 @@ describe("extraction pipeline: legacy and English-first structured propositions"
 		const pipeline = createExtractionPipeline({
 			chatStore: stores.chatStore,
 			graphStore: stores.graphStore,
+			coverage: stores.coverage,
 			extractor: submitModel("submit_findings", {
 				propositions: [
 					{
@@ -343,6 +345,7 @@ describe("extraction pipeline: legacy and English-first structured propositions"
 		const pipeline = createExtractionPipeline({
 			chatStore: stores.chatStore,
 			graphStore: stores.graphStore,
+			coverage: stores.coverage,
 			extractor: submitModel("submit_findings", {
 				propositions: [
 					{
@@ -469,6 +472,7 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 		const pipeline = createExtractionPipeline({
 			chatStore: stores.chatStore,
 			graphStore: stores.graphStore,
+			coverage: stores.coverage,
 			extractor: submitModel("submit_findings", {
 				propositions: [
 					{
@@ -512,6 +516,7 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 		const pipeline = createExtractionPipeline({
 			chatStore: stores.chatStore,
 			graphStore: stores.graphStore,
+			coverage: stores.coverage,
 			extractor: submitModel("submit_findings", {
 				propositions: [
 					{
@@ -573,6 +578,7 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 		const pipeline = createExtractionPipeline({
 			chatStore: stores.chatStore,
 			graphStore: stores.graphStore,
+			coverage: stores.coverage,
 			derivedIndex: mockDerivedIndex,
 			extractor: submitModel("submit_findings", {
 				propositions: [
@@ -605,6 +611,7 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 		const pipeline = createExtractionPipeline({
 			chatStore: stores.chatStore,
 			graphStore: stores.graphStore,
+			coverage: stores.coverage,
 			extractor: submitModel("submit_findings", {
 				propositions: [
 					{
@@ -667,6 +674,7 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 		const pipeline = createExtractionPipeline({
 			chatStore: stores.chatStore,
 			graphStore: stores.graphStore,
+			coverage: stores.coverage,
 			derivedIndex: mockDerivedIndex,
 			extractor: submitModel("submit_findings", {
 				propositions: [

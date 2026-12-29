@@ -1,11 +1,4 @@
-/**
- * Phase presentation render tests — the in-session face (components/
- * phase-divider.tsx), monochrome since the minimal-color round: the header
- * chip (label + the braille spinner in the old dot slot while a turn is in
- * flight) and the dotted transcript boundary rules. Same tsx classic-JSX
- * shim as render-cards.test.tsx. (Replaces the old part-level PlanDivider
- * tests.)
- */
+/** Phase divider render tests. Same tsx classic-JSX shim as render-cards.test.tsx. */
 import React from "react";
 (globalThis as Record<string, unknown>).React = React;
 
@@ -57,7 +50,6 @@ describe("PhaseStepper (header)", () => {
 		for (const label of ["Probing", "Planning", "Teaching"]) assert.ok(html.includes(label), label);
 	});
 });
-
 describe("PhaseDivider (transcript boundary)", () => {
 	it("the plan seam: monochrome dotted rules + node count", () => {
 		const html = renderToStaticMarkup(<PhaseDivider phase="plan" nodeCount={3} />);

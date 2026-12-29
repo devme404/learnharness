@@ -12,6 +12,7 @@ import { usePathname } from "next/navigation";
 import { PanelLeftCloseIcon } from "lucide-react";
 import { LhMark } from "@/components/lh-mark";
 import { DeepLinkBridge } from "@/components/deep-link-bridge";
+import { keepShortcutsAcrossLaunches } from "@/components/saved-shortcuts";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import { CommandPalette } from "@/components/workspace/command-palette";
 import { SettingsDialogProvider } from "@/components/settings/settings-dialog.tsx";
@@ -39,6 +40,9 @@ export { SessionRow, RenameRow, timeAgo } from "@/components/sidebar-session-row
 
 /** Mirrors electron/main.cjs and sidebar-context (upstream right-panel uses it). */
 export const SIDEBAR_AUTOCLOSE = 928;
+
+// At module scope, so saved shortcuts are in place before anything takes a key.
+if (typeof window !== "undefined") keepShortcutsAcrossLaunches(window);
 
 export function AppSidebar() {
 	const { open, toggle } = useSidebar();

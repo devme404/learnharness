@@ -199,12 +199,13 @@ describe("S1/S2 session isolation flow", () => {
     const gate = { problemActive: false };
     const scopedNodes = scopeA.targetNodes.map((n) => ({ id: n.id, name: n.name }));
     const badTarget = admitPracticeProblem(gate, { target: ["n_b_only"] }, () => scopedNodes);
-    assert.ok(badTarget && (badTarget as { isError?: boolean }).isError === true);
+    assert.ok("error" in badTarget && badTarget.error.isError === true);
     assert.equal(gate.problemActive, false);
     const badChain = admitPracticeProblem(gate, { target: ["n_shared"], targetChainId: "arg_a_shared" }, () => [{ id: "n_shared", name: "SHARED_X" }], "problem", () => [{ id: "arg_a_shared", premises: ["n_a_only"], conclusion: "n_shared" }]);
-    assert.ok(badChain && (badChain as { isError?: boolean }).isError === true);
+    assert.ok("error" in badChain && badChain.error.isError === true);
     assert.equal(gate.problemActive, false);
-    assert.equal(admitPracticeProblem(gate, { target: ["n_shared"] }, () => scopedNodes), undefined);
+    const okTarget = admitPracticeProblem(gate, { target: ["n_shared"] }, () => scopedNodes);
+    assert.ok(!("error" in okTarget));
     assert.equal(gate.problemActive, true);
 
     // Material session has no generic file/job/graph tools in its registry.
@@ -239,7 +240,7 @@ describe("S1/S2 session isolation flow", () => {
       idA,
       findings,
       { links: [{ id: "p1", linkTo: "n_b_only" }] },
-      { chatStore: stores.chatStore, graphStore: stores.graphStore },
+      { chatStore: stores.chatStore, graphStore: stores.graphStore, coverage: stores.coverage },
       { foldedAt: new Date().toISOString(), scope: { allowedNodeIds: new Set(["n_a_only", "n_shared"]), courseIds: ["course_a"] } },
     );
     assert.equal(stats.nodes, 1);

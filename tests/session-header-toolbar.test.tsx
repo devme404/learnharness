@@ -62,10 +62,11 @@ function header(overrides: Partial<HeaderProps> = {}) {
 
 const surfaceTarget = Object.freeze({}) as PluginSurfaceTarget;
 const sessionContext = createPluginSessionActionContext(
-	{ placement: "top-bar", surface: "session", sessionId: "c_lifecycle", kind: "teaching", surfaceTarget },
+	{ placement: "top-bar", surface: "session", sessionId: "c_lifecycle", kind: "teaching", sessionKindId: "teach", surfaceTarget },
 	() => ({
 		sessionId: "c_lifecycle",
 		kind: "teaching",
+		sessionKindId: "teach",
 		title: "Chain rule",
 		messages: [],
 		transcript: [],
@@ -81,6 +82,7 @@ const sessionContext = createPluginSessionActionContext(
 			type: "text",
 			sessionId: "c_lifecycle",
 			sessionKind: "teaching",
+			sessionKindId: "teach",
 			surfaceTarget,
 			channels: ["content"],
 		},

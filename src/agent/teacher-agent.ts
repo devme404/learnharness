@@ -1,7 +1,7 @@
 import { createAppAgent } from "./app-agent.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import type { AcpFrontendOptions } from "./antigravity/acp-agent.ts";
-import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import type { AfterToolCallContext, AgentEvent, AgentMessage, AgentTool, BeforeToolCallContext } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import {
@@ -15,17 +15,22 @@ import {
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
-import { effectivePromptSegments, SAVED_SESSION_EVIDENCE_SEGMENT } from "./prompt-segments.ts";
+import { effectivePromptSegments, referencedPromptTexts, SAVED_SESSION_EVIDENCE_SEGMENT } from "./prompt-segments.ts";
 import {
 	askUserQuestionTool,
+	createFreeTools,
 	createProberTools,
+	type FreeToolContext,
 	createTeacherTools,
 	type ProbeDoneContext,
 	type ProberToolContext,
 	type TeacherToolContext,
 } from "./tools.ts";
 import { practiceTools, createPracticeGate, type PracticeGate, type PracticeToolContext } from "./tools/practice.ts";
-import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePluginProblemContribution } from "./plugin-problem-tools.ts";
+import { pluginProblemTools, pluginConcludeTools, isPluginProblemPoseAcknowledgment, type NativePluginProblemContribution, type NativePluginConcludeContribution } from "./plugin-problem-tools.ts";
+import { SelectedPracticeLedger } from "./selected-practice.ts";
+import type { PluginSelectedProblemSnapshot } from "../core/plugin-problems.ts";
+import { PracticeTargetLedger, type PracticeTargetSource } from "./practice-targets.ts";
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
 import { sendToUserApplies, sendToUserTool } from "./tools/send-to-user.ts";
 import { createQuerySessionsTool } from "./tools/query-sessions.ts";
@@ -35,10 +40,12 @@ import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE }
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
-import type { PluginToolContext } from "../core/plugins.ts";
+import type { PluginSessionKindPrompt, PluginToolContext } from "../core/plugins.ts";
+import type { ChatKind } from "../core/contracts/chat.ts";
+import { applySessionKindToolDelta, type PreparedPluginSessionKind, type SessionKindPhase } from "../core/plugin-session-kinds.ts";
 import { createMissedQuizGuard } from "./dtudy-missed-quiz-guard.ts";
 import { DTUDY_CONVERSATION_POSTLUDE, DTUDY_CONVERSATION_PRELUDE, dtudyAgentExtension, dtudyComposeInstructions, dtudyModelRole, dtudyPluginAgent, dtudyPracticeAgentOptions, dtudyPreparePrompt, dtudySidecarAgent, type DtudyAgentBuildOptions, type DtudyPracticeAgentOptions, type RequestFootprintContext, type SidecarToolContext } from "./dtudy-agent-extensions.ts";
-import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
+import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL, PRACTICE_CONCLUDE_TOOL } from "../core/native-messages.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
@@ -69,7 +76,7 @@ import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./p
 
 /** Which agent's prompt directory to compose. Practice (2026-10-04)
  *  composes ONLY its own directory — see prompt-segments.ts. */
-export type AgentKind = "prober" | "teacher" | "practice" | "code_defense" | "free_explore";
+export type AgentKind = SessionKindPhase | "code_defense" | "free_explore";
 
 /** Reserve conversation builtins even when role/mechanics/settings gates hide them.
  * New builtin names must join this catalog; actual turn tools are reserved too. */
@@ -78,6 +85,17 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	"plan_init", "list_sessions", "list_propositions",
 	...DTUDY_CONVERSATION_PRELUDE, "problem", "conclude", ...DTUDY_CONVERSATION_POSTLUDE, sendToUserTool.name,
 ] as const);
+
+const SESSION_EVIDENCE_DEFAULTS = [
+	{ name: QUERY_SESSIONS_TOOL, create: (memory: SessionMemory) => createQuerySessionsTool(memory.query) },
+	{ name: GREP_SESSIONS_TOOL, create: (memory: SessionMemory) => createGrepSessionsTool(memory.grep) },
+] as const;
+
+type PhaseToolDelta = Readonly<Record<string, boolean>>;
+
+function sessionEvidenceDefaults(phase: SessionKindPhase, enabled: boolean, delta?: PhaseToolDelta) {
+	return !enabled ? [] : delta ? applySessionKindToolDelta(SESSION_EVIDENCE_DEFAULTS, delta, phase) : SESSION_EVIDENCE_DEFAULTS;
+}
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
 // canonical place now — src/store/prompt-overrides.ts (listSourceSegments
@@ -98,6 +116,46 @@ export function composeInstructions(kind: AgentKind, switches?: Record<string, b
 		.join("\n\n---\n\n");
 }
 
+/** A string replaces the native phase fragments. An ordered recipe replaces
+ * the whole phase prompt, including the shared base and appendix. Practice
+ * composes no shared base, so its string form is the kind text followed by
+ * the practice phase's shared appendix. Free keeps only the shared base. */
+export function composeSessionKindInstructions(
+	phase: SessionKindPhase, prompt: PluginSessionKindPrompt, switches: Record<string, boolean> = {},
+	evidence?: { enabled: boolean; toolDelta?: PhaseToolDelta },
+): string {
+	// The fragment teaches both tools. Apply the same effective default-tool
+	// selection here (including for compaction's estimate) as in the registry.
+	const hasEvidencePair = sessionEvidenceDefaults(phase, evidence?.enabled === true, evidence?.toolDelta).length === SESSION_EVIDENCE_DEFAULTS.length;
+	const allowsSegment = (path: string) => hasEvidencePair || path !== SAVED_SESSION_EVIDENCE_SEGMENT;
+	let texts: string[];
+	if (typeof prompt === "string") {
+		const shared = effectivePromptSegments(phase, switches).filter((s) => s.shared && allowsSegment(s.path));
+		const textOf = (s: (typeof shared)[number]) => s.enabled ? s.overrideText! : s.sourceText;
+		const base = shared.filter((s) => s.path === "system-prompt.md").map(textOf);
+		const appendix = shared.filter((s) => s.path !== "system-prompt.md").map(textOf);
+		texts = [...base, prompt, ...appendix];
+	} else {
+		const parts = prompt.filter(part => !("segment" in part) || allowsSegment(part.segment));
+		const referenced = referencedPromptTexts(parts.flatMap((part) => "segment" in part ? [part.segment] : []), switches);
+		texts = parts.map((part) => "segment" in part ? referenced.get(part.segment)! : part.text);
+	}
+	return texts.map((text) => text.trim()).filter(Boolean).join("\n\n---\n\n");
+}
+
+/** The session-kind facts an agent build needs (the handler resolves them). */
+export interface AgentSessionKind {
+	/** Exact kind id: "teach", "practice" or "<pluginId>:<localId>". */
+	id: ChatKind;
+	/** Plugin kinds only: per-phase prompt text or full ordered recipes, for
+	 *  the phases the kind's shape runs. */
+	prompts?: Readonly<Partial<Record<SessionKindPhase, PluginSessionKindPrompt>>>;
+	/** Plugin kinds only: per-phase native tool delta (false removes; forced tools stay). */
+	tools?: Readonly<Partial<Record<SessionKindPhase, PhaseToolDelta>>>;
+	/** Live registration of a kind whose saved chat opted into selection. */
+	selected?: PreparedPluginSessionKind;
+}
+
 // Cache bare source composition per kind. Live turns re-read override files;
 // any agent with the session memory tools also composes the gated fragment.
 const composedInstructions: Record<AgentKind, string> = {
@@ -106,6 +164,7 @@ const composedInstructions: Record<AgentKind, string> = {
 	practice: composeInstructions("practice"),
 	code_defense: composeInstructions("code_defense"),
 	free_explore: composeInstructions("free_explore"),
+	free: composeInstructions("free"),
 };
 
 // Money channel (wave 4): the chat-handler passes a per-turn collector;
@@ -120,9 +179,9 @@ export interface AgentBuildOptions extends DtudyAgentBuildOptions {
 	callPurpose?: { background: boolean };
 	requestCycle?: ChatGPTRequestCycle;
 	/** Native session cache authority remains with the server-owned record. */
-	acpResume?: Pick<AcpFrontendOptions, "resume" | "invalidateResume" | "historyHandoff">;
+	acpResume?: Pick<AcpFrontendOptions, "resume" | "invalidateResume" | "historyHandoff" | "authority" | "steerAuthority" | "onAuthorityLost" | "onPromptAuthorityChanged">;
 	/** Tentative context is consumed only when the native prompt was sent. */
-	onNativePromptDispatched?: (messages: readonly AgentMessage[]) => void;
+	onNativePromptDispatched?: AcpFrontendOptions["onPromptDispatched"];
 	/** Offline ACP transport fixture, analogous to an injected Pi stream. */
 	runAcp?: AcpFrontendOptions["runAcp"];
 	/** The initial transcript, as pi messages (the record IS agent state). */
@@ -139,13 +198,14 @@ export interface AgentBuildOptions extends DtudyAgentBuildOptions {
 	/** Tests may pass a bare tool registry to drive deterministic flows.
 	 *  An explicit registry is NEVER toggle-filtered — the caller owns it. */
 	tools?: Record<string, AgentTool<any>>;
-	/** Server-owned per-turn resolver. Additive only; explicit tools test overrides
-	 * bypass contributions entirely. No conversation identity means no factory call. */
-	pluginContributions?: (context: PluginToolContext, reservedToolNames: readonly string[]) => {
+	/** Server-owned per-turn resolver. Explicit tools test overrides bypass it.
+	 * No conversation identity means no factory call. */
+	pluginContributions?: (context: PluginToolContext, reservedToolNames: readonly string[], selectedKind?: PreparedPluginSessionKind, pending?: PluginSelectedProblemSnapshot) => {
 		instructions: readonly string[];
 		tools: readonly AgentTool<any>[];
 		questionTypes?: readonly NativePluginQuestionContribution[];
 		problemTypes?: readonly NativePluginProblemContribution[];
+		concludeTypes?: readonly NativePluginConcludeContribution[];
 	};
 	/** Per-user tool settings from chat-handler. An explicit false hides
 	 *  the affected builtin; the main-session memory tools share one switch. */
@@ -158,6 +218,9 @@ export interface AgentBuildOptions extends DtudyAgentBuildOptions {
 	 *  fresh per turn, honoring enabled overrides (switch on + file
 	 *  exists); absent → the cached pure-source composition. */
 	promptSwitches?: Record<string, boolean>;
+	/** The session's kind; absent reads as the native kind of the agent
+	 *  (teach for prober/teacher, practice for practice). */
+	sessionKind?: AgentSessionKind;
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents.
 	 * Debug: when set AND LH_PROVIDER_EVENTS=1, raw provider stream events
@@ -319,37 +382,59 @@ function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
 }
 
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
-	practice?: DtudyPracticeAgentOptions & { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }) {
-	// Practice never reaches the role fallback (the handler ALWAYS injects
-	// the session's conversation engine — practice rides the same
-	// conversation-spec resolution as teaching); the cast keeps AgentKind
-	// ("practice" is not a ModelRole) honest about that.
-	const engine = opts.engine ?? piEngineFor(dtudyModelRole(kind));
+	practice?: DtudyPracticeAgentOptions & { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"]; targets?: PracticeTargetLedger }) {
+	// The handler always injects the conversation engine for practice and
+	// free. Free has no dedicated model role for bare test builds.
+	const engine = opts.engine ?? piEngineFor(kind === "free" ? "teacher" : dtudyModelRole(kind as Exclude<AgentKind, "free">));
 	const stopper = makeQuestionStopper(kind);
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
+	const sessionKindId: ChatKind = opts.sessionKind?.id ?? (kind === "practice" ? "practice" : "teach");
+	// A session kind's tool delta narrows the NATIVE phase tools only (user
+	// toggles already applied — false wins either way; forced tools stay).
+	const isPhaseKind = kind === "prober" || kind === "teacher" || kind === "practice" || kind === "free";
+	const kindTools = opts.tools === undefined && isPhaseKind ? opts.sessionKind?.tools?.[kind] : undefined;
+	const selectedPractice = kind === "practice" && opts.sessionKind?.selected?.shape === "practice" && practice;
+	const pendingPose = selectedPractice && practice.gate.selected;
+	const allowed = pendingPose ? tools.filter(tool => tool.name !== PRACTICE_PROBLEM_TOOL && tool.name !== PRACTICE_CONCLUDE_TOOL) : tools;
+	const phaseTools = (kindTools || selectedPractice) && isPhaseKind ? applySessionKindToolDelta(allowed, kindTools ?? {}, kind, !!selectedPractice) : allowed;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const memory = opts.tools === undefined && opts.chatId && opts.toolToggles?.[QUERY_SESSIONS_TOOL] !== false
 		? opts.sessionMemory : undefined;
+	const evidenceTools = memory ? sessionEvidenceDefaults(isPhaseKind ? kind : "teacher", true, kindTools).map(tool => tool.create(memory)) : [];
 	const builtinTools = [
-		...tools.map((tool) => tool.name === "read" && tool.execute === readTool.execute
+		...phaseTools.map((tool) => tool.name === "read" && tool.execute === readTool.execute
 			? { ...tool, execute: createReadTool(engine.model).execute as AgentTool<any>["execute"] }
 			: tool),
 		...(sendToUserApplies(kind, engine.model, opts.tools !== undefined)
 			? [withArgumentHeal(sendToUserTool)]
 			: []),
-		...(memory ? [createQuerySessionsTool(memory.query), createGrepSessionsTool(memory.grep)] : []),
+		...evidenceTools,
 	];
-	const promptState = dtudyPreparePrompt(kind, opts, !!memory, builtinTools.map((tool) => tool.name), practice?.promptGates, composeInstructions, composedInstructions[kind]!, narrationGuard);
+	const kindPrompt = opts.sessionKind?.prompts?.[kind as SessionKindPhase];
+	const promptState = kindPrompt !== undefined
+		? {
+				composedPrompt: composeSessionKindInstructions(kind as SessionKindPhase, kindPrompt, opts.promptSwitches, { enabled: !!memory, toolDelta: kindTools }),
+				dynamicNote: undefined,
+				builtinPrompt: (() => {
+					const composed = composeSessionKindInstructions(kind as SessionKindPhase, kindPrompt, opts.promptSwitches, { enabled: !!memory, toolDelta: kindTools });
+					return narrationGuard ? `${composed}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composed;
+				})(),
+			}
+		: dtudyPreparePrompt(kind, opts, !!memory, builtinTools.map((tool) => tool.name), practice?.promptGates, composeInstructions, composedInstructions[kind]!, narrationGuard);
 	const builtinPrompt = promptState.builtinPrompt;
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
-		? opts.pluginContributions({ chatId: opts.chatId, agent: dtudyPluginAgent(kind) }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)])
+		? opts.pluginContributions({ chatId: opts.chatId, agent: dtudyPluginAgent(kind), sessionKindId }, [...CONVERSATION_TOOL_NAMES, ...(kind === "free" ? ["show_image"] : []), ...builtinTools.map(tool => tool.name)], opts.sessionKind?.selected,
+			pendingPose && pendingPose !== true ? pendingPose.snapshot : undefined)
 		: undefined;
 	const questionLedger = contributions?.questionTypes?.length && opts.chatId
 		? new PluginQuestionLedger(contributions.questionTypes, opts.chatId, nodeExists) : undefined;
+	const practiceTargets = practice?.targets;
+	const selectedLedger = selectedPractice ? new SelectedPracticeLedger(engine.model.provider === ANTIGRAVITY_PROVIDER) : undefined;
 	const problemTools = kind === "practice" && practice && opts.chatId
-		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes, practice.budgetMinutes) : [];
+		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes, practiceTargets, selectedLedger, practice.budgetMinutes) : [];
+	const concludeTools = selectedLedger && practice ? pluginConcludeTools(contributions?.concludeTypes ?? [], practice.gate, selectedLedger, practiceTargets) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
 	let systemPrompt = contributions?.instructions.length
 		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
@@ -371,30 +456,40 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			systemPrompt,
 			model: engine.model,
 			thinkingLevel: engine.level,
-			tools: dtudyExt.tools,
+			tools: [...dtudyExt.tools, ...concludeTools],
 			messages: opts.messages ?? [],
 		},
 		streamFn: guardEmptyLengthStream(engine.streamFn),
 		...(dtudyExt.transformContext ? { transformContext: dtudyExt.transformContext } : {}),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
-		// Both policies share the SDK hook: preserve delivered-prose tracking
-		// and exact plugin occurrence binding rather than overwriting either.
-		...(questionLedger || narrationHooks ? {
+		// The policies share the SDK hooks: preserve delivered-prose tracking
+		// and bind exact pose occurrences only after any call refusal.
+		...(questionLedger || narrationHooks || practiceTargets || selectedLedger ? {
 			...narrationHooks,
-			beforeToolCall: async (context: import("@earendil-works/pi-agent-core").BeforeToolCallContext) => {
+			beforeToolCall: async (context: BeforeToolCallContext) => {
 				const guarded = await narrationHooks?.beforeToolCall?.(context);
 				if (guarded?.block) return guarded;
 				questionLedger?.validatedCall(context);
+				practiceTargets?.validatedCall(context);
+				selectedLedger?.validatedCall(context);
 				return undefined;
 			},
 		} : {}),
+		...(practiceTargets || selectedLedger ? { afterToolCall: async (context: AfterToolCallContext) => {
+			const replacement = await narrationHooks?.afterToolCall?.(context);
+			if (!replacement) {
+				practiceTargets?.finalizedCall(context);
+				selectedLedger?.finalizedCall(context);
+			}
+			return replacement;
+		} } : {}),
 		// 0.87.1: shouldStopAfterTurn → finishTurn. Same call point (after
 		// tool results attach, before turn_end) and `{ action: "end" }` still
 		// exits BEFORE the steering poll — the parked-marker stranding our
 		// Wave C registerLiveAgent-before-runPiTurn design depends on.
 		// undefined preserves normal scheduling (the old boolean false).
 		finishTurn: (turn) => {
-			if (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn)) {
+			if (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || selectedLedger?.isPoseAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn)) {
 				return { action: "end" };
 			}
 			if (!nativeAcp && agentRef && turn.toolResults.length === 0) {
@@ -460,11 +555,15 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			annotatedQuestionToolNames: questionLedger.tools.map(tool => tool.name),
 			attestAnnotatedQuestionAck: (assistant, call, result) => questionLedger.attestNativeAck(assistant, call, result),
 		} : {}),
+		...(practiceTargets ? { confirmPracticeTargetAck: practiceTargets.confirmNativeAck.bind(practiceTargets) } : {}),
+		...(selectedLedger ? { confirmSelectedPracticeAck: selectedLedger.confirmNativeAck.bind(selectedLedger) } : {}),
 		normalizeAssistant: (message) => normalizeEmptyLengthResponse(message, engine.model),
 	});
 	agentRef = agent;
 	questionLedger?.bind(agent);
 	dtudyExt.subscribe(agent);
+	practiceTargets?.bind(agent, [PRACTICE_PROBLEM_TOOL, ...problemTools.map(tool => tool.name)]);
+	selectedLedger?.bind(agent, problemTools.map(tool => tool.name), concludeTools.map(tool => tool.name));
 	// ACP reports aggregate prompt usage after streamed tool-call snapshots
 	// have settled; its dedicated callback, not each snapshot, owns billing.
 	if (opts.onUsage && !nativeAcp) {
@@ -552,11 +651,19 @@ export function bareQuestionTools(): Record<string, AgentTool<any>> {
  * for a mixed batch (including caller-injected legacy output tools).
  * Practice uses ordinary final prose, not the explicit output tool.
  */
-export function createPracticeAgent(ctx: PracticeToolContext, opts: AgentBuildOptions = {}) {
+export function createPracticeAgent(ctx: PracticeToolContext & { practiceTargetSource?: PracticeTargetSource }, opts: AgentBuildOptions = {}) {
 	// Explicit test registries bypass all builtin construction and contributions.
 	if (opts.tools !== undefined) return baseAgentOptions("practice", opts, Object.values(opts.tools));
 	const gate = createPracticeGate(ctx);
-	return baseAgentOptions("practice", opts, Object.values(practiceTools(ctx, gate)), undefined, dtudyPracticeAgentOptions(ctx, opts, gate));
+	const targets = ctx.practiceTargetSource
+		? new PracticeTargetLedger(ctx.practiceTargetSource, opts.engine?.model.provider === ANTIGRAVITY_PROVIDER) : undefined;
+	return baseAgentOptions("practice", opts, Object.values(practiceTools(ctx, gate, targets)), undefined, { ...dtudyPracticeAgentOptions(ctx, opts, gate), targets });
+}
+
+/** A free kind keeps the usual conversation runner without learning-tool classes. */
+export function createFreeAgent(ctx: FreeToolContext, opts: AgentBuildOptions) {
+	const tools = opts.tools ?? createFreeTools(ctx, opts.toolToggles, opts.sessionKind?.tools?.free);
+	return baseAgentOptions("free", opts, Object.values(tools));
 }
 
 export const createCodeDefenseAgent = (ctx: SidecarToolContext = {}, opts: AgentBuildOptions = {}) => dtudySidecarAgent("code_defense", ctx, opts, baseAgentOptions);
@@ -566,5 +673,5 @@ export type TeacherAgent = ReturnType<typeof createTeacherAgent>;
 export type PracticeAgent = ReturnType<typeof createPracticeAgent>;
 export type CodeDefenseAgent = ReturnType<typeof createCodeDefenseAgent>;
 export type FreeExploreAgent = ReturnType<typeof createFreeExploreAgent>;
-export type TeachingAgent = ProberAgent | TeacherAgent | PracticeAgent | CodeDefenseAgent | FreeExploreAgent;
+export type TeachingAgent = ProberAgent | TeacherAgent | PracticeAgent | CodeDefenseAgent | FreeExploreAgent | ReturnType<typeof createFreeAgent>;
 

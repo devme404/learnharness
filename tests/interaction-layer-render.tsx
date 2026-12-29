@@ -1,8 +1,15 @@
 import React, { type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
 
-/** Thin standalone renders share the same interaction context as AppShell. */
+const noopConnect = (): NotifySource => ({ onEvent() {}, onOpen() {}, close() {} });
+
+/** Thin standalone renders share the same interaction and server-event context as AppShell. */
 export function renderWithInteractionLayers(node: ReactNode) {
-	return renderToStaticMarkup(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
+	return renderToStaticMarkup(
+		<ServerEventsProvider connect={noopConnect}>
+			<InteractionLayersProvider>{node}</InteractionLayersProvider>
+		</ServerEventsProvider>,
+	);
 }

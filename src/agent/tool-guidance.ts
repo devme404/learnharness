@@ -179,7 +179,9 @@ function gateTeacherTeaching(
 	let out = text;
 	if (caps.explainArmed) {
 		out = replaceOnce(out, "with `quiz`", "with `explain`");
-		out = replaceOnce(out, "use `quiz`, not `ask_user_question`", "use `explain`, not `ask_user_question`");
+		out = out.includes("use the quizzing tool, not `ask_user_question`")
+			? replaceOnce(out, "use the quizzing tool, not `ask_user_question`", "use `explain`, not `ask_user_question`")
+			: replaceOnce(out, "use `quiz`, not `ask_user_question`", "use `explain`, not `ask_user_question`");
 		out = replaceOnce(out, "do not fire another `quiz`", "do not fire another `explain`");
 	}
 	if (!caps.hasDemo) {

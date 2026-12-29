@@ -54,7 +54,7 @@ export const RULE_SOURCE_DIGESTS: Readonly<Record<RuleSourceFile, string>> = Obj
 	"shared/20-question-tools.md": "e30744303d4c737d7376fb85d9278119374e82c323515fa8759ec7d3dffcbdba",
 	"teacher/10-planning.md": "b56113308d6b0a37b290150e6eae911221a5543c5345dc79e9e6017ecd7f6cc9",
 	"teacher/28-predictions.md": "f44f6fc9d04053a0815984ca834c12a27ac2c8438b49b9ce9f1c0d243c4fff89",
-	"teacher/20-teaching.md": "ae8ef5768c5a3f195199cfbc73fe3f1608df77fca143d0b4139085413dcacad6",
+	"teacher/20-teaching.md": "513fbd114811abc0f7f0d9da98df741c30c7d3a1135da04f1f74c75ff5098a12",
 	"teacher/05-method.md": "7ff091e5c8a752aa54249c51ebbc31fdb1f07df52f61e7653f94300242517b07",
 	"practice/10-doctrine.md": "d3724c845191db254227ee26ada5ea8cbb3b916d3ce2cb01d2a5bafbd71dbaaf",
 });
