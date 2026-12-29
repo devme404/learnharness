@@ -930,8 +930,37 @@ function runSimulationCore(
 			tombstones,
 		);
 
+		// Per-chapter deferral cap (<= 30% of chapter concept nodes) so triage
+		// can never hollow out an entire chapter.
+		const chapterTotalConceptCount = new Map<string, number>();
+		const chapterDeferredCount = new Map<string, number>();
+		const nodeByIdAll = new Map<string, SchedulableNode>();
+		for (const raw of input.nodes) {
+			const id = resolveTombstoneChain(raw.id, tombstones);
+			if (retiredIds.has(raw.id) && id === raw.id) continue;
+			if (!nodeByIdAll.has(id)) nodeByIdAll.set(id, { ...raw, id });
+		}
+		for (const ch of chapters) {
+			const uniqueIds = [...new Set(ch.nodeIds.map((r) => resolveTombstoneChain(r, tombstones)))];
+			let total = 0;
+			let alreadyDef = 0;
+			for (const id of uniqueIds) {
+				const n = nodeByIdAll.get(id);
+				if (n?.nodeRole === "supporting") continue;
+				if (!n && !ch.nodeIds.includes(id)) continue;
+				total += 1;
+				if (isNodeDeferredInCourse(deferredIndex, id, ch.courseId)) alreadyDef += 1;
+			}
+			chapterTotalConceptCount.set(ch.chapterId, total);
+			chapterDeferredCount.set(ch.chapterId, alreadyDef);
+		}
+		const isExamProtectedKli = (node: SchedulableNode): boolean => {
+			const kli = (node as { kliType?: string }).kliType;
+			return kli === "procedure" || kli === "strategy";
+		};
+
 		const preservedHubNodeIds: string[] = [];
-		const deferrableCandidates: TriageCandidate[] = [];
+		const deferrableCandidates: Array<TriageCandidate & { chapterId?: string; examProtected: boolean }> = [];
 
 		for (const node of activeNodes) {
 			if (node.nodeRole === "supporting") continue;
@@ -982,6 +1011,8 @@ function runSimulationCore(
 				outDegree,
 				downstreamReach,
 				estimatedMinutes: estMin,
+				...(ch ? { chapterId: ch.chapterId } : {}),
+				examProtected: isExamProtectedKli(node),
 				reason:
 					outDegree === 0
 						? "Low-out-degree peripheral leaf node; deferring preserves conceptual hubs."
@@ -989,8 +1020,10 @@ function runSimulationCore(
 			});
 		}
 
-		// Sort peripheral candidates: lowest outDegree, lowest downstreamReach, unlearned first, largest time saved.
+		// Sort peripheral candidates: non-procedure/non-strategy first, then lowest
+		// outDegree, lowest downstreamReach, largest time saved.
 		deferrableCandidates.sort((a, b) => {
+			if (a.examProtected !== b.examProtected) return a.examProtected ? 1 : -1;
 			if (a.outDegree !== b.outDegree) return a.outDegree - b.outDegree;
 			if (a.downstreamReach !== b.downstreamReach) return a.downstreamReach - b.downstreamReach;
 			if (b.estimatedMinutes !== a.estimatedMinutes) return b.estimatedMinutes - a.estimatedMinutes;
@@ -1003,7 +1036,15 @@ function runSimulationCore(
 
 		for (const cand of deferrableCandidates) {
 			if (estimatedMinutesSaved >= targetSavings && recommendedDeferrals.length > 0) break;
-			recommendedDeferrals.push(cand);
+			if (cand.chapterId) {
+				const chTotal = chapterTotalConceptCount.get(cand.chapterId) ?? 0;
+				const chMax = Math.floor(chTotal * 0.3);
+				const chDef = chapterDeferredCount.get(cand.chapterId) ?? 0;
+				if (chTotal > 0 && chDef >= chMax) continue;
+				chapterDeferredCount.set(cand.chapterId, chDef + 1);
+			}
+			const { chapterId: _chId, examProtected: _ep, ...publicCand } = cand;
+			recommendedDeferrals.push(publicCand);
 			estimatedMinutesSaved += cand.estimatedMinutes;
 		}
 

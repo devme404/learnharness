@@ -99,6 +99,7 @@ export function CoursesChapterList({
     busyAction,
     startingChapterId,
     handleStudyChapter,
+    handleSprintChapter,
     editingChapterId,
     editDraft,
     setEditDraft,
@@ -528,11 +529,56 @@ export function CoursesChapterList({
                       <StatusDot tone="success" label="Ready to mark done" />
                     </span>
                   ) : null}
+                  {isCompleted && progress.underCoveredCompleted ? (
+                    <span data-testid={`chapter-undercovered-${chapter.chapterId}`}>
+                      <StatusDot
+                        tone="warning"
+                        label={`覆盖不足 · ${progress.demonstratedAllConceptNodes}/${progress.totalAllConceptNodes}`}
+                      />
+                    </span>
+                  ) : null}
                 </>
               ) : null}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            {isCompleted && progress?.underCoveredCompleted ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid={`remediate-chapter-${chapter.chapterId}`}
+                disabled={Boolean(startingChapterId)}
+                onClick={() =>
+                  void handleSprintChapter(
+                    course,
+                    chapter,
+                    progress.uncoveredNodeIds,
+                  )
+                }
+              >
+                补学剩余节点
+              </Button>
+            ) : !isCompleted &&
+              chapter.materializationStatus === "materialized" &&
+              (progress?.uncoveredNodeIds.length ?? 0) >= 2 ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                data-testid={`sprint-chapter-${chapter.chapterId}`}
+                disabled={Boolean(startingChapterId)}
+                onClick={() =>
+                  void handleSprintChapter(
+                    course,
+                    chapter,
+                    progress?.uncoveredNodeIds,
+                  )
+                }
+              >
+                整章冲刺
+              </Button>
+            ) : null}
             <Button
               type="button"
               size="xs"

@@ -22,6 +22,7 @@ export function TodayHero({
   telemetry,
   primary = true,
   onStart,
+  onSprintChapter,
 }: {
   hero: QueueItem;
   courseName: string;
@@ -31,6 +32,7 @@ export function TodayHero({
   /** When a Continue session is waiting, Up next steps back to a quiet row. */
   primary?: boolean;
   onStart: () => void;
+  onSprintChapter?: () => void;
 }) {
   const memoryLabel = formatMemoryStrengthLabel(hero);
   const actionLabel = formatActionLabel(hero);
@@ -106,6 +108,17 @@ export function TodayHero({
                 <BookOpenIcon className="size-3.5" strokeWidth={1.6} />
                 Open chapter
               </TodayLink>
+            )}
+            {onSprintChapter && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="today-queue-sprint-hero"
+                onClick={onSprintChapter}
+              >
+                整章冲刺
+              </Button>
             )}
             <Button
               type="button"
@@ -195,15 +208,28 @@ export function TodayHero({
             </TodayLink>
           )}
         </div>
-        <Button
-          type="button"
-          size="default"
-          data-testid="today-queue-start-hero"
-          onClick={onStart}
-        >
-          <PlayIcon className="size-3.5" strokeWidth={1.6} />
-          Start session
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onSprintChapter && (
+            <Button
+              type="button"
+              variant="outline"
+              size="default"
+              data-testid="today-queue-sprint-hero"
+              onClick={onSprintChapter}
+            >
+              整章冲刺
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="default"
+            data-testid="today-queue-start-hero"
+            onClick={onStart}
+          >
+            <PlayIcon className="size-3.5" strokeWidth={1.6} />
+            Start session
+          </Button>
+        </div>
       </div>
     </section>
   );

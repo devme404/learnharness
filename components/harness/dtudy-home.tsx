@@ -89,7 +89,13 @@ export function DtudyHome({
 		title: string;
 		kind?: "practice" | "code_defense" | "free_explore";
 		graphContext?: { propositions: { id: string; name: string; statement: string }[] };
-		learningContext?: { courseId: string; chapterId?: string; goal?: string };
+		learningContext?: {
+			courseId: string;
+			chapterId?: string;
+			source?: "material" | "chapter" | "nodes" | "course";
+			goal?: string;
+			budgetMinutes?: number;
+		};
 	}) => {
 		const t = opts.title.trim();
 		if (!t || startingRef.current) return;
@@ -374,6 +380,20 @@ export function DtudyHome({
 					<TodayQueueHome
 						queue={queueSnapshot}
 						onStartItem={startQueueItem}
+						onSprintChapter={(item, chapterTitle) => {
+							if (!item.courseId || !item.chapterId) return;
+							const goal = `整章冲刺：${chapterTitle ?? item.title}`;
+							void launchSession({
+								title: goal,
+								learningContext: {
+									courseId: item.courseId,
+									chapterId: item.chapterId,
+									source: "chapter",
+									goal,
+									budgetMinutes: 25,
+								},
+							});
+						}}
 						onOpenDiagnosticPrompt={openDiagnosticPrompt}
 						onOpenNegotiate={() => setNegotiateOpen(true)}
 						onFreeQuestion={openQuickAsk}

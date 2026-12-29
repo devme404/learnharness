@@ -34,6 +34,14 @@ export interface ChapterProgress {
   chapterId: string;
   totalNodes: number;
   demonstratedNodes: number;
+  /** All non-retired, non-supporting chapter concept nodes (including deferred). */
+  totalAllConceptNodes: number;
+  /** Demonstrated count across ALL chapter concept nodes (including deferred). */
+  demonstratedAllConceptNodes: number;
+  /** Uncovered concept node ids across ALL chapter concept nodes (for sprint/remediation). */
+  uncoveredNodeIds: string[];
+  /** True when the chapter is marked completed but still has uncovered concept nodes. */
+  underCoveredCompleted: boolean;
   externallyCoveredOnlyNodes: number;
   groundedNodes: number;
   unseenNodes: number;
@@ -48,7 +56,7 @@ export type ChapterProgressStateLookup =
   | Readonly<Record<string, DerivedNodeState>>;
 
 export interface ChapterProgressInput {
-  chapter: Pick<NaturalChapter, "chapterId" | "nodeIds">;
+  chapter: Pick<NaturalChapter, "chapterId" | "nodeIds"> & Pick<Partial<NaturalChapter>, "completedAt">;
   states?: ChapterProgressStateLookup;
   tombstones?: ReadonlyArray<TombstoneEntry>;
   /** Optional graph node metadata used to exclude supporting nodes and missing nodes. */
@@ -132,17 +140,34 @@ export function deriveChapterProgress(input: ChapterProgressInput): ChapterProgr
   const roleLookup = buildNodeRoleLookup(input.nodes, tombstones);
   const deferredSet = buildDeferredSet(input.deferredNodeIds, tombstones);
 
+  const allConceptNodeIds: string[] = [];
   const blockingNodeIds: string[] = [];
   for (const nodeId of uniqueNodeIds) {
-    if (deferredSet.has(nodeId)) continue;
     if (roleLookup) {
       const node = roleLookup.get(nodeId);
       if (!node) continue;
       if (node.nodeRole === "supporting") continue;
     }
     if (isNodeRetiredOrDormant(lookupState(input.states, nodeId))) continue;
+    allConceptNodeIds.push(nodeId);
+    if (deferredSet.has(nodeId)) continue;
     blockingNodeIds.push(nodeId);
   }
+
+  let demonstratedAllConceptNodes = 0;
+  const uncoveredNodeIds: string[] = [];
+  for (const nodeId of allConceptNodeIds) {
+    if (isDemonstrated(lookupState(input.states, nodeId))) {
+      demonstratedAllConceptNodes += 1;
+    } else {
+      uncoveredNodeIds.push(nodeId);
+    }
+  }
+  const totalAllConceptNodes = allConceptNodeIds.length;
+  const isCompleted =
+    typeof input.chapter.completedAt === "string" && input.chapter.completedAt.trim().length > 0;
+  const underCoveredCompleted =
+    isCompleted && totalAllConceptNodes > 0 && demonstratedAllConceptNodes < totalAllConceptNodes;
 
   let demonstratedNodes = 0;
   let externallyCoveredOnlyNodes = 0;
@@ -184,6 +209,10 @@ export function deriveChapterProgress(input: ChapterProgressInput): ChapterProgr
     chapterId: input.chapter.chapterId,
     totalNodes,
     demonstratedNodes,
+    totalAllConceptNodes,
+    demonstratedAllConceptNodes,
+    uncoveredNodeIds,
+    underCoveredCompleted,
     externallyCoveredOnlyNodes,
     groundedNodes,
     unseenNodes,

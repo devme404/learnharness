@@ -41,7 +41,20 @@ export function appendGraphContextLearningLines(
 	const courseLine = [learning?.courseTitle, learning?.chapterTitle]
 		.filter((value): value is string => Boolean(value && value.trim()))
 		.join(" · ");
-	if (learning?.goal?.trim()) lines.push(`Session goal: ${learning.goal.trim()}`);
+	if (learning?.goal?.trim()) {
+		const goal = learning.goal.trim();
+		lines.push(`Session goal: ${goal}`);
+		if (goal.startsWith("整章冲刺")) {
+			lines.push(
+				"",
+				"[Chapter Sprint Mode]",
+				"This is a high-throughput multi-node chapter sprint. Follow three tight phases:",
+				"1. Fast diagnostic bracket: probe across target nodes quickly and skip concepts the learner already demonstrates.",
+				"2. Gap-only synthesis: group related remaining concepts concisely — no boilerplate or redundant derivations.",
+				"3. Mandatory Tier 2/3 check: verify every target node with at least one `apply`/`predict` or `regime`-boundary discrimination check, passing the exact `graphNodeId` on every `quiz` call.",
+			);
+		}
+	}
 	if (courseLine) {
 		lines.push(`Course: ${courseLine}`);
 		if (learning?.courseGoal?.trim()) lines.push(`Course goal: ${learning.courseGoal.trim()}`);

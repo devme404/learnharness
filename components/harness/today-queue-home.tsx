@@ -153,6 +153,7 @@ export interface TodayQueueHomeProps {
   queue?: TodayQueueData | null;
   canvasLabel?: string;
   onStartItem?: (item: QueueItem) => void;
+  onSprintChapter?: (item: QueueItem, chapterTitle: string | null) => void;
   onOpenNegotiate?: () => void;
   onOpenCurriculum?: () => void;
   onOpenDrills?: () => void;
@@ -205,6 +206,7 @@ export interface TodayQueueHomeProps {
 export function TodayQueueHome({
   queue: controlledQueue,
   onStartItem,
+  onSprintChapter,
   onOpenNegotiate,
   onFreeQuestion,
   onStartCodeDefense,
@@ -1012,6 +1014,15 @@ export function TodayQueueHome({
               telemetry={telemetry}
               primary={!continueChat}
               onStart={() => onStartItem?.(hero)}
+              onSprintChapter={
+                onSprintChapter && hero.courseId && hero.chapterId
+                  ? () =>
+                      onSprintChapter(
+                        hero,
+                        hero.chapterId ? chapterName(hero.chapterId) : null,
+                      )
+                  : undefined
+              }
             />
           ) : progress ? (
             <section

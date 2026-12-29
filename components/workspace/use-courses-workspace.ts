@@ -1479,6 +1479,58 @@ export function useCoursesWorkspace({
     ],
   );
 
+  const handleSprintChapter = useCallback(
+    async (
+      course: CourseScope,
+      chapter: NaturalChapter,
+      targetNodeIds?: ReadonlyArray<string>,
+    ) => {
+      if (startingChapterId) return;
+      if (catalog && (!configured || zeroKeys)) {
+        setSetupOpen(true);
+        return;
+      }
+      if (creationModelUnavailable(catalog, "teach")) {
+        openModelPicker();
+        return;
+      }
+
+      setStartingChapterId(chapter.chapterId);
+      setError(null);
+      const sprintGoal = `整章冲刺：${chapter.title}`;
+      try {
+        const cleanedTargets = targetNodeIds?.filter(
+          (id) => typeof id === "string" && id.trim().length > 0,
+        );
+        const target = await starterRef.current.start(
+          {
+            title: sprintGoal,
+            learningContext: {
+              courseId: course.courseId,
+              chapterId: chapter.chapterId,
+              source: "chapter",
+              goal: sprintGoal,
+              budgetMinutes: 25,
+              ...(cleanedTargets && cleanedTargets.length > 0
+                ? { targetNodeIds: [...cleanedTargets] }
+                : {}),
+            },
+          },
+          fetch,
+          creationModelIdentity(catalog, "teach"),
+        );
+        router.push(target);
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Could not start a sprint session",
+        );
+      } finally {
+        setStartingChapterId(null);
+      }
+    },
+    [catalog, configured, router, startingChapterId, zeroKeys],
+  );
+
   const handlePracticeChapter = useCallback(
     async (course: CourseScope, chapter: NaturalChapter) => {
       if (startingChapterId) return;
@@ -2322,6 +2374,7 @@ export function useCoursesWorkspace({
     // study + materialize
     startingChapterId,
     handleStudyChapter,
+    handleSprintChapter,
     setupOpen,
     setSetupOpen,
     negotiateOpen,

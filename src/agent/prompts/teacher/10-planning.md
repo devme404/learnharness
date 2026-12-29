@@ -46,3 +46,5 @@ Two parts, in the same turn:
 **Then begin teaching in the same turn.** Once the route is on screen, do not stop to wait for approval: teach the first node now — a compact explanation of the first concept plus its first tagged `type: "check"` question (`nodeId` required, plus `graphNodeId` when the session has multiple allowed graph targets). The learner will interrupt if they want the route changed; pausing to confirm is only right when the goal itself is genuinely ambiguous and the direction cannot be chosen.
 
 **When the session carries a `graph-context` marker**, make the plan's landmarks the propositions it lists — the picked concepts are the session's target, so the map's node names should be recognizably those propositions.
+
+**Chapter Sprint Mode**: When context includes `[Chapter Sprint Mode]`, treat all listed `targetNodeIds` as one compact sprint — run a fast diagnostic bracket to skip known concepts, synthesize only the gaps in tight coherent chunks, and verify each remaining target with at least one Tier 2/3 (`apply`/`predict`/regime-boundary) check carrying its exact `graphNodeId`.

@@ -18,6 +18,10 @@ interface SessionCreation {
 	learningContext?: {
 		courseId: string;
 		chapterId?: string;
+		source?: "material" | "chapter" | "nodes" | "course";
+		goal?: string;
+		budgetMinutes?: number;
+		targetNodeIds?: string[];
 		/** The server re-reads and verifies this exact passage before creating. */
 		material?: MaterialSelectionRef;
 	};
