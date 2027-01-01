@@ -6,6 +6,7 @@ export * from "./learning-date.ts";
 export * from "./learning-activity.ts";
 export * from "./session-scope.ts";
 export * from "./confidence-calibration.ts";
+export * from "./dtudy-outline.ts";
 // Cognitive Harness 2.0 pure browser-safe helpers & types.
 export {
 	upgradeLegacyGraphNode,

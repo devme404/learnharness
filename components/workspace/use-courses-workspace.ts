@@ -20,6 +20,7 @@ import {
   groupChapters,
   learningDateIso,
   normalizeCalendarDate,
+  outlineToMarkdown,
   parseSyllabusOutline,
 } from "@/src/core";
 import type {
@@ -364,16 +365,7 @@ export function chapterReferences(
   };
 }
 
-/** Renders the current outline as editable Markdown for a replace preview. */
-export function outlineToMarkdown(chapters: NaturalChapter[]): string {
-  return chapters
-    .map((chapter) => {
-      const lines = [`# ${chapter.title}`];
-      for (const point of chapter.keyPoints ?? []) lines.push(`- ${point}`);
-      return lines.join("\n");
-    })
-    .join("\n\n");
-}
+export { outlineToMarkdown } from "@/src/core";
 
 export interface RevisionDraft {
   entries: RevisionEntry[];
@@ -631,6 +623,7 @@ export function useCoursesWorkspace({
   const [reviseRetains, setReviseRetains] = useState<Record<number, string>>(
     {},
   );
+  const [reviseRetainsCleared, setReviseRetainsCleared] = useState(false);
   const [reviseBusy, setReviseBusy] = useState(false);
 
   // ─── Data ─────────────────────────────────────────────────────────────────
@@ -2142,6 +2135,7 @@ export function useCoursesWorkspace({
       setReviseOpen(true);
       setReviseBusy(true);
       setReviseRetains({});
+      setReviseRetainsCleared(false);
       setError(null);
       try {
         const res = await fetch(
@@ -2181,8 +2175,18 @@ export function useCoursesWorkspace({
     setReviseOpen(false);
     setReviseText("");
     setReviseRetains({});
+    setReviseRetainsCleared(false);
     setReviseBaseline(null);
   }, []);
+
+  const editRevisionText = useCallback((text: string) => {
+    if (text === reviseText) return;
+    setReviseText(text);
+    if (Object.keys(reviseRetains).length > 0) {
+      setReviseRetains({});
+      setReviseRetainsCleared(true);
+    }
+  }, [reviseRetains, reviseText]);
 
   const parsedRevisionEntries = useMemo<RevisionEntry[]>(() => {
     const parsed = parseSyllabusOutline(reviseText);
@@ -2440,7 +2444,8 @@ export function useCoursesWorkspace({
     reviseOpen,
     reviseMode,
     reviseText,
-    setReviseText,
+    setReviseText: editRevisionText,
+    reviseRetainsCleared,
     reviseBusy,
     openReviseOutline,
     closeReviseOutline,

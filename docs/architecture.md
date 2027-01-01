@@ -330,6 +330,12 @@ and key points follow the new outline. Removed chapters lose the current pointer
 milestone membership and cross-course prerequisites, but their graph nodes,
 epistemic events and conversations remain.
 
+The replace preview exports module headings (`##`) and chapter headings (`###`)
+with their key points. A standalone `<!-- dtudy:ungrouped -->` line resets the
+module for subsequent ungrouped chapters. Editing the outline clears manual
+chapter associations and asks the learner to review them again. Unique exact
+title matches are recalculated automatically.
+
 Import (`POST /api/curriculum/import-syllabus`) parses outside the lock and
 merges inside it. An explicit existing `termId` is required to reuse a term and
 its dates are never rewritten; `termTitle` creates a new term. With no term and

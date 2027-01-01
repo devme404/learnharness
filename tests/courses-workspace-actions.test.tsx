@@ -876,6 +876,50 @@ describe("Courses workspace — chapter actions", () => {
 });
 
 describe("Courses workspace — outline revision", () => {
+  it("keeps grouped and ungrouped chapters when applying the unchanged replace preview", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 5, groupTitles: { 2: "Module A", 3: "Module A", 5: "Module B" }, completed: [2] });
+    const before = stores.curriculumStore.readCourses().chapters;
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+    await clickEl('[data-testid="course-revise-replace"]');
+    await flush();
+    const markdown = document.querySelector<HTMLTextAreaElement>('[data-testid="course-revise-text"]')!.value;
+    assert.match(markdown, /## Module A/);
+    assert.match(markdown, /<!-- dtudy:ungrouped -->/);
+    await clickEl('[data-testid="revision-apply"]');
+    await flush();
+    const after = stores.curriculumStore.readCourses().chapters;
+    assert.deepEqual(after, before);
+  });
+
+  it("clears explicit chapter associations after editing, while keeping unique title matches", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 2 });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+    await clickEl('[data-testid="course-revise-replace"]');
+    await flush();
+    await setFieldValue('[data-testid="course-revise-text"]', "### Renamed chapter\n### Chapter 02");
+    await flush();
+    const select = document.querySelector<HTMLSelectElement>('[data-testid="revision-retain-0"]')!;
+    const option = select.querySelector<HTMLOptionElement>('option[value="ch_ui_1"]')!;
+    await act(async () => {
+      option.selected = true;
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.match(document.querySelector('[data-testid="revision-row-0"]')!.textContent!, /was “Chapter 01”/);
+    await setFieldValue('[data-testid="course-revise-text"]', "### Another entry\n### Renamed chapter\n### Chapter 02");
+    await flush();
+    const dialog = document.querySelector('[data-testid="course-revise-dialog"]')!;
+    assert.match(dialog.textContent!, /Manual chapter associations were cleared/);
+    assert.match(dialog.textContent!, /1 kept/);
+    assert.doesNotMatch(dialog.textContent!, /was “Chapter 01”/);
+    assert.equal(document.querySelector<HTMLSelectElement>('[data-testid="revision-retain-2"]')!.value, "ch_ui_2");
+  });
+
   it("appends parsed chapters to the end", async () => {
     resetCurriculum();
     seedCourse({ chapters: 2 });

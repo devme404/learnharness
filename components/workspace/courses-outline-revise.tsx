@@ -17,6 +17,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 		reviseMode,
 		reviseText,
 		setReviseText,
+		reviseRetainsCleared,
 		reviseBusy,
 		closeReviseOutline,
 		revisionDraft,
@@ -79,6 +80,11 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 						className="mt-1 w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3 py-2 font-mono text-xs outline-none focus:border-[var(--lh-accent)]"
 					/>
 				</label>
+				{reviseRetainsCleared && (
+					<p role="status" className="mt-2 text-xs text-muted-foreground">
+						Manual chapter associations were cleared after editing the outline. Review the Keeps column again.
+					</p>
+				)}
 
 				<div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
 					<StatusBadge text={`${revisionDraft.entries.length} parsed`} />

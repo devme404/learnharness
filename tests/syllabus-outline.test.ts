@@ -19,6 +19,7 @@ process.env.LH_DATA_DIR = TMP_DATA;
 process.env.LH_AUTH_FILE = path.join(TMP_ROOT, "auth.json");
 
 const { parseSyllabusOutline } = await import("../src/core/curriculum/syllabus-outline.ts");
+const { outlineToMarkdown, UNGROUPED_OUTLINE_MARKER } = await import("../src/core/dtudy-outline.ts");
 const { groupChapters, buildChapterTimeline } = await import("../src/core/curriculum/model.ts");
 const { stores } = await import("../src/server/stores.ts");
 const importSyllabusRoute = await import("../app/api/curriculum/import-syllabus/route.ts");
@@ -189,6 +190,31 @@ describe("parseSyllabusOutline — flat documents keep their old shape", () => {
 			["Limits", "Derivatives"],
 		);
 	});
+});
+
+it("round-trips chapter groups and ungrouped runs in outline revision Markdown", () => {
+	const groups = [undefined, "Module A", "Module A", undefined, "Module B", "Module A", undefined];
+	const chapters = groups.map((groupTitle, index) => ({
+		chapterId: `ch_${index}`,
+		courseId: "course",
+		order: index + 1,
+		title: `Chapter ${index + 1}`,
+		groupTitle,
+		keyPoints: [`point ${index + 1}`],
+		materializationStatus: "skeleton" as const,
+		nodeIds: [],
+	}));
+	const markdown = outlineToMarkdown(chapters);
+	assert.match(markdown, /^## Module A$/m);
+	assert.match(markdown, /^### Chapter 1$/m);
+	assert.equal(markdown.split("\n").filter((line) => line === UNGROUPED_OUTLINE_MARKER).length, 3);
+	const expected = chapters.map(({ title, groupTitle, keyPoints }) => ({ title, ...(groupTitle ? { groupTitle } : {}), keyPoints }));
+	assert.deepEqual(parseSyllabusOutline(markdown), { grouped: true, chapters: expected });
+	const flat = chapters.filter((chapter) => !chapter.groupTitle);
+	const flatMarkdown = outlineToMarkdown(flat);
+	assert.ok(!flatMarkdown.includes(UNGROUPED_OUTLINE_MARKER));
+	assert.deepEqual(parseSyllabusOutline(flatMarkdown), { grouped: false, chapters: expected.filter((chapter) => !chapter.groupTitle) });
+	assert.deepEqual(parseSyllabusOutline(UNGROUPED_OUTLINE_MARKER).chapters, []);
 });
 
 describe("groupChapters / buildChapterTimeline", () => {

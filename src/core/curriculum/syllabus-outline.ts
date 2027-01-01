@@ -14,6 +14,8 @@
  * the materialization source).
  */
 
+import { UNGROUPED_OUTLINE_MARKER } from "../dtudy-outline.ts";
+
 export interface ParsedSyllabusChapter {
 	title: string;
 	/** Module label from the syllabus; absent when the document is flat. */
@@ -37,6 +39,7 @@ const BULLET_RE = /^[-*+·•]\s+(.+)$/;
 type OutlineEntry =
 	| { kind: "heading"; level: number; title: string }
 	| { kind: "marker"; title: string }
+	| { kind: "ungrouped" }
 	| { kind: "bullet"; text: string };
 
 type OutlineSlot =
@@ -48,6 +51,10 @@ function collectEntries(lines: string[]): OutlineEntry[] {
 	for (const rawLine of lines) {
 		const line = rawLine.trim();
 		if (!line) continue;
+		if (line === UNGROUPED_OUTLINE_MARKER) {
+			entries.push({ kind: "ungrouped" });
+			continue;
+		}
 		const heading = line.match(HEADING_RE);
 		if (heading?.[1] && heading[2]) {
 			entries.push({ kind: "heading", level: heading[1].length, title: heading[2].trim() });
@@ -79,7 +86,7 @@ function fallbackChapters(lines: string[]): ParsedSyllabusChapter[] {
 	const seen = new Set<string>();
 	for (const rawLine of lines) {
 		const title = rawLine.replace(/\s+/g, " ").trim();
-		if (!title) continue;
+		if (!title || title === UNGROUPED_OUTLINE_MARKER) continue;
 		const key = title.toLowerCase();
 		if (seen.has(key)) continue;
 		seen.add(key);
@@ -95,7 +102,7 @@ function fallbackChapters(lines: string[]): ParsedSyllabusChapter[] {
 export function parseSyllabusOutline(syllabusText: string): ParsedSyllabusOutline {
 	const lines = syllabusText.split(/\r?\n/);
 	const entries = collectEntries(lines);
-	const hasStructure = entries.some((entry) => entry.kind !== "bullet");
+	const hasStructure = entries.some((entry) => entry.kind === "heading" || entry.kind === "marker");
 	if (!hasStructure) {
 		return { chapters: fallbackChapters(lines), grouped: false };
 	}
@@ -127,6 +134,12 @@ export function parseSyllabusOutline(syllabusText: string): ParsedSyllabusOutlin
 	};
 
 	for (const entry of entries) {
+		if (entry.kind === "ungrouped") {
+			currentModule = null;
+			moduleSlotIndex = -1;
+			currentChapter = null;
+			continue;
+		}
 		if (entry.kind === "heading" && moduleLevel !== null && entry.level === moduleLevel) {
 			currentModule = entry.title;
 			slots.push({ type: "module", title: entry.title, chapterCount: 0 });
