@@ -5,6 +5,7 @@ import { stores } from "../src/server/stores.ts";
 import { courseBaseline } from "../src/server/curriculum-service.ts";
 import { buildOutlineImprovementContext, OutlineImprovementError } from "../src/server/dtudy-outline-improvement.ts";
 import { POST } from "../app/api/curriculum/improve-outline/context/route.ts";
+import { generateOutlineCandidate, type OutlineAiDeps } from "../src/server/dtudy-outline-ai.ts";
 
 after(async () => stores.derivedIndex.close());
 
@@ -82,4 +83,33 @@ it("builds a scoped default context and reads only explicitly chosen excerpts", 
 	const response = await POST(new Request("http://localhost/api/curriculum/improve-outline/context", { method: "POST", body: JSON.stringify(base) }));
 	assert.equal(response.status, 200);
 	assert.equal((await response.json()).text, defaultContext.text);
+});
+
+it("generates and refines only the previewed context with an injected model, without writing curriculum", async () => {
+	const input = { courseId, baseline: courseBaseline(courseId), intent: "Improve this outline" };
+	const preview = await buildOutlineImprovementContext(input);
+	const first = "### Changed chapter <!-- dtudy:keep:chapter_1 -->\n- New point";
+	const second = "### Refined chapter <!-- dtudy:keep:chapter_1 -->\n- Refined point";
+	const calls: string[] = [];
+	const run: NonNullable<OutlineAiDeps["run"]> = async (_tools, options) => {
+		calls.push(options.prompt ?? "");
+		return { text: calls.length === 1 ? first : second, newMessages: [] };
+	};
+	const before = stores.curriculumStore.readCourses();
+	await assert.rejects(generateOutlineCandidate({ ...input, previewText: preview.text }), (error) => error instanceof OutlineImprovementError && error.status === 503);
+	await assert.rejects(generateOutlineCandidate({ ...input, previewText: "different" }, undefined, { run }), /context changed/);
+	assert.equal(calls.length, 0);
+	const generated = await generateOutlineCandidate({ ...input, previewText: preview.text }, undefined, { run });
+	assert.deepEqual(generated, { baseline: input.baseline, candidate: first });
+	assert.equal(calls[0], preview.text);
+	const refined = await generateOutlineCandidate({ ...input, previewText: preview.text, candidate: generated.candidate }, undefined, { run });
+	assert.equal(refined.candidate, second);
+	assert.ok(calls[1]?.endsWith(first));
+	assert.deepEqual(stores.curriculumStore.readCourses(), before);
+	await assert.rejects(generateOutlineCandidate({ ...input, previewText: preview.text }, undefined, { run: async () => ({ text: "Unstructured explanation", newMessages: [] }) }), /invalid outline/);
+	await assert.rejects(generateOutlineCandidate({ ...input, previewText: preview.text }, undefined, { run: async () => ({ text: "### Wrong <!-- dtudy:keep:unknown -->", newMessages: [] }) }), /Unknown chapter identity/);
+	const cancelled = new AbortController();
+	cancelled.abort();
+	await assert.rejects(generateOutlineCandidate({ ...input, previewText: preview.text }, cancelled.signal, { run }), { name: "AbortError" });
+	assert.equal(calls.length, 2);
 });

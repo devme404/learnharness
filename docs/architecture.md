@@ -386,7 +386,11 @@ chapter progress and uncovered concept names. The learner can explicitly choose
 individual course materials and recent main-session excerpts; without those
 selections no material or session bodies are read. Optional excerpts are bounded
 and visible in the preview. The context is generated locally, copied on request,
-and never sent to a model by this workflow.
+or sent to the configured Strong model only when the learner chooses Improve
+with AI. The AI action revalidates the exact preview before inference, includes
+the current editable candidate for refinement, and rejects malformed or stale
+results without changing the outline. The learner can refine the candidate
+repeatedly or use the external copy-and-paste path.
 
 The returned candidate may include `<!-- dtudy:keep:<chapterId> -->` on the end
 of a chapter heading. The shared parser validates these comments against the

@@ -881,6 +881,50 @@ describe("Courses workspace — chapter actions", () => {
 });
 
 describe("Courses workspace — outline revision", () => {
+  it("calls AI only from the explicit action, refines the latest candidate, and waits for apply", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 2 });
+    installRouteFetch();
+    const routeFetch = globalThis.fetch;
+    const requests: Array<{ previewText: string; candidate: string; baseline: string }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/curriculum/improve-outline/generate") {
+        const request = JSON.parse(String(init?.body)) as typeof requests[number];
+        requests.push(request);
+        return Response.json({ baseline: request.baseline, candidate: `### Suggestion ${requests.length} <!-- dtudy:keep:ch_ui_1 -->\n### Chapter 02 <!-- dtudy:keep:ch_ui_2 -->` });
+      }
+      return routeFetch(input, init);
+    }) as typeof fetch;
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+    await clickEl('[data-testid="course-revise-replace"]');
+    await flush();
+    await clickEl('[data-testid="improve-outline-toggle"]');
+    assert.equal(requests.length, 0);
+    assert.ok(document.querySelector<HTMLButtonElement>('[data-testid="improve-outline-ai-btn"]')!.disabled);
+    await act(async () => { await setFieldValue('[data-testid="improve-outline-intent"]', "Improve the chapter"); });
+    await clickEl('[data-testid="improve-outline-preview-btn"]');
+    await flush();
+    assert.equal(requests.length, 0);
+    const preview = document.querySelector<HTMLTextAreaElement>('[data-testid="improve-outline-context-preview"]')!.value;
+    await clickEl('[data-testid="improve-outline-ai-btn"]');
+    await flush();
+    assert.equal(requests[0]?.previewText, preview);
+    assert.match(document.querySelector<HTMLTextAreaElement>('[data-testid="course-revise-text"]')!.value, /Suggestion 1/);
+    assert.equal(stores.curriculumStore.readCourses().chapters[0]?.title, "Chapter 01");
+    await act(async () => { await setFieldValue('[data-testid="improve-outline-intent"]', "Refine the previous suggestion"); });
+    await clickEl('[data-testid="improve-outline-preview-btn"]');
+    await flush();
+    await clickEl('[data-testid="improve-outline-ai-btn"]');
+    await flush();
+    assert.match(requests[1]?.candidate ?? "", /Suggestion 1/);
+    assert.match(document.querySelector<HTMLTextAreaElement>('[data-testid="course-revise-text"]')!.value, /Suggestion 2/);
+    assert.equal(stores.curriculumStore.readCourses().chapters[0]?.title, "Chapter 01");
+    await clickEl('[data-testid="revision-apply"]');
+    await flush();
+    assert.equal(stores.curriculumStore.readCourses().chapters[0]?.title, "Suggestion 2");
+  });
+
   it("opens against the same latest chapter snapshot as its baseline", async () => {
     resetCurriculum();
     const { courseId } = seedCourse({ chapters: 2 });

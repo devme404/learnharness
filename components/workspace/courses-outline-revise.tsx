@@ -1,6 +1,7 @@
 "use client";
 
 import { AlertTriangleIcon, FileTextIcon, XIcon } from "lucide-react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -13,6 +14,7 @@ import { OutlineImprovement } from "@/components/workspace/dtudy-outline-improve
  * by name and need a second confirmation before they are applied.
  */
 export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }) {
+	const [generating, setGenerating] = useState(false);
 	const {
 		reviseOpen,
 		reviseMode,
@@ -75,7 +77,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 				</div>
 
 				{reviseMode === "replace" && selectedCourse && (
-					<OutlineImprovement key={selectedCourse.courseId} courseId={selectedCourse.courseId} baseline={reviseBaseline} sessions={courseSessions} busy={reviseBusy} />
+					<OutlineImprovement key={selectedCourse.courseId} courseId={selectedCourse.courseId} baseline={reviseBaseline} sessions={courseSessions} busy={reviseBusy} candidate={reviseText} onCandidate={setReviseText} onGeneratingChange={setGenerating} />
 				)}
 
 				<label className="mt-4 block text-xs font-medium text-muted-foreground">
@@ -84,7 +86,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 						data-testid="course-revise-text"
 						rows={10}
 						value={reviseText}
-						disabled={reviseBusy}
+						disabled={reviseBusy || generating}
 						onChange={(event) => setReviseText(event.target.value)}
 						placeholder={"## Module 1\n### 01 · Introduction\n- key point"}
 						className="mt-1 w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3 py-2 font-mono text-xs outline-none focus:border-[var(--lh-accent)]"
@@ -166,6 +168,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 														aria-label={`Existing chapter for ${entry.title}`}
 														data-testid={`revision-retain-${index}`}
 														value={entry.retainChapterId ?? ""}
+														disabled={reviseBusy || generating}
 														onChange={(event) =>
 															setRevisionRetain(index, event.target.value)
 														}
@@ -234,7 +237,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 								size="sm"
 								variant="destructive"
 								data-testid="revision-apply-with-deletes"
-								disabled={reviseBusy || Boolean(revisionError) || revisionDraft.entries.length === 0}
+								disabled={reviseBusy || generating || Boolean(revisionError) || revisionDraft.entries.length === 0}
 								onClick={() => void applyRevision()}
 							>
 								{reviseBusy
@@ -246,7 +249,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 								type="button"
 								size="sm"
 								data-testid="revision-apply"
-								disabled={reviseBusy || Boolean(revisionError) || revisionDraft.entries.length === 0}
+								disabled={reviseBusy || generating || Boolean(revisionError) || revisionDraft.entries.length === 0}
 								onClick={() => void applyRevision()}
 							>
 								{reviseBusy ? "Applying…" : reviseMode === "append" ? "Append" : "Apply revision"}

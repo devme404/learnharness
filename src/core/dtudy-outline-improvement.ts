@@ -21,6 +21,18 @@ export interface OutlineImprovementContext {
 	text: string;
 }
 
+export interface OutlineGenerationRequest extends OutlineImprovementRequest {
+	/** Exact context the learner previewed before authorizing the request. */
+	previewText: string;
+	/** The editable candidate from the previous round, if any. */
+	candidate?: string;
+}
+
+export interface OutlineGenerationResult {
+	baseline: string;
+	candidate: string;
+}
+
 interface OutlineContextData {
 	course: Pick<CourseScope, "title" | "courseId" | "goal" | "currentChapterId">;
 	chapters: readonly NaturalChapter[];
@@ -96,9 +108,9 @@ export type ParsedRevision = { ok: true; entries: RevisionEntry[] } | { ok: fals
 
 /** Identity-bearing suggestions use a strict outline format. Legacy hand-written
  * revisions retain the permissive syllabus parser and unique-title matching. */
-export function parseOutlineRevision(text: string, existing: readonly NaturalChapter[], mode: "append" | "replace"): ParsedRevision {
+export function parseOutlineRevision(text: string, existing: readonly NaturalChapter[], mode: "append" | "replace", options: { strict?: boolean } = {}): ParsedRevision {
 	const unwrapped = text.trim().match(/^```(?:markdown|md)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i)?.[1] ?? text;
-	if (!unwrapped.includes("dtudy:keep")) return { ok: true, entries: parseSyllabusOutline(unwrapped).chapters };
+	if (!options.strict && !unwrapped.includes("dtudy:keep")) return { ok: true, entries: parseSyllabusOutline(unwrapped).chapters };
 	if (mode === "append") return { ok: false, error: "Chapter identity comments can only be used in a replacement outline." };
 	const identities: Array<string | undefined> = [];
 	const knownIds = new Set(existing.map((chapter) => chapter.chapterId));

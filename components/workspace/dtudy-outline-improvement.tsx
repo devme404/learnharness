@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDownIcon, ChevronRightIcon, CopyIcon, EyeIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, CopyIcon, EyeIcon, SparklesIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { copyText } from "@/components/harness/syllabus-prompt-helper";
 import {
@@ -14,15 +14,19 @@ import {
 	type MaterialList,
 	type OutlineImprovementContext,
 	type OutlineImprovementRequest,
+	type OutlineGenerationResult,
 } from "@/src/core";
 
 function materialKey(item: MaterialItem): string { return `${item.kind}:${item.id}`; }
 
-export function OutlineImprovement({ courseId, baseline, sessions, busy: revisionBusy }: {
+export function OutlineImprovement({ courseId, baseline, sessions, busy: revisionBusy, candidate, onCandidate, onGeneratingChange }: {
 	courseId: string;
 	baseline: string | null;
 	sessions: readonly ChatListItem[];
 	busy: boolean;
+	candidate: string;
+	onCandidate: (text: string) => void;
+	onGeneratingChange: (busy: boolean) => void;
 }) {
 	const [open, setOpen] = useState(false);
 	const [intent, setIntent] = useState("");
@@ -37,11 +41,14 @@ export function OutlineImprovement({ courseId, baseline, sessions, busy: revisio
 	const [materialError, setMaterialError] = useState("");
 	const [preview, setPreview] = useState<{ key: string; context: OutlineImprovementContext } | null>(null);
 	const [previewBusy, setPreviewBusy] = useState(false);
+	const [generating, setGenerating] = useState(false);
+	const [suggested, setSuggested] = useState(false);
 	const [error, setError] = useState("");
 	const [copyStatus, setCopyStatus] = useState("");
 	const previewController = useRef<AbortController | null>(null);
 	const materialController = useRef<AbortController | null>(null);
-	useEffect(() => () => { previewController.current?.abort(); materialController.current?.abort(); }, []);
+	const generationController = useRef<AbortController | null>(null);
+	useEffect(() => () => { previewController.current?.abort(); materialController.current?.abort(); generationController.current?.abort(); onGeneratingChange(false); }, [onGeneratingChange]);
 
 	const request: OutlineImprovementRequest = {
 		courseId,
@@ -52,7 +59,7 @@ export function OutlineImprovement({ courseId, baseline, sessions, busy: revisio
 	};
 	const key = JSON.stringify(request);
 	const currentPreview = preview?.key === key ? preview.context.text : null;
-	const disabled = revisionBusy || previewBusy;
+	const disabled = revisionBusy || previewBusy || generating;
 
 	async function loadMaterials(more = false) {
 		materialController.current?.abort();
@@ -113,6 +120,42 @@ export function OutlineImprovement({ courseId, baseline, sessions, busy: revisio
 		}
 	}
 
+	async function generateCandidate() {
+		if (!currentPreview || !baseline || disabled) return;
+		const controller = new AbortController();
+		generationController.current = controller;
+		setGenerating(true);
+		onGeneratingChange(true);
+		setError("");
+		try {
+			const response = await fetch("/api/curriculum/improve-outline/generate", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ ...request, previewText: currentPreview, candidate }),
+				signal: controller.signal,
+			});
+			const result = await response.json() as Partial<OutlineGenerationResult> & { error?: string };
+			if (!response.ok || typeof result.candidate !== "string" || result.baseline !== baseline) throw new Error(result.error ?? "Could not improve the outline.");
+			if (!controller.signal.aborted) {
+				onCandidate(result.candidate);
+				setSuggested(true);
+			}
+		} catch (err) {
+			if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Could not improve the outline.");
+		} finally {
+			if (!controller.signal.aborted) {
+				setGenerating(false);
+				onGeneratingChange(false);
+			}
+		}
+	}
+
+	function cancelGeneration() {
+		generationController.current?.abort();
+		setGenerating(false);
+		onGeneratingChange(false);
+	}
+
 	return (
 		<section className="mt-4 rounded-card border border-border-subtle bg-surface-elevated p-3" data-testid="improve-outline">
 			<button type="button" className="flex w-full items-center gap-2 text-left text-sm font-medium" aria-expanded={open} data-testid="improve-outline-toggle" onClick={() => setOpen(!open)}>
@@ -121,7 +164,7 @@ export function OutlineImprovement({ courseId, baseline, sessions, busy: revisio
 			</button>
 			{open && (
 				<div className="mt-3 flex flex-col gap-3">
-					<p className="text-xs text-muted-foreground">Prepare a context for an external AI, then paste its complete outline into the editor below. Only the course goal, full outline, progress and weak concepts are included by default.</p>
+					<p className="text-xs text-muted-foreground">Preview the context, then use your configured Strong model or copy it to an external AI. The course goal, full outline, progress and weak concepts are included by default.</p>
 					<label className="block text-xs font-medium text-muted-foreground">
 						Improvement intent
 						<textarea rows={3} value={intent} disabled={disabled} data-testid="improve-outline-intent" onChange={(event) => { setIntent(event.target.value); setCopyStatus(""); }} placeholder="e.g. Merge overlapping chapters and focus on exam gaps" className="mt-1 w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3 py-2 text-sm outline-none focus:border-[var(--lh-accent)]" />
@@ -159,8 +202,12 @@ export function OutlineImprovement({ courseId, baseline, sessions, busy: revisio
 					<div className="flex flex-wrap items-center gap-2">
 						<Button type="button" size="sm" variant="outline" data-testid="improve-outline-preview-btn" disabled={disabled || !intent.trim() || !baseline} onClick={() => void previewContext()}><EyeIcon className="size-3.5" />{previewBusy ? "Preparing…" : "Preview Context"}</Button>
 						<Button type="button" size="sm" data-testid="improve-outline-copy-btn" disabled={disabled || !currentPreview} onClick={() => { if (currentPreview) void copyText(currentPreview).then((ok) => setCopyStatus(ok ? "Copied" : "Copy failed. Select the preview text and copy it manually.")); }}><CopyIcon className="size-3.5" />Copy Context</Button>
+						<Button type="button" size="sm" data-testid="improve-outline-ai-btn" disabled={disabled || !currentPreview} onClick={() => void generateCandidate()}><SparklesIcon className="size-3.5" />{generating ? "Improving…" : suggested ? "Refine with AI" : "Improve with AI"}</Button>
+						{generating && <Button type="button" size="sm" variant="outline" onClick={cancelGeneration}>Cancel AI request</Button>}
 						{copyStatus && <span role="status" className="text-xs text-muted-foreground">{copyStatus}</span>}
 					</div>
+					<p className="text-xs text-muted-foreground">Improve with AI sends the previewed context and the current candidate to your configured model. Review the result in the editor before applying it.</p>
+					{suggested && <p role="status" className="text-xs text-muted-foreground">A candidate is ready below. Edit the improvement intent and preview again to refine it, or edit the candidate directly.</p>}
 					{error && <p role="alert" className="text-xs text-danger-fg">{error}</p>}
 					{currentPreview && <label className="text-xs font-medium text-muted-foreground">Exact text to copy<textarea readOnly rows={10} value={currentPreview} data-testid="improve-outline-context-preview" className="mt-1 w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3 py-2 text-xs" /></label>}
 				</div>
