@@ -38,7 +38,7 @@ export const SYLLABUS_OUTLINE_PROMPT = [
 	"[粘贴目录 / 大纲 / PPT 列表 / 笔记，或直接传文件]",
 ].join("\n");
 
-async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
 	try {
 		await navigator.clipboard.writeText(text);
 		return true;

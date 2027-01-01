@@ -628,6 +628,24 @@ describe("reviseOutline", () => {
 		);
 	});
 
+	it("uses the same ambiguity rule as the preview when three existing titles match", async () => {
+		resetCurriculum();
+		const { courseId, chapterIds } = await makeCourse();
+		for (const chapterId of chapterIds.slice(1)) {
+			await act({ action: "editChapter", courseId, chapterId, title: "One" });
+		}
+		const result = (await act({
+			action: "reviseOutline",
+			courseId,
+			mode: "replace",
+			baseline: curriculumBaselineDigest(stores.curriculumStore.readState(), courseId),
+			chapters: [{ title: "One", keyPoints: [] }],
+		})) as { retained: string[]; created: Array<{ chapterId: string }>; removed: string[] };
+		assert.deepEqual(result.retained, []);
+		assert.equal(result.created.length, 1);
+		assert.deepEqual(result.removed, chapterIds);
+	});
+
 	it("rejects an empty replacement and unknown retained ids", async () => {
 		resetCurriculum();
 		const { courseId } = await makeCourse();

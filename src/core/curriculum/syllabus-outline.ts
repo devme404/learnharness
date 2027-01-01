@@ -99,7 +99,7 @@ function fallbackChapters(lines: string[]): ParsedSyllabusChapter[] {
  * Parses syllabus text into ordered chapters, optional module grouping, and
  * per-chapter bullet outlines.
  */
-export function parseSyllabusOutline(syllabusText: string): ParsedSyllabusOutline {
+export function parseSyllabusOutline(syllabusText: string, options: { preserveDuplicates?: boolean } = {}): ParsedSyllabusOutline {
 	const lines = syllabusText.split(/\r?\n/);
 	const entries = collectEntries(lines);
 	const hasStructure = entries.some((entry) => entry.kind === "heading" || entry.kind === "marker");
@@ -168,6 +168,7 @@ export function parseSyllabusOutline(syllabusText: string): ParsedSyllabusOutlin
 		}
 		chapters.push(slot.chapter);
 	}
+	if (options.preserveDuplicates) return { chapters, grouped: moduleLevel !== null };
 
 	const deduped: ParsedSyllabusChapter[] = [];
 	const byKey = new Map<string, ParsedSyllabusChapter>();

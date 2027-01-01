@@ -99,7 +99,16 @@ export function courseBaseline(
 	courseId: string,
 	deps: CurriculumServiceDeps = {},
 ): string {
-	return curriculumBaselineDigest(resolveDeps(deps).curriculumStore.readState(), courseId);
+	return courseBaselineSnapshot(courseId, deps).baseline;
+}
+
+/** A revision editor must pair the exact chapters it is previewing with their baseline. */
+export function courseBaselineSnapshot(courseId: string, deps: CurriculumServiceDeps = {}) {
+	const state = resolveDeps(deps).curriculumStore.readState();
+	return {
+		baseline: curriculumBaselineDigest(state, courseId),
+		chapters: state.chapters.filter((chapter) => chapter.courseId === courseId).sort((a, b) => a.order - b.order),
+	};
 }
 
 export interface RunCurriculumActionResult<V = unknown> {

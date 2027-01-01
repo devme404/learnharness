@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { StatusBadge } from "@/components/ui/status-badge";
 import type { CoursesWorkspaceModel } from "@/components/workspace/use-courses-workspace";
+import { OutlineImprovement } from "@/components/workspace/dtudy-outline-improvement";
 
 /**
  * Shared preview for "append" and "replace" outline revisions. The preview is
@@ -18,18 +19,22 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 		reviseText,
 		setReviseText,
 		reviseRetainsCleared,
+		reviseBaseline,
+		revisionError,
+		parsedRevision,
 		reviseBusy,
 		closeReviseOutline,
 		revisionDraft,
 		setRevisionRetain,
 		applyRevision,
 		selectedCourse,
-		selectedCourseChapters,
+		reviseChapters: selectedCourseChapters,
+		courseSessions,
 	} = model;
 
 	if (!reviseOpen) return null;
 
-	const hasDeletions = reviseMode === "replace" && revisionDraft.removed.length > 0;
+	const hasDeletions = !revisionError && reviseMode === "replace" && revisionDraft.removed.length > 0;
 	const renamedEntries = revisionDraft.entries.filter((entry) => {
 		if (!entry.retainChapterId) return false;
 		const original = selectedCourseChapters.find(
@@ -69,24 +74,30 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 					</Button>
 				</div>
 
+				{reviseMode === "replace" && selectedCourse && (
+					<OutlineImprovement key={selectedCourse.courseId} courseId={selectedCourse.courseId} baseline={reviseBaseline} sessions={courseSessions} busy={reviseBusy} />
+				)}
+
 				<label className="mt-4 block text-xs font-medium text-muted-foreground">
-					Outline text
+					{reviseMode === "replace" ? "Candidate outline" : "Outline text"}
 					<textarea
 						data-testid="course-revise-text"
 						rows={10}
 						value={reviseText}
+						disabled={reviseBusy}
 						onChange={(event) => setReviseText(event.target.value)}
 						placeholder={"## Module 1\n### 01 · Introduction\n- key point"}
 						className="mt-1 w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3 py-2 font-mono text-xs outline-none focus:border-[var(--lh-accent)]"
 					/>
 				</label>
+				{revisionError && <p role="alert" data-testid="revision-parse-error" className="mt-2 text-xs text-danger-fg">{revisionError}</p>}
 				{reviseRetainsCleared && (
 					<p role="status" className="mt-2 text-xs text-muted-foreground">
 						Manual chapter associations were cleared after editing the outline. Review the Keeps column again.
 					</p>
 				)}
 
-				<div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
+				{!revisionError && <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
 					<StatusBadge text={`${revisionDraft.entries.length} parsed`} />
 					<StatusBadge text={`${revisionDraft.created} new`} color="var(--lh-accent)" />
 					{reviseMode === "replace" && (
@@ -102,9 +113,9 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 							/>
 						</>
 					)}
-				</div>
+				</div>}
 
-				{revisionDraft.entries.length > 0 && (
+				{!revisionError && revisionDraft.entries.length > 0 && (
 					<div className="mt-3 max-h-64 overflow-y-auto rounded-card border border-border-subtle">
 						<table className="w-full text-left text-xs">
 							<thead className="sticky top-0 bg-surface-elevated text-ink-tertiary">
@@ -123,6 +134,10 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 												(chapter) => chapter.chapterId === entry.retainChapterId,
 											)
 										: undefined;
+									const changedGroup = retained && (retained.groupTitle ?? "") !== (entry.groupTitle ?? "");
+									const changedPoints = retained && JSON.stringify(retained.keyPoints ?? []) !== JSON.stringify(entry.keyPoints);
+									const moved = retained && selectedCourseChapters.indexOf(retained) !== index;
+									const markedIdentity = parsedRevision.ok && Boolean(parsedRevision.entries[index]?.retainChapterId);
 									return (
 										<tr
 											key={`${entry.title}-${index}`}
@@ -142,6 +157,8 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 														was “{retained.title}”
 													</div>
 												)}
+												{(changedGroup || changedPoints || moved) && <div className="text-ink-secondary">{[moved && "Moved", changedGroup && "Module changed", changedPoints && "Key points changed"].filter(Boolean).join(" · ")}</div>}
+												{(!retained || changedPoints) && entry.keyPoints.length > 0 && <details className="mt-1 text-ink-tertiary"><summary>Key points ({entry.keyPoints.length})</summary><ul className="ml-3 list-disc">{entry.keyPoints.map((point, i) => <li key={i}>{point}</li>)}</ul></details>}
 											</td>
 											{reviseMode === "replace" && (
 												<td className="px-2 py-1.5">
@@ -154,7 +171,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 														}
 														className="h-7 max-w-56 text-xs"
 													>
-														<option value="">Add as new</option>
+														<option value="" disabled={markedIdentity}>Add as new</option>
 														{selectedCourseChapters.map((chapter) => (
 															<option
 																key={chapter.chapterId}
@@ -217,7 +234,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 								size="sm"
 								variant="destructive"
 								data-testid="revision-apply-with-deletes"
-								disabled={reviseBusy || revisionDraft.entries.length === 0}
+								disabled={reviseBusy || Boolean(revisionError) || revisionDraft.entries.length === 0}
 								onClick={() => void applyRevision()}
 							>
 								{reviseBusy
@@ -229,7 +246,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 								type="button"
 								size="sm"
 								data-testid="revision-apply"
-								disabled={reviseBusy || revisionDraft.entries.length === 0}
+								disabled={reviseBusy || Boolean(revisionError) || revisionDraft.entries.length === 0}
 								onClick={() => void applyRevision()}
 							>
 								{reviseBusy ? "Applying…" : reviseMode === "append" ? "Append" : "Apply revision"}

@@ -134,6 +134,9 @@ const curriculumRoute = await import("../app/api/curriculum/route.ts");
 const progressRoute = await import("../app/api/curriculum/progress/route.ts");
 const chatsRoute = await import("../app/api/chats/route.ts");
 const baselineRoute = await import("../app/api/curriculum/baseline/route.ts");
+const outlineContextRoute = await import("../app/api/curriculum/improve-outline/context/route.ts");
+const materialsRoute = await import("../app/api/materials/[courseId]/route.ts");
+const { newUserMessage } = await import("../src/core/native-messages.ts");
 const importSyllabusRoute =
   await import("../app/api/curriculum/import-syllabus/route.ts");
 const { CURRICULUM_FILES } = await import("../config.ts");
@@ -213,6 +216,8 @@ function installRouteFetch() {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
+    if (url.startsWith("/api/curriculum/improve-outline/context"))
+      return outlineContextRoute.POST(toRequest(url, init));
     if (url.startsWith("/api/curriculum/baseline"))
       return baselineRoute.GET(toRequest(url));
     if (url.startsWith("/api/curriculum/progress"))
@@ -876,6 +881,142 @@ describe("Courses workspace — chapter actions", () => {
 });
 
 describe("Courses workspace — outline revision", () => {
+  it("opens against the same latest chapter snapshot as its baseline", async () => {
+    resetCurriculum();
+    const { courseId } = seedCourse({ chapters: 2 });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+    const current = stores.curriculumStore.readState();
+    current.chapters.push({ chapterId: "newer_chapter", courseId, order: 3, title: "Added in another window", materializationStatus: "skeleton", nodeIds: [] });
+    stores.curriculumStore.writeState(current);
+    await clickEl('[data-testid="course-revise-replace"]');
+    await flush();
+    assert.match(document.querySelector<HTMLTextAreaElement>('[data-testid="course-revise-text"]')!.value, /Added in another window <!-- dtudy:keep:newer_chapter -->/);
+    assert.equal(document.querySelector('[data-testid="revision-deletions"]'), null);
+    await clickEl('[data-testid="revision-apply"]');
+    await flush();
+    assert.ok(stores.curriculumStore.readCourses().chapters.some((chapter) => chapter.chapterId === "newer_chapter"));
+  });
+
+  it("includes only materials and recent sessions explicitly checked before context preview", async () => {
+    resetCurriculum();
+    const { courseId } = seedCourse({ chapters: 2 });
+    const directory = path.join(TMP_ROOT, "outline-improvements-materials");
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, "chosen.md"), "CHOSEN COURSE CONTENT");
+    fs.writeFileSync(path.join(directory, "omitted.md"), "OMITTED COURSE CONTENT");
+    const curriculum = stores.curriculumStore.readState();
+    curriculum.courses[0]!.materialDirectory = directory;
+    stores.curriculumStore.writeState(curriculum);
+    const chosen = stores.chatStore.createChat("Chosen learning session", "teach", { courseId });
+    stores.chatStore.saveMessages(chosen.id, [newUserMessage("CHOSEN SESSION CONTENT")]);
+    const omitted = stores.chatStore.createChat("Omitted learning session", "teach", { courseId });
+    stores.chatStore.saveMessages(omitted.id, [newUserMessage("OMITTED SESSION CONTENT")]);
+    try {
+      installRouteFetch();
+      const routeFetch = globalThis.fetch;
+      let materialListReads = 0;
+      let materialLoad: Promise<Response> | undefined;
+      let contextLoad: Promise<Response> | undefined;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).startsWith(`/api/materials/${courseId}?`)) {
+          materialListReads += 1;
+          materialLoad = materialsRoute.GET(toRequest(String(input)), { params: Promise.resolve({ courseId }) });
+          return materialLoad;
+        }
+        const response = routeFetch(input, init);
+        if (String(input).startsWith("/api/curriculum/improve-outline/context")) contextLoad = response;
+        return response;
+      }) as typeof fetch;
+      await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+      await flush();
+      await clickEl('[data-testid="course-revise-replace"]');
+      await flush();
+      await clickEl('[data-testid="improve-outline-toggle"]');
+      assert.equal(materialListReads, 0);
+      await clickEl('[data-testid="improve-outline-materials"]');
+      await act(async () => { await materialLoad; });
+      await flush();
+      await clickEl('[data-testid="improve-outline-history"]');
+      assert.equal(materialListReads, 1);
+      const choose = async (title: string) => {
+        const label = [...document.querySelectorAll('[data-testid="improve-outline"] label')].find((entry) => entry.textContent?.includes(title));
+        assert.ok(label, `missing selection ${title}`);
+        const input = label.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+        assert.ok(input);
+        await act(async () => {
+          const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "checked")?.set;
+          if (setter) setter.call(input, true);
+          else input.checked = true;
+          input.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+        });
+      };
+      await choose("chosen.md");
+      await choose("Chosen learning session");
+      await act(async () => { await setFieldValue('[data-testid="improve-outline-intent"]', "Review evidence"); });
+      await clickEl('[data-testid="improve-outline-preview-btn"]');
+      await act(async () => { await contextLoad; });
+      await flush();
+      const text = document.querySelector<HTMLTextAreaElement>('[data-testid="improve-outline-context-preview"]')!.value;
+      assert.match(text, /CHOSEN COURSE CONTENT/);
+      assert.match(text, /CHOSEN SESSION CONTENT/);
+      assert.doesNotMatch(text, /OMITTED COURSE CONTENT|OMITTED SESSION CONTENT/);
+    } finally {
+      stores.chatStore.deleteChat(chosen.id);
+      stores.chatStore.deleteChat(omitted.id);
+    }
+  });
+
+  it("previews the exact external AI context before copying and applies a candidate with retained identities", async () => {
+    resetCurriculum();
+    seedCourse({ chapters: 3, completed: [1], groupTitles: { 1: "Module A", 3: "Module B" } });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+    await clickEl('[data-testid="course-revise-replace"]');
+    await flush();
+    await clickEl('[data-testid="improve-outline-toggle"]');
+    assert.ok(document.querySelector<HTMLButtonElement>('[data-testid="improve-outline-copy-btn"]')!.disabled);
+    await act(async () => { await setFieldValue('[data-testid="improve-outline-intent"]', "Focus on exam gaps"); });
+    await clickEl('[data-testid="improve-outline-preview-btn"]');
+    await flush();
+    const preview = document.querySelector<HTMLTextAreaElement>('[data-testid="improve-outline-context-preview"]')!.value;
+    assert.match(preview, /Focus on exam gaps/);
+    assert.match(preview, /### Chapter 01 <!-- dtudy:keep:ch_ui_1 -->/);
+    assert.match(preview, /## Module A/);
+    assert.doesNotMatch(preview, /Learner-selected course material excerpts|Learner-selected recent main-session excerpts/);
+    const saved = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { copied = text; } } });
+    try {
+      await clickEl('[data-testid="improve-outline-copy-btn"]');
+      await flush();
+      assert.equal(copied, preview);
+    } finally {
+      if (saved) Object.defineProperty(navigator, "clipboard", saved);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+    await act(async () => { await setFieldValue('[data-testid="improve-outline-intent"]', "Changed intent"); });
+    assert.ok(document.querySelector<HTMLButtonElement>('[data-testid="improve-outline-copy-btn"]')!.disabled);
+    await act(async () => { await setFieldValue('[data-testid="course-revise-text"]', "### Attempt <!-- dtudy:keep:unknown -->"); });
+    assert.match(document.querySelector('[data-testid="revision-parse-error"]')!.textContent!, /Unknown chapter identity/);
+    assert.ok(document.querySelector<HTMLButtonElement>('[data-testid="revision-apply"]')!.disabled);
+    assert.equal(document.querySelector('[data-testid="revision-deletions"]'), null);
+    await act(async () => { await setFieldValue('[data-testid="course-revise-text"]', "## New module\n### Renamed first <!-- dtudy:keep:ch_ui_1 -->\n- updated points\n### Chapter 03 <!-- dtudy:keep:ch_ui_3 -->\n### New chapter\n- point"); });
+    await flush();
+    assert.match(document.querySelector('[data-testid="revision-row-0"]')!.textContent!, /was “Chapter 01”/);
+    assert.match(document.querySelector('[data-testid="revision-row-0"]')!.textContent!, /Module changed/);
+    assert.match(document.querySelector('[data-testid="revision-deletions"]')!.textContent!, /Chapter 02/);
+    const before = stores.curriculumStore.readCourses().chapters;
+    assert.equal(before.length, 3);
+    await clickEl('[data-testid="revision-apply-with-deletes"]');
+    await flush();
+    const revised = stores.curriculumStore.readCourses().chapters;
+    assert.equal(revised.find((chapter) => chapter.title === "Renamed first")?.chapterId, "ch_ui_1");
+    assert.ok(revised.find((chapter) => chapter.chapterId === "ch_ui_1")?.completedAt);
+    assert.ok(!revised.some((chapter) => chapter.chapterId === "ch_ui_2"));
+  });
   it("keeps grouped and ungrouped chapters when applying the unchanged replace preview", async () => {
     resetCurriculum();
     seedCourse({ chapters: 5, groupTitles: { 2: "Module A", 3: "Module A", 5: "Module B" }, completed: [2] });

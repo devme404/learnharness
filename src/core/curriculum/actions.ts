@@ -21,6 +21,7 @@ import type {
 	NaturalChapter,
 	Term,
 } from "../contracts/curriculum.ts";
+import { buildRevisionDraft } from "../dtudy-outline-improvement.ts";
 import {
 	DEFAULT_COURSE_MEMORY_POOL_ID,
 	DEFAULT_COURSE_TARGET_RETENTION_BAND,
@@ -956,38 +957,10 @@ function resolveRevisionEntries(
 		explicitRetains.add(input.retainChapterId);
 	}
 
-	const pendingTitleCounts = new Map<string, number>();
-	for (const input of inputs) {
-		if (input.retainChapterId) continue;
-		pendingTitleCounts.set(input.title, (pendingTitleCounts.get(input.title) ?? 0) + 1);
-	}
-	const candidateByTitle = new Map<string, NaturalChapter>();
-	for (const chapter of own) {
-		if (explicitRetains.has(chapter.chapterId)) continue;
-		const title = chapter.title.trim();
-		const prev = candidateByTitle.get(title);
-		if (prev) {
-			candidateByTitle.delete(title);
-			candidateByTitle.set(`${title}\u0000ambiguous:${chapter.chapterId}`, chapter);
-			continue;
-		}
-		candidateByTitle.set(title, chapter);
-	}
-
-	const usedRetains = new Set(explicitRetains);
-	return inputs.map((input) => {
-		if (input.retainChapterId) {
-			return { input, existing: ownById.get(input.retainChapterId) };
-		}
-		if (pendingTitleCounts.get(input.title) === 1) {
-			const candidate = candidateByTitle.get(input.title.trim());
-			if (candidate && !usedRetains.has(candidate.chapterId)) {
-				usedRetains.add(candidate.chapterId);
-				return { input, existing: candidate };
-			}
-		}
-		return { input };
-	});
+	return buildRevisionDraft(own, inputs, "replace").entries.map((input) => ({
+		input,
+		...(input.retainChapterId ? { existing: ownById.get(input.retainChapterId) } : {}),
+	}));
 }
 
 function reviseOutlineAction(

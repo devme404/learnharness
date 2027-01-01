@@ -378,6 +378,27 @@ while a PDF is posted as multipart through the existing extraction pipeline.
 Both preview modes of an outline revision share one panel that shows how many
 chapters are kept, added, renamed and removed.
 
+The replacement preview contains **Improve Outline**. A learner supplies an
+improvement intent and previews the exact external-AI context before copying.
+`POST /api/curriculum/improve-outline/context` is read-only and requires the
+course baseline. It includes the full current module outline, course goal,
+chapter progress and uncovered concept names. The learner can explicitly choose
+individual course materials and recent main-session excerpts; without those
+selections no material or session bodies are read. Optional excerpts are bounded
+and visible in the preview. The context is generated locally, copied on request,
+and never sent to a model by this workflow.
+
+The returned candidate may include `<!-- dtudy:keep:<chapterId> -->` on the end
+of a chapter heading. The shared parser validates these comments against the
+current course, rejects duplicate or unknown identities and supports renaming
+or moving a retained chapter. Ordinary text still uses unique-title matching.
+The preview highlights changed module, order and key points and lists removals
+before the learner confirms application. The existing `reviseOutline` action
+revalidates identities and baseline under its write lock.
+The replacement editor and baseline endpoint use one authoritative chapter
+snapshot, so a newly added chapter cannot be lost because a browser's course
+view is stale when the editor opens.
+
 ### Courses → sessions
 
 Today and Courses start Chapter Sprint sessions through `POST /api/queue/sprint`.

@@ -22,7 +22,8 @@ import {
   learningDateIso,
   normalizeCalendarDate,
   outlineToMarkdown,
-  parseSyllabusOutline,
+  parseOutlineRevision,
+  buildRevisionDraft,
 } from "@/src/core";
 import type {
   ChapterProgress,
@@ -32,6 +33,7 @@ import type {
   Milestone,
   MilestoneForecast,
   NaturalChapter,
+  RevisionEntry,
 } from "@/src/core";
 
 export interface CoursesWorkspaceProps {
@@ -82,14 +84,6 @@ export interface ChapterReferences {
   milestones: Milestone[];
   prerequisites: NaturalChapter[];
   isCurrent: boolean;
-}
-
-export interface RevisionEntry {
-  title: string;
-  groupTitle?: string;
-  keyPoints: string[];
-  /** Existing chapter this entry keeps, when the learner chose one. */
-  retainChapterId?: string;
 }
 
 export interface RevisionPreview {
@@ -368,83 +362,8 @@ export function chapterReferences(
 
 export { outlineToMarkdown } from "@/src/core";
 
-export interface RevisionDraft {
-  entries: RevisionEntry[];
-  removed: NaturalChapter[];
-  created: number;
-  renamed: number;
-  retainedChapterIds: string[];
-}
-
-/**
- * Builds the revision preview. A chapter is auto-retained only when exactly one
- * existing chapter and exactly one new entry share the same trimmed title;
- * every other pairing is an explicit learner choice.
- */
-export function buildRevisionDraft(
-  existing: NaturalChapter[],
-  entries: RevisionEntry[],
-  mode: "append" | "replace",
-): RevisionDraft {
-  if (mode === "append") {
-    return {
-      entries,
-      removed: [],
-      created: entries.length,
-      renamed: 0,
-      retainedChapterIds: [],
-    };
-  }
-  const own = [...existing].sort((a, b) => a.order - b.order);
-  const explicit = new Set(
-    entries.flatMap((entry) =>
-      entry.retainChapterId ? [entry.retainChapterId] : [],
-    ),
-  );
-
-  const titleCounts = new Map<string, number>();
-  for (const entry of entries) {
-    if (entry.retainChapterId) continue;
-    titleCounts.set(entry.title, (titleCounts.get(entry.title) ?? 0) + 1);
-  }
-  const byTitle = new Map<string, NaturalChapter | "ambiguous">();
-  for (const chapter of own) {
-    if (explicit.has(chapter.chapterId)) continue;
-    const key = chapter.title.trim();
-    byTitle.set(key, byTitle.has(key) ? "ambiguous" : chapter);
-  }
-
-  const used = new Set(explicit);
-  const resolved = entries.map((entry) => {
-    if (entry.retainChapterId) return entry;
-    if (titleCounts.get(entry.title) !== 1) return entry;
-    const candidate = byTitle.get(entry.title.trim());
-    if (
-      !candidate ||
-      candidate === "ambiguous" ||
-      used.has(candidate.chapterId)
-    )
-      return entry;
-    used.add(candidate.chapterId);
-    return { ...entry, retainChapterId: candidate.chapterId };
-  });
-
-  const renamed = resolved.filter((entry) => {
-    if (!entry.retainChapterId) return false;
-    const original = own.find(
-      (chapter) => chapter.chapterId === entry.retainChapterId,
-    );
-    return original ? original.title !== entry.title : false;
-  }).length;
-  const removed = own.filter((chapter) => !used.has(chapter.chapterId));
-  return {
-    entries: resolved,
-    removed,
-    created: resolved.filter((entry) => !entry.retainChapterId).length,
-    renamed,
-    retainedChapterIds: [...used],
-  };
-}
+export { buildRevisionDraft } from "@/src/core";
+export type { RevisionDraft, RevisionEntry } from "@/src/core";
 
 async function postCurriculumAction<T>(
   body: Record<string, unknown>,
@@ -621,6 +540,7 @@ export function useCoursesWorkspace({
   const [reviseMode, setReviseMode] = useState<"append" | "replace">("append");
   const [reviseText, setReviseText] = useState("");
   const [reviseBaseline, setReviseBaseline] = useState<string | null>(null);
+  const [reviseChapters, setReviseChapters] = useState<NaturalChapter[]>([]);
   const [reviseRetains, setReviseRetains] = useState<Record<number, string>>(
     {},
   );
@@ -2129,17 +2049,19 @@ export function useCoursesWorkspace({
         );
         const data = (await res.json().catch(() => ({}))) as {
           baseline?: string;
+          chapters?: NaturalChapter[];
           error?: string;
         };
-        if (!res.ok || !data.baseline) {
+        if (!res.ok || !data.baseline || !Array.isArray(data.chapters)) {
           throw new Error(
             data.error || "Could not prepare the outline preview",
           );
         }
         setReviseBaseline(data.baseline);
+        setReviseChapters(data.chapters);
         setReviseText(
           mode === "replace"
-            ? outlineToMarkdown(chaptersOf(chapters, selectedCourse.courseId))
+            ? outlineToMarkdown(data.chapters, true)
             : "",
         );
       } catch (err) {
@@ -2153,7 +2075,7 @@ export function useCoursesWorkspace({
         setReviseBusy(false);
       }
     },
-    [chapters, selectedCourse],
+    [selectedCourse],
   );
 
   const closeReviseOutline = useCallback(() => {
@@ -2162,6 +2084,7 @@ export function useCoursesWorkspace({
     setReviseRetains({});
     setReviseRetainsCleared(false);
     setReviseBaseline(null);
+    setReviseChapters([]);
   }, []);
 
   const editRevisionText = useCallback((text: string) => {
@@ -2173,27 +2096,35 @@ export function useCoursesWorkspace({
     }
   }, [reviseRetains, reviseText]);
 
+  const parsedRevision = useMemo(
+    () => parseOutlineRevision(reviseText, reviseChapters, reviseMode),
+    [reviseChapters, reviseMode, reviseText],
+  );
   const parsedRevisionEntries = useMemo<RevisionEntry[]>(() => {
-    const parsed = parseSyllabusOutline(reviseText);
-    return parsed.chapters.map((chapter, index) => {
+    if (!parsedRevision.ok) return [];
+    return parsedRevision.entries.map((chapter, index) => {
       const override = reviseRetains[index];
       return {
-        title: chapter.title,
-        ...(chapter.groupTitle ? { groupTitle: chapter.groupTitle } : {}),
-        keyPoints: chapter.keyPoints,
+        ...chapter,
         ...(override ? { retainChapterId: override } : {}),
       };
     });
-  }, [reviseRetains, reviseText]);
+  }, [parsedRevision, reviseRetains]);
+  const revisionError = useMemo(() => {
+    if (!parsedRevision.ok) return parsedRevision.error;
+    const ids = parsedRevisionEntries.flatMap((entry) => entry.retainChapterId ? [entry.retainChapterId] : []);
+    if (new Set(ids).size !== ids.length) return "An existing chapter cannot be retained more than once.";
+    return null;
+  }, [parsedRevision, parsedRevisionEntries]);
 
   const revisionDraft = useMemo(
     () =>
       buildRevisionDraft(
-        selectedCourse ? chaptersOf(chapters, selectedCourse.courseId) : [],
+        reviseChapters,
         parsedRevisionEntries,
         reviseMode,
       ),
-    [chapters, parsedRevisionEntries, reviseMode, selectedCourse],
+    [reviseChapters, parsedRevisionEntries, reviseMode],
   );
 
   const setRevisionRetain = useCallback((index: number, chapterId: string) => {
@@ -2211,6 +2142,10 @@ export function useCoursesWorkspace({
 
   const applyRevision = useCallback(async () => {
     if (!selectedCourse || !reviseBaseline) return;
+    if (revisionError) {
+      setError(revisionError);
+      return;
+    }
     if (parsedRevisionEntries.length === 0) {
       setError("The revision has no chapters to apply");
       return;
@@ -2233,8 +2168,16 @@ export function useCoursesWorkspace({
         );
         const data = (await res.json().catch(() => ({}))) as {
           baseline?: string;
+          chapters?: NaturalChapter[];
         };
-        if (res.ok && data.baseline) setReviseBaseline(data.baseline);
+        if (res.ok && data.baseline && Array.isArray(data.chapters)) {
+          if (data.baseline !== reviseBaseline && Object.keys(reviseRetains).length > 0) {
+            setReviseRetains({});
+            setReviseRetainsCleared(true);
+          }
+          setReviseBaseline(data.baseline);
+          setReviseChapters(data.chapters);
+        }
       } catch {
         // The visible error already explains the failed apply.
       }
@@ -2253,10 +2196,12 @@ export function useCoursesWorkspace({
     closeReviseOutline,
     parsedRevisionEntries.length,
     revisionDraft,
+    revisionError,
     reviseBaseline,
     reviseBusy,
     refreshWorkspace,
     reviseMode,
+    reviseRetains,
     runAction,
     selectedCourse,
   ]);
@@ -2431,6 +2376,10 @@ export function useCoursesWorkspace({
     reviseText,
     setReviseText: editRevisionText,
     reviseRetainsCleared,
+    reviseBaseline,
+    reviseChapters,
+    revisionError,
+    parsedRevision,
     reviseBusy,
     openReviseOutline,
     closeReviseOutline,
