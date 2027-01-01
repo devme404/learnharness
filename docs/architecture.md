@@ -380,6 +380,19 @@ chapters are kept, added, renamed and removed.
 
 ### Courses → sessions
 
+Today and Courses start Chapter Sprint sessions through `POST /api/queue/sprint`.
+The server validates the chapter and canonical target nodes and persists
+`learningContext.mode: "chapter-sprint"`. Both Chapter Sprint buttons target the
+entire chapter, while Review remaining concepts uses just the uncovered nodes.
+The same learning day, chapter and
+target set resume an unfinished sprint. Starting again after finishing creates
+a new session. Each newly started sprint carries its own activity reference and
+a 25-minute estimate, included once in Today's progress for that start day.
+Submitted timings replace the estimate through the existing progress projection.
+The original scheduled item remains independent; the evidence ledger still
+determines mastery. Legacy sprint goals keep their prompt behavior without
+retroactive activity accounting.
+
 A session started from a course saves `learningContext: {courseId, chapterId?}`
 on its record at creation, and `listChats` returns it, so a course finds its own
 sessions without matching titles. Both fields are validated before the chat is

@@ -117,7 +117,7 @@ export function TodayHero({
                 data-testid="today-queue-sprint-hero"
                 onClick={onSprintChapter}
               >
-                整章冲刺
+                Chapter Sprint
               </Button>
             )}
             <Button
@@ -217,7 +217,7 @@ export function TodayHero({
               data-testid="today-queue-sprint-hero"
               onClick={onSprintChapter}
             >
-              整章冲刺
+              Chapter Sprint
             </Button>
           )}
           <Button

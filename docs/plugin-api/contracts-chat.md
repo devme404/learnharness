@@ -828,6 +828,7 @@ export interface LearningContext {
     chapterId?: string;
     material?: MaterialSelectionSnapshot;
     source?: SessionCreationSource;
+    mode?: "chapter-sprint";
     targetNodeIds?: string[];
     goal?: string;
     budgetMinutes?: number;
@@ -842,6 +843,7 @@ export interface LearningContext {
 - [chapterId](#learningcontext-chapterid)
 - [material](#learningcontext-material)
 - [source](#learningcontext-source)
+- [mode](#learningcontext-mode)
 - [targetNodeIds](#learningcontext-targetnodeids)
 - [goal](#learningcontext-goal)
 - [budgetMinutes](#learningcontext-budgetminutes)
@@ -878,6 +880,14 @@ and recover only from their explicit binding / original graph-context marker.
 
 ```ts
 source?: SessionCreationSource;
+```
+
+### LearningContext mode
+
+Explicit chapter sprint mode; older sessions may omit it.
+
+```ts
+mode?: "chapter-sprint";
 ```
 
 ### LearningContext targetNodeIds

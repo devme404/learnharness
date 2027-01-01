@@ -627,6 +627,8 @@ export interface SessionCreationInput {
 		chapterId?: unknown;
 		goal?: unknown;
 		budgetMinutes?: unknown;
+		mode?: unknown;
+		targetNodeIds?: unknown;
 		material?: MaterialSelectionSnapshot;
 	};
 	graphContext?: {
@@ -738,6 +740,7 @@ export function prepareSessionCreation(input: SessionCreationInput): SessionCrea
 	let material: MaterialSelectionSnapshot | undefined;
 	let goal: string | undefined;
 	let budgetMinutes: number | undefined;
+	let mode: LearningContext["mode"];
 	if (context) {
 		const courseId = typeof context.courseId === "string" ? context.courseId.trim() : "";
 		if (!courseId) {
@@ -785,6 +788,12 @@ export function prepareSessionCreation(input: SessionCreationInput): SessionCrea
 			budgetMinutes = context.budgetMinutes;
 		}
 		material = context.material;
+		if (context.mode !== undefined) {
+			if (context.mode !== "chapter-sprint" || !chapter || material || (input.kind && input.kind !== "teach")) {
+				return { ok: false, status: 400, error: "Chapter sprint mode requires a teaching session bound to a chapter", code: "invalid_learning_mode" };
+			}
+			mode = context.mode;
+		}
 		if (material && canonicalPickIds.length > 0) {
 			return {
 				ok: false,
@@ -800,6 +809,16 @@ export function prepareSessionCreation(input: SessionCreationInput): SessionCrea
 		? courseNodeIds(course.courseId, input.curriculum, nodeById, tombstones)
 		: undefined;
 	const chapterAllowed = chapter ? chapterNodeSet(chapter, nodeById, tombstones) : undefined;
+	if (mode === "chapter-sprint" && context?.targetNodeIds !== undefined) {
+		const targets = context.targetNodeIds;
+		if (!Array.isArray(targets) || targets.length === 0 || targets.some((id) => typeof id !== "string" || !id.trim()) || pickScopedIds.length > 0) {
+			return { ok: false, status: 400, error: "Chapter sprint targets must be a non-empty list of node ids", code: "invalid_picks" };
+		}
+		for (const rawId of targets as string[]) {
+			const id = resolveTombstoneId(rawId.trim(), tombstones);
+			if (!pickScopedIds.includes(id)) pickScopedIds.push(id);
+		}
+	}
 	if (chapter && pickScopedIds.some((id) => !chapterAllowed!.has(id))) {
 		return {
 			ok: false,
@@ -869,6 +888,7 @@ export function prepareSessionCreation(input: SessionCreationInput): SessionCrea
 			...(chapter ? { chapterId: chapter.chapterId } : {}),
 			...(material ? { material } : {}),
 			source: source as SessionScopeSource,
+			...(mode ? { mode } : {}),
 			targetNodeIds,
 			goal,
 			...(budgetMinutes !== undefined ? { budgetMinutes } : {}),
@@ -881,6 +901,7 @@ export function prepareSessionCreation(input: SessionCreationInput): SessionCrea
 			...(material ? { material } : {}),
 			goal,
 			source: source as SessionScopeSource,
+			...(mode ? { mode, targetNodeIds } : {}),
 		};
 	} else if (source === "nodes") {
 		// Course-less explicit node sessions carry no fake courseId; the

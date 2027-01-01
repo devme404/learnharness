@@ -533,7 +533,7 @@ export function CoursesChapterList({
                     <span data-testid={`chapter-undercovered-${chapter.chapterId}`}>
                       <StatusDot
                         tone="warning"
-                        label={`覆盖不足 · ${progress.demonstratedAllConceptNodes}/${progress.totalAllConceptNodes}`}
+                        label={`Incomplete coverage · ${progress.demonstratedAllConceptNodes}/${progress.totalAllConceptNodes}`}
                       />
                     </span>
                   ) : null}
@@ -557,7 +557,7 @@ export function CoursesChapterList({
                   )
                 }
               >
-                补学剩余节点
+                Review remaining concepts
               </Button>
             ) : !isCompleted &&
               chapter.materializationStatus === "materialized" &&
@@ -568,15 +568,9 @@ export function CoursesChapterList({
                 variant="ghost"
                 data-testid={`sprint-chapter-${chapter.chapterId}`}
                 disabled={Boolean(startingChapterId)}
-                onClick={() =>
-                  void handleSprintChapter(
-                    course,
-                    chapter,
-                    progress?.uncoveredNodeIds,
-                  )
-                }
+                onClick={() => void handleSprintChapter(course, chapter)}
               >
-                整章冲刺
+                Chapter Sprint
               </Button>
             ) : null}
             <Button

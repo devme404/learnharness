@@ -653,6 +653,7 @@ export function applyChatCreationExtensions(
 			...(learningContext.chapterId ? { chapterId: learningContext.chapterId } : {}),
 			...(learningContext.material ? { material: { ...learningContext.material } } : {}),
 			...(learningContext.source ? { source: learningContext.source } : {}),
+			...(learningContext.mode === "chapter-sprint" ? { mode: learningContext.mode } : {}),
 			...(Array.isArray(learningContext.targetNodeIds) ? { targetNodeIds: [...learningContext.targetNodeIds] } : {}),
 			...(learningContext.goal ? { goal: learningContext.goal } : {}),
 			...(typeof learningContext.budgetMinutes === "number" &&

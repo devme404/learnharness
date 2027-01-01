@@ -10,6 +10,7 @@
 import {
 	buildDiagnosticEvidenceSummary,
 	buildExternalCoverageEvents,
+	CHAPTER_SPRINT_ACTIVITY_PREFIX,
 	applySchedulePatch,
 	DEFAULT_DAILY_BUDGET_MINUTES,
 	decodeActivityReference,
@@ -999,6 +1000,9 @@ function resolveActivityExclusionTargets(
 	chapters: ReadonlyArray<NaturalChapter>,
 	tombstones: ReadonlyArray<TombstoneEntry>,
 ): Array<{ courseId: string; nodeIds: string[] }> {
+	// Sprints consume time, while the normal epistemic replay determines which
+	// scheduled concepts still need work.
+	if (source.decoded.itemId.startsWith(CHAPTER_SPRINT_ACTIVITY_PREFIX)) return [];
 	const explicitTargets = source.chat.learningContext?.targetNodeIds;
 	if (
 		Array.isArray(explicitTargets) &&

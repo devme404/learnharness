@@ -12,6 +12,7 @@ import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai"
 import type { MaterialSelectionSnapshot } from "./contracts/materials.ts";
 import { PROBE_DONE_ACK_TEXT } from "./contracts/probe.ts";
 import { randomHex } from "./random-id.ts";
+import { isChapterSprint } from "./dtudy-sprint.ts";
 import { newMessageId } from "./native-messages.ts";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
 
@@ -29,6 +30,7 @@ export interface SessionLearningSummary {
 	material?: MaterialSelectionSnapshot;
 	/** Creation source, goal and canonical target ids for legacy recovery. */
 	source?: "material" | "chapter" | "nodes" | "course";
+	mode?: "chapter-sprint";
 	goal?: string;
 	targetNodeIds?: string[];
 }
@@ -44,16 +46,16 @@ export function appendGraphContextLearningLines(
 	if (learning?.goal?.trim()) {
 		const goal = learning.goal.trim();
 		lines.push(`Session goal: ${goal}`);
-		if (goal.startsWith("整章冲刺")) {
-			lines.push(
-				"",
-				"[Chapter Sprint Mode]",
-				"This is a high-throughput multi-node chapter sprint. Follow three tight phases:",
-				"1. Fast diagnostic bracket: probe across target nodes quickly and skip concepts the learner already demonstrates.",
-				"2. Gap-only synthesis: group related remaining concepts concisely — no boilerplate or redundant derivations.",
-				"3. Mandatory Tier 2/3 check: verify every target node with at least one `apply`/`predict` or `regime`-boundary discrimination check, passing the exact `graphNodeId` on every `quiz` call.",
-			);
-		}
+	}
+	if (isChapterSprint(learning)) {
+		lines.push(
+			"",
+			"[Chapter Sprint Mode]",
+			"This is a high-throughput multi-node chapter sprint. Follow three tight phases:",
+			"1. Fast diagnostic bracket: probe across target nodes quickly and skip concepts the learner already demonstrates.",
+			"2. Gap-only synthesis: group related remaining concepts concisely — no boilerplate or redundant derivations.",
+			"3. Mandatory Tier 2/3 check: verify every target node with at least one `apply`/`predict` or `regime`-boundary discrimination check, passing the exact `graphNodeId` on every `quiz` call.",
+		);
 	}
 	if (courseLine) {
 		lines.push(`Course: ${courseLine}`);

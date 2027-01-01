@@ -55,6 +55,8 @@ export interface LearningContext {
 	/** Creation source persisted from the first turn. Older v2 records omit it
 	 * and recover only from their explicit binding / original graph-context marker. */
 	source?: SessionCreationSource;
+	/** Explicit chapter sprint mode; older sessions may omit it. */
+	mode?: "chapter-sprint";
 	/** Canonical, tombstone-resolved target node ids confirmed at creation. */
 	targetNodeIds?: string[];
 	/** Short initial learning goal carried through compaction. */

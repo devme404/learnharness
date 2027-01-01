@@ -13,6 +13,7 @@ import {
   useModelSetup,
 } from "@/components/setup-cta";
 import { SessionStarter } from "@/components/start-session";
+import { launchChapterSprint } from "@/components/dtudy-sprint";
 import { useSidebar } from "@/components/sidebar-context";
 import {
   findResumableSession as findResumableSessionShared,
@@ -1490,28 +1491,12 @@ export function useCoursesWorkspace({
 
       setStartingChapterId(chapter.chapterId);
       setError(null);
-      const sprintGoal = `整章冲刺：${chapter.title}`;
       try {
-        const cleanedTargets = targetNodeIds?.filter(
-          (id) => typeof id === "string" && id.trim().length > 0,
-        );
-        const target = await starterRef.current.start(
-          {
-            title: sprintGoal,
-            learningContext: {
-              courseId: course.courseId,
-              chapterId: chapter.chapterId,
-              source: "chapter",
-              goal: sprintGoal,
-              budgetMinutes: 25,
-              ...(cleanedTargets && cleanedTargets.length > 0
-                ? { targetNodeIds: [...cleanedTargets] }
-                : {}),
-            },
-          },
-          fetch,
-          creationModelIdentity(catalog, "teach"),
-        );
+        const target = await launchChapterSprint({
+          courseId: course.courseId,
+          chapterId: chapter.chapterId,
+          targetNodeIds,
+        });
         router.push(target);
       } catch (err) {
         setError(

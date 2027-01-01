@@ -111,3 +111,9 @@ test("appendGraphContextLearningLines injects Chapter Sprint directive for sprin
 	assert.ok(text.includes("[Chapter Sprint Mode]"));
 	assert.ok(text.includes("graphNodeId"));
 });
+
+test("explicit chapter sprint mode enables the directive independently of goal wording", () => {
+	const lines: string[] = [];
+	appendGraphContextLearningLines(lines, { mode: "chapter-sprint", goal: "Review remaining concepts" });
+	assert.match(lines.join("\n"), /\[Chapter Sprint Mode\]/);
+});

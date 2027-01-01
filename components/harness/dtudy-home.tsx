@@ -21,6 +21,7 @@ import {
 } from "@/components/setup-cta";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
+import { launchChapterSprint } from "@/components/dtudy-sprint";
 import { stashOpeningPrompt } from "@/components/opening-prompt";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -201,6 +202,26 @@ export function DtudyHome({
 				setStartError(true);
 			});
 	};
+	const startSprint = async (item: QueueItem) => {
+		if (!item.courseId || !item.chapterId || startingRef.current) return;
+		if (!configured || zeroKeys) {
+			setSetupOpen(true);
+			return;
+		}
+		if (creationModelUnavailable(catalog, "teach")) {
+			openModelPicker();
+			return;
+		}
+		startingRef.current = true;
+		setStartError(false);
+		setActivityNotice(null);
+		try {
+			router.push(await launchChapterSprint({ courseId: item.courseId, chapterId: item.chapterId }));
+		} catch (err) {
+			startingRef.current = false;
+			setActivityNotice(err instanceof Error ? err.message : OPENING_PROMPT_FAILURE);
+		}
+	};
 	const startCodeDefense = async (summary: CodeDefenseSummary) => {
 		setCodeDefenseNotice(null);
 		try {
@@ -380,20 +401,7 @@ export function DtudyHome({
 					<TodayQueueHome
 						queue={queueSnapshot}
 						onStartItem={startQueueItem}
-						onSprintChapter={(item, chapterTitle) => {
-							if (!item.courseId || !item.chapterId) return;
-							const goal = `整章冲刺：${chapterTitle ?? item.title}`;
-							void launchSession({
-								title: goal,
-								learningContext: {
-									courseId: item.courseId,
-									chapterId: item.chapterId,
-									source: "chapter",
-									goal,
-									budgetMinutes: 25,
-								},
-							});
-						}}
+						onSprintChapter={(item) => void startSprint(item)}
 						onOpenDiagnosticPrompt={openDiagnosticPrompt}
 						onOpenNegotiate={() => setNegotiateOpen(true)}
 						onFreeQuestion={openQuickAsk}
