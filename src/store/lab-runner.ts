@@ -13,7 +13,7 @@ import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { LAB_CACHE_DIR } from "../../config.ts";
+import { AUTH_FILE, LAB_CACHE_DIR, PATHS, ROOT } from "../../config.ts";
 import type {
 	LabExecutionResult,
 	LabExecutionSpec,
@@ -46,6 +46,19 @@ const ENV_ALLOWLIST = [
 	"OS",
 ] as const;
 
+export class LabSandboxUnavailableError extends Error {
+	constructor(message = "Lab sandbox (bwrap) is unavailable and unsandboxed execution is disabled.") {
+		super(message);
+		this.name = "LabSandboxUnavailableError";
+	}
+}
+
+export interface LabSandboxStatus {
+	available: boolean;
+	mode: "bwrap" | "unsandboxed" | "unavailable";
+	reason?: string;
+}
+
 export interface LabRunnerOptions {
 	cacheRootDir?: string;
 	defaultCompileTimeoutMs?: number;
@@ -54,8 +67,14 @@ export interface LabRunnerOptions {
 	rssPollIntervalMs?: number;
 	staleLockMs?: number;
 	lockWaitTimeoutMs?: number;
-	/** Optional Linux sandboxing via `bwrap --unshare-net` when installed and permitted. */
+	/** Sandbox isolation mode (default `"bwrap"`). Use `"none"` only for explicit opt-out. */
+	sandboxMode?: "bwrap" | "none";
+	/** @deprecated Legacy alias for `sandboxMode`: `allowBwrap: false` maps to `sandboxMode: "none"`. */
 	allowBwrap?: boolean;
+	/** Optional probe override for deterministic unit testing without mutating global cache. */
+	probeBwrap?: () => boolean;
+	/** Optional environment override for deterministic unit testing. */
+	env?: NodeJS.ProcessEnv;
 }
 
 export type LabProbeKind =
@@ -397,13 +416,200 @@ function buildSanitizedEnv(params: {
 	return env;
 }
 
+const MINIMAL_RO_HOST_PATHS = [
+	"/usr",
+	"/lib",
+	"/lib64",
+	"/lib32",
+	"/bin",
+	"/sbin",
+	"/etc/alternatives",
+	"/etc/ld.so.cache",
+	"/etc/ld.so.conf",
+	"/etc/ld.so.conf.d",
+] as const;
+
+const SYSTEM_PREFIXES = ["/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin"] as const;
+
+const BWRAP_ISOLATION_FLAGS = [
+	"--unshare-net",
+	"--unshare-pid",
+	"--unshare-ipc",
+	"--unshare-uts",
+	"--new-session",
+	"--die-with-parent",
+] as const;
+
+export interface BuildBwrapArgsParams {
+	command: string[];
+	workspaceRealRoot: string;
+	runDir: string;
+	cacheDir: string;
+	forbiddenRoots?: string[];
+	pathEnv?: string;
+}
+
+function safeRealpath(target: string): string {
+	try {
+		return fs.realpathSync(/* turbopackIgnore: true */ target);
+	} catch {
+		return path.resolve(/* turbopackIgnore: true */ target);
+	}
+}
+
+function isPathInsideOrEqual(target: string, dir: string): boolean {
+	const rel = path.relative(dir, target);
+	return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function resolveExecutableRealpath(
+	executable: string,
+	workspaceRealRoot: string,
+	pathEnv?: string,
+): string | undefined {
+	if (!executable) return undefined;
+	const hasSep = executable.includes("/") || executable.includes("\\");
+	if (hasSep) {
+		const candidates = path.isAbsolute(executable)
+			? [executable]
+			: [path.resolve(/* turbopackIgnore: true */ workspaceRealRoot, executable), executable];
+		for (const candidate of candidates) {
+			try {
+				return fs.realpathSync(/* turbopackIgnore: true */ candidate);
+			} catch {
+				continue;
+			}
+		}
+		return undefined;
+	}
+	const searchPath = pathEnv ?? process.env.PATH ?? "";
+	for (const dir of searchPath.split(path.delimiter)) {
+		if (!dir) continue;
+		const candidate = path.join(/* turbopackIgnore: true */ dir, executable);
+		try {
+			const stat = fs.statSync(/* turbopackIgnore: true */ candidate);
+			if (stat.isFile()) {
+				fs.accessSync(/* turbopackIgnore: true */ candidate, fs.constants.X_OK);
+				return fs.realpathSync(/* turbopackIgnore: true */ candidate);
+			}
+		} catch {
+			continue;
+		}
+	}
+	return undefined;
+}
+
+function computeToolchainPrefix(execReal: string): string {
+	const parent = path.dirname(execReal);
+	const parentBase = path.basename(parent);
+	if (parentBase === "bin" || parentBase === "sbin") {
+		return path.dirname(parent);
+	}
+	return parent;
+}
+
+function collectDefaultForbiddenRoots(extra?: ReadonlyArray<string>): string[] {
+	const raw = [
+		os.homedir(),
+		process.env.HOME,
+		ROOT,
+		PATHS.data,
+		path.dirname(AUTH_FILE),
+		...(extra ?? []),
+	];
+	const resolved = new Set<string>();
+	for (const entry of raw) {
+		if (!entry) continue;
+		resolved.add(safeRealpath(entry));
+	}
+	return [...resolved];
+}
+
+/**
+ * Pure builder for Linux `bwrap` sandbox arguments using minimal read-only host
+ * bindings (never `--ro-bind / /`).
+ */
+export function buildBwrapArgs(params: BuildBwrapArgsParams): string[] {
+	if (params.command.length === 0 || !params.command[0]) {
+		throw new Error("buildBwrapArgs requires a non-empty command.");
+	}
+
+	const args: string[] = [...BWRAP_ISOLATION_FLAGS];
+	const roBound = new Set<string>();
+	for (const entry of MINIMAL_RO_HOST_PATHS) {
+		if (fs.existsSync(/* turbopackIgnore: true */ entry)) {
+			args.push("--ro-bind", entry, entry);
+			roBound.add(safeRealpath(entry));
+			roBound.add(entry);
+		}
+	}
+
+	const execReal = resolveExecutableRealpath(
+		params.command[0],
+		params.workspaceRealRoot,
+		params.pathEnv,
+	);
+	if (execReal) {
+		const alreadyCovered =
+			SYSTEM_PREFIXES.some((prefix) => isPathInsideOrEqual(execReal, prefix)) ||
+			isPathInsideOrEqual(execReal, params.workspaceRealRoot) ||
+			isPathInsideOrEqual(execReal, params.runDir) ||
+			isPathInsideOrEqual(execReal, params.cacheDir);
+
+		if (!alreadyCovered) {
+			const prefix = safeRealpath(computeToolchainPrefix(execReal));
+			const forbiddenRoots = collectDefaultForbiddenRoots(params.forbiddenRoots);
+			const violatesForbidden = forbiddenRoots.some((root) =>
+				isPathInsideOrEqual(root, prefix),
+			);
+			if (!violatesForbidden && !roBound.has(prefix) && fs.existsSync(/* turbopackIgnore: true */ prefix)) {
+				args.push("--ro-bind", prefix, prefix);
+				roBound.add(prefix);
+			}
+		}
+	}
+
+	args.push(
+		"--dev",
+		"/dev",
+		"--proc",
+		"/proc",
+		"--tmpfs",
+		"/tmp",
+		"--bind",
+		params.workspaceRealRoot,
+		params.workspaceRealRoot,
+		"--bind",
+		params.runDir,
+		params.runDir,
+		"--bind",
+		params.cacheDir,
+		params.cacheDir,
+		"--",
+		...params.command,
+	);
+
+	return args;
+}
+
 let cachedBwrapSupport: boolean | undefined;
+
+function buildMinimalBwrapProbeArgs(): string[] {
+	const args: string[] = [...BWRAP_ISOLATION_FLAGS];
+	for (const entry of MINIMAL_RO_HOST_PATHS) {
+		if (fs.existsSync(/* turbopackIgnore: true */ entry)) {
+			args.push("--ro-bind", entry, entry);
+		}
+	}
+	args.push("--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--", "/bin/true");
+	return args;
+}
 
 function isBwrapUsableOnLinux(): boolean {
 	if (process.platform !== "linux") return false;
 	if (cachedBwrapSupport !== undefined) return cachedBwrapSupport;
 	try {
-		const probe = spawnSync("bwrap", ["--unshare-net", "--ro-bind", "/", "/", "/bin/true"], {
+		const probe = spawnSync("bwrap", buildMinimalBwrapProbeArgs(), {
 			stdio: "ignore",
 			timeout: 3_000,
 		});
@@ -412,37 +618,6 @@ function isBwrapUsableOnLinux(): boolean {
 		cachedBwrapSupport = false;
 	}
 	return cachedBwrapSupport;
-}
-
-function wrapCommandWithBwrap(
-	command: string[],
-	workspaceRealRoot: string,
-	runDir: string,
-	cacheDir: string,
-): string[] {
-	return [
-		"bwrap",
-		"--unshare-net",
-		"--die-with-parent",
-		"--ro-bind",
-		"/",
-		"/",
-		"--dev",
-		"/dev",
-		"--proc",
-		"/proc",
-		"--bind",
-		workspaceRealRoot,
-		workspaceRealRoot,
-		"--bind",
-		runDir,
-		runDir,
-		"--bind",
-		cacheDir,
-		cacheDir,
-		"--",
-		...command,
-	];
 }
 
 // ─── Cross-platform process-tree RSS measurement & termination ──────────────
@@ -908,13 +1083,50 @@ export function createLabRunner(options: LabRunnerOptions = {}): LabRunnerPort {
 	const rssPollIntervalMs = options.rssPollIntervalMs ?? DEFAULT_RSS_POLL_INTERVAL_MS;
 	const staleLockMs = options.staleLockMs ?? DEFAULT_STALE_LOCK_MS;
 	const lockWaitTimeoutMs = options.lockWaitTimeoutMs ?? DEFAULT_LOCK_WAIT_MS;
-	const allowBwrap = options.allowBwrap ?? true;
+	const sandboxMode: "bwrap" | "none" =
+		options.sandboxMode ?? (options.allowBwrap === false ? "none" : "bwrap");
+	const envSource = options.env ?? process.env;
+
+	function getSandboxStatus(): LabSandboxStatus {
+		if (sandboxMode === "none") {
+			return {
+				available: true,
+				mode: "unsandboxed",
+				reason: "sandboxMode is set to 'none'.",
+			};
+		}
+		const bwrapAvailable = options.probeBwrap
+			? options.probeBwrap()
+			: isBwrapUsableOnLinux();
+		if (bwrapAvailable) {
+			return { available: true, mode: "bwrap" };
+		}
+		if (envSource.DTUDY_LAB_ALLOW_UNSANDBOXED === "1") {
+			return {
+				available: true,
+				mode: "unsandboxed",
+				reason: "bwrap is unavailable; allowed via DTUDY_LAB_ALLOW_UNSANDBOXED=1.",
+			};
+		}
+		const reason =
+			process.platform === "linux"
+				? "Linux bubblewrap (bwrap) sandbox probe failed; set DTUDY_LAB_ALLOW_UNSANDBOXED=1 to explicitly allow unsandboxed execution."
+				: `Sandbox (bwrap) is unavailable on platform '${process.platform}'; set DTUDY_LAB_ALLOW_UNSANDBOXED=1 to explicitly allow unsandboxed execution.`;
+		return { available: false, mode: "unavailable", reason };
+	}
 
 	return {
+		getSandboxStatus,
 		async runLab(spec: LabExecutionSpec, signal?: AbortSignal): Promise<LabExecutionResult> {
 			if (signal?.aborted) {
 				throw new DOMException("Lab execution aborted", "AbortError");
 			}
+			const sandboxStatus = getSandboxStatus();
+			if (!sandboxStatus.available) {
+				throw new LabSandboxUnavailableError(sandboxStatus.reason);
+			}
+			const useBwrap = sandboxStatus.mode === "bwrap";
+
 			const safeLabId = assertSafeSegment(spec.labId, "labId");
 			const safeDepHash = assertSafeSegment(spec.depHash, "depHash");
 			const cacheDir = path.join(/* turbopackIgnore: true */ cacheRoot, `${safeLabId}-${safeDepHash}`);
@@ -945,10 +1157,22 @@ export function createLabRunner(options: LabRunnerOptions = {}): LabRunnerPort {
 						seed: spec.seed,
 						extraEnv: spec.env,
 					});
+					const compileCommand = useBwrap
+						? [
+								"bwrap",
+								...buildBwrapArgs({
+									command: spec.compileCommand,
+									workspaceRealRoot,
+									runDir,
+									cacheDir,
+									pathEnv: compileEnv.PATH ?? compileEnv.Path,
+								}),
+							]
+						: spec.compileCommand;
 					const compileResult = await executePhase({
 						labId: spec.labId,
 						phase: "compile",
-						command: spec.compileCommand,
+						command: compileCommand,
 						cwd: workspaceRealRoot,
 						env: compileEnv,
 						timeoutMs: spec.compileTimeoutMs ?? defaultCompileTimeoutMs,
@@ -971,10 +1195,18 @@ export function createLabRunner(options: LabRunnerOptions = {}): LabRunnerPort {
 					seed: spec.seed,
 					extraEnv: spec.env,
 				});
-				const testCommand =
-					allowBwrap && isBwrapUsableOnLinux()
-						? wrapCommandWithBwrap(spec.testCommand, workspaceRealRoot, runDir, cacheDir)
-						: spec.testCommand;
+				const testCommand = useBwrap
+					? [
+							"bwrap",
+							...buildBwrapArgs({
+								command: spec.testCommand,
+								workspaceRealRoot,
+								runDir,
+								cacheDir,
+								pathEnv: testEnv.PATH ?? testEnv.Path,
+							}),
+						]
+					: spec.testCommand;
 
 				return await executePhase({
 					labId: spec.labId,

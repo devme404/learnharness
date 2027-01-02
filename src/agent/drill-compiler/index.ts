@@ -172,6 +172,17 @@ export async function compileMicroDrillsBatch(
 			}
 
 			if (candidate.verificationSpec) {
+				const sandboxStatus = runner.getSandboxStatus?.();
+				if (sandboxStatus && !sandboxStatus.available) {
+					rejected.push({
+						drillId: raw.drillId,
+						nodeId: raw.nodeId,
+						reason: sandboxStatus.reason
+							? `verifier_sandbox_unavailable: ${sandboxStatus.reason}`
+							: "verifier_sandbox_unavailable",
+					});
+					continue;
+				}
 				let labResult: LabExecutionResult;
 				try {
 					labResult = await runner.runLab(candidate.verificationSpec, signal);

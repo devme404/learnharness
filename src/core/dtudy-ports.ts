@@ -306,6 +306,11 @@ export interface LocalProjectStore {
 
 export interface LabRunnerPort {
 	runLab(spec: LabExecutionSpec, signal?: AbortSignal): Promise<LabExecutionResult>;
+	getSandboxStatus?(): {
+		available: boolean;
+		mode: "bwrap" | "unsandboxed" | "unavailable";
+		reason?: string;
+	};
 }
 
 // ─── EmbeddingClientPort — idle/nightly local embedding client ─────────────

@@ -412,21 +412,27 @@ export function dtudyPracticeTools(
 		ctx.toolScope &&
 			(ctx.toolScope.materialOnly || ctx.toolScope.status === "restricted"),
 	);
-	if (!narrow) return tools;
+	const sandboxUnavailable = ctx.labRunner?.getSandboxStatus?.().available === false;
+	if (!narrow && !sandboxUnavailable) return tools;
 	const out = { ...tools };
-	for (const name of [
-		"read",
-		"ls",
-		"find",
-		"grep",
-		"show_image",
-		"research",
-		"pdf",
-		"list_sessions",
-		"list_propositions",
-		"run_lab_probe",
-	]) {
-		delete out[name];
+	if (sandboxUnavailable) {
+		delete out.run_lab_probe;
+	}
+	if (narrow) {
+		for (const name of [
+			"read",
+			"ls",
+			"find",
+			"grep",
+			"show_image",
+			"research",
+			"pdf",
+			"list_sessions",
+			"list_propositions",
+			"run_lab_probe",
+		]) {
+			delete out[name];
+		}
 	}
 	return out;
 }
