@@ -1103,6 +1103,7 @@ export function assertValidCurriculumState(state: CurriculumState): void {
 	const ordersByCourse = new Map<string, Set<number>>();
 
 	for (const course of state.courses) {
+		if (course.learningMode !== undefined && course.learningMode !== "fixed" && course.learningMode !== "evolving") fail(`Course ${course.courseId} has an invalid learning mode`);
 		if (course.termId !== undefined && !termIds.has(course.termId)) {
 			fail(`Course ${course.courseId} references a missing term`);
 		}

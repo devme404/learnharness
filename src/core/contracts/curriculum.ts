@@ -20,6 +20,8 @@ export interface Term {
 
 export interface CourseScope {
 	courseId: string;
+	/** Legacy records and new ordinary courses are fixed by default. */
+	learningMode?: "fixed" | "evolving";
 	/** Owning term. Absent for a self-paced course with no term window. */
 	termId?: string;
 	/** Legacy records may predate titles; surfaces then show `courseId`. */

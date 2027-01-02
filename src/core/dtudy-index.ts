@@ -10,6 +10,7 @@ export * from "./confidence-calibration.ts";
 export * from "./dtudy-outline.ts";
 export * from "./dtudy-outline-improvement.ts";
 export * from "./dtudy-outline-versions.ts";
+export * from "./dtudy-course-research.ts";
 // Cognitive Harness 2.0 pure browser-safe helpers & types.
 export {
 	upgradeLegacyGraphNode,

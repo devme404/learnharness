@@ -3,6 +3,7 @@ import {
 	assertValidCurriculumState,
 	compareCourseOutlines,
 	outlineSnapshotKey,
+	researchLinkedChapterIds,
 	resolveTombstoneChain,
 	snapshotCourseOutline,
 	withOutlineContentGap,
@@ -58,6 +59,7 @@ function planRestore(courseId: string, versionId: string) {
 	const versionIds = new Set(version.chapters.map((chapter) => chapter.chapterId));
 	const retired = new Map((snapshot.outlineHistory?.retiredChapters ?? []).filter((chapter) => chapter.courseId === courseId).map((chapter) => [chapter.chapterId, chapter]));
 	const referenced = new Set<string>([
+		...researchLinkedChapterIds(snapshot.researchProfiles?.find((profile) => profile.courseId === courseId)),
 		...state.courses.flatMap((entry) => entry.currentChapterId ? [entry.currentChapterId] : []),
 		...state.milestones.flatMap((milestone) => milestone.chapterIds),
 		...state.chapters.flatMap((chapter) => chapter.prerequisiteChapterIds ?? []),

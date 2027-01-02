@@ -21,10 +21,12 @@ import type {
 import type {
 	CurriculumConstraintsSnapshot,
 	CurriculumCoursesSnapshot,
+	CurriculumCoursesWriteOptions,
 	CurriculumStore,
 } from "../core/ports.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 import { extendOutlineHistory, readOutlineHistory } from "./dtudy-outline-versions.ts";
+import { readResearchProfiles, updateResearchProfiles } from "./dtudy-course-research.ts";
 
 export interface CurriculumStorePaths {
 	terms: string;
@@ -133,25 +135,31 @@ export function createCurriculumStore(
 				? (parsed.deferredNodeIdsByCourse as Record<string, string[]>)
 				: {};
 			let outlineHistory;
+			let researchProfiles;
 			try { outlineHistory = readOutlineHistory(parsed.outlineHistory); }
 			catch { throw new CurriculumFileError(paths.courses, "Curriculum outline history is invalid or unsupported"); }
+			try { researchProfiles = readResearchProfiles(parsed.researchProfiles); }
+			catch { throw new CurriculumFileError(paths.courses, "Curriculum research records are invalid or unsupported"); }
 			return {
 				courses,
 				chapters,
 				milestones,
 				deferredNodeIdsByCourse,
 				...(outlineHistory ? { outlineHistory } : {}),
+				...(researchProfiles ? { researchProfiles } : {}),
 			};
 		},
 
-		writeCourses(snapshot: CurriculumCoursesSnapshot, options?: { restoredFromVersionId?: string }): void {
-			const next = extendOutlineHistory(this.readCourses(), {
+		writeCourses(snapshot: CurriculumCoursesSnapshot, options?: CurriculumCoursesWriteOptions): void {
+			const previous = this.readCourses();
+			const next = extendOutlineHistory(previous, {
 				courses: [...snapshot.courses],
 				chapters: [...snapshot.chapters],
 				milestones: [...snapshot.milestones],
 				deferredNodeIdsByCourse: snapshot.deferredNodeIdsByCourse ?? {},
 			}, options?.restoredFromVersionId);
-			writeJsonAtomic(paths.courses, next);
+			const researchProfiles = updateResearchProfiles(previous.researchProfiles, options?.researchProfile);
+			writeJsonAtomic(paths.courses, { ...next, ...(researchProfiles ? { researchProfiles } : {}) });
 		},
 
 		readConstraints(): CurriculumConstraintsSnapshot {

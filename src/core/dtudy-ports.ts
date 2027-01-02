@@ -33,6 +33,7 @@ import type {
 } from "./contracts.ts";
 import type { CurriculumState } from "./curriculum/model.ts";
 import type { CourseOutlineHistory } from "./dtudy-outline-versions.ts";
+import type { CourseResearchProfile } from "./dtudy-course-research.ts";
 import type { GraphStore } from "./ports.ts";
 
 declare module "./ports.ts" {
@@ -109,6 +110,13 @@ export interface CurriculumCoursesSnapshot {
 	milestones: Milestone[];
 	deferredNodeIdsByCourse?: Record<string, string[]>;
 	outlineHistory?: CourseOutlineHistory;
+	researchProfiles?: CourseResearchProfile[];
+}
+
+export interface CurriculumCoursesWriteOptions {
+	restoredFromVersionId?: string;
+	/** The named research profile to update in the same atomic file write. */
+	researchProfile?: CourseResearchProfile;
 }
 
 export interface CurriculumConstraintsSnapshot {
@@ -120,7 +128,7 @@ export interface CurriculumStore {
 	readTerms(): Term[];
 	writeTerms(terms: ReadonlyArray<Term>): void;
 	readCourses(): CurriculumCoursesSnapshot;
-	writeCourses(snapshot: CurriculumCoursesSnapshot, options?: { restoredFromVersionId?: string }): void;
+	writeCourses(snapshot: CurriculumCoursesSnapshot, options?: CurriculumCoursesWriteOptions): void;
 	readConstraints(): CurriculumConstraintsSnapshot;
 	writeConstraints(snapshot: CurriculumConstraintsSnapshot): void;
 	readState(): CurriculumState;
