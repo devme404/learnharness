@@ -58,7 +58,7 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 		codeLigatures: delta?.codeLigatures ?? f.codeLigatures,
 		sessionNameSerif: delta?.sessionNameSerif ?? f.sessionNameSerif,
 		compactSessionList: delta?.compactSessionList ?? f.compactSessionList,
-		transcriptMaxWidth: delta?.transcriptMaxWidth ?? f.transcriptMaxWidth,
+		transcriptMaxWidth: delta?.transcriptMaxWidth !== undefined ? delta.transcriptMaxWidth : f.transcriptMaxWidth,
 		adaptiveQuestions: delta?.adaptiveQuestions ?? f.adaptiveQuestions,
 		collapseTeachChecks: delta?.collapseTeachChecks ?? f.collapseTeachChecks,
 		telemetryMode: delta?.telemetryMode ?? f.telemetryMode,
@@ -90,7 +90,7 @@ export function appearanceVars(
 	const vars: Record<string, string> = themeVars(effectiveColors(theme, a), theme.mode);
 	if (a.fontFamily !== null) {
 		const bundled = BUNDLED_READING_FONTS[a.fontFamily];
-		vars["--font-prose"] = `"${a.fontFamily}", ${bundled ? `${bundled}, ` : ""}var(--font-sans3), ui-sans-serif, system-ui, sans-serif`;
+		vars["--font-prose"] = `"${a.fontFamily}", ${bundled ? `${bundled}, ` : ""}var(--font-sans3), "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif`;
 	}
 	// The ONE documented reading-size variable (typography round 4): prose,
 	// inputs, and session titles all read it, so one setProperty moves them.
@@ -101,9 +101,10 @@ export function appearanceVars(
 	// Session names are UI text (design system v2): the title family is the
 	// interface sans, always. `sessionNameSerif` stays in the record for
 	// backwards compatibility but no longer moves any font variable.
-	// The session transcript's maximum width (rem). Absent = Full: the
-	// stylesheet's `none` returns, exactly today's full-width column.
-	if (a.transcriptMaxWidth !== null) vars["--lh-transcript-max"] = `${a.transcriptMaxWidth}rem`;
+	// The session transcript's maximum width (rem). 46 (default) omits the var
+	// so CSS falls back to 46.25rem (740px). Explicit null = Full ("none").
+	if (a.transcriptMaxWidth === null) vars["--lh-transcript-max"] = "none";
+	else if (a.transcriptMaxWidth !== 46) vars["--lh-transcript-max"] = `${a.transcriptMaxWidth}rem`;
 	// Markdown heading weight (the emphasis inks ride the theme colors).
 	vars["--lh-heading-weight"] = String(a.mdRendering.headingWeight);
 	return vars;

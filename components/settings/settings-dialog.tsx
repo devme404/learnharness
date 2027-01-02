@@ -23,6 +23,8 @@
 
 import {
 	createContext,
+	lazy,
+	Suspense,
 	useCallback,
 	useContext,
 	useEffect,
@@ -40,30 +42,19 @@ import { useInteractionLayers, type CloseOutcome } from "@/components/interactio
 import {
 	CURRENT_SETTINGS_VERSION,
 	resolveExpandByDefault,
-	type AppearanceSettings,
-	type CompactionSettings,
 	type DisclosureKind,
-	type GraphSettings,
 	type PluginInfo,
 	type UserSettings,
 } from "@/src/core";
 import { useAppearance } from "./appearance.tsx";
-import { SettingsSection } from "./controls.tsx";
-import { UpdateSettings } from "./update-settings.tsx";
-import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
-import type { ModelsSettings } from "@/src/core";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
-import { KeysSection } from "./keys-section.tsx";
 import { Hint } from "@/components/ui/hint";
-import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
-import { KeyboardSection } from "./keyboard-section.tsx";
-import { LocalEngineSection } from "./local-engine-section.tsx";
-import { PluginsSection } from "./plugins-section.tsx";
-import { PluginSettingsPage } from "./plugin-settings-page.tsx";
 import { usePlugins } from "@/components/plugins";
 import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
 import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
+
+const LazySettingsSectionContent = lazy(() => import("./settings-dialog-lazy.tsx"));
 
 /** Owner (2026-09-20): hints earn their place — mechanics-explaining
  *  prose is out; only the keyboard note stays (storage location is a
@@ -379,7 +370,9 @@ export function SettingsDialogBody({
 			if (!await remove()) return "delete-failed" as const;
 			const stored = authority.record;
 			if (stored?.agent?.prompts?.[path] !== undefined) {
-				const patched = { ...stored, agent: composePromptSwitch(stored.agent, path, false) };
+				const prompts = { ...stored.agent.prompts };
+				delete prompts[path];
+				const patched = { ...stored, agent: { ...stored.agent, prompts } };
 				authority.acknowledged = ++authority.issued;
 				authority.record = patched;
 				for (const apply of authority.listeners) apply(patched, authority.fileAccessError ?? null);
@@ -445,22 +438,22 @@ export function SettingsDialogBody({
 					</Hint>
 			</header>
 
-			<div className="flex min-h-0 flex-1">
+			<div className="flex min-h-0 flex-1 max-md:flex-col">
 				{/* Left nav — mono labels and theme-inherited decorative icons,
 					    active = bg-accent. */}
 				<nav
 					aria-label="Settings sections"
 					data-testid="settings-nav"
-					className="flex min-h-0 w-48 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border-subtle bg-surface-subtle p-2"
+					className="flex min-h-0 w-48 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border-subtle bg-surface-subtle p-2 max-md:w-full max-md:flex-row max-md:overflow-x-auto max-md:border-r-0 max-md:border-b"
 				>
 					{navSections.map((s, index) => (
 						<div key={s.id} className="shrink-0">
-							{index === SECTIONS.length && <hr className="my-2 border-border" />}
+							{index === SECTIONS.length && <hr className="my-2 border-border max-md:hidden" />}
 							<button
 								type="button"
 								data-testid={`settings-nav-${s.id}`}
 								aria-current={selected === s.id}
-								className={`flex w-full items-center gap-2 break-words rounded-control border px-3 py-1.5 text-left font-ui text-sm transition-colors ${
+								className={`flex w-full items-center gap-2 break-words rounded-control border px-3 py-1.5 text-left font-ui text-sm transition-colors max-md:whitespace-nowrap ${
 									selected === s.id
 										? "border-border-subtle bg-surface-elevated font-medium text-ink-primary shadow-[var(--shadow-card)]"
 										: "border-transparent text-ink-secondary hover:bg-surface-hover hover:text-ink-primary"
@@ -471,7 +464,7 @@ export function SettingsDialogBody({
 									: <PluginIdentityIcon info={s.plugin} className="size-3.5 shrink-0" />}
 								<span className="min-w-0">{s.label}</span>
 							</button>
-							{s.id === "plugins" && <hr className="my-2 border-border" />}
+							{s.id === "plugins" && <hr className="my-2 border-border max-md:hidden" />}
 						</div>
 					))}
 				</nav>
@@ -496,108 +489,32 @@ export function SettingsDialogBody({
 							{error}
 						</p>
 					)}
-					{selected === "plugins" || selected === "core-plugins" ? <PluginsSection origin={selected === "core-plugins" ? "core" : "community"} onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} />
-						: selected === "engine" ? (
-							<SettingsSection
-								title="Local Engine"
-								hint="Nightly consolidation schedule, local llama.cpp embeddings, and maintenance tasks"
-								testid="section-engine"
-							>
-								<LocalEngineSection />
-							</SettingsSection>
-						)
-						: activePlugin ? <PluginSettingsPage key={`${activePlugin.info.id}/${activePlugin.info.revision}`} plugin={activePlugin}
-							records={record ? record.records ?? {} : undefined} onRecordsChange={(next) => write("records", next)} />
-							: activePluginId !== null ? <p role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading plugins…</p>
-								: record === undefined ? (
+					{activePluginId === null && selected !== "plugins" && selected !== "core-plugins" && selected !== "engine" && record === undefined ? (
 						<p className="px-6 py-5 text-xs text-ink-tertiary">
 							Loading settings…
 						</p>
-					) : record === null ? (
-						<p className="px-6 py-5 text-xs text-ink-tertiary">
-							Settings could not be loaded — refresh to retry.
-						</p>
 					) : (
-						<div>
-							{active === "general" && (
-								<SettingsSection
-									title="General"
-									testid="section-general"
-								>
-									<UpdateSettings
-										autoUpdate={record.general?.autoUpdate ?? true}
-										onAutoUpdateChange={(on) =>
-											void write("general", { ...record.general, autoUpdate: on })
-										}
-									/>
-								</SettingsSection>
-							)}
-							{active === "keys" && (
-								<SettingsSection title="Providers" testid="section-keys">
-									<KeysSection initialRow={initialRow ?? undefined} />
-								</SettingsSection>
-							)}
-							{active === "agent" && (
-								<SettingsSection
-									title="Agent"
-									testid="section-agent"
-								>
-									<AgentSection
-										agent={record.agent}
-										fileAccessError={fileAccessError}
-										models={record.models}
-										graph={record.graph}
-										compaction={record.compaction}
-										onModelsChange={(next: ModelsSettings) =>
-											void write("models", next)
-										}
-										onSectionChange={(next, confirms) =>
-											write("agent", next, confirms && (stored => confirms(stored.agent ?? {})))
-										}
-										onDeletePromptOverride={deletePromptOverride}
-										onCompactionChange={(next: CompactionSettings) =>
-											write("compaction", next)
-										}
-									/>
-								</SettingsSection>
-							)}
-							{active === "appearance" && (
-								<SettingsSection
-									title="Appearance"
-									testid="section-appearance"
-								>
-									<AppearanceSection
-										appearance={record.appearance}
-										onSectionChange={(next: AppearanceSettings) =>
-											write("appearance", next)
-										}
-									/>
-									<StartExpandedSwitches onToggle={toggleDisclosure} />
-								</SettingsSection>
-							)}
-							{active === "graph" && (
-								<SettingsSection
-									title="Graph"
-									testid="section-graph"
-								>
-									<GraphSection
-										graph={record.graph}
-										onSectionChange={(next: GraphSettings) =>
-											write("graph", next)
-										}
-									/>
-								</SettingsSection>
-							)}
-							{active === "keyboard" && (
-								<SettingsSection
-									title="Keyboard"
-									hint="Stored on this device"
-									testid="section-keyboard"
-								>
-									<KeyboardSection />
-								</SettingsSection>
-							)}
-						</div>
+						<Suspense
+							fallback={
+								<p className="px-6 py-5 text-xs text-ink-tertiary">
+									Loading settings…
+								</p>
+							}
+						>
+							<LazySettingsSectionContent
+								selected={selected}
+								active={active}
+								activePlugin={activePlugin}
+								activePluginId={activePluginId}
+								record={record}
+								fileAccessError={fileAccessError}
+								initialRow={initialRow}
+								onSelectPlugin={(pluginId) => setActive(`plugin:${pluginId}`)}
+								onWrite={write}
+								onDeletePromptOverride={deletePromptOverride}
+								onToggleDisclosure={toggleDisclosure}
+							/>
+						</Suspense>
 					)}
 				</div>
 			</div>
