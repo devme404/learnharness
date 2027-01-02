@@ -188,9 +188,21 @@ Chapter state comes from separate stored facts. Sessions do not set it.
   revision. Open the chapter and use the established concept extraction flow to
   incorporate its new content into the knowledge graph. Prior learning evidence
   remains attached to its original chapter and concepts.
-- The Research tab maintains actionable entries for a future research-time
-  budget and feedback loop. A paused topic and its associated work are excluded
-  from that view.
+- Set a **Daily research limit** in Research progress (20 minutes by default,
+  0 to disable). Today recommends bounded sessions on actionable questions,
+  topics, checkpoints, materials and weak or missing knowledge. Ordinary study,
+  conditional follow-on work, time constraints and deadline risks take priority.
+  The Research section on Today shows the limits, reserved time and reasons
+  when research has no eligible time. Edit the budget or review the schedule
+  from there to manage available time.
+- Select **Start research** when a recommendation fits. The session counts
+  against its launch learning day once and can be continued later. Its opening
+  draft is ready to review before sending. Planned minutes are a budget for
+  recommendations and starts. Use your own stopping point in the conversation.
+- Research progress shows continuing work, completed sessions and concrete
+  outcomes. After finishing a session, **Record feedback** and review the
+  suggested outline points. **Prepare outline suggestion** creates a local
+  inbox item for further editing and preview. Apply it explicitly when ready.
 
 ## Local version, updates, and data
 

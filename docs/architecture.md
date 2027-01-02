@@ -390,9 +390,43 @@ Version restore protects research-linked chapters even before study begins.
 
 `researchWorkCandidates` and `listResearchWorkCandidates` expose stable research
 work identities, course/topic association, title and optional target date for
-the next scheduling and feedback phase. Only active evolving courses, active
+the research scheduler. Only active evolving courses, active
 topics and actionable entries are returned. Pausing a topic also pauses its
 associated candidates. Raw source and notes are excluded from the projection.
+
+`dtudy-research-plan.ts` combines these work identities with weak chapter
+concept evidence and pending outline content. It excludes deferred concepts,
+normal queue/continuation targets, work already started today, and unfinished
+research from earlier learning days. A course profile's optional
+`dailyLimitMinutes` defaults to 20 minutes, and zero disables new research.
+The standard daily queue and its conditional continuation are reserved first.
+Research uses remaining authorized time, respects course caps and freezes,
+and is held when an upcoming fixed-course deadline within 14 learning days
+has an infeasible or unconfirmed forecast. Past deadlines still have normal
+queue priority according to the existing scheduler. In confirmed-slot mode
+only remaining general slot capacity is eligible. Each recommendation is a
+5–10 minute block, distributed within the course limit. As a consequence,
+a consistently full regular plan can leave no research time available.
+
+The Today response includes research reservations and per-course reasons when
+no recommendation fits. `/api/curriculum/research/start` revalidates the exact
+activity and planned minutes under the ledger lock. Sessions use the existing
+Free Explore path with a stable, date-scoped `research:` activity identity.
+Normal activity settlement accounts for the session once on its launch learning
+day. A previous day's unfinished activity remains available to continue in the
+research workspace and is excluded from new suggestions. The cap bounds new
+planned starts each day; Free Explore sessions do not force an elapsed-time
+cutoff. Research activity alone does not exclude a concept from normal study.
+Opening a new activity supplies a reviewable draft without raw inbox contents.
+
+The Research workspace shows open and finished activities alongside continuing
+topic, question, stage and integration counts. Feedback is explicitly recorded
+by the learner against a finished research session. Successful findings seed
+editable candidate key points when none are supplied. Preparing the suggestion
+creates a ready inbox record, which follows the existing preview and apply
+path. The suggestion and its source feedback remain local, and only confirmed
+outline integration changes the curriculum. Feedback suggestions themselves do
+not produce another research recommendation.
 
 ### The Courses surface
 

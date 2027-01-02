@@ -26,6 +26,8 @@ import { ContinueCard } from "@/components/harness/today/ContinueCard";
 import { TodayHero } from "@/components/harness/today/TodayHero";
 import { FirstRunChecklist } from "@/components/harness/today/FirstRunChecklist";
 import { AgendaList } from "@/components/harness/today/AgendaList";
+import { TodayResearch } from "@/components/harness/today/dtudy-research-plan";
+import type { ResearchRecommendation } from "@/src/core";
 import { ContinuationPreview } from "@/components/harness/today/ContinuationPreview";
 import { LessonGaps } from "@/components/harness/today/LessonGaps";
 import { ExternalCheckIn } from "@/components/harness/today/ExternalCheckIn";
@@ -153,6 +155,7 @@ export interface TodayQueueHomeProps {
   queue?: TodayQueueData | null;
   canvasLabel?: string;
   onStartItem?: (item: QueueItem) => void;
+  onStartResearch?: (item: ResearchRecommendation) => void;
   onSprintChapter?: (item: QueueItem, chapterTitle: string | null) => void;
   onOpenNegotiate?: () => void;
   onOpenCurriculum?: () => void;
@@ -206,6 +209,7 @@ export interface TodayQueueHomeProps {
 export function TodayQueueHome({
   queue: controlledQueue,
   onStartItem,
+  onStartResearch,
   onSprintChapter,
   onOpenNegotiate,
   onFreeQuestion,
@@ -643,7 +647,7 @@ export function TodayQueueHome({
               : 0),
           0,
         );
-  const plannedMinutes = displayMinutes(totalMinutes);
+  const plannedMinutes = displayMinutes(totalMinutes) + displayMinutes(activeQueue?.research?.totalMinutes);
   const availableBudget = displayMinutes(activeQueue?.budgetMinutes);
   const rawBudget = displayMinutes(
     activeQueue?.rawBudgetMinutes ?? activeQueue?.budgetMinutes,
@@ -1024,7 +1028,7 @@ export function TodayQueueHome({
                   : undefined
               }
             />
-          ) : progress ? (
+          ) : activeQueue?.research?.items.length ? null : progress ? (
             <section
               data-testid="today-queue-pending-empty"
               className="min-w-0 border-b border-border-subtle pb-5"
@@ -1058,6 +1062,8 @@ export function TodayQueueHome({
               onStartItem={onStartItem}
             />
           )}
+
+          {!loading && <TodayResearch plan={activeQueue?.research} courseName={courseName} onStart={onStartResearch} onEditBudget={() => setBudgetEditorOpen(true)} onReviewSchedule={onOpenNegotiate} />}
 
           {!loading && (activeQueue?.diagnosticPrompts?.length ?? 0) > 0 && (
             <section

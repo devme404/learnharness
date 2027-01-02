@@ -20,6 +20,7 @@ dom.window.HTMLElement.prototype.scrollIntoView = () => {};
 const storageMap = new Map<string, string>();
 Object.assign(globalThis, {
   window: dom.window,
+  self: dom.window,
   document: dom.document,
   Element: dom.window.Element,
   HTMLElement: dom.window.HTMLElement,
@@ -461,6 +462,25 @@ describe("Today telemetry-gated explanatory prose", () => {
 });
 
 describe("Today locked continuation preview and accounting distinctions", () => {
+  it("shows bounded research recommendations alongside unchanged ordinary tasks and exposes budget controls", async () => {
+    const queue = sampleQueue();
+    const recommendation = { courseId: "research_course", workId: "goal", kind: "stage-goal" as const, title: "Explore a result", reason: "Make progress toward a research checkpoint.", estimatedMinutes: 10, activityRef: "research-ref" };
+    queue.courseTitles = { ...queue.courseTitles, research_course: "Research course", constrained: "Constrained course" };
+    queue.research = { items: [recommendation], totalMinutes: 10, courses: [{ courseId: "research_course", limitMinutes: 20, usedMinutes: 0, plannedMinutes: 10, status: "ready" }, { courseId: "constrained", limitMinutes: 20, usedMinutes: 0, plannedMinutes: 0, status: "no-spare-time" }] };
+    queue.remainingMinutes -= 10;
+    const started: string[] = [];
+    installFetch();
+    await mountNode(<TodayQueueHome queue={queue} onStartResearch={(item) => started.push(item.activityRef)} />);
+    await flush();
+    const research = document.querySelector('[data-testid="today-research"]')!;
+    assert.match(research.textContent!, /Explore a result/);
+    assert.match(research.textContent!, /10 min reserved/);
+    assert.match(research.textContent!, /ready queue and follow-on study use today's available time/);
+    assert.ok(research.querySelector('a[href="/courses?course=research_course&section=research"]'));
+    await clickEl('[data-testid="research-recommendation-goal"] button');
+    assert.deepEqual(started, ["research-ref"]);
+    assert.ok(document.querySelector('[data-testid="today-queue-list"]'));
+  });
   it("renders a locked, nonclickable conditional schedule below the ready agenda with unallocated time and blockers", () => {
     const queue = sampleQueue();
     queue.continuation = {

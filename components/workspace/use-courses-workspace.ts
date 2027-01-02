@@ -42,6 +42,7 @@ export interface CoursesWorkspaceProps {
   initialCourseId?: string | null;
   /** A deep link may name one chapter to open and locate. */
   initialChapterId?: string | null;
+  initialDetailTab?: CourseDetailTab;
   initialConfigured?: boolean;
 }
 
@@ -404,6 +405,7 @@ export function useCoursesWorkspace({
   initialTab = "courses",
   initialCourseId = null,
   initialChapterId = null,
+  initialDetailTab = "outline",
   initialConfigured = true,
 }: CoursesWorkspaceProps) {
   const router = useRouter();
@@ -432,7 +434,7 @@ export function useCoursesWorkspace({
   const [explicitChapterId, setExplicitChapterId] = useState<string | null>(
     initialChapterId,
   );
-  const [detailTab, setDetailTab] = useState<CourseDetailTab>("outline");
+  const [detailTab, setDetailTab] = useState<CourseDetailTab>(initialDetailTab);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [loading, setLoading] = useState(initialCurriculum === null);
   const [error, setError] = useState<string | null>(null);
@@ -889,7 +891,8 @@ export function useCoursesWorkspace({
     setActiveTabState(initialTab);
     setExplicitCourseId(initialCourseId);
     setExplicitChapterId(initialChapterId);
-  }, [initialTab, initialCourseId, initialChapterId]);
+    if (initialDetailTab === "research" || initialChapterId) setDetailTab(initialDetailTab);
+  }, [initialTab, initialCourseId, initialChapterId, initialDetailTab]);
 
   // Back/forward keeps the visible course in step with the address bar.
   useEffect(() => {
@@ -903,6 +906,8 @@ export function useCoursesWorkspace({
       setActiveTabState(tab === "new" ? "new" : "courses");
       setExplicitCourseId(course && course.trim() ? course : null);
       setExplicitChapterId(chapter && chapter.trim() ? chapter : null);
+      if (params.get("section") === "research" && !chapter) setDetailTab("research");
+      else if (chapter) setDetailTab("outline");
     };
     const onPopState = () => read();
     window.addEventListener("popstate", onPopState);

@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select } from "@/components/ui/select";
 import { StatusDot } from "@/components/ui/badge";
+import { ResearchProgress } from "@/components/workspace/dtudy-research-feedback";
 import type {
 	ResearchAction,
 	ResearchActionResult,
@@ -681,7 +682,7 @@ function Inbox({
 				{data.profile.inbox.map((item) => {
 					const chapter = data.chapters.find((entry) => entry.chapterId === item.integration?.chapterId);
 					return (
-						<li key={item.id} className="space-y-2 py-2" data-testid={`research-inbox-${item.id}`}>
+					<li key={item.id} className="space-y-2 py-2" id={`research-inbox-item-${item.id}`} data-testid={`research-inbox-${item.id}`}>
 							<div className="flex flex-wrap items-start justify-between gap-2">
 								<div className="min-w-0 flex-1">
 									<div className="flex flex-wrap gap-2">
@@ -1006,6 +1007,7 @@ export function CourseResearchWorkspace({
 					)}
 					{data.mode === "evolving" && (
 						<>
+							<ResearchProgress key={data.profile.dailyLimitMinutes ?? "default"} data={data} busy={busy} mutate={mutate} />
 							<Foundation
 								key={JSON.stringify([
 									data.profile.foundationChapterIds,

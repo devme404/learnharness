@@ -4,6 +4,7 @@ import type {
   MilestoneForecast,
   QueueItem,
   TodayDiagnosticPrompt,
+  TodayResearchPlan,
   TriageProposal,
 } from "@/src/core";
 
@@ -141,4 +142,5 @@ export interface TodayQueueData {
   progress?: TodayProgress | null;
   /** Active diagnostic batches and due delayed retests ready from Today. */
   diagnosticPrompts?: TodayDiagnosticPrompt[];
+  research?: TodayResearchPlan;
 }

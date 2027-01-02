@@ -29,6 +29,7 @@ import { useTodayQueue } from "@/components/harness/today/use-today-queue";
 import type {
 	DiagnosticActionResponse,
 	QueueItem,
+	ResearchRecommendation,
 	TodayDiagnosticPrompt,
 } from "@/src/core";
 import { queueItemLaunchPayload } from "@/src/core";
@@ -222,6 +223,24 @@ export function DtudyHome({
 			setActivityNotice(err instanceof Error ? err.message : OPENING_PROMPT_FAILURE);
 		}
 	};
+	const startResearch = async (item: ResearchRecommendation) => {
+		if (startingRef.current) return;
+		if (!configured || zeroKeys) { setSetupOpen(true); return; }
+		if (creationModelUnavailable(catalog, "free_explore")) { openModelPicker(); return; }
+		startingRef.current = true;
+		setActivityNotice(null);
+		try {
+			const response = await fetch("/api/curriculum/research/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ activityRef: item.activityRef, estimatedMinutes: item.estimatedMinutes }) });
+			const data = await response.json() as { chatId?: string; openingPrompt?: string; error?: string };
+			if (!response.ok || !data.chatId || !/^[A-Za-z0-9_-]+$/.test(data.chatId)) throw new Error(data.error ?? "Could not start research.");
+			if (data.openingPrompt && !stashOpeningPrompt(data.chatId, data.openingPrompt, true)) throw new Error(OPENING_PROMPT_FAILURE);
+			router.push(`/chat/${data.chatId}`);
+		} catch (error) {
+			startingRef.current = false;
+			setActivityNotice(error instanceof Error ? error.message : "Could not start research.");
+			void fetchQueue(undefined, true).catch(() => {});
+		}
+	};
 	const startCodeDefense = async (summary: CodeDefenseSummary) => {
 		setCodeDefenseNotice(null);
 		try {
@@ -401,6 +420,7 @@ export function DtudyHome({
 					<TodayQueueHome
 						queue={queueSnapshot}
 						onStartItem={startQueueItem}
+						onStartResearch={startResearch}
 						onSprintChapter={(item) => void startSprint(item)}
 						onOpenDiagnosticPrompt={openDiagnosticPrompt}
 						onOpenNegotiate={() => setNegotiateOpen(true)}
