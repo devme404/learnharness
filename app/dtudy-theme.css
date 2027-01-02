@@ -11,25 +11,31 @@
 /* Focus visibility (Dtudy design system v2): restore a real focus ring while
    keeping text-entry and sidebar-rail behaviour consistent. */
 
-*:focus {
-	outline: none;
-}
-:focus-visible {
-	outline: 2px solid color-mix(in oklab, var(--lh-accent) 82%, transparent);
-	outline-offset: 2px;
-}
-/* Sidebar controls sit inside an overflow-hidden rail: keep the ring whole. */
-[data-testid="app-sidebar"] :focus-visible {
-	outline-offset: -2px;
-}
-input:focus-visible,
-textarea:focus-visible,
-[contenteditable]:focus-visible {
-	outline: none;
-}
-@media (forced-colors: active) {
+@layer base {
+	*:focus {
+		outline: none;
+	}
 	:focus-visible {
-		outline-color: Highlight;
+		outline: 2px solid color-mix(in oklab, var(--lh-accent) 82%, transparent);
+		outline-offset: 2px;
+	}
+	/* Sidebar controls sit inside an overflow-hidden rail: keep the ring whole. */
+	[data-testid="app-sidebar"] :focus-visible {
+		outline-offset: -2px;
+	}
+	input:focus-visible,
+	textarea:focus-visible,
+	[contenteditable]:focus-visible {
+		outline: none;
+	}
+	input:not([class*="focus-visible:"]):not([class*="focus:"]):focus-visible,
+	textarea:not([class*="focus-visible:"]):not([class*="focus:"]):focus-visible {
+		border-color: var(--lh-accent);
+	}
+	@media (forced-colors: active) {
+		:focus-visible {
+			outline-color: Highlight;
+		}
 	}
 }
 
@@ -54,7 +60,7 @@ textarea:focus-visible,
 	--muted-foreground: #6b685f;
 	--accent: #e6e5e1;
 	--accent-foreground: #1c1b18;
-	--destructive: #c4454d;
+	--destructive: #b93b44;
 	--border: #e5e3dc;
 	--input: #e5e3dc;
 	--ring: #3b5b8c;
@@ -69,9 +75,9 @@ textarea:focus-visible,
 	--lh-ink-italic: #4a4740;
 	--lh-ink-code: #35507a;
 	/* Status inks (text-error, bg-success/15, border-warning/40, …). */
-	--lh-error: #c4454d;
+	--lh-error: #b93b44;
 	--lh-success: #2e7d5b;
-	--lh-warning: #b8731e;
+	--lh-warning: #995c0f;
 	/* THE READING SIZE = the ladder's 16px rung. Can't be var()-linked:
 	   @theme inline inlines literals into utilities without emitting
 	   runtime vars — so this is the one documented duplication:
@@ -219,7 +225,7 @@ textarea:focus-visible,
 	/* Ink: three ranks plus the ink that lands ON a solid accent. */
 	--ink-primary: var(--foreground);
 	--ink-secondary: var(--muted-foreground);
-	--ink-tertiary: color-mix(in oklab, var(--muted-foreground) 72%, var(--background));
+	--ink-tertiary: color-mix(in oklab, var(--muted-foreground) 95%, var(--background));
 	--ink-on-accent: #ffffff;
 
 	/* Borders: quiet rule, structural rule, emphatic rule. */
@@ -315,14 +321,13 @@ textarea:focus-visible,
 }
 
 /* Reading column (design system v2): transcript and composer share a 740px
-   axis; Appearance can narrow it, never widen it. */
+   default axis; Appearance can widen it up to 120rem or Full (none). */
 
 .lh-transcript-column {
-	/* Reading column (design system v2): the transcript and the composer
-	   share this exact 740px axis. The Appearance width slider can narrow
-	   it; nothing can widen it past the reading measure. Unset (the
-	   default) = 46.25rem = 740px. */
-	max-width: min(var(--lh-transcript-max, 46.25rem), 46.25rem);
+	/* Reading column (design system v2): unset (default 46) falls back to
+	   46.25rem = 740px. Explicit Appearance widths set --lh-transcript-max
+	   to 48rem..120rem or "none" (Full). */
+	max-width: var(--lh-transcript-max, 46.25rem);
 }
 
 

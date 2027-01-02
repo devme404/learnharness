@@ -22,6 +22,9 @@ const SCAN_TARGETS = [
 	"components/harness",
 	"components/workspace",
 	"components/session",
+	"components/ui",
+	"components/settings/appearance-section.tsx",
+	"components/settings/theme-cards.tsx",
 	"components/settings/local-engine-section.tsx",
 	"components/dev-preview",
 	"app/courses",
@@ -43,6 +46,7 @@ const ALLOW_SOFT = new Set([
 	"components/graph-view.tsx",
 	"components/md-blocks.tsx", // markdown surface: upper-case lives in content
 	"components/dev-preview/preview-shell.tsx", // prototype shell documents state
+	"components/ui/primitives.tsx", // <Kbd> intentionally uses font-mono per design system v2
 ]);
 
 /** Every color the theme actually defines (`--color-*` in app/globals.css and,

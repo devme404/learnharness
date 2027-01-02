@@ -297,7 +297,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			codeLigatures: appearance.codeLigatures ?? factoryAppearance.codeLigatures,
 			sessionNameSerif: appearance.sessionNameSerif ?? factoryAppearance.sessionNameSerif,
 			compactSessionList: appearance.compactSessionList ?? factoryAppearance.compactSessionList,
-			transcriptMaxWidth: appearance.transcriptMaxWidth ?? factoryAppearance.transcriptMaxWidth,
+			transcriptMaxWidth: appearance.transcriptMaxWidth !== undefined ? appearance.transcriptMaxWidth : factoryAppearance.transcriptMaxWidth,
 			adaptiveQuestions: appearance.adaptiveQuestions ?? factoryAppearance.adaptiveQuestions,
 			collapseTeachChecks: appearance.collapseTeachChecks ?? factoryAppearance.collapseTeachChecks,
 			telemetryMode: appearance.telemetryMode ?? factoryAppearance.telemetryMode,

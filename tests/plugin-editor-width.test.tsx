@@ -62,7 +62,7 @@ async function fixture(kind: "question" | "practice", initialHint?: WidthHint, {
 			onModelChange={noop} onReserve={noop} onOpenPlan={noop} queuedSteers={[]} />
 		</StickToBottom>;
 	}
-	const tree = () => <AppearanceProvider initialTheme={DEFAULT_THEME} initialAppearance={{ adaptiveQuestions: adaptive }}><Overlay /></AppearanceProvider>;
+	const tree = () => <AppearanceProvider initialTheme={DEFAULT_THEME} initialAppearance={{ adaptiveQuestions: adaptive, transcriptMaxWidth: null }}><Overlay /></AppearanceProvider>;
 	class Observer {
 		constructor(readonly callback: (entries: { contentRect: { height: number } }[]) => void) {}
 		notify = () => this.callback([{ contentRect: { height: 0 } }]);
@@ -87,7 +87,7 @@ async function fixture(kind: "question" | "practice", initialHint?: WidthHint, {
 			editor: () => app.document.querySelector<HTMLElement>("#width-test-editor"),
 			draft: () => act(async () => { changeDraft({ status: "ready", value: "edited incredibly long draft" }); }),
 			admit: () => act(async () => mountGate.resolve()),
-			appearance: (adaptiveQuestions: boolean, transcriptMaxWidth?: number) => act(async () => changeAppearance({ adaptiveQuestions, transcriptMaxWidth })),
+			appearance: (adaptiveQuestions: boolean, transcriptMaxWidth: number | null = null) => act(async () => changeAppearance({ adaptiveQuestions, transcriptMaxWidth })),
 			refresh: () => app.render(tree()),
 			replace: (hint?: WidthHint) => act(async () => { unregister(); unregister = register(hint); }),
 		};

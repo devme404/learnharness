@@ -67,7 +67,7 @@ export function Badge({
 			className={cn(
 				"inline-flex items-center whitespace-nowrap rounded-control px-1.5 py-0.5 text-xs font-medium",
 				attention
-					? TONE_ATTENTION[tone]
+					? cn("border", TONE_ATTENTION[tone])
 					: "text-ink-secondary",
 				className,
 			)}

@@ -25,5 +25,11 @@ export function readThemeBoot(): ThemeBoot {
 	const id = appearance?.theme;
 	const custom = id && !isBuiltinThemeId(id) ? themeStore.readTheme(id) : null;
 	const theme = resolveTheme(id, custom ? [custom] : []);
-	return { appearance, theme, vars: themeVars(effectiveColors(theme, appearance), theme.mode) };
+	const vars = themeVars(effectiveColors(theme, appearance), theme.mode);
+	if (appearance?.transcriptMaxWidth === null) {
+		vars["--lh-transcript-max"] = "none";
+	} else if (typeof appearance?.transcriptMaxWidth === "number" && appearance.transcriptMaxWidth !== 46) {
+		vars["--lh-transcript-max"] = `${appearance.transcriptMaxWidth}rem`;
+	}
+	return { appearance, theme, vars };
 }

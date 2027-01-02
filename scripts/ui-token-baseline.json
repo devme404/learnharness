@@ -19,9 +19,6 @@
 	"components/workspace/code-workspace.tsx": {
 		"font-mono": 7
 	},
-	"components/workspace/command-palette.tsx": {
-		"surface-alpha": 1
-	},
 	"components/workspace/courses-chapter-list.tsx": {
 		"font-mono": 1
 	},

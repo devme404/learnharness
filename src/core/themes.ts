@@ -159,7 +159,7 @@ export const BUILTIN_THEMES: readonly Theme[] = [
 		colors: {
 			background: "#fafaf8", surface: "#f4f3ef", border: "#e5e3dc", text: "#1c1b18", textMuted: "#6b685f",
 			accent: "#3b5b8c", bold: "#0e0d0b", italic: "#4a4740", code: "#35507a",
-			error: "#c4454d", success: "#2e7d5b", warning: "#b8731e",
+			error: "#b93b44", success: "#2e7d5b", warning: "#995c0f",
 		},
 	},
 	builtin("Warm Charcoal", "dark", {
