@@ -9,16 +9,17 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useNotifyHub } from "@/components/server-events";
 import { useAppearance } from "@/components/settings/appearance";
 import type {
-  BudgetAssumption,
-  DayBudgetPlan,
   EnergyLevel,
   EnergyPreset,
   QueueItem,
+  ResearchRecommendation,
   TriageProposal,
 } from "@/src/core";
 import {
+  bindingForAction,
   energyLevelPreset,
   findTodayContinueSession,
+  formatBinding,
   learningDateIso,
 } from "@/src/core";
 import { useTodayQueue } from "@/components/harness/today/use-today-queue";
@@ -27,7 +28,7 @@ import { TodayHero } from "@/components/harness/today/TodayHero";
 import { FirstRunChecklist } from "@/components/harness/today/FirstRunChecklist";
 import { AgendaList } from "@/components/harness/today/AgendaList";
 import { TodayResearch } from "@/components/harness/today/dtudy-research-plan";
-import type { ResearchRecommendation } from "@/src/core";
+import { TodayDiagnosticPrompts } from "@/components/harness/today/TodayDiagnosticPrompts";
 import { ContinuationPreview } from "@/components/harness/today/ContinuationPreview";
 import { LessonGaps } from "@/components/harness/today/LessonGaps";
 import { ExternalCheckIn } from "@/components/harness/today/ExternalCheckIn";
@@ -37,17 +38,11 @@ import { TodayFlashcards } from "@/components/flashcards/today-flashcards";
 import { MilestoneRail } from "@/components/harness/today/MilestoneRail";
 import { WeekRail, weekHasItems } from "@/components/harness/today/WeekRail";
 import { CodeDefenseRail } from "@/components/harness/today/CodeDefenseRail";
-import { TimeAllocation } from "@/components/harness/today/TimeAllocation";
+import { TodayBudgetSection } from "@/components/harness/today/TodayBudgetSection";
 import {
   ActiveSessions,
   CompletedSessions,
-  ProgressAccounting,
 } from "@/components/harness/today/TodayProgress";
-import { ExtendPlan } from "@/components/harness/today/ExtendPlan";
-import {
-  BudgetEditor,
-  type BudgetEditorSaveResult,
-} from "@/components/harness/today/BudgetEditor";
 import { useTodayContext } from "@/components/harness/today/use-today-context";
 import {
   chapterHref,
@@ -97,58 +92,6 @@ const ENERGY_OPTIONS: ReadonlyArray<{
     title: "Full load and deep drills",
   },
 ];
-
-function displayMinutes(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value)
-    ? Math.max(0, Math.round(value))
-    : 0;
-}
-
-function zeroBudgetReason(
-  assumption: BudgetAssumption | undefined,
-  blockedByConstraints: readonly string[],
-): string {
-  if (blockedByConstraints.length > 0) return "Blackout is active today";
-  switch (assumption) {
-    case "manual_today":
-      return "Manual budget is 0 min today";
-    case "adopted":
-      return "Adopted budget is 0 min today";
-    case "term_default":
-      return "Term default budget is 0 min today";
-    case "fallback_default":
-      return "Default budget is 0 min today";
-    case "scenario_override":
-      return "Scenario budget is 0 min today";
-    default:
-      return "Budget is 0 min today";
-  }
-}
-
-function clippedAvailabilityReason(
-  rawBudget: number,
-  availableBudget: number,
-  todayPlan: DayBudgetPlan | null,
-): string | null {
-  if (availableBudget >= rawBudget) return null;
-  const slotMinutes =
-    todayPlan?.slotsConfirmed && typeof todayPlan.slotMinutes === "number"
-      ? displayMinutes(todayPlan.slotMinutes)
-      : null;
-  if (availableBudget <= 0) {
-    if (slotMinutes === 0) return "No confirmed study gap today";
-    if (todayPlan?.hardBlocked) return "Time limits allow 0 min today";
-    return "No available study time today";
-  }
-  if (
-    slotMinutes !== null &&
-    slotMinutes < rawBudget &&
-    slotMinutes <= availableBudget
-  ) {
-    return `Limited to ${slotMinutes} min of confirmed study time`;
-  }
-  return `Availability capped at ${availableBudget} min`;
-}
 
 export interface TodayQueueHomeProps {
   /** Optional controlled/SSR queue seed; when omitted, fetches `/api/queue`. */
@@ -608,240 +551,6 @@ export function TodayQueueHome({
     ? resolveChapterTitle(continueChat.learningContext?.chapterId, curriculum)
     : null;
 
-  const courseOptions = useMemo(() => {
-    const byId = new Map<string, string>();
-    for (const courseId of Object.keys(queueCourseTitles ?? {})) {
-      byId.set(
-        courseId,
-        resolveCourseName(courseId, queueCourseTitles, curriculum),
-      );
-    }
-    for (const course of curriculum?.courses ?? []) {
-      if (!course?.courseId || byId.has(course.courseId)) continue;
-      const title = course.title?.trim();
-      byId.set(
-        course.courseId,
-        title || humanizeCourseId(course.courseId),
-      );
-    }
-    if (progress?.courseId && !byId.has(progress.courseId)) {
-      byId.set(
-        progress.courseId,
-        resolveCourseName(progress.courseId, queueCourseTitles, curriculum),
-      );
-    }
-    return [...byId.entries()]
-      .map(([courseId, label]) => ({ courseId, label }))
-      .sort((a, b) => a.label.localeCompare(b.label) || a.courseId.localeCompare(b.courseId));
-  }, [queueCourseTitles, curriculum, progress?.courseId]);
-
-  const totalMinutes =
-    items.length === rawQueueItems.length
-      ? (activeQueue?.totalMinutes ?? 0)
-      : items.reduce(
-          (sum, item) =>
-            sum +
-            (typeof item.estimatedMinutes === "number" &&
-            Number.isFinite(item.estimatedMinutes)
-              ? Math.max(0, item.estimatedMinutes)
-              : 0),
-          0,
-        );
-  const readyMinutes = displayMinutes(totalMinutes);
-  const researchMinutes = displayMinutes(activeQueue?.research?.totalMinutes);
-  const plannedMinutes = readyMinutes + researchMinutes;
-  const availableBudget = displayMinutes(activeQueue?.budgetMinutes);
-  const rawBudget = displayMinutes(
-    activeQueue?.rawBudgetMinutes ?? activeQueue?.budgetMinutes,
-  );
-  const fallbackBudgetMinutes =
-    typeof activeQueue?.fallbackBudgetMinutes === "number"
-      ? displayMinutes(activeQueue.fallbackBudgetMinutes)
-      : 180;
-  const termDefaultMinutes =
-    activeQueue?.termDefaultMinutes !== undefined
-      ? activeQueue.termDefaultMinutes === null
-        ? null
-        : displayMinutes(activeQueue.termDefaultMinutes)
-      : activeQueue?.budgetAssumption === "term_default"
-        ? rawBudget
-        : null;
-  const todayOverrideMinutes =
-    activeQueue?.todayOverrideMinutes !== undefined
-      ? activeQueue.todayOverrideMinutes === null
-        ? null
-        : displayMinutes(activeQueue.todayOverrideMinutes)
-      : activeQueue?.budgetAssumption === "manual_today"
-        ? rawBudget
-        : null;
-  const budgetTermId = activeQueue?.termId ?? null;
-  const budgetTermName = activeQueue?.termName ?? null;
-  const handleBudgetSave = useCallback(
-    async (changes: {
-      todayBudgetMinutes?: number | null;
-      termDefaultMinutes?: number | null;
-    }): Promise<BudgetEditorSaveResult> => {
-      const res = await fetch("/api/learning/budget", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(changes),
-      });
-      const payload = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        todayBudgetMinutes?: number | null;
-        budgetMinutes?: number | null;
-        termDefaultMinutes?: number | null;
-        termId?: string | null;
-        termName?: string | null;
-      };
-      if (!res.ok) {
-        throw new Error(payload.error || `Budget save failed (${res.status})`);
-      }
-      const nextToday =
-        payload.todayBudgetMinutes !== undefined
-          ? payload.todayBudgetMinutes
-          : payload.budgetMinutes !== undefined
-            ? payload.budgetMinutes
-            : changes.todayBudgetMinutes !== undefined
-              ? changes.todayBudgetMinutes
-              : todayOverrideMinutes;
-      const nextTerm =
-        payload.termDefaultMinutes !== undefined
-          ? payload.termDefaultMinutes
-          : changes.termDefaultMinutes !== undefined
-            ? changes.termDefaultMinutes
-            : termDefaultMinutes;
-      await refreshAfterAction();
-      return {
-        termDefaultMinutes: nextTerm ?? null,
-        todayBudgetMinutes: nextToday ?? null,
-        termId: payload.termId ?? budgetTermId,
-        termName: payload.termName ?? budgetTermName,
-      };
-    },
-    [
-      refreshAfterAction,
-      todayOverrideMinutes,
-      termDefaultMinutes,
-      budgetTermId,
-      budgetTermName,
-    ],
-  );
-  const todayBudgetPlan =
-    activeQueue?.dayBudgets?.find(
-      (day) => day.date === learningDateIso(),
-    ) ?? null;
-  const usedMinutes = progress ? displayMinutes(progress.usedMinutes) : 0;
-  const accountedMinutes = usedMinutes + plannedMinutes;
-  const remainingAfterPlans = progress
-    ? typeof activeQueue?.remainingMinutes === "number"
-      ? displayMinutes(activeQueue.remainingMinutes)
-      : Math.max(0, availableBudget - accountedMinutes)
-    : displayMinutes(activeQueue?.remainingMinutes);
-  const continuation = activeQueue?.continuation;
-  const continuationItemMinutes = Array.isArray(continuation?.items)
-    ? continuation.items.reduce((sum, item) => {
-        if (!item || typeof item !== "object") return sum;
-        const title = typeof item.title === "string" ? item.title.trim() : "";
-        if (!title) return sum;
-        return sum + displayMinutes(item.estimatedMinutes);
-      }, 0)
-    : 0;
-  const continuationDeclaredMinutes =
-    typeof continuation?.totalMinutes === "number" &&
-    Number.isFinite(continuation.totalMinutes)
-      ? Math.max(0, Math.round(continuation.totalMinutes))
-      : 0;
-  const continuationLockedMinutes = Math.max(
-    continuationItemMinutes,
-    continuationDeclaredMinutes,
-  );
-  const continuationUnallocatedMinutes = displayMinutes(
-    continuation?.unallocatedMinutes,
-  );
-  const hasContinuationBudget = Boolean(
-    continuation &&
-      (continuationLockedMinutes > 0 || continuationUnallocatedMinutes > 0 || usedMinutes > 0 || researchMinutes > 0),
-  );
-  const continuationBudgetTotal =
-    usedMinutes +
-    plannedMinutes +
-    continuationLockedMinutes +
-    continuationUnallocatedMinutes;
-  let budgetStatus: string;
-  let budgetLimitNote: string | null = null;
-  if (rawBudget <= 0) {
-    budgetStatus = zeroBudgetReason(
-      activeQueue?.budgetAssumption,
-      todayBudgetPlan?.blockedByConstraints ?? [],
-    );
-    if (accountedMinutes > availableBudget) {
-      budgetLimitNote = `Over available time by ${accountedMinutes - availableBudget} min`;
-    }
-  } else if (availableBudget <= 0) {
-    budgetStatus =
-      clippedAvailabilityReason(rawBudget, availableBudget, todayBudgetPlan) ??
-      "No available study time today";
-    if (accountedMinutes > 0) {
-      budgetLimitNote = `Over available time by ${accountedMinutes} min`;
-    }
-  } else if (progress) {
-    budgetStatus =
-      accountedMinutes > availableBudget
-        ? `Over available time by ${accountedMinutes - availableBudget} min`
-        : accountedMinutes === availableBudget
-          ? "All available time is used or planned"
-          : `${Math.max(0, availableBudget - accountedMinutes)} min left after used and ready plans`;
-    budgetLimitNote = clippedAvailabilityReason(
-      rawBudget,
-      availableBudget,
-      todayBudgetPlan,
-    );
-  } else {
-    budgetStatus =
-      plannedMinutes > availableBudget
-        ? `Over available time by ${plannedMinutes - availableBudget} min`
-        : plannedMinutes === availableBudget
-          ? "All available time is planned"
-          : `${availableBudget - plannedMinutes} min left after ready plans`;
-    budgetLimitNote = clippedAvailabilityReason(
-      rawBudget,
-      availableBudget,
-      todayBudgetPlan,
-    );
-  }
-  let continuationBudgetStatus: string | null = null;
-  if (hasContinuationBudget) {
-    if (rawBudget <= 0) {
-      continuationBudgetStatus = zeroBudgetReason(
-        activeQueue?.budgetAssumption,
-        todayBudgetPlan?.blockedByConstraints ?? [],
-      );
-    } else if (availableBudget <= 0) {
-      continuationBudgetStatus =
-        clippedAvailabilityReason(rawBudget, availableBudget, todayBudgetPlan) ??
-        "No available study time today";
-    } else if (accountedMinutes > availableBudget) {
-      continuationBudgetStatus = `Over available time by ${accountedMinutes - availableBudget} min`;
-    }
-  }
-  const hasReadyNewEncode = items.some((item) => item.actionKind === "new_encode");
-  const hasGroupedChapterProbes = items.some((item) => item.actionKind === "l2_probe");
-  const sparePlanMinutes = progress
-    ? remainingAfterPlans
-    : Math.max(0, availableBudget - plannedMinutes);
-  const budgetExplanationParts: string[] = [];
-  if (sparePlanMinutes > 0 && hasReadyNewEncode) {
-    budgetExplanationParts.push(
-      "Next topics unlock as you demonstrate prerequisites. Return to Today after each session.",
-    );
-  }
-  if (hasGroupedChapterProbes) {
-    budgetExplanationParts.push(
-      "Grouped chapter probes are single problems and are capped at 20% of available time.",
-    );
-  }
-  const budgetExplanation = budgetExplanationParts.join(" ");
   const hasOverdueMilestone = milestones.some((m) => dueState(m.dueDate).overdue);
   const hasAtRiskMilestone = milestones.some((m) => m.status === "at_risk");
   const forecastIncomplete = Boolean(
@@ -1068,47 +777,10 @@ export function TodayQueueHome({
           {!loading && <TodayResearch plan={activeQueue?.research} courseName={courseName} onStart={onStartResearch} onEditBudget={() => setBudgetEditorOpen(true)} onReviewSchedule={onOpenNegotiate} />}
 
           {!loading && (activeQueue?.diagnosticPrompts?.length ?? 0) > 0 && (
-            <section
-              data-testid="today-diagnostic-prompts"
-              aria-labelledby="today-diagnostic-prompts-heading"
-              className="min-w-0 border-t border-border-subtle pt-5"
-            >
-              <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
-                <h2
-                  id="today-diagnostic-prompts-heading"
-                  className="text-base font-semibold text-ink-primary"
-                >
-                  Diagnostics
-                </h2>
-              </div>
-              <ul className="mt-2 flex flex-col divide-y divide-border-subtle border-y border-border-subtle">
-                {activeQueue!.diagnosticPrompts!.map((prompt) => (
-                  <li
-                    key={`${prompt.kind}:${prompt.courseId}`}
-                    data-testid={`today-diagnostic-prompt-${prompt.kind}-${prompt.courseId}`}
-                    className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5"
-                  >
-                    <div className="min-w-0 flex-1 basis-48">
-                      <p className="break-words text-sm font-medium leading-snug text-ink-primary">
-                        {prompt.label}
-                      </p>
-                      <p className="break-words text-xs leading-4 text-ink-secondary">
-                        {prompt.courseTitle} · {prompt.detail}
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      data-testid={`today-diagnostic-prompt-action-${prompt.kind}-${prompt.courseId}`}
-                      onClick={() => onOpenDiagnosticPrompt?.(prompt)}
-                    >
-                      {prompt.kind === "delayed_retest" ? "Start retest" : "Open batch"}
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </section>
+            <TodayDiagnosticPrompts
+              prompts={activeQueue!.diagnosticPrompts!}
+              onOpenDiagnosticPrompt={onOpenDiagnosticPrompt}
+            />
           )}
 
           {!loading && (
@@ -1179,187 +851,22 @@ export function TodayQueueHome({
             aria-label="Daily context"
           >
             {showBudget && activeQueue && (
-              <section
-                data-testid="today-rail-budget"
-                data-budget-raw={rawBudget}
-                data-budget-available={availableBudget}
-                data-budget-planned={plannedMinutes}
-                data-budget-used={usedMinutes}
-                data-budget-locked={
-                  hasContinuationBudget ? continuationLockedMinutes : undefined
+              <TodayBudgetSection
+                activeQueue={activeQueue}
+                items={items}
+                rawQueueItems={rawQueueItems}
+                progress={progress}
+                curriculum={curriculum}
+                telemetry={telemetry}
+                budgetEditorOpen={budgetEditorOpen}
+                onToggleBudgetEditor={() =>
+                  setBudgetEditorOpen((open) => !open)
                 }
-                data-budget-unallocated={
-                  hasContinuationBudget
-                    ? continuationUnallocatedMinutes
-                    : undefined
-                }
-                data-budget-assumption={activeQueue.budgetAssumption}
-                data-time-source={activeQueue.timeSource}
-                aria-labelledby="today-budget-heading"
-                className="py-4 first:pt-0 last:pb-0"
-              >
-                <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-                  <h2
-                    id="today-budget-heading"
-                    className="text-sm font-semibold text-ink-primary"
-                  >
-                    Daily budget
-                  </h2>
-                  {!hasContinuationBudget && (
-                    <span
-                      data-testid="today-budget-ratio"
-                      aria-label={`${plannedMinutes} minutes planned as ready work of ${availableBudget} minutes available`}
-                      className="text-sm tabular-nums text-ink-secondary"
-                    >
-                      {plannedMinutes} / {availableBudget} min
-                    </span>
-                  )}
-                </div>
-                {hasContinuationBudget && (
-                  <p
-                    data-testid="today-budget-breakdown"
-                    aria-label={`Budget breakdown: ${usedMinutes} used plus ${readyMinutes} ready${researchMinutes > 0 ? ` plus ${researchMinutes} research` : ""} plus ${continuationLockedMinutes} locked plus ${continuationUnallocatedMinutes} unallocated equals ${continuationBudgetTotal} minutes`}
-                    className="mb-1.5 break-words text-sm font-medium tabular-nums text-ink-primary"
-                  >
-                    {`${usedMinutes} used + ${readyMinutes} ready${researchMinutes > 0 ? ` + ${researchMinutes} research` : ""} + ${continuationLockedMinutes} locked + ${continuationUnallocatedMinutes} unallocated = ${continuationBudgetTotal} min`}
-                  </p>
-                )}
-                <p
-                  data-testid="today-budget-values"
-                  className="mb-1.5 text-xs tabular-nums text-ink-tertiary"
-                >
-                  Budget {rawBudget} min · Available {availableBudget} min
-                </p>
-                <div data-testid="today-queue-budget">
-                  <TimeAllocation
-                    items={items}
-                    researchItems={activeQueue.research?.items}
-                    totalMinutes={totalMinutes}
-                    availableMinutes={availableBudget}
-                    breakdown={
-                      hasContinuationBudget
-                        ? {
-                            usedMinutes,
-                            lockedMinutes: continuationLockedMinutes,
-                            unallocatedMinutes: continuationUnallocatedMinutes,
-                          }
-                        : undefined
-                    }
-                  />
-                </div>
-                {hasContinuationBudget ? (
-                  continuationBudgetStatus && (
-                    <p
-                      data-testid="today-budget-status"
-                      className="mt-2 text-sm text-ink-secondary"
-                    >
-                      {continuationBudgetStatus}
-                    </p>
-                  )
-                ) : (
-                  <p
-                    data-testid="today-budget-status"
-                    className="mt-2 text-sm text-ink-secondary"
-                  >
-                    {budgetStatus}
-                  </p>
-                )}
-                {budgetLimitNote && (
-                  <p
-                    data-testid="today-budget-limit"
-                    className="mt-1 text-xs text-ink-tertiary"
-                  >
-                    {budgetLimitNote}
-                  </p>
-                )}
-                {budgetExplanation && (
-                  <p
-                    data-testid="today-budget-explanation"
-                    className="mt-1 text-xs text-ink-tertiary"
-                  >
-                    {budgetExplanation}
-                  </p>
-                )}
-                {progress &&
-                  (telemetry ? (
-                    <div className="mt-3 border-t border-border-subtle pt-3">
-                      <ProgressAccounting
-                        progress={progress}
-                        remainingMinutes={remainingAfterPlans}
-                        unallocatedMinutes={
-                          hasContinuationBudget
-                            ? continuationUnallocatedMinutes
-                            : undefined
-                        }
-                        telemetry
-                      />
-                    </div>
-                  ) : (
-                    <details
-                      data-testid="today-progress-details"
-                      className="mt-3 border-t border-border-subtle pt-3"
-                    >
-                      <summary className="w-fit cursor-pointer text-xs font-medium text-ink-secondary">
-                        Details
-                      </summary>
-                      <ProgressAccounting
-                        progress={progress}
-                        remainingMinutes={remainingAfterPlans}
-                        unallocatedMinutes={
-                          hasContinuationBudget
-                            ? continuationUnallocatedMinutes
-                            : undefined
-                        }
-                      />
-                    </details>
-                  ))}
-                <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    data-testid="today-budget-editor-toggle"
-                    aria-expanded={budgetEditorOpen}
-                    onClick={() => setBudgetEditorOpen((open) => !open)}
-                  >
-                    Edit budget
-                  </Button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    data-testid="today-extend-plan-toggle"
-                    aria-expanded={extendPlanOpen}
-                    onClick={() => setExtendPlanOpen((open) => !open)}
-                  >
-                    + Add time
-                  </Button>
-                </div>
-                {budgetEditorOpen && (
-                  <BudgetEditor
-                    termDefaultMinutes={termDefaultMinutes}
-                    termId={budgetTermId}
-                    termName={budgetTermName}
-                    todayOverrideMinutes={todayOverrideMinutes}
-                    fallbackBudgetMinutes={fallbackBudgetMinutes}
-                    onSave={handleBudgetSave}
-                  />
-                )}
-                {telemetry && (
-                  <p className="mt-2 text-xs text-ink-tertiary">
-                    Planned estimate — not measured.
-                  </p>
-                )}
-                {extendPlanOpen && (
-                  <ExtendPlan
-                    courseOptions={courseOptions}
-                    initialCourseId={progress?.courseId}
-                    initialPreference={progress?.preference}
-                    pendingItemCount={items.length}
-                    onApplied={refreshAfterExtend}
-                  />
-                )}
-              </section>
+                extendPlanOpen={extendPlanOpen}
+                onToggleExtendPlan={() => setExtendPlanOpen((open) => !open)}
+                onRefreshAfterAction={refreshAfterAction}
+                onRefreshAfterExtend={refreshAfterExtend}
+              />
             )}
 
             {showEnergy && (
@@ -1431,7 +938,7 @@ export function TodayQueueHome({
                   >
                     <SearchIcon className="size-3.5" strokeWidth={1.6} />
                     Quick ask
-                    <Kbd>⌘K</Kbd>
+                    <Kbd>{formatBinding(bindingForAction("open-command-palette"))}</Kbd>
                   </Button>
                 )}
                 {showScheduleAction && (
