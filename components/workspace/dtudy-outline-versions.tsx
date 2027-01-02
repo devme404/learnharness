@@ -131,10 +131,10 @@ export function OutlineVersionHistory({ courseId, disabled, onRestoringChange, o
 						<p className="font-medium">Restore preview against the current outline</p>
 						<Difference before={preview.before} after={preview.after} diff={preview.difference} />
 						{preview.protectedChapters.length > 0 && <div><p className="font-medium">Later chapters preserved</p><ul className="ml-4 list-disc">{preview.protectedChapters.map((chapter) => <li key={chapter.chapterId}>{chapter.title}</li>)}</ul></div>}
-						{preview.revivedChapterIds.length > 0 && <p>{preview.revivedChapterIds.length} historical chapter identities will be restored.</p>}
+						{preview.revivedChapterIds.length > 0 && <p>{preview.revivedChapterIds.length} historical chapter {preview.revivedChapterIds.length === 1 ? "identity" : "identities"} will be restored.</p>}
 						{preview.pendingContent.length > 0 && <div className="text-warning-fg"><p className="font-medium">Outline points still needing concept extraction</p><ul className="ml-4 list-disc">{preview.pendingContent.map((chapter) => <li key={chapter.chapterId}>{chapter.title}: {chapter.keyPoints.join(", ")}</li>)}</ul></div>}
 						<p className="text-muted-foreground">Restore applies this reviewed plan and closes the candidate editor. Existing learning records and knowledge evidence are preserved.</p>
-						<Button type="button" size="sm" variant={preview.difference.removed.length ? "destructive" : "default"} disabled={refreshDisabled || outlineSnapshotKey(preview.before) === outlineSnapshotKey(preview.after)} data-testid="outline-restore-confirm" onClick={() => void requestRestore(true)}>{preview.difference.removed.length ? `Remove ${preview.difference.removed.length} unstudied chapters and restore` : "Confirm restore"}</Button>
+						<Button type="button" size="sm" variant={preview.difference.removed.length ? "destructive" : "default"} disabled={refreshDisabled || outlineSnapshotKey(preview.before) === outlineSnapshotKey(preview.after)} data-testid="outline-restore-confirm" onClick={() => void requestRestore(true)}>{preview.difference.removed.length ? `Remove ${preview.difference.removed.length} unstudied ${preview.difference.removed.length === 1 ? "chapter" : "chapters"} and restore` : "Confirm restore"}</Button>
 					</div>}
 				</>}
 			</div>}

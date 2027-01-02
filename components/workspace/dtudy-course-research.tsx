@@ -109,7 +109,7 @@ function Foundation({ data, busy, mutate }: { data: ResearchOverview; busy: bool
 			</div>
 			{missing > 0 && (
 				<p className="text-xs text-muted-foreground">
-					{missing} former foundation chapters are outside the current outline.
+					{missing} former foundation {missing === 1 ? "chapter is" : "chapters are"} outside the current outline.
 				</p>
 			)}
 			<div className="flex items-center gap-2">
@@ -614,7 +614,7 @@ function IntegrationEditor({
 							</ul>
 						</details>
 					)}
-					<p className="font-medium">{currentPreview.addedPoints.length} added key points</p>
+					<p className="font-medium">{currentPreview.addedPoints.length} added key {currentPreview.addedPoints.length === 1 ? "point" : "points"}</p>
 					<ul className="ml-4 list-disc">
 						{currentPreview.addedPoints.map((point, index) => (
 							<li key={index}>{point}</li>
@@ -702,12 +702,12 @@ function Inbox({
 									{item.source && <p className="break-words text-xs text-muted-foreground">{item.source}</p>}
 									{item.integration && (
 										<p className="text-xs text-muted-foreground">
-											{chapter?.title ?? "Original chapter removed"} · {item.integration.addedPointCount} added points
+											{chapter?.title ?? "Original chapter removed"} · {item.integration.addedPointCount} added {item.integration.addedPointCount === 1 ? "point" : "points"}
 										</p>
 									)}
 									{item.organizedPoints.length > 0 && (
 										<details className="text-xs">
-											<summary>{item.organizedPoints.length} organized points</summary>
+											<summary>{item.organizedPoints.length} organized {item.organizedPoints.length === 1 ? "point" : "points"}</summary>
 											<ul className="ml-4 list-disc">
 												{item.organizedPoints.map((point, index) => (
 													<li key={index}>{point}</li>

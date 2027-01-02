@@ -169,7 +169,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 													</div>
 												)}
 												{(changedGroup || changedPoints || moved) && <div className="text-ink-secondary">{[moved && "Moved", changedGroup && "Module changed", changedPoints && "Key points changed"].filter(Boolean).join(" · ")}</div>}
-												{Boolean(pendingPoints?.length) && <div className="text-warning-fg">{pendingPoints!.length} outline points need concept extraction. Existing learning evidence is preserved.</div>}
+												{Boolean(pendingPoints?.length) && <div className="text-warning-fg">{pendingPoints!.length} outline {pendingPoints!.length === 1 ? "point needs" : "points need"} concept extraction. Existing learning evidence is preserved.</div>}
 												{(!retained || changedPoints) && entry.keyPoints.length > 0 && <details className="mt-1 text-ink-tertiary"><summary>Key points ({entry.keyPoints.length})</summary><ul className="ml-3 list-disc">{entry.keyPoints.map((point, i) => <li key={i}>{point}</li>)}</ul></details>}
 											</td>
 											{reviseMode === "replace" && (

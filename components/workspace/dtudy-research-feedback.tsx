@@ -30,6 +30,10 @@ export function ResearchProgress({ data, busy, mutate }: { data: ResearchOvervie
 	const feedback = data.profile.feedback ?? [];
 	const history = data.activityHistory;
 	const completed = history.filter((session) => session.completed);
+	const activeTopics = data.profile.topics.filter((entry) => entry.status === "active").length;
+	const resolvedQuestions = data.profile.questions.filter((entry) => entry.status === "resolved").length;
+	const achievedGoals = data.profile.stageGoals.filter((entry) => entry.status === "completed").length;
+	const integratedFindings = data.profile.inbox.filter((entry) => entry.status === "integrated").length;
 	const archived = feedback.filter((entry) => !history.some((session) => session.chatId === entry.chatId));
 	const activityRows = [
 		...history.map((entry) => ({ ...entry, archived: false })),
@@ -50,13 +54,13 @@ export function ResearchProgress({ data, busy, mutate }: { data: ResearchOvervie
 		>
 			<h3 className="font-title text-base text-foreground">Research progress</h3>
 			<div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-				<span>{data.profile.topics.filter((entry) => entry.status === "active").length} active topics</span>
-				<span>{data.profile.questions.filter((entry) => entry.status === "resolved").length} questions resolved</span>
+				<span>{activeTopics} active {activeTopics === 1 ? "topic" : "topics"}</span>
+				<span>{resolvedQuestions} {resolvedQuestions === 1 ? "question" : "questions"} resolved</span>
 				<span>
-					{data.profile.stageGoals.filter((entry) => entry.status === "completed").length} stage goals achieved
+					{achievedGoals} stage {achievedGoals === 1 ? "goal" : "goals"} achieved
 				</span>
-				<span>{data.profile.inbox.filter((entry) => entry.status === "integrated").length} findings integrated</span>
-				<span>{completed.length} research sessions finished</span>
+				<span>{integratedFindings} {integratedFindings === 1 ? "finding" : "findings"} integrated</span>
+				<span>{completed.length} research {completed.length === 1 ? "session" : "sessions"} finished</span>
 			</div>
 			<form
 				data-testid="research-limit-form"

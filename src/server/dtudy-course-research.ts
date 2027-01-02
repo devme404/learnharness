@@ -455,7 +455,7 @@ export async function runResearchAction(raw: unknown): Promise<ResearchActionRes
 				const id = randomUUID();
 				profile.inbox.push({
 					id,
-					title: `Research feedback: ${feedback.title}`.slice(0, 300),
+					title: `Research feedback: ${feedback.title.replace(/^Research: /, "")}`.slice(0, 300),
 					...(topicId ? { topicId } : {}),
 					source: `Research session ${feedback.chatId}`,
 					content: feedback.finding,

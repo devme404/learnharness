@@ -549,6 +549,9 @@ describe("Courses workspace — evolving research", () => {
     await clickEl('[data-testid="course-tab-outline"]');
     await clickEl('[data-testid="course-tab-research"]');
     await flush();
+    const progressLabels = Array.from(document.querySelectorAll('[data-testid="research-progress"] span'), (entry) => entry.textContent);
+    assert.ok(progressLabels.includes("1 active topic"));
+    assert.ok(progressLabels.includes("1 research session finished"));
     await clickEl(`[data-testid="research-record-feedback-${researchChat.id}"]`);
     await act(async () => { await setFieldValue('[data-testid="research-feedback-finding"]', "New conclusion from the session"); });
     await submitForm('[data-testid="research-feedback-form"]');
@@ -997,6 +1000,7 @@ describe("Courses workspace — outline revision", () => {
     assert.match(preview.textContent!, /Later learned/);
     assert.match(preview.textContent!, /Later unused/);
     assert.ok(stores.curriculumStore.readCourses().chapters.some((entry) => entry.chapterId === "later_unused"));
+    assert.equal(document.querySelector('[data-testid="outline-restore-confirm"]')?.textContent, "Remove 1 unstudied chapter and restore");
     await clickEl('[data-testid="outline-restore-confirm"]');
     await flush();
     const restored = stores.curriculumStore.readCourses().chapters;

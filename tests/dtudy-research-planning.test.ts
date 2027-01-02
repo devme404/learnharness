@@ -157,6 +157,7 @@ it("allocates capped research from real spare queue capacity, records once and r
 		(entry) => entry.id === suggested.profile.feedback?.[0]?.suggestionItemId,
 	)!;
 	assert.equal(suggestion.status, "ready");
+	assert.equal(suggestion.title, "Research feedback: Stage checkpoint");
 	assert.deepEqual(suggestion.organizedPoints, ["Synthetic finding for review"]);
 	assert.deepEqual(stores.curriculumStore.readCourses().chapters, outlineBefore);
 	assert.equal(getOutlineVersions(courseId).versions.length, versionCount);

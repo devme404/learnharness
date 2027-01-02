@@ -1022,7 +1022,7 @@ export function CoursesChapterList({
               className="font-medium tabular-nums text-ink-primary"
             >
               {selectedCourseProgress.completed} /{" "}
-              {selectedCourseProgress.total} chapters done
+              {selectedCourseProgress.total} {selectedCourseProgress.total === 1 ? "chapter" : "chapters"} done
             </span>
             <ProgressBar
               label="Course completion"
@@ -1540,7 +1540,7 @@ export function CoursesChapterList({
                                   </span>
                                   <span className="shrink-0 tabular-nums normal-case tracking-normal">
                                     {chapterFilter === "all"
-                                      ? `${totalCount} chapters${completedCount > 0 ? ` · ${completedCount} done` : ""}`
+                                      ? `${totalCount} ${totalCount === 1 ? "chapter" : "chapters"}${completedCount > 0 ? ` · ${completedCount} done` : ""}`
                                       : `${visibleChapters.length} of ${totalCount} chapters`}
                                   </span>
                                 </button>
