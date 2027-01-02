@@ -195,6 +195,8 @@ Chapter state comes from separate stored facts. Sessions do not set it.
   The Research section on Today shows the limits, reserved time and reasons
   when research has no eligible time. Edit the budget or review the schedule
   from there to manage available time.
+  The Time allocation chart distinguishes reserved research from ordinary ready
+  study, and continues to show used minutes when the daily budget is exhausted.
 - Select **Start research** when a recommendation fits. The session counts
   against its launch learning day once and can be continued later. Its opening
   draft is ready to review before sending. Planned minutes are a budget for

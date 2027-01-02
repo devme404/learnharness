@@ -467,7 +467,16 @@ describe("Today locked continuation preview and accounting distinctions", () => 
     const recommendation = { courseId: "research_course", workId: "goal", kind: "stage-goal" as const, title: "Explore a result", reason: "Make progress toward a research checkpoint.", estimatedMinutes: 10, activityRef: "research-ref" };
     queue.courseTitles = { ...queue.courseTitles, research_course: "Research course", constrained: "Constrained course" };
     queue.research = { items: [recommendation], totalMinutes: 10, courses: [{ courseId: "research_course", limitMinutes: 20, usedMinutes: 0, plannedMinutes: 10, status: "ready" }, { courseId: "constrained", limitMinutes: 20, usedMinutes: 0, plannedMinutes: 0, status: "no-spare-time" }] };
-    queue.remainingMinutes -= 10;
+    queue.budgetMinutes = 80;
+    queue.rawBudgetMinutes = 80;
+    queue.remainingMinutes = 20;
+    queue.progress = { active: [], completed: [], usedMinutes: 20, measuredMinutes: 0, estimatedMinutes: 20, addedMinutes: 0, date: learningDateIso() };
+    queue.continuation = {
+      items: [{ courseId: "ee201", chapterId: "ch_laplace", nodeId: "n_inverse", title: "Inverse transform", estimatedMinutes: 5, unlockAfter: "Laplace Transform Region of Convergence" }],
+      totalMinutes: 5,
+      unallocatedMinutes: 15,
+      blockers: [],
+    };
     const started: string[] = [];
     installFetch();
     await mountNode(<TodayQueueHome queue={queue} onStartResearch={(item) => started.push(item.activityRef)} />);
@@ -477,9 +486,27 @@ describe("Today locked continuation preview and accounting distinctions", () => 
     assert.match(research.textContent!, /10 min reserved/);
     assert.match(research.textContent!, /ready queue and follow-on study use today's available time/);
     assert.ok(research.querySelector('a[href="/courses?course=research_course&section=research"]'));
+    assert.equal(document.querySelector('[data-testid="today-budget-breakdown"]')?.textContent, "20 used + 30 ready + 10 research + 5 locked + 15 unallocated = 80 min");
+    assert.equal(document.querySelector('[data-testid="today-budget-active"]')?.getAttribute("data-active-minutes"), "40");
+    assert.equal(document.querySelector('[data-action-kind="research"]')?.getAttribute("data-minutes"), "10");
+    assert.match(document.querySelector('[data-testid="today-budget-legend-2"]')!.textContent!, /Research · Explore a result/);
     await clickEl('[data-testid="research-recommendation-goal"] button');
     assert.deepEqual(started, ["research-ref"]);
     assert.ok(document.querySelector('[data-testid="today-queue-list"]'));
+  });
+  it("displays fully consumed time even when nothing remains to plan", () => {
+    const queue = sampleQueue();
+    queue.items = [];
+    queue.totalMinutes = 0;
+    queue.budgetMinutes = 75;
+    queue.rawBudgetMinutes = 75;
+    queue.remainingMinutes = 0;
+    queue.progress = { active: [], completed: [], usedMinutes: 75, measuredMinutes: 0, estimatedMinutes: 75, addedMinutes: 0, date: learningDateIso() };
+    queue.continuation = { items: [], totalMinutes: 0, unallocatedMinutes: 0, blockers: [] };
+    const html = renderToStaticMarkup(<TodayQueueHome queue={queue} />);
+    assert.ok(html.includes("75 used + 0 ready + 0 locked + 0 unallocated = 75 min"));
+    assert.match(html, /data-testid="today-budget-used-segment"[^>]*data-minutes="75"/);
+    assert.ok(!html.includes('data-testid="today-budget-ratio"'));
   });
   it("renders a locked, nonclickable conditional schedule below the ready agenda with unallocated time and blockers", () => {
     const queue = sampleQueue();

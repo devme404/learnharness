@@ -647,7 +647,9 @@ export function TodayQueueHome({
               : 0),
           0,
         );
-  const plannedMinutes = displayMinutes(totalMinutes) + displayMinutes(activeQueue?.research?.totalMinutes);
+  const readyMinutes = displayMinutes(totalMinutes);
+  const researchMinutes = displayMinutes(activeQueue?.research?.totalMinutes);
+  const plannedMinutes = readyMinutes + researchMinutes;
   const availableBudget = displayMinutes(activeQueue?.budgetMinutes);
   const rawBudget = displayMinutes(
     activeQueue?.rawBudgetMinutes ?? activeQueue?.budgetMinutes,
@@ -759,7 +761,7 @@ export function TodayQueueHome({
   );
   const hasContinuationBudget = Boolean(
     continuation &&
-      (continuationLockedMinutes > 0 || continuationUnallocatedMinutes > 0),
+      (continuationLockedMinutes > 0 || continuationUnallocatedMinutes > 0 || usedMinutes > 0 || researchMinutes > 0),
   );
   const continuationBudgetTotal =
     usedMinutes +
@@ -1216,10 +1218,10 @@ export function TodayQueueHome({
                 {hasContinuationBudget && (
                   <p
                     data-testid="today-budget-breakdown"
-                    aria-label={`Budget breakdown: ${usedMinutes} used plus ${plannedMinutes} ready plus ${continuationLockedMinutes} locked plus ${continuationUnallocatedMinutes} unallocated equals ${continuationBudgetTotal} minutes`}
+                    aria-label={`Budget breakdown: ${usedMinutes} used plus ${readyMinutes} ready${researchMinutes > 0 ? ` plus ${researchMinutes} research` : ""} plus ${continuationLockedMinutes} locked plus ${continuationUnallocatedMinutes} unallocated equals ${continuationBudgetTotal} minutes`}
                     className="mb-1.5 break-words text-sm font-medium tabular-nums text-ink-primary"
                   >
-                    {`${usedMinutes} used + ${plannedMinutes} ready + ${continuationLockedMinutes} locked + ${continuationUnallocatedMinutes} unallocated = ${continuationBudgetTotal} min`}
+                    {`${usedMinutes} used + ${readyMinutes} ready${researchMinutes > 0 ? ` + ${researchMinutes} research` : ""} + ${continuationLockedMinutes} locked + ${continuationUnallocatedMinutes} unallocated = ${continuationBudgetTotal} min`}
                   </p>
                 )}
                 <p
@@ -1231,6 +1233,7 @@ export function TodayQueueHome({
                 <div data-testid="today-queue-budget">
                   <TimeAllocation
                     items={items}
+                    researchItems={activeQueue.research?.items}
                     totalMinutes={totalMinutes}
                     availableMinutes={availableBudget}
                     breakdown={

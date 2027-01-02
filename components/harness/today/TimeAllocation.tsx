@@ -1,10 +1,11 @@
 "use client";
 
-import type { QueueItem } from "@/src/core";
+import type { QueueItem, ResearchRecommendation } from "@/src/core";
 import { formatActionLabel } from "./format";
 
 /** Semantic segment inks: new work, review/practice, and repair/probe. */
-function segmentColor(actionKind: QueueItem["actionKind"]): string {
+function segmentColor(actionKind: QueueItem["actionKind"] | "research"): string {
+  if (actionKind === "research") return "var(--accent-solid)";
   if (actionKind === "new_encode") return "var(--success-fg)";
   if (actionKind === "micro_repair" || actionKind === "l2_probe") {
     return "var(--warning-fg)";
@@ -34,27 +35,28 @@ function allocationMinutes(value: number): number {
 }
 
 /**
- * Miniature allocation of the day's planned minutes. Every segment is an
- * actual agenda item; nothing here represents measured study time or
- * invented progress. The legend and each segment's title/label carry the
- * same real title and minutes.
+ * Miniature allocation of the day's planned minutes. Each planned segment
+ * corresponds to a ready agenda item or a reserved research activity. The
+ * legend and accessible segment labels use the same title and minutes.
  *
- * When a locked continuation exists, the same bar also accounts for already
+ * With a budget breakdown, the same bar also accounts for already
  * used minutes, locked conditional minutes, and truly unallocated minutes so
- * all four states remain visually and accessibly distinct.
+ * each allocation remains visually and accessibly distinct.
  */
 export function TimeAllocation({
   items,
+  researchItems = [],
   totalMinutes,
   availableMinutes,
   breakdown,
 }: {
   items: QueueItem[];
+  researchItems?: readonly ResearchRecommendation[];
   totalMinutes: number;
   availableMinutes: number;
   breakdown?: TimeAllocationBreakdown;
 }) {
-  const segments = items
+  const agendaSegments = items
     .map((item, index) => ({
       key: item.itemId,
       index,
@@ -66,10 +68,22 @@ export function TimeAllocation({
       actionLabel: formatActionLabel(item),
     }))
     .filter((segment) => segment.minutes > 0);
+  const researchSegments = researchItems
+    .map((item, index) => ({
+      key: item.activityRef,
+      index: items.length + index,
+      title: item.title,
+      minutes: allocationMinutes(item.estimatedMinutes),
+      actionKind: "research" as const,
+      actionLabel: "Research",
+    }))
+    .filter((segment) => segment.minutes > 0);
+  const segments = [...agendaSegments, ...researchSegments];
+  const researchTotal = researchSegments.reduce((sum, segment) => sum + segment.minutes, 0);
   const segmentTotal = segments.reduce((sum, segment) => sum + segment.minutes, 0);
   const plannedTotal = Math.max(
     0,
-    Number.isFinite(totalMinutes) ? totalMinutes : 0,
+    (Number.isFinite(totalMinutes) ? totalMinutes : 0) + researchTotal,
     segmentTotal,
   );
   const available = Math.max(
@@ -120,7 +134,7 @@ export function TimeAllocation({
         style={{ backgroundColor: segmentColor(segment.actionKind) }}
       />
       <span className="min-w-0 flex-1 break-words text-ink-secondary">
-        {segment.title}
+        {segment.actionKind === "research" ? `Research · ${segment.title}` : segment.title}
       </span>
       <span className="shrink-0 tabular-nums text-ink-tertiary">
         {segment.minutes}m
@@ -135,7 +149,9 @@ export function TimeAllocation({
           role="group"
           aria-label={
             breakdownActive
-              ? "Daily time allocation: used, ready, locked, and unallocated minutes"
+              ? researchTotal > 0
+                ? "Daily time allocation: used, ready, research, locked, and unallocated minutes"
+                : "Daily time allocation: used, ready, locked, and unallocated minutes"
               : "Planned minutes by agenda item against available time"
           }
           data-testid="today-budget-track"
