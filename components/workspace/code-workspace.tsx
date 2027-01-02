@@ -636,7 +636,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 															"w-full cursor-pointer rounded-card border p-3 text-left text-xs transition-colors",
 															isSelected
 																? "border-[var(--lh-accent)] bg-accent-subtle"
-																: "border-border-subtle bg-surface-canvas hover:border-border-subtle",
+																: "border-transparent bg-surface-subtle hover:bg-surface-hover",
 														)}
 													>
 														<div className="flex flex-wrap items-center justify-between gap-2">
@@ -715,7 +715,7 @@ export function CodeWorkspace({ initialData = null }: CodeWorkspaceProps) {
 											},
 										] as const
 									).map((item) => (
-										<div key={item.key} className="rounded-card border border-border-subtle bg-surface-subtle px-3 py-2.5">
+										<div key={item.key} className="rounded-control bg-surface-subtle px-3 py-2.5">
 											<div className="mb-1 flex items-center justify-between gap-2">
 												<span className="font-medium text-ink-secondary">{item.label}</span>
 												<Button

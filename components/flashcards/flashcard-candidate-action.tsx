@@ -71,7 +71,7 @@ function CandidateActionBody({
   const confirm = async () => {
     if (busy) return;
     if (!question.trim() || !answer.trim()) {
-      setError("问题和答案不能为空。");
+      setError("Question and answer cannot be empty.");
       return;
     }
     setBusy(true);
@@ -136,7 +136,7 @@ function CandidateActionBody({
         data-source-key={source.sourceKey}
         className="text-xs text-ink-tertiary"
       >
-        {saved === "already" ? "已在闪卡中" : "已保存到闪卡"}
+        {saved === "already" ? "Already in flashcards" : "Saved to flashcards"}
       </span>
     );
   }
@@ -148,7 +148,7 @@ function CandidateActionBody({
         data-source-key={source.sourceKey}
         className="text-xs text-ink-tertiary"
       >
-        已忽略
+        Ignored
       </span>
     );
   }
@@ -162,10 +162,10 @@ function CandidateActionBody({
           size="xs"
           data-testid="flashcard-candidate-create"
           data-source-key={source.sourceKey}
-          aria-label={`从${label}创建闪卡`}
+          aria-label={`Create flashcard from ${label}`}
           onClick={openPreview}
         >
-          创建闪卡
+          Create flashcard
         </Button>
         <Button
           type="button"
@@ -176,7 +176,7 @@ function CandidateActionBody({
           disabled={busy}
           onClick={() => void ignore()}
         >
-          忽略
+          Ignore
         </Button>
       </div>
     );
@@ -187,18 +187,18 @@ function CandidateActionBody({
       data-testid="flashcard-candidate-preview"
       data-source-key={source.sourceKey}
       role="group"
-      aria-label="闪卡预览"
+      aria-label="Flashcard preview"
       className="mt-2 flex max-w-xl flex-col gap-2 rounded-card border border-border-subtle bg-surface-elevated p-3"
     >
       <p className="m-0 text-xs font-medium text-ink-secondary">
         {source.origin === "missed_practice"
-          ? "预览错题推理闪卡"
+          ? "Preview missed-reasoning flashcard"
           : source.kind === "key_condition"
-            ? "预览关键条件闪卡"
-            : "预览错题闪卡"}
+            ? "Preview key-condition flashcard"
+            : "Preview missed-question flashcard"}
       </p>
       <label className="flex flex-col gap-1 text-xs font-medium text-ink-secondary">
-        名称
+        Name
         <input
           data-testid="flashcard-candidate-name"
           value={name}
@@ -211,7 +211,7 @@ function CandidateActionBody({
         />
       </label>
       <label className="flex flex-col gap-1 text-xs font-medium text-ink-secondary">
-        问题（Markdown）
+        Question (Markdown)
         <textarea
           data-testid="flashcard-candidate-question"
           rows={3}
@@ -225,7 +225,7 @@ function CandidateActionBody({
         />
       </label>
       <label className="flex flex-col gap-1 text-xs font-medium text-ink-secondary">
-        答案（Markdown）
+        Answer (Markdown)
         <textarea
           data-testid="flashcard-candidate-answer"
           rows={3}
@@ -240,21 +240,21 @@ function CandidateActionBody({
       </label>
       <div className="flex flex-col gap-2 rounded-control border border-border-subtle bg-surface-subtle p-2.5">
         <div className="flex flex-col gap-1">
-          <span className="text-xs font-medium text-ink-secondary">问题预览</span>
+          <span className="text-xs font-medium text-ink-secondary">Question preview</span>
           <div
             data-testid="flashcard-candidate-preview-question"
             className="lh-prose text-sm text-ink-primary"
           >
-            <HostMarkdown text={question.trim() || "（问题预览）"} />
+            <HostMarkdown text={question.trim() || "(Question preview)"} />
           </div>
         </div>
         <div className="flex flex-col gap-1 border-t border-border-subtle pt-2">
-          <span className="text-xs font-medium text-ink-secondary">答案预览</span>
+          <span className="text-xs font-medium text-ink-secondary">Answer preview</span>
           <div
             data-testid="flashcard-candidate-preview-answer"
             className="lh-prose text-sm text-ink-primary"
           >
-            <HostMarkdown text={answer.trim() || "（答案预览）"} />
+            <HostMarkdown text={answer.trim() || "(Answer preview)"} />
           </div>
         </div>
       </div>
@@ -271,7 +271,7 @@ function CandidateActionBody({
           disabled={busy || !question.trim() || !answer.trim()}
           onClick={() => void confirm()}
         >
-          {busy ? "正在保存…" : "确认并保存"}
+          {busy ? "Saving…" : "Confirm & save"}
         </Button>
         <Button
           type="button"
@@ -284,7 +284,7 @@ function CandidateActionBody({
             setError(null);
           }}
         >
-          取消
+          Cancel
         </Button>
         <Button
           type="button"
@@ -294,7 +294,7 @@ function CandidateActionBody({
           disabled={busy}
           onClick={() => void ignore()}
         >
-          忽略
+          Ignore
         </Button>
       </div>
     </div>

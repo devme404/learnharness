@@ -479,7 +479,7 @@ describe("flashcard recommendations from session evidence", () => {
       assert.match(practiceItem.textContent ?? "", /漏掉了内层导数/);
       await click(practiceItem.querySelector('[data-testid="flashcard-candidate-create"]'));
       preview = host.querySelector<HTMLElement>('[data-testid="flashcard-candidate-preview"]')!;
-      assert.match(preview.textContent ?? "", /预览错题推理闪卡/);
+      assert.match(preview.textContent ?? "", /Preview missed-reasoning flashcard/);
       await click(preview.querySelector('[data-testid="flashcard-candidate-confirm"]'));
       await settle();
       const practiceInput = calls.filter((call) => call.operation === "create-candidate").at(-1)!.input;

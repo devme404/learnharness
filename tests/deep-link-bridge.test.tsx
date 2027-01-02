@@ -229,8 +229,8 @@ describe("DeepLinkBridge", () => {
       '[data-testid="deep-link-budget-error"]',
     );
     assert.ok(alert);
-    assert.match(alert.textContent ?? "", /没有保存/);
-    assert.match(alert.textContent ?? "", /原来的预算仍然有效/);
+    assert.match(alert.textContent ?? "", /was not saved/);
+    assert.match(alert.textContent ?? "", /previous budget remains active/);
   });
 
   it("does not resume a session from another course with the same chapter", async () => {

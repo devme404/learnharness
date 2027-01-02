@@ -11,7 +11,7 @@ import { SidebarToggle } from "@/components/sidebar-context";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { NetworkIcon } from "lucide-react";
+import { NetworkIcon, XIcon } from "lucide-react";
 import { SessionStarter } from "@/components/start-session";
 import type { GraphNode, GraphSnapshot } from "@/src/core";
 
@@ -214,6 +214,25 @@ export function GraphWorkspace({
 		/>
 	);
 
+	const courseFilterBadge = courseFilter ? (
+		<span
+			data-testid="graph-course-filter"
+			className="inline-flex items-center gap-1.5 rounded-control border border-accent-border bg-accent-subtle px-2 py-1 text-xs font-medium text-accent-ink"
+		>
+			<NetworkIcon className="size-3 shrink-0" aria-hidden />
+			<span>{courseFilter.title}</span>
+			<button
+				type="button"
+				onClick={clearCourseFilter}
+				aria-label={`Clear course filter: ${courseFilter.title}`}
+				data-testid="graph-course-filter-clear"
+				className="inline-flex cursor-pointer items-center rounded-control opacity-80 transition-opacity hover:opacity-100"
+			>
+				<XIcon className="size-3" aria-hidden />
+			</button>
+		</span>
+	) : null;
+
 	// The canvas toolbar is laid out by GraphView as one wrapping row with
 	// its right-side actions, so the switches and folder filter can never
 	// overlap search/chains/extract/settings at any pane width.
@@ -237,6 +256,7 @@ export function GraphWorkspace({
 				]}
 			/>
 			<div ref={setFolderFilterSlot} className="flex items-center" />
+			{courseFilterBadge}
 		</>
 	);
 
@@ -261,7 +281,13 @@ export function GraphWorkspace({
 									type="button"
 									size="sm"
 									variant="outline"
-									onClick={() => document.querySelector<HTMLButtonElement>('[data-testid="import-notes"]')?.click()}
+									onClick={() => {
+										const event = new CustomEvent("lh:open-notes-import", { cancelable: true });
+										window.dispatchEvent(event);
+										if (!event.defaultPrevented) {
+											document.querySelector<HTMLButtonElement>('[data-testid="import-notes"]')?.click();
+										}
+									}}
 								>
 									Import notes
 								</Button>
@@ -315,7 +341,12 @@ export function GraphWorkspace({
 						inline
 						active
 						selectMode
-						leadingBarControls={renderViewModeSwitch(false)}
+						leadingBarControls={
+							<div className="flex flex-wrap items-center gap-2">
+								{renderViewModeSwitch(false)}
+								{courseFilterBadge}
+							</div>
+						}
 						nodes={filteredPropositions}
 						chains={filteredChains}
 						sessions={snapshot?.sessions ?? {}}

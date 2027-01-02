@@ -431,12 +431,21 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 					const level = Number(e.key);
 					e.preventDefault();
 					setConfidenceLevel((prev) => (prev === level ? null : level));
+					return;
+				}
+				if (currentDrill.options && currentDrill.options.length > 0 && e.key.length === 1) {
+					const idx = e.key.toLowerCase().charCodeAt(0) - 97;
+					if (idx >= 0 && idx < currentDrill.options.length) {
+						e.preventDefault();
+						void submitAnswer(currentDrill.options[idx]!.id);
+						return;
+					}
 				}
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [feedback, submitting, sessionComplete, currentDrill, handleAdvance, handleRetry]);
+	}, [feedback, submitting, sessionComplete, currentDrill, handleAdvance, handleRetry, submitAnswer]);
 
 	const stats = useMemo(() => computeDrillSessionStats(attempts), [attempts]);
 	const bestStreak = useMemo(() => computeBestStreak(attempts), [attempts]);
@@ -741,8 +750,8 @@ export function DrillsWorkspace({ initialCourseId }: DrillsWorkspaceProps) {
 										/>
 										{currentDrill.courseId && (
 											<StatusDot
-							label={currentDrill.courseId.replace(/[_\-]+/g, " ").replace(/^./, (c) => c.toUpperCase())}
-						/>
+												label={courseTitlesById[currentDrill.courseId] ?? humanizeCourseId(currentDrill.courseId)}
+											/>
 										)}
 										{telemetryMode && currentDrill.repTag && (
 											<StatusBadge text={currentDrill.repTag} />

@@ -124,11 +124,11 @@ async function resolveActivityLink(
     const message =
       typeof data.message === "string" && data.message.trim()
         ? data.message
-        : "这项学习活动当前无法启动，已回到今天的有效队列。";
+        : "This learning activity cannot be started right now. Returned to today's active queue.";
     setNotice(message);
     if (data.status !== "unavailable") navigate("/");
   } catch {
-    setNotice("这项学习活动当前无法启动，已回到今天的有效队列。");
+    setNotice("This learning activity cannot be started right now. Returned to today's active queue.");
     navigate("/");
   }
 }
@@ -166,7 +166,7 @@ export function DeepLinkBridge() {
                 })
                 .catch((err) => {
                   setBudgetError(
-                    `今天的预算没有保存：${err instanceof Error ? err.message : String(err)}。原来的预算仍然有效。`,
+                    `Today's budget was not saved: ${err instanceof Error ? err.message : String(err)}. Your previous budget remains active.`,
                   );
                 });
               return;
@@ -226,7 +226,7 @@ export function DeepLinkBridge() {
           setActivityNotice(null);
         }}
       >
-        关闭
+        Dismiss
       </button>
     </div>
   );

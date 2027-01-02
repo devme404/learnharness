@@ -45,9 +45,9 @@ function friendlyPdfError(err: unknown): string {
   const name = (err as { name?: unknown } | null)?.name;
   const message = err instanceof Error ? err.message : String(err);
   if (name === "PasswordException" || /password|encrypted/i.test(message)) {
-    return "该 PDF 受保护，无法预览。";
+    return "This PDF is password-protected and cannot be previewed.";
   }
-  return "该 PDF 已损坏或无法预览。";
+  return "This PDF is corrupted or cannot be previewed.";
 }
 
 /**
@@ -194,7 +194,7 @@ export function PdfOriginalViewer({
         if (err instanceof Error && (err as { materialOriginal?: boolean }).materialOriginal) {
           setError(err.message);
         } else if (err instanceof Error && /failed to fetch|networkerror|load failed/i.test(err.message)) {
-          setError("无法读取 PDF 原件（来源不可用）。");
+          setError("Could not read the original PDF (source unavailable).");
         } else {
           setError(friendlyPdfError(err));
         }
@@ -230,7 +230,7 @@ export function PdfOriginalViewer({
       renderTaskRef.current = null;
       const context = canvas.getContext("2d");
       if (!context) {
-        setError("当前环境无法绘制 PDF 原页。");
+        setError("Cannot render PDF pages in this environment.");
         return;
       }
       try {
@@ -276,8 +276,8 @@ export function PdfOriginalViewer({
     if (!Number.isInteger(parsed) || parsed < 1 || (totalPages !== null && parsed > totalPages)) {
       setError(
         totalPages
-          ? `页码必须在 1 到 ${totalPages} 之间。`
-          : "请输入有效的页码。",
+          ? `Page number must be between 1 and ${totalPages}.`
+          : "Please enter a valid page number.",
       );
       setPageDraft(String(page));
       return;
@@ -325,7 +325,7 @@ export function PdfOriginalViewer({
           disabled={page <= 1}
           onClick={() => onPageChange(Math.max(1, page - 1))}
         >
-          上一页
+          Previous
         </Button>
         <Button
           type="button"
@@ -335,15 +335,15 @@ export function PdfOriginalViewer({
           disabled={totalPages === null || page >= totalPages}
           onClick={() => onPageChange(totalPages ? Math.min(totalPages, page + 1) : page + 1)}
         >
-          下一页
+          Next
         </Button>
         <label className="flex items-center gap-1 text-xs text-ink-secondary">
-          页码
+          Page
           <input
             type="text"
             inputMode="numeric"
             data-testid="pdf-page-input"
-            aria-label="PDF 页码"
+            aria-label="PDF page number"
             value={pageDraft}
             onChange={(event) => setPageDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -390,7 +390,7 @@ export function PdfOriginalViewer({
             aria-pressed={fitWidth}
             onClick={() => setFitWidth(!fitWidth)}
           >
-            适宽
+            Fit width
           </Button>
         </span>
       </div>
@@ -404,7 +404,7 @@ export function PdfOriginalViewer({
         </p>
       ) : loading ? (
         <p className="m-0 px-2 py-8 text-center text-xs text-ink-secondary" data-testid="pdf-original-loading">
-          加载 PDF 原页…
+          Loading PDF page…
         </p>
       ) : (
         <div className="min-w-0 overflow-auto">
@@ -412,7 +412,7 @@ export function PdfOriginalViewer({
             ref={canvasRef}
             data-testid="pdf-original-canvas"
             data-page={page}
-            aria-label={`PDF 第 ${page} 页`}
+            aria-label={`PDF page ${page}`}
             className="mx-auto block bg-white"
           />
         </div>
