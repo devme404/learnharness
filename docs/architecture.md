@@ -980,7 +980,7 @@ the header. Only tables, formulas, code and PDF canvases scroll horizontally.
 
 Binding is explicit. The learner searches the catalogue, selects a course, sees
 its exact name, code and numeric id, and confirms; only then is `canvasCourseId`
-saved. Nothing is matched by name or code, so `EE2303` and `EST2303` stay
+saved. Nothing is matched by name or code, so `ECE201` and `EST2303` stay
 distinct. Unlinking only clears Dtudy's field. The Materials tab groups the
 bound course's file metadata (verified local copy versus source index only), its
 already-extracted lecture summaries and the learner's local directory. These are

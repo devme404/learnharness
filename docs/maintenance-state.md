@@ -40,27 +40,3 @@ verification failure leaves the original file in place (or restores it if the
 replacement had landed). Unreadable or corrupt existing files are never
 overwritten with defaults; newer versions are refused. A version-2 file is a
 no-op, so reruns do not create more backups or rewrite bytes.
-
-### Standalone CLI
-
-Use the explicit file path; never point it at live data unless a release
-procedure says so (a separate owner action performs that migration):
-
-```sh
-# Dry run (default): prints only version/byte/task counts, writes nothing
-node --import tsx scripts/migrate-maintenance-state.ts \
-  --file /abs/path/to/maintenance-state.json
-
-# Verify backup, atomically migrate and verify written fields
-node --import tsx scripts/migrate-maintenance-state.ts \
-  --file /abs/path/to/maintenance-state.json --apply
-```
-
-The CLI imports only the pure maintenance-state module (plus Node built-ins),
-so it does not load settings, stores or the scheduler. It refuses missing,
-non-regular, invalid-JSON or newer-version files, guards against concurrent
-changes before backup and replacement, and prints no state content—only counts,
-byte sizes, status and the backup path. Re-running after success prints
-`already current (version 2); no changes written`. Explicit version-1 files
-migrate through the same path, and an already-bounded version-2 file with
-different key order or whitespace is byte-identical no-op.

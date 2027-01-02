@@ -127,7 +127,7 @@ export function CoursesImportPanel({ model }: { model: CoursesWorkspaceModel }) 
 							type="text"
 							value={courseCode}
 							onChange={(event) => setCourseCode(event.target.value)}
-							placeholder="MATH1207"
+							placeholder="MATH201"
 							data-testid="course-create-code"
 							className="mt-1 w-full rounded-card border border-border-subtle bg-surface-canvas px-3 py-2 text-sm outline-none focus:border-[var(--lh-accent)]"
 						/>

@@ -15,9 +15,8 @@ import {
 	truncateUtf8Bytes,
 	type MaintenanceTaskKind,
 } from "../src/server/maintenance-state.ts";
-import { main as cliMain } from "../scripts/migrate-maintenance-state.ts";
 
-const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "lh-maint-migrate-"));
+const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "lh-maint-state-"));
 after(() => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 function tempFile(name: string, text: string): string {
@@ -582,77 +581,4 @@ describe("maintenance-state file migration", () => {
 			false,
 		);
 	});
-
-	it("provides an offline CLI that prints only counts/backup and never state content", () => {
-		const file = legacyStateFile();
-		const original = fs.readFileSync(file);
-		const out: string[] = [];
-		const err: string[] = [];
-		const io = {
-			out: (line: string) => out.push(line),
-			err: (line: string) => err.push(line),
-		};
-
-		assert.equal(cliMain(["--file", file], io), 0);
-		assert.deepEqual(fs.readFileSync(file), original);
-		assert.ok(out.some((line) => line.includes("would migrate")));
-		assert.ok(out.some((line) => line.includes("dry run")));
-		assert.equal(out.join("\n").includes("SYNTHETIC_SECRET"), false);
-
-		out.length = 0;
-		assert.equal(cliMain(["--file", file, "--apply"], io), 0);
-		assert.ok(out.some((line) => line.includes("migrated:")));
-		const backupLine = out.find((line) => line.startsWith("backup: "));
-		assert.ok(backupLine);
-		assert.equal(out.join("\n").includes("SYNTHETIC_SECRET"), false);
-		const backupPath = backupLine!.slice("backup: ".length);
-		assert.deepEqual(fs.readFileSync(backupPath), original);
-
-		out.length = 0;
-		assert.equal(cliMain([`--file=${file}`, "--apply"], io), 0);
-		assert.ok(out.some((line) => line.includes("already current")));
-		assert.equal(err.length, 0);
-
-		assert.equal(cliMain([], io), 1);
-		assert.ok(err.some((line) => line.includes("--file is required")));
-		assert.equal(cliMain(["--file", file, "--bogus"], io), 1);
-		assert.ok(err.some((line) => line.includes("unknown argument")));
-	});
-
-	it("standalone CLI runs in a fresh process without loading settings or scheduler", () => {
-		const file = legacyStateFile();
-		const result = spawnCli(["--file", file, "--apply"]);
-		assert.equal(result.status, 0, result.stderr);
-		assert.match(result.stdout, /migrated: version 1 -> 2/);
-		assert.doesNotMatch(result.stdout + result.stderr, /SYNTHETIC_SECRET/);
-		assert.equal(fs.existsSync(path.join(ROOT, "must-not-be-created")), false);
-		assert.equal(
-			fs.existsSync(path.join(ROOT, "must-not-be-created-auth.json")),
-			false,
-		);
-	});
 });
-
-import { spawnSync } from "node:child_process";
-function spawnCli(args: string[]): { status: number | null; stdout: string; stderr: string } {
-	const res = spawnSync(
-		process.execPath,
-		["--import", "tsx", "scripts/migrate-maintenance-state.ts", ...args],
-		{
-			cwd: process.cwd(),
-			encoding: "utf8",
-			env: {
-				...process.env,
-				LH_DATA_DIR: path.join(ROOT, "must-not-be-created"),
-				LH_AUTH_FILE: path.join(ROOT, "must-not-be-created-auth.json"),
-				LH_TEST_ISOLATED_DATA: "1",
-			},
-			timeout: 30000,
-		},
-	);
-	return {
-		status: res.status,
-		stdout: res.stdout ?? "",
-		stderr: res.stderr ?? "",
-	};
-}
