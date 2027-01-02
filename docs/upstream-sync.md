@@ -198,6 +198,22 @@ New Dtudy logic goes in a `dtudy-*` sibling module with at most a minimal
 1–10 line hook or re-export in the upstream file. Never split or reformat stock
 upstream files in place; that turns future upstream merges into large conflicts.
 
+After making fork changes on top of a sync, use the local Git comparison to
+review the changed paths and ancestry. For the evolving-course work this is:
+
+```sh
+node scripts/check-dtudy-upstream-diff.mjs 07e6d078 upstream/main HEAD
+node scripts/check-dtudy-upstream-diff.mjs 07e6d078 upstream/main HEAD --patch
+```
+
+Pass the exact upstream commit instead of `upstream/main` when that local ref
+has moved. The checker verifies upstream → base → head ancestry, identifies
+paths that exist in upstream, displays both the fork change-range delta and
+the complete upstream-to-head delta for each shared path, and lists new and
+pre-existing fork-only paths separately. The patch output is scoped to shared
+paths changed in the selected range. Inspect these patches before submitting
+to make sure upstream integration remains thin.
+
 ## Isolated validation
 
 Never validate a sync against real learner data, personal profiles, credentials,
