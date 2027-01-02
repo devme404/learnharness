@@ -82,6 +82,9 @@ export interface NaturalChapter {
 	 * materialization text so the learner does not paste the same outline again.
 	 */
 	keyPoints?: string[];
+	/** New outline content on a previously studied/materialized chapter whose
+	 * concept mapping still needs extraction. Existing evidence stays intact. */
+	outlineUnmappedKeyPoints?: string[];
 	prerequisiteChapterIds?: string[];
 	/** Cross-course or upstream interface node IDs probed via L2 prior to expansion. */
 	prerequisiteNodeIds?: string[];

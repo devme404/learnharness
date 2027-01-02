@@ -24,6 +24,7 @@ import type {
 	CurriculumStore,
 } from "../core/ports.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { extendOutlineHistory, readOutlineHistory } from "./dtudy-outline-versions.ts";
 
 export interface CurriculumStorePaths {
 	terms: string;
@@ -131,21 +132,26 @@ export function createCurriculumStore(
 			const deferredNodeIdsByCourse = isRecord(parsed.deferredNodeIdsByCourse)
 				? (parsed.deferredNodeIdsByCourse as Record<string, string[]>)
 				: {};
+			let outlineHistory;
+			try { outlineHistory = readOutlineHistory(parsed.outlineHistory); }
+			catch { throw new CurriculumFileError(paths.courses, "Curriculum outline history is invalid or unsupported"); }
 			return {
 				courses,
 				chapters,
 				milestones,
 				deferredNodeIdsByCourse,
+				...(outlineHistory ? { outlineHistory } : {}),
 			};
 		},
 
-		writeCourses(snapshot: CurriculumCoursesSnapshot): void {
-			writeJsonAtomic(paths.courses, {
+		writeCourses(snapshot: CurriculumCoursesSnapshot, options?: { restoredFromVersionId?: string }): void {
+			const next = extendOutlineHistory(this.readCourses(), {
 				courses: [...snapshot.courses],
 				chapters: [...snapshot.chapters],
 				milestones: [...snapshot.milestones],
 				deferredNodeIdsByCourse: snapshot.deferredNodeIdsByCourse ?? {},
-			});
+			}, options?.restoredFromVersionId);
+			writeJsonAtomic(paths.courses, next);
 		},
 
 		readConstraints(): CurriculumConstraintsSnapshot {

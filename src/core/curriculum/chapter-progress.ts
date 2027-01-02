@@ -28,7 +28,8 @@ export type ChapterProgressReason =
   | "no_nodes"
   | "unseen_nodes"
   | "external_coverage_only"
-  | "active_misconceptions";
+  | "active_misconceptions"
+  | "outline_content_changed";
 
 export interface ChapterProgress {
   chapterId: string;
@@ -56,7 +57,7 @@ export type ChapterProgressStateLookup =
   | Readonly<Record<string, DerivedNodeState>>;
 
 export interface ChapterProgressInput {
-  chapter: Pick<NaturalChapter, "chapterId" | "nodeIds"> & Pick<Partial<NaturalChapter>, "completedAt">;
+  chapter: Pick<NaturalChapter, "chapterId" | "nodeIds"> & Pick<Partial<NaturalChapter>, "completedAt" | "outlineUnmappedKeyPoints">;
   states?: ChapterProgressStateLookup;
   tombstones?: ReadonlyArray<TombstoneEntry>;
   /** Optional graph node metadata used to exclude supporting nodes and missing nodes. */
@@ -204,6 +205,8 @@ export function deriveChapterProgress(input: ChapterProgressInput): ChapterProgr
   if (unseenNodes > 0) reasons.push("unseen_nodes");
   if (externallyCoveredOnlyNodes > 0) reasons.push("external_coverage_only");
   if (misconceptionNodes > 0) reasons.push("active_misconceptions");
+  const pendingOutlinePoints = input.chapter.outlineUnmappedKeyPoints?.length ?? 0;
+  if (pendingOutlinePoints > 0) reasons.push("outline_content_changed");
 
   return {
     chapterId: input.chapter.chapterId,
@@ -224,7 +227,8 @@ export function deriveChapterProgress(input: ChapterProgressInput): ChapterProgr
     readyToMarkDone:
       totalNodes > 0 &&
       demonstratedNodes === totalNodes &&
-      misconceptionNodes === 0,
+      misconceptionNodes === 0 &&
+      pendingOutlinePoints === 0,
     reasons,
   };
 }

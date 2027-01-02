@@ -142,8 +142,20 @@ Chapter state comes from separate stored facts. Sessions do not set it.
   (checkbox plus Shift-click) and running LLM chapter materialization serially
   in `order`. Each chapter uses its own key points as source text; batch mode
   never uses the deterministic parser, and any failure stops the batch
-  immediately so later chapters wait for a retry. Already materialized chapters
-  with concepts are not selected.
+  immediately so later chapters wait for a retry. A materialized chapter with
+  new outline points can be selected to extract the pending content.
+- Open **Revise outline → Improve Outline** to prepare a suggestion from the
+  existing goal, outline, progress and weak concepts. Preview the exact
+  context, then copy it or explicitly request an AI suggestion with the Strong
+  model. Materials and recent course sessions are individually selected and
+  excluded by default. Refine the candidate before applying it. Stable chapter
+  identity comments keep progress through renames and moves.
+- **Outline versions** saves structural changes locally, compares any two
+  versions and previews a safe restore. Later chapters with learning or active
+  references are kept. Existing completion and knowledge evidence remain in
+  place. Changed key points on previously studied chapters can show a new
+  content gap. Expand those chapters to extract the pending concepts before
+  relying on prior evidence for the updated outline.
 - The current chapter pointer is explicit. Advances and pointer writes guard
   against a stale page overwriting a moved pointer. The finish handoff re-reads
   the outline.

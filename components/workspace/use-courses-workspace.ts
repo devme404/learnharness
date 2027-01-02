@@ -115,14 +115,15 @@ export interface BatchMaterializeState {
   outcomes: Record<string, BatchMaterializeOutcome>;
 }
 
-/** A chapter can open the materialize editor when it has no concepts yet or
- * still carries the legacy "materialized but empty" state. */
+/** A chapter can open the materialize editor for an initial extraction, an
+ * empty legacy record, or new outline content that still needs mapping. */
 export function canMaterializeChapter(
-  chapter: Pick<NaturalChapter, "materializationStatus" | "nodeIds">,
+  chapter: Pick<NaturalChapter, "materializationStatus" | "nodeIds" | "outlineUnmappedKeyPoints">,
 ): boolean {
   return (
     chapter.materializationStatus !== "materialized" ||
-    chapter.nodeIds.length === 0
+    chapter.nodeIds.length === 0 ||
+    Boolean(chapter.outlineUnmappedKeyPoints?.length)
   );
 }
 
@@ -138,7 +139,7 @@ function emptyBatchMaterializeState(): BatchMaterializeState {
 }
 
 function chapterMaterializeSource(chapter: NaturalChapter): string {
-  return (chapter.keyPoints ?? []).map((point) => `- ${point}`).join("\n").trim();
+  return (chapter.outlineUnmappedKeyPoints?.length ? chapter.outlineUnmappedKeyPoints : chapter.keyPoints ?? []).map((point) => `- ${point}`).join("\n").trim();
 }
 
 export class CurriculumActionFailure extends Error {
@@ -1479,7 +1480,7 @@ export function useCoursesWorkspace({
       setExpandedChapterId(chapter.chapterId);
       setMaterializeFeedback(null);
       setSourceText(
-        (chapter.keyPoints ?? []).map((point) => `- ${point}`).join("\n"),
+        chapterMaterializeSource(chapter),
       );
     },
     [expandedChapterId],

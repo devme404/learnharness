@@ -73,6 +73,7 @@ export function formatOutlineImprovementContext(data: OutlineContextData): strin
 		if (chapter.chapterId === course.currentChapterId) state.push("current chapter");
 		if (chapter.targetDate) state.push(`target ${chapter.targetDate}`);
 		if (chapter.externallyCoveredAt) state.push("lecture covered");
+		if (chapter.outlineUnmappedKeyPoints?.length) state.push(`new outline points awaiting concept extraction: ${chapter.outlineUnmappedKeyPoints.join(", ")}`);
 		if (evidence) {
 			state.push(`${evidence.demonstratedAllConceptNodes}/${evidence.totalAllConceptNodes} concepts demonstrated`, `${evidence.misconceptionNodes} misconception nodes`);
 			if (evidence.uncoveredNodeIds?.length) {

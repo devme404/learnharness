@@ -58,6 +58,19 @@ describe("deriveChapterProgress", () => {
     ]);
   });
 
+  it("retains existing demonstration while new outline points block readiness", () => {
+    const nodes = new Map<string, DerivedNodeState>([
+      ["n1", state("n1", { grounding: "multiply_grounded" })],
+    ]);
+    const progress = deriveChapterProgress({
+      chapter: { chapterId: "ch_new_content", nodeIds: ["n1"], outlineUnmappedKeyPoints: ["New point"] },
+      states: nodes,
+    });
+    assert.equal(progress.demonstratedNodes, 1);
+    assert.equal(progress.readyToMarkDone, false);
+    assert.deepEqual(progress.reasons, ["outline_content_changed"]);
+  });
+
   it("blocks readiness when any chapter node carries an active misconception", () => {
     const nodes = new Map<string, DerivedNodeState>([
       ["n1", state("n1", { grounding: "derived_once" })],

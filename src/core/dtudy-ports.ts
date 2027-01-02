@@ -32,6 +32,7 @@ import type {
 	LocalProjectSnapshot,
 } from "./contracts.ts";
 import type { CurriculumState } from "./curriculum/model.ts";
+import type { CourseOutlineHistory } from "./dtudy-outline-versions.ts";
 import type { GraphStore } from "./ports.ts";
 
 declare module "./ports.ts" {
@@ -107,6 +108,7 @@ export interface CurriculumCoursesSnapshot {
 	chapters: NaturalChapter[];
 	milestones: Milestone[];
 	deferredNodeIdsByCourse?: Record<string, string[]>;
+	outlineHistory?: CourseOutlineHistory;
 }
 
 export interface CurriculumConstraintsSnapshot {
@@ -118,7 +120,7 @@ export interface CurriculumStore {
 	readTerms(): Term[];
 	writeTerms(terms: ReadonlyArray<Term>): void;
 	readCourses(): CurriculumCoursesSnapshot;
-	writeCourses(snapshot: CurriculumCoursesSnapshot): void;
+	writeCourses(snapshot: CurriculumCoursesSnapshot, options?: { restoredFromVersionId?: string }): void;
 	readConstraints(): CurriculumConstraintsSnapshot;
 	writeConstraints(snapshot: CurriculumConstraintsSnapshot): void;
 	readState(): CurriculumState;

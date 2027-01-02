@@ -135,6 +135,7 @@ const progressRoute = await import("../app/api/curriculum/progress/route.ts");
 const chatsRoute = await import("../app/api/chats/route.ts");
 const baselineRoute = await import("../app/api/curriculum/baseline/route.ts");
 const outlineContextRoute = await import("../app/api/curriculum/improve-outline/context/route.ts");
+const outlineVersionsRoute = await import("../app/api/curriculum/outline-versions/route.ts");
 const materialsRoute = await import("../app/api/materials/[courseId]/route.ts");
 const { newUserMessage } = await import("../src/core/native-messages.ts");
 const importSyllabusRoute =
@@ -218,6 +219,8 @@ function installRouteFetch() {
     const method = (init?.method ?? "GET").toUpperCase();
     if (url.startsWith("/api/curriculum/improve-outline/context"))
       return outlineContextRoute.POST(toRequest(url, init));
+    if (url.startsWith("/api/curriculum/outline-versions"))
+      return method === "POST" ? outlineVersionsRoute.POST(toRequest(url, init)) : outlineVersionsRoute.GET(toRequest(url));
     if (url.startsWith("/api/curriculum/baseline"))
       return baselineRoute.GET(toRequest(url));
     if (url.startsWith("/api/curriculum/progress"))
@@ -881,6 +884,49 @@ describe("Courses workspace — chapter actions", () => {
 });
 
 describe("Courses workspace — outline revision", () => {
+  it("compares saved versions and restores only after showing protected learning and removals", async () => {
+    resetCurriculum();
+    const { courseId } = seedCourse({ chapters: 2, materialized: [1] });
+    const original = stores.curriculumStore.readCourses();
+    stores.curriculumStore.writeCourses({ ...original, chapters: [
+      { ...original.chapters[0]!, title: "Revised first", keyPoints: ["point 1", "New concept"], completedAt: "2030-01-01T00:00:00Z" },
+      original.chapters[1]!,
+      { chapterId: "later_learned", courseId, order: 3, title: "Later learned", materializationStatus: "skeleton", nodeIds: [], completedAt: "2030-01-02T00:00:00Z" },
+      { chapterId: "later_unused", courseId, order: 4, title: "Later unused", materializationStatus: "skeleton", nodeIds: [] },
+    ] });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+    await clickEl('[data-testid="course-toggle-completed"]');
+    await flush();
+    assert.match(document.querySelector('[data-testid="chapter-outline-gap-ch_ui_1"]')!.textContent!, /new outline point/);
+    await clickEl('[data-testid="ws-materialize-toggle-ch_ui_1"]');
+    await flush();
+    assert.equal(document.querySelector<HTMLTextAreaElement>('[data-testid="ws-materialize-source-ch_ui_1"]')!.value, "- New concept");
+    await clickEl('[data-testid="course-revise-replace"]');
+    await flush();
+    await clickEl('[data-testid="outline-versions-toggle"]');
+    await flush();
+    const comparison = document.querySelector('[data-testid="outline-version-comparison"]')!;
+    assert.match(comparison.textContent!, /Chapter 01 → Revised first/);
+    assert.match(comparison.textContent!, /Added: New concept/);
+    assert.equal(document.querySelector('[data-testid="outline-restore-confirm"]'), null);
+    await clickEl('[data-testid="outline-restore-preview"]');
+    await flush();
+    const preview = document.querySelector('[data-testid="outline-restore-plan"]')!;
+    assert.match(preview.textContent!, /Later chapters preserved/);
+    assert.match(preview.textContent!, /Later learned/);
+    assert.match(preview.textContent!, /Later unused/);
+    assert.ok(stores.curriculumStore.readCourses().chapters.some((entry) => entry.chapterId === "later_unused"));
+    await clickEl('[data-testid="outline-restore-confirm"]');
+    await flush();
+    const restored = stores.curriculumStore.readCourses().chapters;
+    assert.equal(restored.find((entry) => entry.chapterId === "ch_ui_1")?.title, "Chapter 01");
+    assert.equal(restored.find((entry) => entry.chapterId === "ch_ui_1")?.completedAt, "2030-01-01T00:00:00Z");
+    assert.ok(restored.some((entry) => entry.chapterId === "later_learned"));
+    assert.ok(!restored.some((entry) => entry.chapterId === "later_unused"));
+  });
+
   it("calls AI only from the explicit action, refines the latest candidate, and waits for apply", async () => {
     resetCurriculum();
     seedCourse({ chapters: 2 });

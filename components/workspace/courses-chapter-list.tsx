@@ -241,6 +241,7 @@ export function CoursesChapterList({
       chapter.materializationStatus === "materialized" &&
       chapter.nodeIds.length > 0,
   ).length;
+  const pendingOutlineCount = selectedCourseChapters.filter((chapter) => chapter.outlineUnmappedKeyPoints?.length).length;
   const displayChapterState = (
     chapter: NaturalChapter,
   ): ReturnType<typeof deriveChapterState> => {
@@ -367,8 +368,7 @@ export function CoursesChapterList({
       progress!.totalNodes > 0 &&
       (chapter.materializationStatus === "materialized" || hasConcepts);
     const actionsOpen = rowActionsId === chapter.chapterId;
-    const canExpand =
-      chapter.materializationStatus !== "materialized" || !hasConcepts;
+    const canExpand = canMaterializeChapter(chapter);
     const own = selectedCourseChapters;
     const index = own.findIndex(
       (candidate) => candidate.chapterId === chapter.chapterId,
@@ -477,6 +477,11 @@ export function CoursesChapterList({
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
               <StatusDot tone={stateToneFor(state)} label={state.label} />
+              {Boolean(chapter.outlineUnmappedKeyPoints?.length) && (
+                <span data-testid={`chapter-outline-gap-${chapter.chapterId}`}>
+                  <StatusDot tone="warning" label={`${chapter.outlineUnmappedKeyPoints!.length} new outline point${chapter.outlineUnmappedKeyPoints!.length === 1 ? " needs" : "s need"} concept extraction`} />
+                </span>
+              )}
               {state.overdue && (
                 <StatusDot
                   tone="danger"
@@ -831,7 +836,7 @@ export function CoursesChapterList({
             </label>
             {chapter.keyPoints && chapter.keyPoints.length > 0 ? (
               <p className="text-xs text-muted-foreground">
-                Prefilled from the imported syllabus outline.
+                {chapter.outlineUnmappedKeyPoints?.length ? "Prefilled with new outline points that still need concept extraction." : "Prefilled from the imported syllabus outline."}
               </p>
             ) : null}
             <textarea
@@ -1031,6 +1036,9 @@ export function CoursesChapterList({
               {extractedChapterCount} of {selectedCourseChapters.length}{" "}
               chapters have concepts extracted
             </span>
+            {pendingOutlineCount > 0 && (
+              <StatusDot tone="warning" label={`${pendingOutlineCount} chapter${pendingOutlineCount === 1 ? " has" : "s have"} new outline content`} />
+            )}
           </div>
         </header>
 

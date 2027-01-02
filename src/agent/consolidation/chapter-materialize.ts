@@ -16,6 +16,7 @@
 import { randomBytes } from "node:crypto";
 import type { NaturalChapter } from "../../core/contracts/curriculum.ts";
 import type { MaterialExtractionSource } from "../../core/contracts/materials.ts";
+import { afterOutlinePointExtraction } from "../../core/dtudy-outline-versions.ts";
 import type { GraphChain } from "../../core/contracts/graph.ts";
 import type {
   CrossScopeEdge,
@@ -696,15 +697,19 @@ export async function materializeNaturalChapter(
 
     // Merge into the latest chapter record so progress, order, target date and
     // anything else written in the meantime survive.
+    const mappedConcept = chapterNodeIds.some((id) => {
+      const node = newlyCreatedNodesById.get(id) ?? activeNodeById.get(id);
+      return node && node.nodeRole !== "supporting";
+    });
     deps.curriculumStore.writeCourses({
       ...snapshot,
       chapters: snapshot.chapters.map((ch) =>
         ch.chapterId === freshChapter.chapterId
-          ? {
+          ? afterOutlinePointExtraction({
               ...ch,
               materializationStatus: "materialized" as const,
               nodeIds: [...new Set([...ch.nodeIds, ...chapterNodeIds])],
-            }
+            }, sourceText, mappedConcept)
           : ch,
       ),
     });
@@ -716,6 +721,7 @@ export async function materializeNaturalChapter(
     if (
       deps.epistemicStore &&
       isChapterLectureCovered(freshChapter) &&
+      !freshChapter.outlineUnmappedKeyPoints?.length &&
       typeof coveredAtIso === "string" &&
       coveredAtIso.trim().length > 0
     ) {

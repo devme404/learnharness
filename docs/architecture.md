@@ -353,7 +353,7 @@ and materialize chapters strictly serially in `order` through the existing
 `POST /api/maintenance` route. Each selected chapter uses its own key points as
 source text and the LLM extractor; any failure stops the batch immediately and
 leaves later chapters pending for retry. Already materialized chapters with
-concepts are not selectable.
+concepts are selectable again when their revised outline has unextracted points.
 
 ### The Courses surface
 
@@ -402,6 +402,37 @@ revalidates identities and baseline under its write lock.
 The replacement editor and baseline endpoint use one authoritative chapter
 snapshot, so a newly added chapter cannot be lost because a browser's course
 view is stale when the editor opens.
+
+**Outline versions** lists saved course title, goal, and ordered chapter content.
+Every structural course/outline edit records an immutable version in the same
+atomic `courses.json` replacement as the edit. Learning-only writes do not
+create versions. Older files need no migration write: the first structural edit
+captures the previous outline, then records the new revision. A removed chapter's
+last live record is retained locally so its identity can be revived. Unknown or
+invalid version-history formats fail reads and prevent overwriting the file.
+
+Two saved versions (or the current outline) can be compared by chapter identity.
+To restore, the server computes a separate preview from the selected historical
+version and the live curriculum. It keeps current learning progress, concept
+links, source and schedule fields for retained chapters. Later chapters with
+learning, conversations, a current pointer, materialization or active references
+are preserved in the restored outline. Historical chapters can reappear under
+their original IDs with their latest retired learning fields and still-existing
+graph links. Untouched unreferenced later chapters appear as explicit removals.
+Confirmation re-computes the plan under the ledger lock and rejects a stale
+preview token. Restores are new versions. Neither the graph ledger nor saved
+conversations nor epistemic events are rolled back.
+
+A revision that introduces key points on an already studied or materialized
+chapter records `outlineUnmappedKeyPoints`. The chapter keeps prior completion
+and evidence, but readiness cannot auto-complete based on that evidence alone
+while new points await extraction. The outline shows the gap and allows
+targeted materialization using the new points. Successful extraction clears
+the explicitly supplied points it processed if concepts were produced or
+linked. It does not fabricate mastery, and a prior lecture confirmation does
+not automatically extend to newly extracted revision content. Equivalent or
+renamed points may be conservatively flagged for review because a text diff
+cannot prove semantic equivalence to existing graph nodes.
 
 ### Courses → sessions
 

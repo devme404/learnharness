@@ -7,6 +7,8 @@ import { Select } from "@/components/ui/select";
 import { StatusBadge } from "@/components/ui/status-badge";
 import type { CoursesWorkspaceModel } from "@/components/workspace/use-courses-workspace";
 import { OutlineImprovement } from "@/components/workspace/dtudy-outline-improvement";
+import { OutlineVersionHistory } from "@/components/workspace/dtudy-outline-versions";
+import { withOutlineContentGap } from "@/src/core";
 
 /**
  * Shared preview for "append" and "replace" outline revisions. The preview is
@@ -15,6 +17,7 @@ import { OutlineImprovement } from "@/components/workspace/dtudy-outline-improve
  */
 export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }) {
 	const [generating, setGenerating] = useState(false);
+	const [restoring, setRestoring] = useState(false);
 	const {
 		reviseOpen,
 		reviseMode,
@@ -32,6 +35,8 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 		selectedCourse,
 		reviseChapters: selectedCourseChapters,
 		courseSessions,
+		refreshWorkspace,
+		setNotice,
 	} = model;
 
 	if (!reviseOpen) return null;
@@ -69,7 +74,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 						size="icon-sm"
 						variant="ghost"
 						aria-label="Close preview"
-						disabled={reviseBusy}
+						disabled={reviseBusy || restoring}
 						onClick={closeReviseOutline}
 					>
 						<XIcon className="size-4" />
@@ -77,7 +82,10 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 				</div>
 
 				{reviseMode === "replace" && selectedCourse && (
-					<OutlineImprovement key={selectedCourse.courseId} courseId={selectedCourse.courseId} baseline={reviseBaseline} sessions={courseSessions} busy={reviseBusy} candidate={reviseText} onCandidate={setReviseText} onGeneratingChange={setGenerating} />
+					<>
+						<OutlineImprovement key={selectedCourse.courseId} courseId={selectedCourse.courseId} baseline={reviseBaseline} sessions={courseSessions} busy={reviseBusy || restoring} candidate={reviseText} onCandidate={setReviseText} onGeneratingChange={setGenerating} />
+						<OutlineVersionHistory key={`history:${selectedCourse.courseId}`} courseId={selectedCourse.courseId} disabled={reviseBusy || generating || restoring} onRestoringChange={setRestoring} onRestored={() => { closeReviseOutline(); setNotice("Restored the outline version."); void refreshWorkspace(true); }} />
+					</>
 				)}
 
 				<label className="mt-4 block text-xs font-medium text-muted-foreground">
@@ -86,7 +94,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 						data-testid="course-revise-text"
 						rows={10}
 						value={reviseText}
-						disabled={reviseBusy || generating}
+						disabled={reviseBusy || generating || restoring}
 						onChange={(event) => setReviseText(event.target.value)}
 						placeholder={"## Module 1\n### 01 · Introduction\n- key point"}
 						className="mt-1 w-full resize-y rounded-card border border-border-subtle bg-surface-canvas px-3 py-2 font-mono text-xs outline-none focus:border-[var(--lh-accent)]"
@@ -140,6 +148,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 									const changedPoints = retained && JSON.stringify(retained.keyPoints ?? []) !== JSON.stringify(entry.keyPoints);
 									const moved = retained && selectedCourseChapters.indexOf(retained) !== index;
 									const markedIdentity = parsedRevision.ok && Boolean(parsedRevision.entries[index]?.retainChapterId);
+									const pendingPoints = retained ? withOutlineContentGap(retained, { ...retained, keyPoints: entry.keyPoints }).outlineUnmappedKeyPoints : undefined;
 									return (
 										<tr
 											key={`${entry.title}-${index}`}
@@ -160,6 +169,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 													</div>
 												)}
 												{(changedGroup || changedPoints || moved) && <div className="text-ink-secondary">{[moved && "Moved", changedGroup && "Module changed", changedPoints && "Key points changed"].filter(Boolean).join(" · ")}</div>}
+												{Boolean(pendingPoints?.length) && <div className="text-warning-fg">{pendingPoints!.length} outline points need concept extraction. Existing learning evidence is preserved.</div>}
 												{(!retained || changedPoints) && entry.keyPoints.length > 0 && <details className="mt-1 text-ink-tertiary"><summary>Key points ({entry.keyPoints.length})</summary><ul className="ml-3 list-disc">{entry.keyPoints.map((point, i) => <li key={i}>{point}</li>)}</ul></details>}
 											</td>
 											{reviseMode === "replace" && (
@@ -168,7 +178,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 														aria-label={`Existing chapter for ${entry.title}`}
 														data-testid={`revision-retain-${index}`}
 														value={entry.retainChapterId ?? ""}
-														disabled={reviseBusy || generating}
+														disabled={reviseBusy || generating || restoring}
 														onChange={(event) =>
 															setRevisionRetain(index, event.target.value)
 														}
@@ -226,7 +236,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 							type="button"
 							size="sm"
 							variant="ghost"
-							disabled={reviseBusy}
+							disabled={reviseBusy || restoring}
 							onClick={closeReviseOutline}
 						>
 							Cancel
@@ -237,7 +247,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 								size="sm"
 								variant="destructive"
 								data-testid="revision-apply-with-deletes"
-								disabled={reviseBusy || generating || Boolean(revisionError) || revisionDraft.entries.length === 0}
+								disabled={reviseBusy || generating || restoring || Boolean(revisionError) || revisionDraft.entries.length === 0}
 								onClick={() => void applyRevision()}
 							>
 								{reviseBusy
@@ -249,7 +259,7 @@ export function CoursesOutlineRevise({ model }: { model: CoursesWorkspaceModel }
 								type="button"
 								size="sm"
 								data-testid="revision-apply"
-								disabled={reviseBusy || generating || Boolean(revisionError) || revisionDraft.entries.length === 0}
+								disabled={reviseBusy || generating || restoring || Boolean(revisionError) || revisionDraft.entries.length === 0}
 								onClick={() => void applyRevision()}
 							>
 								{reviseBusy ? "Applying…" : reviseMode === "append" ? "Append" : "Apply revision"}
