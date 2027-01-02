@@ -183,16 +183,16 @@ export function learningSummaryPath(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   const configured = env.XDG_DATA_HOME?.trim();
-  if (configured) return path.join(configured, "dtudy", "learning-summary.json");
+  if (configured) return path.join(/* turbopackIgnore: true */ configured, "dtudy", "learning-summary.json");
   if (isIsolatedRuntime(env)) {
     const root = privateIsolatedRoot(env);
     if (!root) {
       throw new Error("Isolated runtime requires XDG_DATA_HOME or a private runtime root");
     }
-    return path.join(root, "xdg-data", "dtudy", "learning-summary.json");
+    return path.join(/* turbopackIgnore: true */ root, "xdg-data", "dtudy", "learning-summary.json");
   }
-  const dataHome = path.join(env.HOME?.trim() || os.homedir(), ".local", "share");
-  return path.join(dataHome, "dtudy", "learning-summary.json");
+  const dataHome = path.join(/* turbopackIgnore: true */ env.HOME?.trim() || os.homedir(), ".local", "share");
+  return path.join(/* turbopackIgnore: true */ dataHome, "dtudy", "learning-summary.json");
 }
 
 /** The local calendar day the summary describes (Asia/Shanghai). */

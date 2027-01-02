@@ -414,8 +414,8 @@ function privateRuntimeDirectory(): { base: string; directory: string } | "disab
   const configured = process.env.XDG_RUNTIME_DIR?.trim();
   if (isIsolatedRuntime() && !configured) return "disabled";
   const base = configured
-    ? path.resolve(configured)
-    : fs.existsSync(`/run/user/${uid}`)
+    ? path.resolve(/* turbopackIgnore: true */ configured)
+    : fs.existsSync(/* turbopackIgnore: true */ `/run/user/${uid}`)
       ? `/run/user/${uid}`
       : "";
   if (!base) return "disabled";
@@ -424,7 +424,7 @@ function privateRuntimeDirectory(): { base: string; directory: string } | "disab
     if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== uid || (stat.mode & 0o077) !== 0) {
       return "disabled";
     }
-    const directory = path.join(base, "dtudy");
+    const directory = path.join(/* turbopackIgnore: true */ base, "dtudy");
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const dirStat = fs.lstatSync(directory);
     if (!dirStat.isDirectory() || dirStat.isSymbolicLink() || dirStat.uid !== uid) return "disabled";
@@ -443,7 +443,7 @@ export function learningChannelPath(): string | null {
   if (isBuildInert()) return null;
   const runtime = privateRuntimeDirectory();
   if (runtime === "disabled") return null;
-  const socketPath = path.join(runtime.directory, "learning.sock");
+  const socketPath = path.join(/* turbopackIgnore: true */ runtime.directory, "learning.sock");
   return Buffer.byteLength(socketPath) <= MAX_UNIX_SOCKET_PATH_BYTES ? socketPath : null;
 }
 
@@ -625,7 +625,7 @@ export function startLearningChannel(options: { now?: () => number } = {}): Chan
     };
     return current.status;
   }
-  const socketPath = path.join(runtime.directory, "learning.sock");
+  const socketPath = path.join(/* turbopackIgnore: true */ runtime.directory, "learning.sock");
   if (Buffer.byteLength(socketPath) > MAX_UNIX_SOCKET_PATH_BYTES) {
     current.status = disabledStatus("Learning channel socket path is too long", socketPath);
     return current.status;
