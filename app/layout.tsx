@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono, Source_Sans_3 } from "next/font/google";
+import { cookies } from "next/headers";
 import { connection } from "next/server";
 import "katex/dist/katex.min.css";
 import "./globals.css";
@@ -29,6 +30,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 	// record and the theme files are per-machine disk state — without it a
 	// prerendered route (settings) would bake the BUILD machine's record.
 	await connection();
+	const cookieStore = await cookies();
+	const initialSidebarOpen = cookieStore.get("lh_sidebar_open")?.value !== "0";
 	const { appearance, theme, vars } = readThemeBoot();
 	return (
 		<html
@@ -43,7 +46,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 			<ServerEventsProvider>
 				<PluginsProvider>
 					<AppearanceProvider initialAppearance={appearance} initialTheme={theme}>
-						<SidebarProvider>
+						<SidebarProvider initialOpen={initialSidebarOpen}>
 							<ActivityProvider>
 								<AppShell>{children}</AppShell>
 							</ActivityProvider>

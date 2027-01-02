@@ -93,7 +93,11 @@ describe("explicit plugin chrome", () => {
 				ctx.registerAction({ id: "run", name: "Fixture action", run() {} });
 				ctx.placeAction({ id: "first", actionId: "run", location: "graph" });
 				ctx.placeAction({ id: "second", actionId: "run", location: "graph" });
-			} }, graph(true));
+			} }, graph(true), {
+				prepareDom(dom) {
+					Object.defineProperty(dom.window, "innerWidth", { configurable: true, value: 1024, writable: true });
+				},
+			});
 			const rail = () => f!.document.querySelector('[data-testid="plugin-graph-actions"]')!;
 			assert.ok(rail().classList.contains("top-11"), "visible folder filter owns the first 44px");
 			assert.ok(!rail().classList.contains("lh-plugin-graph-closed"));

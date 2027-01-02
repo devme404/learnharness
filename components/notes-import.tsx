@@ -87,6 +87,15 @@ export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () 
 	};
 }
 
+export function requestNotesImport() {
+	if (typeof window === "undefined") return;
+	const event = new CustomEvent("lh:open-notes-import", { cancelable: true });
+	window.dispatchEvent(event);
+	if (!event.defaultPrevented) {
+		document.querySelector<HTMLButtonElement>('[data-testid="import-notes"]')?.click();
+	}
+}
+
 /** PR198's shared Files / Folder native picker. Unlike the donor, it remains
  * available while work is running; later selections join the SAME queue. */
 export function NotesImportControl({ importing, onImportFiles }: { importing: boolean; onImportFiles: (files: FileList | null) => void }) {
@@ -99,6 +108,14 @@ export function NotesImportControl({ importing, onImportFiles }: { importing: bo
 		event.target.value = "";
 	};
 	const rootRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const onRequest = (event: Event) => {
+			event.preventDefault();
+			setOpen(true);
+		};
+		window.addEventListener("lh:open-notes-import", onRequest);
+		return () => window.removeEventListener("lh:open-notes-import", onRequest);
+	}, []);
 	// MenuShell owns the layer/placement/Escape contract; the outside-pointer
 	// policy stays here (the shell never guesses a site's dismissal rules).
 	useEffect(() => {

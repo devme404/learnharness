@@ -13,6 +13,17 @@ import type { StartupMessageOffer } from "@/components/startup-message";
 import type { DesktopUIPreferences } from "@/components/ui-preferences";
 
 const STORAGE_KEY = "lh:sidebar-open";
+const SIDEBAR_COOKIE = "lh_sidebar_open";
+
+function writeSidebarCookie(next: boolean) {
+	if (typeof document === "undefined") return;
+	document.cookie = `${SIDEBAR_COOKIE}=${next ? "1" : "0"}; path=/; max-age=31536000; SameSite=Lax`;
+}
+
+function persistSidebarPref(next: boolean) {
+	localStorage.setItem(STORAGE_KEY, next ? "1" : "0");
+	writeSidebarCookie(next);
+}
 
 /*
  * Narrow-window behavior (owner, 2026-09-17): below SIDEBAR_AUTOCLOSE the
@@ -82,11 +93,20 @@ const SidebarContext = createContext<{
 	toggle: () => void;
 	/** Temporary, non-persisted collapse (a focus surface asks for the rail). */
 	setAutoCollapsed: (collapsed: boolean) => void;
+	/** Plain-browser narrow viewport overlay drawer state. */
+	drawerOpen: boolean;
+	/** True in non-Electron environments when viewport width is below SIDEBAR_AUTOCLOSE. */
+	isNarrowBrowser: boolean;
+	/** Closes the narrow-browser overlay drawer without changing persisted pref. */
+	closeDrawer: () => void;
 }>({
 	open: false,
 	requestedOpen: false,
 	toggle: () => {},
 	setAutoCollapsed: () => {},
+	drawerOpen: false,
+	isNarrowBrowser: false,
+	closeDrawer: () => {},
 });
 
 export function useSidebar() {
@@ -103,7 +123,13 @@ export function useSidebarAutoCollapse(active: boolean) {
 	}, [active, setAutoCollapsed]);
 }
 
-export function SidebarProvider({ children }: { children: React.ReactNode }) {
+export function SidebarProvider({
+	children,
+	initialOpen = false,
+}: {
+	children: React.ReactNode;
+	initialOpen?: boolean;
+}) {
 	useEffect(() => {
 		const bridge = window.lh?.chatgpt;
 		if (!bridge) return;
@@ -113,10 +139,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 		notifySettingsSaved("keys"); // cover changes missed before this root-lifetime subscription
 		return off;
 	}, []);
-	// Start closed so server and client first-render agree (no hydration
-	// mismatch); the stored value is applied after mount.
-	const [open, setOpen] = useState(false);
+	// Server layout reads lh_sidebar_open cookie so SSR and first client render
+	// agree without layout shift. Standalone callers default to closed.
+	const [open, setOpen] = useState(initialOpen);
 	const [narrow, setNarrow] = useState(false);
+	const [drawerOpen, setDrawerOpen] = useState(false);
 	const [autoCollapsed, setAutoCollapsed] = useState(false);
 	const [mounted, setMounted] = useState(false);
 
@@ -142,41 +169,55 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 		void window.lh?.getZoom?.().then(setZoomVar);
 
 		const stored = localStorage.getItem(STORAGE_KEY);
-		// Default: open (first run introduces the sidebar).
-		setOpen(stored === null ? true : stored === "1");
+		if (stored !== null) {
+			const next = stored === "1";
+			setOpen(next);
+			writeSidebarCookie(next);
+		} else {
+			setOpen(initialOpen);
+		}
 		setMounted(true);
 		return () => off?.();
-	}, []);
+	}, [initialOpen]);
 
-	// Narrow-window auto-close/auto-restore (see SIDEBAR_AUTOCLOSE note):
+	// Narrow-window tracking across both Electron and plain browsers:
 	// fires only on actual resizes — a boolean compare, no layout work.
-	// Both this and the mount effect land before the first paint, so a
-	// narrow window never flashes the open sidebar on load.
 	useEffect(() => {
-		if (!IS_ELECTRON) return; // plain-browser tabs open freely
-		const onResize = () => setNarrow(window.innerWidth < SIDEBAR_AUTOCLOSE);
+		const onResize = () =>
+			setNarrow(typeof window.innerWidth === "number" && window.innerWidth < SIDEBAR_AUTOCLOSE);
 		onResize();
 		window.addEventListener("resize", onResize);
 		return () => window.removeEventListener("resize", onResize);
 	}, []);
 
+	useEffect(() => {
+		if (!narrow) setDrawerOpen(false);
+	}, [narrow]);
+
+	const isNarrowBrowser = !IS_ELECTRON && narrow;
+	const closeDrawer = useCallback(() => setDrawerOpen(false), []);
+
 	const toggle = useCallback(() => {
+		if (isNarrowBrowser) {
+			setDrawerOpen((v) => !v);
+			return;
+		}
 		// Opening while narrow (auto-closed, or the user's own closed-at-
 		// narrow): ask the shell to widen to the threshold — the resize
 		// listener flips `narrow` and the sidebar appears. The preference
 		// persists like any other open, so a restart at a narrow width
 		// still auto-restores when widened.
 		if (narrow && !open) {
-			localStorage.setItem(STORAGE_KEY, "0");
+			persistSidebarPref(true);
 			setOpen(true);
 			window.lh?.expandWindow();
 			return;
 		}
 		setOpen((v) => {
-			localStorage.setItem(STORAGE_KEY, v ? "0" : "1");
+			persistSidebarPref(!v);
 			return !v;
 		});
-	}, [narrow, open]);
+	}, [isNarrowBrowser, narrow, open]);
 
 	// ⌘B: the global shortcut dispatches kbdEventForAction("toggle-sidebar")
 	// and the context answers on exactly that name — the shared spelling
@@ -193,7 +234,17 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 
 	const expanded = open && !narrow && !autoCollapsed;
 	return (
-		<SidebarContext.Provider value={{ open: expanded, requestedOpen: open, toggle, setAutoCollapsed }}>
+		<SidebarContext.Provider
+			value={{
+				open: expanded,
+				requestedOpen: open,
+				toggle,
+				setAutoCollapsed,
+				drawerOpen: isNarrowBrowser && drawerOpen,
+				isNarrowBrowser,
+				closeDrawer,
+			}}
+		>
 			{/* transitions gated on mount: no slide-in flash on page load */}
 			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
 		</SidebarContext.Provider>

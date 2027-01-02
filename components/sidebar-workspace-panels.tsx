@@ -24,13 +24,14 @@ import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayer, useOptionalInteractionLayers, type InteractionLayersController } from "@/components/interaction-layers";
 import { useNotifyHub } from "@/components/server-events";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
+import { requestNotesImport } from "@/components/notes-import";
 import { OverlayScrollArea } from "@/components/overlay-scroll";
 import { useSidebar } from "@/components/sidebar-context";
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
-import { kbdEventForAction } from "@/src/core";
+import { bindingForAction, formatBinding, kbdEventForAction } from "@/src/core";
 
 /* ── The single context sidebar (design system v2, P2) ────────────────────
  *
@@ -413,14 +414,14 @@ export function SidebarFooter({ collapsed }: { collapsed: boolean }) {
 			id: "command-palette",
 			label: "Command palette",
 			icon: SearchIcon,
-			hint: "⌘K",
+			hint: formatBinding(bindingForAction("open-command-palette")),
 			onClick: () => window.dispatchEvent(new CustomEvent(kbdEventForAction("open-command-palette"))),
 		},
 		{
 			id: "settings",
 			label: "Settings",
 			icon: SettingsIcon,
-			hint: "⌘,",
+			hint: formatBinding(bindingForAction("open-settings")),
 			onClick: () => openSettings(),
 		},
 	] as const;
@@ -442,7 +443,11 @@ export function SidebarFooter({ collapsed }: { collapsed: boolean }) {
 					>
 						<item.icon className="size-4 shrink-0 text-ink-tertiary group-hover:text-ink-primary" strokeWidth={1.6} />
 						{!collapsed && <span className="flex-1 text-left">{item.label}</span>}
-						{!collapsed && <Kbd>{item.hint}</Kbd>}
+						{!collapsed && item.hint && (
+							<Kbd>
+								<span suppressHydrationWarning>{item.hint}</span>
+							</Kbd>
+						)}
 					</button>
 				);
 				return collapsed ? (
@@ -525,7 +530,7 @@ export function CoursesContextPanel() {
 		<div className="flex min-h-0 flex-1 flex-col border-t border-border-subtle">
 			<PanelHeader
 				label="Courses"
-				action={<Link href="/courses?tab=import" className="text-xs text-ink-secondary hover:text-ink-primary">Import</Link>}
+				action={<Link href="/courses?tab=new" className="text-xs text-ink-secondary hover:text-ink-primary">Import</Link>}
 			/>
 			<OverlayScrollArea className="flex min-h-0 flex-1 flex-col">
 				{failed ? (
@@ -692,7 +697,7 @@ export function GraphContextPanel() {
 							type="button"
 							size="xs"
 							variant="outline"
-							onClick={() => document.querySelector<HTMLButtonElement>('[data-testid="import-notes"]')?.click()}
+							onClick={() => requestNotesImport()}
 						>
 							Import notes
 						</Button>
