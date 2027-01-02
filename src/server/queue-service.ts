@@ -11,6 +11,8 @@ import {
 	buildDiagnosticEvidenceSummary,
 	buildExternalCoverageEvents,
 	CHAPTER_SPRINT_ACTIVITY_PREFIX,
+	RESEARCH_ACTIVITY_PREFIX,
+	courseLearningMode,
 	applySchedulePatch,
 	DEFAULT_DAILY_BUDGET_MINUTES,
 	decodeActivityReference,
@@ -57,7 +59,9 @@ import {
 	type TimeSlot,
 	type DerivedNodeState,
 	type TodayDiagnosticPrompt,
+	type TodayResearchPlan,
 } from "../core/index.ts";
+import { buildTodayResearchPlan } from "./dtudy-research-plan.ts";
 import { emit, subscribe } from "../core/events.ts";
 import {
 	groupStudyBlocks,
@@ -280,6 +284,7 @@ export interface TodayQueueResponse {
 	lessonGaps?: LessonGap[];
 	/** Active diagnostic batches and due delayed retests ready from Today. */
 	diagnosticPrompts?: TodayDiagnosticPrompt[];
+	research?: TodayResearchPlan;
 }
 
 export interface ConfirmExternalChapterInput {
@@ -1000,9 +1005,12 @@ function resolveActivityExclusionTargets(
 	chapters: ReadonlyArray<NaturalChapter>,
 	tombstones: ReadonlyArray<TombstoneEntry>,
 ): Array<{ courseId: string; nodeIds: string[] }> {
-	// Sprints consume time, while the normal epistemic replay determines which
-	// scheduled concepts still need work.
-	if (source.decoded.itemId.startsWith(CHAPTER_SPRINT_ACTIVITY_PREFIX)) return [];
+	// Sprints and research consume time, while the normal epistemic replay
+	// determines which scheduled concepts still need work.
+	if (
+		source.decoded.itemId.startsWith(CHAPTER_SPRINT_ACTIVITY_PREFIX) ||
+		source.decoded.itemId.startsWith(RESEARCH_ACTIVITY_PREFIX)
+	) return [];
 	const explicitTargets = source.chat.learningContext?.targetNodeIds;
 	if (
 		Array.isArray(explicitTargets) &&
@@ -1758,14 +1766,34 @@ async function computeTodayQueue(
 		0,
 		queueResult.budgetMinutes - progress.usedMinutes - totalMinutes,
 	);
+	const research = state.courses.some((course) => course.lifecycle === "active" && courseLearningMode(course) === "evolving")
+		? buildTodayResearchPlan({
+			state,
+			profiles: resolved.curriculumStore.readCourses().researchProfiles ?? [],
+			nodes,
+			states: courseStatesByCourse,
+			tombstones,
+			items: queueResult.items,
+			continuation,
+			forecasts: simulation.milestoneForecasts,
+			deadlineRisk: queueResult.deadlineRisk,
+			remainingMinutes,
+			...(followInput.active ? { generalMinutesLeft: queueResult.generalMinutesLeft } : {}),
+			progressRows: [...progress.active, ...progress.completed],
+			chats: resolved.chatStore.listChats(),
+			date: dateIso,
+			nowMs,
+		})
+		: undefined;
+	const researchMinutes = research?.totalMinutes ?? 0;
 	return {
 		items,
 		totalMinutes,
 		budgetMinutes: queueResult.budgetMinutes,
 		rawBudgetMinutes: queueResult.rawBudgetMinutes,
-		remainingMinutes,
+		remainingMinutes: Math.max(0, remainingMinutes - researchMinutes),
 		deadlineRisk: queueResult.deadlineRisk,
-		generalMinutesLeft: queueResult.generalMinutesLeft,
+		generalMinutesLeft: Math.max(0, queueResult.generalMinutesLeft - researchMinutes),
 		energyLevel: queueResult.energyLevel,
 		blockedByConstraints: queueResult.blockedByConstraints,
 		outerFringeCount: queueResult.outerFringeCount,
@@ -1785,9 +1813,12 @@ async function computeTodayQueue(
 		dayBudgets: simulation.dayBudgets,
 		milestoneForecasts: simulation.milestoneForecasts,
 		nextChapters: queueResult.nextChapters ?? [],
-		continuation,
+		continuation: researchMinutes > 0
+			? { ...continuation, unallocatedMinutes: Math.max(0, continuation.unallocatedMinutes - researchMinutes) }
+			: continuation,
 		lessonGaps,
 		...(diagnosticPrompts.length > 0 ? { diagnosticPrompts } : {}),
+		...(research ? { research } : {}),
 		progress,
 		courseTitles: Object.fromEntries(
 			state.courses.flatMap((course) =>

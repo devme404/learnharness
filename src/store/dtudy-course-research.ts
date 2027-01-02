@@ -1,4 +1,4 @@
-import type { CourseResearchProfile } from "../core/dtudy-course-research.ts";
+import { MAX_RESEARCH_LIMIT_MINUTES, type CourseResearchProfile } from "../core/dtudy-course-research.ts";
 
 function record(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -62,6 +62,11 @@ export function readResearchProfiles(value: unknown): CourseResearchProfile[] | 
 			typeof profile.revision !== "number" ||
 			!Number.isSafeInteger(profile.revision) ||
 			profile.revision < 0 ||
+			(profile.dailyLimitMinutes !== undefined &&
+				(typeof profile.dailyLimitMinutes !== "number" ||
+					!Number.isSafeInteger(profile.dailyLimitMinutes) ||
+					profile.dailyLimitMinutes < 0 ||
+					profile.dailyLimitMinutes > MAX_RESEARCH_LIMIT_MINUTES)) ||
 			!strings(profile.foundationChapterIds) ||
 			!isUnique(profile.foundationChapterIds)
 		)
@@ -125,6 +130,26 @@ export function readResearchProfiles(value: unknown): CourseResearchProfile[] | 
 				(goal.status === "completed" ? !timestamp(goal.completedAt) : goal.completedAt !== undefined)
 			)
 				throw new Error("Invalid research stage goal");
+		}
+		if (profile.feedback !== undefined) {
+			if (!Array.isArray(profile.feedback)) throw new Error("Invalid research feedback collection");
+			const chats = new Set<string>();
+			for (const feedback of profile.feedback) {
+				if (
+					!record(feedback) ||
+					!string(feedback.chatId) ||
+					chats.has(feedback.chatId) ||
+					!string(feedback.workId) ||
+					!string(feedback.title) ||
+					!string(feedback.finding) ||
+					!strings(feedback.suggestedPoints) ||
+					!timestamp(feedback.recordedAt) ||
+					!["progressed", "blocked", "answered"].includes(String(feedback.outcome)) ||
+					(feedback.suggestionItemId !== undefined && !inbox.some((entry) => entry.id === feedback.suggestionItemId))
+				)
+					throw new Error("Invalid research feedback");
+				chats.add(feedback.chatId);
+			}
 		}
 	}
 	return value as CourseResearchProfile[];

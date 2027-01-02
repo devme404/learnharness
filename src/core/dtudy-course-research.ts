@@ -69,6 +69,64 @@ export interface CourseResearchProfile {
 	questions: ResearchQuestion[];
 	inbox: ResearchInboxItem[];
 	stageGoals: ResearchStageGoal[];
+	/** Missing on older profiles. Zero disables new research recommendations. */
+	dailyLimitMinutes?: number;
+	feedback?: ResearchFeedback[];
+}
+
+export const DEFAULT_RESEARCH_LIMIT_MINUTES = 20;
+export const MAX_RESEARCH_LIMIT_MINUTES = 180;
+export function researchLimitMinutes(profile: CourseResearchProfile): number {
+	return profile.dailyLimitMinutes ?? DEFAULT_RESEARCH_LIMIT_MINUTES;
+}
+
+export interface ResearchFeedback {
+	chatId: string;
+	workId: string;
+	title: string;
+	outcome: "progressed" | "blocked" | "answered";
+	finding: string;
+	suggestedPoints: string[];
+	/** Optional inbox suggestion prepared from this feedback. */
+	suggestionItemId?: string;
+	recordedAt: string;
+}
+
+export interface ResearchActivityHistory {
+	chatId: string;
+	workId: string;
+	title: string;
+	date: string;
+	minutes: number;
+	completed: boolean;
+}
+
+export const RESEARCH_ACTIVITY_PREFIX = "research:";
+
+export interface ResearchRecommendation {
+	workId: string;
+	courseId: string;
+	title: string;
+	kind: ResearchWorkCandidate["kind"] | "knowledge-gap";
+	reason: string;
+	estimatedMinutes: number;
+	activityRef: string;
+	chapterId?: string;
+	nodeId?: string;
+}
+
+export interface ResearchCoursePlan {
+	courseId: string;
+	limitMinutes: number;
+	usedMinutes: number;
+	plannedMinutes: number;
+	status: "ready" | "disabled" | "limit-reached" | "deadline-risk" | "constraints" | "no-spare-time" | "no-work";
+}
+
+export interface TodayResearchPlan {
+	items: ResearchRecommendation[];
+	courses: ResearchCoursePlan[];
+	totalMinutes: number;
 }
 
 export function emptyCourseResearch(courseId: string): CourseResearchProfile {
@@ -136,6 +194,7 @@ export interface ResearchOverview {
 	profile: CourseResearchProfile;
 	chapters: Pick<NaturalChapter, "chapterId" | "title" | "groupTitle" | "completedAt" | "materializationStatus">[];
 	workCandidates: ResearchWorkCandidate[];
+	activityHistory: ResearchActivityHistory[];
 }
 
 export type ResearchIntegrationTarget =
@@ -162,6 +221,15 @@ export interface ResearchIntegrationResult {
 
 export type ResearchAction =
 	| { action: "setMode"; mode: CourseLearningMode }
+	| { action: "setDailyLimit"; minutes: number }
+	| {
+			action: "saveFeedback";
+			chatId: string;
+			outcome: ResearchFeedback["outcome"];
+			finding: string;
+			suggestedPoints: string[];
+	  }
+	| { action: "prepareFeedbackSuggestion"; chatId: string }
 	| { action: "setFoundation"; chapterIds: string[] }
 	| { action: "saveTopic"; id?: string; title: string; description?: string }
 	| { action: "setTopicStatus"; id: string; status: ResearchTopic["status"] }

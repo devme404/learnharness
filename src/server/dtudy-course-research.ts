@@ -5,6 +5,7 @@ import {
 	assertValidCurriculumState,
 	courseLearningMode,
 	emptyCourseResearch,
+	MAX_RESEARCH_LIMIT_MINUTES,
 	researchWorkCandidates,
 	type CourseResearchProfile,
 	type CurriculumAction,
@@ -23,6 +24,7 @@ import { emit } from "../core/events.ts";
 import type { CurriculumCoursesSnapshot } from "../core/ports.ts";
 import { curriculumBaselineDigest } from "./curriculum-service.ts";
 import { stores, withLedgerWriteLock } from "./stores.ts";
+import { researchActivityHistory } from "./dtudy-research-plan.ts";
 
 export class ResearchError extends Error {
 	constructor(
@@ -69,6 +71,31 @@ function parseAction(body: Record<string, unknown>): ResearchAction {
 	switch (body.action) {
 		case "setMode":
 			return { action: body.action, mode: oneOf(body.mode, ["fixed", "evolving"], "learning mode") };
+		case "setDailyLimit":
+			if (
+				typeof body.minutes !== "number" ||
+				!Number.isSafeInteger(body.minutes) ||
+				body.minutes < 0 ||
+				body.minutes > MAX_RESEARCH_LIMIT_MINUTES
+			)
+				throw new ResearchError(`Use a daily research limit between 0 and ${MAX_RESEARCH_LIMIT_MINUTES} minutes.`);
+			return { action: body.action, minutes: body.minutes };
+		case "saveFeedback": {
+			if (!Array.isArray(body.suggestedPoints) || body.suggestedPoints.length > 200)
+				throw new ResearchError("Use up to 200 suggested key points.");
+			return {
+				action: body.action,
+				chatId: text(body.chatId, "Session identity"),
+				outcome: oneOf(body.outcome, ["progressed", "blocked", "answered"], "research outcome"),
+				finding: text(body.finding, "Finding", 12_000),
+				suggestedPoints: addedOutlinePoints(
+					[],
+					body.suggestedPoints.map((point) => text(point, "Suggested key point", 2_000)),
+				),
+			};
+		}
+		case "prepareFeedbackSuggestion":
+			return { action: body.action, chatId: text(body.chatId, "Session identity") };
 		case "setFoundation": {
 			if (!Array.isArray(body.chapterIds)) throw new ResearchError("Chapter identities are required.");
 			return {
@@ -198,6 +225,7 @@ function overview(snapshot: CurriculumCoursesSnapshot, courseId: string): Resear
 		profile,
 		chapters,
 		workCandidates: researchWorkCandidates(course, profile),
+		activityHistory: researchActivityHistory(stores.chatStore.listChats(), courseId),
 	};
 }
 
@@ -355,6 +383,12 @@ export async function runResearchAction(raw: unknown): Promise<ResearchActionRes
 				};
 			}
 		}
+		if (
+			request.action === "prepareFeedbackSuggestion" &&
+			profile.feedback?.some((entry) => entry.chatId === request.chatId && entry.suggestionItemId)
+		) {
+			return { changed: false, result: currentOverview() };
+		}
 		if (profile.revision !== request.expectedRevision)
 			throw new ResearchError("Research changed. Refresh and review the latest state.", 409);
 		if (request.action !== "setMode" && courseLearningMode(course) !== "evolving")
@@ -370,6 +404,69 @@ export async function runResearchAction(raw: unknown): Promise<ResearchActionRes
 				if (request.mode === "evolving" && !savedProfile)
 					profile.foundationChapterIds = ownChapters(state, request.courseId).map((chapter) => chapter.chapterId);
 				break;
+			case "setDailyLimit":
+				profile.dailyLimitMinutes = request.minutes;
+				break;
+			case "saveFeedback": {
+				const session = researchActivityHistory(stores.chatStore.listChats(), request.courseId).find(
+					(entry) => entry.chatId === request.chatId,
+				);
+				if (!session?.completed)
+					throw new ResearchError("Finish a research session in this course before recording feedback.", 409);
+				const previous = profile.feedback?.find((entry) => entry.chatId === request.chatId);
+				if (previous?.suggestionItemId)
+					throw new ResearchError(
+						"This feedback has an outline suggestion. Edit the suggestion in the materials inbox.",
+						409,
+					);
+				const fallbackPoints =
+					request.outcome === "blocked"
+						? []
+						: request.finding
+								.split(/\r?\n/)
+								.map((point) => point.replace(/^\s*[-*+]\s+/, "").trim())
+								.filter((point) => point.length > 0 && point.length <= 2_000)
+								.slice(0, 200);
+				const suggestedPoints = request.suggestedPoints.length
+					? request.suggestedPoints
+					: addedOutlinePoints([], fallbackPoints);
+				profile.feedback = [
+					...(profile.feedback ?? []).filter((entry) => entry.chatId !== session.chatId),
+					{
+						chatId: session.chatId,
+						workId: session.workId,
+						title: session.title,
+						finding: request.finding,
+						outcome: request.outcome,
+						suggestedPoints,
+						recordedAt: now,
+					},
+				];
+				break;
+			}
+			case "prepareFeedbackSuggestion": {
+				const feedback = profile.feedback?.find((entry) => entry.chatId === request.chatId);
+				if (!feedback?.suggestedPoints.length)
+					throw new ResearchError("Record findings with suggested outline points first.", 409);
+				const topicId =
+					profile.topics.find((entry) => entry.id === feedback.workId)?.id ??
+					[...profile.questions, ...profile.inbox, ...profile.stageGoals].find((entry) => entry.id === feedback.workId)
+						?.topicId;
+				const id = randomUUID();
+				profile.inbox.push({
+					id,
+					title: `Research feedback: ${feedback.title}`.slice(0, 300),
+					...(topicId ? { topicId } : {}),
+					source: `Research session ${feedback.chatId}`,
+					content: feedback.finding,
+					organizedPoints: [...feedback.suggestedPoints],
+					status: "ready",
+					createdAt: now,
+					updatedAt: now,
+				});
+				feedback.suggestionItemId = id;
+				break;
+			}
 			case "setFoundation": {
 				const allowedIds = new Set(ownChapters(state, request.courseId).map((chapter) => chapter.chapterId));
 				if (request.chapterIds.some((id) => !allowedIds.has(id)))
