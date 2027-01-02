@@ -167,6 +167,31 @@ Chapter state comes from separate stored facts. Sessions do not set it.
   deferred anywhere. Deferrals are scheduling choices and do not record
   learning.
 
+## Evolving courses
+
+- Existing and newly created courses start in fixed mode. Open a course's
+  **Research** tab and select **Enable evolving course** to manage research
+  alongside the outline. The current chapters become the stable foundation.
+  Update this selection to determine which chapters can receive incremental
+  research findings. **Switch to fixed course** keeps the research profile for
+  later resumption.
+- Add research topics, edit their scope, and pause or resume them. Collect open
+  research questions, record findings when resolving them, and reopen them when
+  needed. Set stage goals with optional target dates and mark them achieved as
+  your research progresses.
+- In **Materials inbox**, add a source reference or paste local notes. Sources
+  and notes stay in the local profile. Organize selected findings into one key
+  point per line to make a material ready for integration.
+- Select **Integrate**, choose a new research chapter or extend a non-foundation
+  chapter, and **Preview changes**. The preview lists added key points and
+  identifies existing learning. **Apply to outline** saves the incremental
+  revision. Open the chapter and use the established concept extraction flow to
+  incorporate its new content into the knowledge graph. Prior learning evidence
+  remains attached to its original chapter and concepts.
+- The Research tab maintains actionable entries for a future research-time
+  budget and feedback loop. A paused topic and its associated work are excluded
+  from that view.
+
 ## Local version, updates, and data
 
 - The fork keeps the LearnHarness desktop `appId` and existing `LearnHarness`

@@ -355,6 +355,45 @@ source text and the LLM extractor; any failure stops the batch immediately and
 leaves later chapters pending for retry. Already materialized chapters with
 concepts are selectable again when their revised outline has unextracted points.
 
+### Evolving courses and research
+
+`CourseScope.learningMode` is optional. An absent value represents a fixed
+course, as does an explicit `fixed` value. The Research tab enables `evolving`
+study and initializes a stable foundation from the existing chapter identities.
+The learner can revise the foundation selection, switch back to fixed mode,
+and later resume the same research profile.
+
+The independent `dtudy-course-research` core, store, server and workspace
+modules own research topics, open questions, the materials inbox and stage
+goals. `GET /api/curriculum/research` returns the selected course's research
+view. Named `POST` actions carry `expectedRevision` and run under the ledger
+write lock. The optional `researchProfiles` collection in `courses.json` has
+its own format version. Ordinary course writers preserve the collection, and
+a mode change or outline integration updates its profile in the same atomic
+file replacement as the curriculum and outline history. Invalid research
+records prevent a write that could lose them. Research-only edits do not
+create outline versions.
+
+The inbox keeps manually entered source references and local notes. It does
+not fetch a URL, read a file, invoke a model or upload materials. Research
+profiles are omitted from ordinary curriculum overview and outline-improvement
+contexts. The learner can organize key points and explicitly preview an
+integration into a new chapter or an existing non-foundation chapter. Preview
+tokens cover the curriculum baseline, profile revision, item and exact target.
+The confirmed write reuses the existing curriculum action reducer and outline
+history, retains chapter identities and leaves unrelated chapters untouched.
+An exact retry returns the saved integration without repeating the write.
+Existing learned chapters retain their graph nodes, completion and evidence;
+new key points use the same pending concept-extraction mechanism as any outline
+revision. The graph is updated by an explicit extraction from the outline.
+Version restore protects research-linked chapters even before study begins.
+
+`researchWorkCandidates` and `listResearchWorkCandidates` expose stable research
+work identities, course/topic association, title and optional target date for
+the next scheduling and feedback phase. Only active evolving courses, active
+topics and actionable entries are returned. Pausing a topic also pauses its
+associated candidates. Raw source and notes are excluded from the projection.
+
 ### The Courses surface
 
 `app/courses/page.tsx` reads `?course=<id>` and `?tab=new`, so selection survives

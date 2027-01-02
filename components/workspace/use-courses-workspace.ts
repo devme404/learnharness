@@ -46,7 +46,7 @@ export interface CoursesWorkspaceProps {
 }
 
 export type CourseDetailTab =
-  "outline" | "assignments" | "materials" | "sessions" | "knowledge";
+  "outline" | "assignments" | "materials" | "sessions" | "knowledge" | "research";
 export type ChapterFilter = "all" | "overdue" | "covered";
 export type CourseCreateSource = "blank" | "text" | "file";
 

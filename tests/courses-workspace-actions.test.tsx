@@ -136,6 +136,7 @@ const chatsRoute = await import("../app/api/chats/route.ts");
 const baselineRoute = await import("../app/api/curriculum/baseline/route.ts");
 const outlineContextRoute = await import("../app/api/curriculum/improve-outline/context/route.ts");
 const outlineVersionsRoute = await import("../app/api/curriculum/outline-versions/route.ts");
+const researchRoute = await import("../app/api/curriculum/research/route.ts");
 const materialsRoute = await import("../app/api/materials/[courseId]/route.ts");
 const { newUserMessage } = await import("../src/core/native-messages.ts");
 const importSyllabusRoute =
@@ -221,6 +222,8 @@ function installRouteFetch() {
       return outlineContextRoute.POST(toRequest(url, init));
     if (url.startsWith("/api/curriculum/outline-versions"))
       return method === "POST" ? outlineVersionsRoute.POST(toRequest(url, init)) : outlineVersionsRoute.GET(toRequest(url));
+    if (url.startsWith("/api/curriculum/research"))
+      return method === "POST" ? researchRoute.POST(toRequest(url, init)) : researchRoute.GET(toRequest(url));
     if (url.startsWith("/api/curriculum/baseline"))
       return baselineRoute.GET(toRequest(url));
     if (url.startsWith("/api/curriculum/progress"))
@@ -488,6 +491,64 @@ function seedCourse(options: SeedOptions = {}): {
   });
   return { courseId, chapterIds };
 }
+
+describe("Courses workspace — evolving research", () => {
+  it("enables research, pauses a topic and previews an inbox integration before applying", async () => {
+    resetCurriculum();
+    const { courseId, chapterIds } = seedCourse({ chapters: 2, completed: [1] });
+    installRouteFetch();
+    await mountNode(wrapApp(<CoursesWorkspace initialCurriculum={null} />));
+    await flush();
+    await clickEl('[data-testid="course-tab-research"]');
+    await flush();
+    assert.match(document.querySelector('[data-testid="course-research-tab"]')!.textContent!, /Fixed course/);
+    await clickEl('[data-testid="research-switch-mode"]');
+    await flush();
+    const profile = () => stores.curriculumStore.readCourses().researchProfiles!.find((entry) => entry.courseId === courseId)!;
+    assert.deepEqual(profile().foundationChapterIds, chapterIds);
+    await act(async () => { await setFieldValue('[data-testid="research-topic-title"]', "Research topic"); });
+    await submitForm('[data-testid="research-topics"] form');
+    await flush();
+    const topic = profile().topics[0]!;
+    assert.equal(topic.title, "Research topic");
+    await clickEl(`[data-testid="research-topic-status-${topic.id}"]`);
+    assert.equal(profile().topics[0]?.status, "paused");
+    await clickEl(`[data-testid="research-topic-status-${topic.id}"]`);
+    assert.equal(profile().topics[0]?.status, "active");
+    await act(async () => { await setFieldValue('[data-testid="research-inbox-title"]', "New finding"); });
+    await act(async () => { await setFieldValue('[data-testid="research-inbox-content"]', "Local excerpt"); });
+    await act(async () => { await setFieldValue('[data-testid="research-inbox-points"]', "Point for extraction"); });
+    await submitForm('[data-testid="research-inbox"] form');
+    await flush();
+    const item = profile().inbox[0]!;
+    assert.equal(item.status, "ready");
+    await clickEl(`[data-testid="research-integrate-${item.id}"]`);
+    await clickEl('[data-testid="research-integration-preview"]');
+    await flush();
+    assert.match(document.querySelector('[data-testid="research-integration-diff"]')!.textContent!, /Point for extraction/);
+    assert.equal(stores.curriculumStore.readCourses().chapters.length, 2);
+    await clickEl('[data-testid="research-integration-apply"]');
+    await flush();
+    const snapshot = stores.curriculumStore.readCourses();
+    assert.equal(snapshot.chapters.length, 3);
+    assert.equal(snapshot.chapters[0]?.chapterId, chapterIds[0]);
+    assert.ok(snapshot.chapters[0]?.completedAt);
+    assert.equal(profile().inbox[0]?.status, "integrated");
+    assert.deepEqual(snapshot.chapters[2]?.keyPoints, ["Point for extraction"]);
+    assert.equal(snapshot.chapters[2]?.materializationStatus, "skeleton");
+    await clickEl(`[data-testid="research-open-chapter-${item.id}"]`);
+    await flush();
+    assert.equal(document.querySelector('[data-testid="course-tab-outline"]')?.getAttribute("aria-current"), "page");
+    assert.match(document.querySelector('[data-testid="course-outline-tab"]')!.textContent!, /New finding/);
+    await clickEl('[data-testid="course-tab-research"]');
+    await flush();
+    await clickEl('[data-testid="research-switch-mode"]');
+    await flush();
+    assert.equal(snapshot.courses[0]?.learningMode, "evolving");
+    assert.equal(stores.curriculumStore.readCourses().courses[0]?.learningMode, "fixed");
+    assert.equal(profile().inbox[0]?.content, "Local excerpt");
+  });
+});
 
 describe("Courses workspace — outline rendering", () => {
   it("renders a 100-chapter outline with groups, dates and progress", async () => {

@@ -15,6 +15,7 @@ import {
   CornerDownRightIcon,
   EllipsisIcon,
   FolderOpenIcon,
+  FlaskConicalIcon,
   ListChecksIcon,
   NetworkIcon,
   PencilIcon,
@@ -28,7 +29,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { StatusDot } from "@/components/ui/badge";
 import { ProgressBar } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
-import { courseDisplayTitle, deriveChapterState } from "@/src/core";
+import { courseDisplayTitle, courseLearningMode, deriveChapterState } from "@/src/core";
 import type { CourseScope, NaturalChapter } from "@/src/core";
 import {
   canMaterializeChapter,
@@ -43,6 +44,7 @@ import {
 import { CoursesOutlineRevise } from "@/components/workspace/courses-outline-revise";
 import { CourseAssignments } from "@/components/workspace/course-assignments";
 import { CourseMaterials } from "@/components/workspace/course-materials";
+import { CourseResearchWorkspace } from "@/components/workspace/dtudy-course-research";
 import {
   OPENING_PROMPT_FAILURE,
   stashOpeningPrompt,
@@ -55,6 +57,7 @@ const DETAIL_TABS = [
   { id: "materials", label: "Materials", icon: FolderOpenIcon },
   { id: "sessions", label: "Sessions", icon: CornerDownRightIcon },
   { id: "knowledge", label: "Knowledge", icon: NetworkIcon },
+  { id: "research", label: "Research", icon: FlaskConicalIcon },
 ] as const;
 
 export function CoursesChapterList({
@@ -948,6 +951,9 @@ export function CoursesChapterList({
                   {courseDisplayTitle(selectedCourse) ||
                     humanizeId(selectedCourse.courseId)}
                 </h2>
+                {courseLearningMode(selectedCourse) === "evolving" && (
+                  <StatusDot tone="info" label="Evolving course" />
+                )}
                 <StatusDot
                   tone={
                     selectedCourse.lifecycle === "active"
@@ -1579,6 +1585,21 @@ export function CoursesChapterList({
             onSave={(patch) =>
               updateCourseFields(selectedCourse.courseId, patch)
             }
+          />
+        )}
+
+        {detailTab === "research" && (
+          <CourseResearchWorkspace
+            key={selectedCourse.courseId}
+            courseId={selectedCourse.courseId}
+            onChanged={() => void refreshWorkspace(true)}
+            onOpenChapter={(chapterId) => {
+              void refreshWorkspace(true).then(() => {
+                setDetailTab("outline");
+                setChapterFilter("all");
+                jumpToChapter(chapterId);
+              });
+            }}
           />
         )}
 
