@@ -206,6 +206,33 @@ Chapter state comes from separate stored facts. Sessions do not set it.
   suggested outline points. **Prepare outline suggestion** creates a local
   inbox item for further editing and preview. Apply it explicitly when ready.
 
+## Shell, appearance, and workspace ergonomics
+
+- **Single-purpose sidebar and responsive drawer**: Today, Courses, Code, and
+  Chat routes render `SessionsPanel` directly in the main sidebar rather than
+  duplicating course or repository lists beside page-local rails, while Graph
+  and Drills mount their respective context panels. Sidebar open/collapsed state
+  persists across both `localStorage` and the `lh_sidebar_open` cookie so SSR
+  first paint matches without layout shift. In plain browsers below `928px`, the
+  sidebar collapses to the icon rail and opens as a modal overlay drawer
+  (`role="dialog"`, `aria-modal="true"`, Escape-aware via the interaction layer
+  stack).
+- **Design System v2 and typography**: Warm Paper (light) and Warm Charcoal
+  (dark) meet WCAG AA contrast (`>= 4.5:1`) across canvas, surface, and elevated
+  cards for all semantic inks (including tertiary ink and Warm Paper `error` /
+  `warning`). Transcript width defaults to the `740px` (`46rem`) reading axis
+  and scales smoothly via **Settings → Appearance** from `46rem` to `120rem` or
+  explicit **Full** (`null`, uncapped). Custom reading fonts retain the OS CJK
+  fallback chain. `scripts/check-ui-tokens.mjs` guards Dtudy surfaces,
+  `components/ui`, and appearance/theme settings.
+- **Workspace navigation and keyboard ergonomics**: `/courses?tab=new` (and
+  legacy `?tab=import`) opens course creation directly; `/graph?course=<id>`
+  renders a removable course-filter badge in both Canvas and Table views; Drills
+  supports `A–Z` multiple-choice selection alongside `1–5` confidence; App
+  Router fallback routes (`not-found`, `error`, `global-error`, `loading`) share
+  the v2 theme tokens; and Settings sections and the Command Palette dialog load
+  lazily on demand.
+
 ## Local version, updates, and data
 
 - The fork keeps the LearnHarness desktop `appId` and existing `LearnHarness`

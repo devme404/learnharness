@@ -5,7 +5,10 @@ LearnHarness ships thirteen presets: **Warm Paper** (light, the startup default)
 **Warm Charcoal** (dark), Editorial Paper, Catppuccin Latte, Frappé, Macchiato and
 Mocha, Rosé Pine and Rosé Pine Dawn, Gruvbox Dark, Ivory, Pastel, and NvChad
 Onedark. Warm Paper and Warm Charcoal are the design-system-v2 defaults: warm
-paper neutrals, one slate-indigo accent, and no decoration. The other eleven
+paper neutrals, one slate-indigo accent, and no decoration. Both default
+palettes (including tertiary ink and status colors) satisfy WCAG AA contrast
+(`>= 4.5:1`) across canvas, surface, and elevated cards, and custom reading
+fonts preserve the CJK fallback stack. The other eleven
 presets keep their ids and colors.
 
 The default is light-first. A profile that predates the redesign and names the
