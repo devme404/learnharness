@@ -622,7 +622,7 @@ describe("dispatchMaintenanceJob shared workerRequestConcurrency pool", () => {
 describe("chapter materialization contract (2026-12-13)", () => {
 	const chapter: NaturalChapter = {
 		chapterId: "ch_pacing_contract",
-		courseId: "PHY1262",
+		courseId: "PHYS101",
 		order: 1,
 		title: "Kinematics of Simple Harmonic Motion",
 		targetDate: "2026-12-20",

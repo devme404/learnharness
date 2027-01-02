@@ -451,4 +451,38 @@ describe("epistemic replay conservative projection, incremental update, calibrat
 		assert.equal(patched.chapters.find((c) => c.chapterId === "ch_far")?.pinned, true);
 		assert.equal(chapters.find((c) => c.chapterId === "ch_far")?.pinned, undefined);
 	});
+
+	it("retires discrimination_error on 1 clean demo and named misconceptions on 2 consecutive clean demos", () => {
+		const events: EpistemicEvent[] = [
+			ev({ eventId: "e1", timestamp: "2026-12-20T01:00:00.000Z", courseId: "ECE201", sourceKind: "teach_check", nodeId: "n_a", status: "failed", errorKind: "discrimination_error", tierEvaluated: 1 }),
+			ev({ eventId: "e2", timestamp: "2026-12-21T01:00:00.000Z", courseId: "ECE201", sourceKind: "teach_check", nodeId: "n_a", status: "demonstrated", tierEvaluated: 1 }),
+			ev({ eventId: "e3", timestamp: "2026-12-20T01:00:00.000Z", courseId: "ECE201", nodeId: "n_b", status: "failed", errorKind: "structural", misconceptionTag: "dropped_i_squared_term", tierEvaluated: 1 }),
+			ev({ eventId: "e4", timestamp: "2026-12-21T01:00:00.000Z", courseId: "ECE201", sourceKind: "teach_check", nodeId: "n_b", status: "demonstrated", tierEvaluated: 1 }),
+		];
+
+		const states1 = replayEpistemicState(events, [], [], Date.parse("2026-12-25T00:00:00.000Z"));
+		assert.deepEqual(states1.get("n_a")?.activeMisconceptions, []);
+		assert.deepEqual(states1.get("n_b")?.activeMisconceptions, ["dropped_i_squared_term"]);
+
+		events.push(ev({ eventId: "e5", timestamp: "2026-12-22T01:00:00.000Z", courseId: "ECE201", sourceKind: "flashcard", nodeId: "n_b", status: "demonstrated", tierEvaluated: 1 }));
+		const states2 = replayEpistemicState(events, [], [], Date.parse("2026-12-25T00:00:00.000Z"));
+		assert.deepEqual(states2.get("n_b")?.activeMisconceptions, []);
+	});
+
+	it("applies latencyMs fluency damping only for very slow solves and allows section_summary to verify regime without FSRS credit", () => {
+		const baseEvents: EpistemicEvent[] = [
+			ev({ eventId: "f1", timestamp: "2026-12-20T01:00:00.000Z", nodeId: "n_fast", status: "demonstrated", tierEvaluated: 1, latencyMs: 120_000 }),
+			ev({ eventId: "s1", timestamp: "2026-12-20T01:00:00.000Z", nodeId: "n_slow", status: "demonstrated", tierEvaluated: 1, latencyMs: 1_200_000 }),
+			ev({ eventId: "sum1", timestamp: "2026-12-21T01:00:00.000Z", sourceKind: "section_summary", nodeId: "n_slow", status: "demonstrated", tierEvaluated: 2, regimeTag: "isolated_system" }),
+			ev({ eventId: "sum_only", timestamp: "2026-12-21T01:00:00.000Z", sourceKind: "section_summary", nodeId: "n_only_summary", status: "demonstrated", tierEvaluated: 2, regimeTag: "vacuum" }),
+		];
+		const states = replayEpistemicState(baseEvents, [], [], Date.parse("2026-12-25T00:00:00.000Z"));
+		assert.equal(states.get("n_fast")?.fluencyEma, 1);
+		assert.equal(states.get("n_slow")?.fluencyEma, 0.75);
+		assert.equal(states.get("n_slow")?.regimeVerified, true);
+		assert.equal(states.get("n_slow")?.fsrs.reps, 1);
+		assert.equal(states.get("n_only_summary")?.regimeVerified, true);
+		assert.equal(states.get("n_only_summary")?.grounding, "unseen");
+		assert.equal(states.get("n_only_summary")?.fsrs.reps, 0);
+	});
 });

@@ -39,7 +39,7 @@ function seedCurriculum(): void {
       {
         courses: [
           {
-            courseId: "MATH1207",
+            courseId: "MATH201",
             title: "Probability Theory",
             goal: "Reason about conditioning",
             memoryPoolId: "formal_derivation",
@@ -49,7 +49,7 @@ function seedCurriculum(): void {
             targetRetentionBand: [0.8, 0.9],
           },
           {
-            courseId: "EE2303",
+            courseId: "ECE201",
             title: "Signals",
             memoryPoolId: "formal_derivation",
             lifecycle: "active",
@@ -61,7 +61,7 @@ function seedCurriculum(): void {
         chapters: [
           {
             chapterId: "ch_math_1",
-            courseId: "MATH1207",
+            courseId: "MATH201",
             order: 1,
             title: "Conditional Expectation",
             materializationStatus: "skeleton",
@@ -70,7 +70,7 @@ function seedCurriculum(): void {
           },
           {
             chapterId: "ch_ee_1",
-            courseId: "EE2303",
+            courseId: "ECE201",
             order: 1,
             title: "Convolution",
             materializationStatus: "skeleton",
@@ -118,13 +118,13 @@ describe("learning context", () => {
     seedCurriculum();
     const res = await post({
       title: "Study Conditional Expectation",
-      learningContext: { courseId: "MATH1207", chapterId: "ch_math_1" },
+      learningContext: { courseId: "MATH201", chapterId: "ch_math_1" },
     });
     assert.equal(res.status, 200);
     const { id } = (await res.json()) as { id: string };
     const record = stores.chatStore.getChat(id)!;
     assert.deepEqual(record.learningContext, {
-      courseId: "MATH1207",
+      courseId: "MATH201",
       chapterId: "ch_math_1",
       source: "chapter",
       targetNodeIds: [],
@@ -134,7 +134,7 @@ describe("learning context", () => {
       .listChats()
       .find((chat) => chat.id === id)!;
     assert.deepEqual(summary.learningContext, {
-      courseId: "MATH1207",
+      courseId: "MATH201",
       chapterId: "ch_math_1",
       source: "chapter",
       targetNodeIds: [],
@@ -152,12 +152,12 @@ describe("learning context", () => {
     assert.equal(missingCourse.status, 400);
     const missingChapter = await post({
       title: "Ghost",
-      learningContext: { courseId: "MATH1207", chapterId: "ch_missing" },
+      learningContext: { courseId: "MATH201", chapterId: "ch_missing" },
     });
     assert.equal(missingChapter.status, 400);
     const crossCourse = await post({
       title: "Cross",
-      learningContext: { courseId: "MATH1207", chapterId: "ch_ee_1" },
+      learningContext: { courseId: "MATH201", chapterId: "ch_ee_1" },
     });
     assert.equal(crossCourse.status, 400);
     assert.equal(chatCount(), before, "no empty chats were created");
@@ -167,7 +167,7 @@ describe("learning context", () => {
     seedCurriculum();
     const res = await post({
       title: "Study Conditional Expectation",
-      learningContext: { courseId: "MATH1207", chapterId: "ch_math_1" },
+      learningContext: { courseId: "MATH201", chapterId: "ch_math_1" },
     });
     const { id } = (await res.json()) as { id: string };
     const text = graphContextText(id);
@@ -188,12 +188,12 @@ describe("learning context", () => {
 
     const whole = await post({
       title: "Whole course",
-      learningContext: { courseId: "EE2303" },
+      learningContext: { courseId: "ECE201" },
     });
     const wholeId = ((await whole.json()) as { id: string }).id;
     const record = stores.chatStore.getChat(wholeId)!;
     assert.deepEqual(record.learningContext, {
-      courseId: "EE2303",
+      courseId: "ECE201",
       source: "course",
       targetNodeIds: [],
       goal: "学习课程：Signals",
@@ -218,21 +218,21 @@ describe("learning context", () => {
         id: "chat_b",
         updatedAt: "2026-12-02T00:00:00.000Z",
         kind: "teach" as const,
-        learningContext: { courseId: "MATH1207", chapterId: "ch_math_1" },
+        learningContext: { courseId: "MATH201", chapterId: "ch_math_1" },
       },
       {
         ...base,
         id: "chat_a",
         updatedAt: "2026-12-02T00:00:00.000Z",
         kind: "teach" as const,
-        learningContext: { courseId: "MATH1207", chapterId: "ch_math_1" },
+        learningContext: { courseId: "MATH201", chapterId: "ch_math_1" },
       },
       {
         ...base,
         id: "chat_newest",
         updatedAt: "2026-12-03T00:00:00.000Z",
         kind: "teach" as const,
-        learningContext: { courseId: "MATH1207", chapterId: "ch_math_1" },
+        learningContext: { courseId: "MATH201", chapterId: "ch_math_1" },
       },
       {
         ...base,
@@ -240,40 +240,40 @@ describe("learning context", () => {
         updatedAt: "2026-12-04T00:00:00.000Z",
         kind: "teach" as const,
         completedAt: "2026-12-04T00:00:00.000Z",
-        learningContext: { courseId: "MATH1207", chapterId: "ch_math_1" },
+        learningContext: { courseId: "MATH201", chapterId: "ch_math_1" },
       },
       {
         ...base,
         id: "chat_practice",
         updatedAt: "2026-12-05T00:00:00.000Z",
         kind: "practice" as const,
-        learningContext: { courseId: "MATH1207", chapterId: "ch_math_1" },
+        learningContext: { courseId: "MATH201", chapterId: "ch_math_1" },
       },
       {
         ...base,
         id: "chat_other_chapter",
         updatedAt: "2026-12-06T00:00:00.000Z",
         kind: "teach" as const,
-        learningContext: { courseId: "MATH1207", chapterId: "ch_math_2" },
+        learningContext: { courseId: "MATH201", chapterId: "ch_math_2" },
       },
       {
         ...base,
         id: "chat_other_course",
         updatedAt: "2026-12-07T00:00:00.000Z",
         kind: "teach" as const,
-        learningContext: { courseId: "EE2303", chapterId: "ch_math_1" },
+        learningContext: { courseId: "ECE201", chapterId: "ch_math_1" },
       },
     ];
     assert.equal(
-      findResumableSession(chats, "MATH1207", "ch_math_1")?.id,
+      findResumableSession(chats, "MATH201", "ch_math_1")?.id,
       "chat_newest",
     );
     assert.equal(
-      findResumableSession(chats.slice(0, 2), "MATH1207", "ch_math_1")?.id,
+      findResumableSession(chats.slice(0, 2), "MATH201", "ch_math_1")?.id,
       "chat_a",
       "a tie on updatedAt falls back to the lowest id",
     );
-    assert.equal(findResumableSession(chats, "MATH1207", "ch_missing"), null);
-    assert.equal(findResumableSession(chats, "MATH1207", undefined), null);
+    assert.equal(findResumableSession(chats, "MATH201", "ch_missing"), null);
+    assert.equal(findResumableSession(chats, "MATH201", undefined), null);
   });
 });

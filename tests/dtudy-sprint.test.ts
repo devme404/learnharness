@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, it } from "node:test";
-import { CHAPTER_SPRINT_ACTIVITY_PREFIX, decodeActivityReference, learningDateIso, newUserMessage } from "../src/core/index.ts";
+import { CHAPTER_SPRINT_ACTIVITY_PREFIX, appendGraphContextLearningLines, decodeActivityReference, learningDateIso, newUserMessage } from "../src/core/index.ts";
 import type { ScopedGraphNode } from "../src/core/contracts.ts";
 import { stores } from "../src/server/stores.ts";
 import { startChapterSprint } from "../src/server/dtudy-sprint.ts";
@@ -112,4 +112,16 @@ it("shares chapter sprint identity, scopes targets, and accounts each launch onc
 
 	const response = await POST(new Request("http://localhost/api/queue/sprint", { method: "POST", body: JSON.stringify({ ...input, chapterId: "missing" }) }));
 	assert.equal(response.status, 400);
+});
+
+it("appendGraphContextLearningLines injects Chapter Sprint directive for sprint goals", () => {
+	const lines: string[] = [];
+	appendGraphContextLearningLines(lines, {
+		courseTitle: "University Physics II",
+		chapterTitle: "08 · Dielectric Polarization",
+		goal: "整章冲刺：08 · Dielectric Polarization",
+	});
+	const text = lines.join("\n");
+	assert.ok(text.includes("[Chapter Sprint Mode]"));
+	assert.ok(text.includes("graphNodeId"));
 });

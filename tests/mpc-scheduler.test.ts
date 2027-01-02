@@ -580,4 +580,57 @@ describe("MPC Scheduler — supporting nodes", () => {
 		const queue = solveDailyQueue({ nodes, chains: [], nowMs: NOW_MS });
 		assert.equal(queue.items[0]?.actionKind, "new_encode");
 	});
+
+	it("enforces 30% per-chapter deferral cap and protects procedure/strategy nodes over facts", () => {
+		const course: CourseScope = {
+			courseId: "MATH201",
+			termId: "t1",
+			title: "Prob",
+			memoryPoolId: "formal_derivation",
+			lifecycle: "active",
+			prerequisiteCourseIds: [],
+			assessmentProfile: { formats: ["exam"] },
+			targetRetentionBand: [0.8, 0.9],
+		};
+		const nodes: ScopedGraphNode[] = [
+			makeNode("n1", "Proc 1", ["MATH201"], "procedure"),
+			makeNode("n2", "Strat 1", ["MATH201"], "strategy"),
+			makeNode("n3", "Fact 1", ["MATH201"], "fact"),
+			makeNode("n4", "Fact 2", ["MATH201"], "fact"),
+			makeNode("n5", "Fact 3", ["MATH201"], "fact"),
+		];
+		const chapter: NaturalChapter = {
+			chapterId: "ch1",
+			courseId: "MATH201",
+			order: 1,
+			title: "Ch 1",
+			targetDate: "2027-01-05",
+			materializationStatus: "materialized",
+			nodeIds: nodes.map((n) => n.id),
+		};
+		const milestone: Milestone = {
+			milestoneId: "ms1",
+			courseId: "MATH201",
+			title: "Final",
+			kind: "exam",
+			dueDate: "2027-01-06",
+			chapterIds: ["ch1"],
+		};
+
+		const sim = simulateHorizonFeasibility({
+			nodes,
+			chains: [],
+			courses: [course],
+			chapters: [chapter],
+			milestones: [milestone],
+			dailyBudgetMinutes: 2,
+			horizonDays: 14,
+			nowMs: Date.parse("2026-12-29T00:00:00.000Z"),
+		});
+		const deferred = sim.triageProposal?.recommendedDeferrals ?? [];
+		assert.ok(deferred.length <= 1, `Expected <= 1 deferral, got ${deferred.length}`);
+		if (deferred.length === 1) {
+			assert.ok(["n3", "n4", "n5"].includes(deferred[0]!.nodeId));
+		}
+	});
 });

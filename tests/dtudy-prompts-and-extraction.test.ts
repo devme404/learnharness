@@ -427,7 +427,7 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 	async function courseBoundChat(pickedId: string, title: string): Promise<string> {
 		const picked = stores.graphStore.readScopedNodes().find((n) => n.id === pickedId)!;
 		const chat = stores.chatStore.createChat(title, undefined, {
-			courseId: "PHY1262",
+			courseId: "PHYS101",
 			source: "nodes",
 			targetNodeIds: [picked.id],
 			goal: "Study the selected concept",
@@ -464,7 +464,7 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 				id: "n_outline_shm",
 				name: "Simple Harmonic Motion",
 				statement: "A harmonic oscillator's restoring force is proportional to displacement.",
-				courseIds: ["PHY1262"],
+				courseIds: ["PHYS101"],
 			}),
 		);
 		const chatId = await courseBoundChat("n_outline_shm", "SHM teaching");
@@ -493,7 +493,7 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 
 		const created = stores.graphStore.readScopedNodes().find((n) => n.name === "Oscillation Phase");
 		assert.ok(created);
-		assert.deepEqual(created.courseIds, ["PHY1262"]);
+		assert.deepEqual(created.courseIds, ["PHYS101"]);
 		assert.equal(created.nodeRole, "supporting");
 		assert.equal(created.corePolarity, "positive");
 		assert.notEqual(created.corePolarity, created.statement);
@@ -505,7 +505,7 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 				id: "n_shm",
 				name: "Simple Harmonic Motion",
 				statement: "A harmonic oscillator's restoring force is proportional to displacement.",
-				courseIds: ["PHY1262"],
+				courseIds: ["PHYS101"],
 				nodeRole: "concept",
 				corePolarity: "positive",
 				aliases: ["SHM"],
@@ -646,7 +646,7 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 				id: "n_link_merge",
 				name: "Simple Harmonic Motion",
 				statement: "A harmonic oscillator's restoring force is proportional to displacement.",
-				courseIds: ["PHY1262"],
+				courseIds: ["PHYS101"],
 				aliases: ["SHM"],
 			}),
 		);
@@ -712,7 +712,7 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 				"A body oscillates when a restoring force pulls it back toward equilibrium.",
 			),
 		);
-		assert.deepEqual(indexed.courseIds, ["PHY1262"]);
+		assert.deepEqual(indexed.courseIds, ["PHYS101"]);
 	});
 
 	it("uses the persisted course binding for extraction scope instead of inferring from picks", () => {
@@ -729,11 +729,11 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 				id: "n_late_course",
 				name: "Late Course Row",
 				statement: "A later link row binds the course.",
-				courseIds: ["PHY1262"],
+				courseIds: ["PHYS101"],
 			}),
 		);
 		const chat = stores.chatStore.createChat("late course scope", undefined, {
-			courseId: "PHY1262",
+			courseId: "PHYS101",
 			source: "nodes",
 			targetNodeIds: ["n_late_course"],
 		});
@@ -746,7 +746,7 @@ describe("extraction scoping: course-bound sessions and identity-preserving link
 
 		const scope = resolveSessionExtractionScope(stores.chatStore.getChat(chat.id)!, stores.graphStore);
 		assert.equal(scope.isCourseBound, true);
-		assert.deepEqual(scope.courseIds, ["PHY1262"]);
+		assert.deepEqual(scope.courseIds, ["PHYS101"]);
 		assert.equal(scope.blocked, false);
 	});
 });

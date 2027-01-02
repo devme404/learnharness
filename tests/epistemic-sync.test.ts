@@ -468,4 +468,99 @@ describe("Teacher read-only graph tools & sidecar AgentKinds", () => {
 		assert.ok(cdAgent.state.tools.some((t) => t.name === "promote_session_candidates"));
 		assert.ok(feAgent.state.tools.some((t) => t.name === "promote_session_candidates"));
 	});
+
+	it("strips contradictory errorKind on demonstrated, attaches practice latencyMs, and emits non-coding recurring errors", () => {
+		const messages: LhMessage[] = [
+			{
+				id: "m1",
+				role: "assistant",
+				api: "anthropic-messages",
+				provider: "anthropic",
+				model: "m",
+				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				stopReason: "toolUse",
+				timestamp: 1000,
+				content: [{ type: "toolCall", id: "call_prob_1", name: "problem", arguments: { target: ["n_1", "n_2"], mode: "recall", prompt: "Solve" } }],
+			},
+			{
+				id: "m2",
+				role: "toolResult",
+				toolCallId: "call_prob_1",
+				toolName: "problem",
+				content: [{ type: "text", text: "ok" }],
+				details: { kind: "problem" },
+				isError: false,
+				timestamp: 1001,
+			},
+			{
+				id: "m3",
+				role: "assistant",
+				api: "anthropic-messages",
+				provider: "anthropic",
+				model: "m",
+				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				stopReason: "toolUse",
+				timestamp: 2000,
+				content: [
+					{
+						type: "toolCall",
+						id: "call_conclude_1",
+						name: "conclude",
+						arguments: {
+							outcome: "solvedWithHints",
+							missClass: "structural",
+							rung: "R1",
+							nodeAttributions: [
+								{ nodeId: "n_1", status: "demonstrated", errorKind: "structural" },
+								{ nodeId: "n_2", status: "failed", errorKind: "structural", misconceptionTag: "sign_flip_in_potential" },
+							],
+						},
+					},
+				],
+			},
+			{
+				id: "m4",
+				role: "toolResult",
+				toolCallId: "call_conclude_1",
+				toolName: "conclude",
+				content: [{ type: "text", text: "ok" }],
+				details: { ok: true },
+				isError: false,
+				timestamp: 2001,
+			},
+		];
+
+		const result = extractEffectiveChatEpistemicRecords(
+			{ id: "chat_w2", kind: "practice", messages },
+			[],
+			[
+				{ id: "n_1", name: "Gauss Law" },
+				{ id: "n_2", name: "Electric Potential" },
+			],
+			{
+				status: "active",
+				courseId: "PHYS101",
+				targetNodes: [
+					{ id: "n_1", name: "Gauss Law" },
+					{ id: "n_2", name: "Electric Potential" },
+				],
+				allowedNodeIds: new Set(["n_1", "n_2"]),
+				graphWritable: true,
+			} as never,
+			[],
+			[{ problemCallId: "call_prob_1", activeMs: 95_400 }],
+		);
+
+		const e1 = result.events.find((e) => e.nodeId === "n_1");
+		const e2 = result.events.find((e) => e.nodeId === "n_2");
+		assert.ok(e1 && e2);
+		assert.equal(e1.status, "demonstrated");
+		assert.equal(e1.errorKind, undefined);
+		assert.equal(e1.latencyMs, 95_400);
+		assert.equal(e2.status, "failed");
+		assert.equal(e2.latencyMs, 95_400);
+		assert.equal(result.recurringErrors.length, 1);
+		assert.equal(result.recurringErrors[0]?.pattern, "sign_flip_in_potential");
+		assert.equal(result.recurringErrors[0]?.courseId, "PHYS101");
+	});
 });

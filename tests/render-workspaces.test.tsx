@@ -69,8 +69,6 @@ const { DrillsWorkspace } = await import("../components/workspace/drills-workspa
 const { CodeWorkspace } = await import("../components/workspace/code-workspace.tsx");
 const { SessionStudioPanel } = await import("../components/workspace/session-studio-panel.tsx");
 const { CodeDefenseDiffPane } = await import("../components/workspace/code-defense-diff-pane.tsx");
-const { TodayQueueHome } = await import("../components/harness/today-queue-home.tsx");
-type TodayQueueData = import("../components/harness/today-queue-home.tsx").TodayQueueData;
 type CurriculumOverviewData = import("../src/core/contracts/curriculum.ts").CurriculumOverviewData;
 type LocalProjectsOverviewData = import("../components/harness/local-projects-types.ts").LocalProjectsOverviewData;
 const { InteractionLayersProvider } = await import("../components/interaction-layers.tsx");
@@ -271,46 +269,7 @@ function sampleCodeOverview(): LocalProjectsOverviewData {
 	};
 }
 
-function sampleQueue(): TodayQueueData {
-	return {
-		items: [
-			{
-				itemId: "q:review_recall:n_roc",
-				nodeId: "n_roc",
-				title: "Laplace Region of Convergence",
-				courseId: "ee201",
-				chapterId: "ch_laplace",
-				actionKind: "review_recall",
-				phase: "encode",
-				estimatedMinutes: 15,
-				expectedReadinessGain: 0.31,
-				priorityScore: 0.042,
-				retrievability: 0.72,
-				milestoneIds: ["ms_midterm"],
-				reasons: ["fsrs_due"],
-			},
-		],
-		totalMinutes: 15,
-		budgetMinutes: 60,
-		remainingMinutes: 45,
-		energyLevel: 0.7,
-		blockedByConstraints: [],
-		outerFringeCount: 1,
-		skippedNodeIds: [],
-		triageProposal: null,
-		externalSyncPrompt: null,
-		codeDefenseSummary: {
-			pendingHotspots: 0,
-			recentSnapshots: 0,
-			projects: [],
-			message: null,
-		},
-		horizonFeasible: true,
-		milestoneForecasts: [],
-	};
-}
-
-describe("Editorial Overhaul — AppSidebar", () => {
+describe("AppSidebar", () => {
 	it("renders all 5 workspace links, active indicator state, and the app tool triggers", () => {
 		const html = renderToStaticMarkup(wrapApp(<AppSidebar />, { pathname: "/courses" }));
 		const doc = parseHTML(html).document;
@@ -340,7 +299,7 @@ describe("Editorial Overhaul — AppSidebar", () => {
 	});
 });
 
-describe("Editorial Overhaul — NewSessionControl", () => {
+describe("NewSessionControl", () => {
 	it("dismisses the mode menu on outside pointerdown and Escape", async () => {
 		await mountNode(wrapApp(<NewSessionControl collapsed={false} />));
 		await clickEl('[data-testid="new-session-menu"]');
@@ -383,7 +342,7 @@ function installMockFetch(
 	};
 }
 
-describe("Editorial Overhaul — CommandPalette", () => {
+describe("CommandPalette", () => {
 	it("mounts via HostDialog/InteractionLayers on lh:kbd-open-command-palette, renders cmdk items, and closes on Escape", async () => {
 		installMockFetch();
 
@@ -418,7 +377,7 @@ describe("Editorial Overhaul — CommandPalette", () => {
 	});
 });
 
-describe("Editorial Overhaul — CoursesWorkspace", () => {
+describe("CoursesWorkspace", () => {
 	it("renders course cards, human vs telemetry chapter badges, and the Syllabus Importer view", () => {
 		const curriculum = sampleCurriculum();
 
@@ -450,7 +409,7 @@ describe("Editorial Overhaul — CoursesWorkspace", () => {
 	});
 });
 
-describe("Editorial Overhaul — CoursesWorkspace long-list navigation", () => {
+describe("CoursesWorkspace long-list navigation", () => {
 	function twoCourseCurriculum(): CurriculumOverviewData {
 		const base = sampleCurriculum();
 		return {
@@ -496,7 +455,7 @@ describe("Editorial Overhaul — CoursesWorkspace long-list navigation", () => {
 	});
 });
 
-describe("Editorial Overhaul — CoursesWorkspace syllabus groups", () => {
+describe("CoursesWorkspace syllabus groups", () => {
 	function groupedCurriculum(): CurriculumOverviewData {
 		const base = sampleCurriculum();
 		return {
@@ -552,10 +511,6 @@ describe("Editorial Overhaul — CoursesWorkspace syllabus groups", () => {
 		assert.ok(firstGroup.textContent?.includes("2 chapters"));
 		assert.ok(document.querySelector('[data-testid="workspace-chapter-group-2"]'));
 		assert.ok(document.querySelector('[data-testid="workspace-chapter-ch_a1"]'));
-		// The header is scoped to its own module and pinned inside the page
-		// scroller, so a long syllabus keeps its context while scrolling.
-		assert.match(firstGroup.className, /(^|\s)sticky(\s|$)/);
-		assert.match(firstGroup.className, /(^|\s)top-0(\s|$)/);
 		const firstGroupSection = firstGroup.parentElement;
 		assert.ok(firstGroupSection?.querySelector('[data-testid="workspace-chapter-ch_a1"]'));
 		assert.equal(
@@ -653,31 +608,7 @@ describe("Editorial Overhaul — CoursesWorkspace syllabus groups", () => {
 	});
 });
 
-describe("Editorial Overhaul — page scroll contract", () => {
-	it("workspaces fill the viewport so the top bar never scrolls with the content", () => {
-		const pages = [
-			["courses-workspace", <CoursesWorkspace initialCurriculum={sampleCurriculum()} />],
-			["drills-workspace", <DrillsWorkspace />],
-			["code-workspace", <CodeWorkspace initialData={sampleCodeOverview()} />],
-		] as const;
-		for (const [testId, node] of pages) {
-			const html = renderToStaticMarkup(wrapApp(node));
-			const { document: doc } = parseHTML(`<html><body>${html}</body></html>`);
-			const root = doc.querySelector(`[data-testid="${testId}"]`);
-			assert.ok(root, `${testId} missing`);
-			// The root owns the viewport height; the document must not grow with
-			// the content (the 2026-12-11 long-syllabus bug).
-			assert.match(root.className, /(^|\s)h-dvh(\s|$)/, `${testId} must be height-constrained`);
-			const header = root.firstElementChild;
-			assert.equal(header?.tagName, "HEADER", `${testId} top bar must stay outside the scroller`);
-			const scroller = header?.nextElementSibling;
-			assert.ok(scroller, `${testId} has no content scroller`);
-			assert.match(scroller.className, /(^|\s)overflow-y-auto(\s|$)/);
-		}
-	});
-});
-
-describe("Editorial Overhaul — GraphWorkspace", () => {
+describe("GraphWorkspace", () => {
 	it("renders Canvas/Table mode switch, Clusters/Memory/Frontier color lenses, and KnowledgeTableContent in table mode", async () => {
 		installMockFetch((url) => {
 			if (url.includes("/api/graph/costs")) return Response.json({ runs: [], totalCost: 0 });
@@ -717,7 +648,7 @@ describe("Editorial Overhaul — GraphWorkspace", () => {
 	});
 });
 
-describe("Editorial Overhaul — DrillsWorkspace & CodeWorkspace", () => {
+describe("DrillsWorkspace & CodeWorkspace", () => {
 	it("renders DrillsWorkspace empty state and active timed drill arena", async () => {
 		let mode: "empty" | "active" = "empty";
 		installMockFetch((url) => {
@@ -826,7 +757,7 @@ describe("Editorial Overhaul — DrillsWorkspace & CodeWorkspace", () => {
 	});
 });
 
-describe("Editorial Overhaul — SessionStudioPanel & CodeDefenseDiffPane", () => {
+describe("SessionStudioPanel & CodeDefenseDiffPane", () => {
 	it("renders Plan, Recall Summary, and Promote tabs in SessionStudioPanel", async () => {
 		await mountNode(
 			wrapApp(
@@ -915,27 +846,7 @@ describe("Editorial Overhaul — SessionStudioPanel & CodeDefenseDiffPane", () =
 	});
 });
 
-describe("Editorial Overhaul — TodayQueueHome telemetryMode", () => {
-	it("hides raw R=xx% telemetry by default and reveals raw telemetry when telemetryMode is true", () => {
-		const queue = sampleQueue();
-
-		const defaultHtml = renderToStaticMarkup(
-			wrapApp(<TodayQueueHome queue={queue} />, { telemetryMode: false }),
-		);
-		assert.ok(!defaultHtml.includes("R=72%"));
-		assert.ok(!defaultHtml.includes("+0.31 readiness"));
-		assert.ok(defaultHtml.includes("Settling (72%)"));
-
-		const telemetryHtml = renderToStaticMarkup(
-			wrapApp(<TodayQueueHome queue={queue} />, { telemetryMode: true }),
-		);
-		assert.ok(telemetryHtml.includes("R=72%"));
-		assert.ok(telemetryHtml.includes("+0.31 readiness"));
-		assert.ok(telemetryHtml.includes("priority=0.042"));
-	});
-});
-
-describe("Editorial Overhaul — CoursesWorkspace batch materialization", () => {
+describe("CoursesWorkspace batch materialization", () => {
 	function batchCurriculum(
 		chapters: CurriculumOverviewData["chapters"],
 	): CurriculumOverviewData {

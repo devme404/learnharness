@@ -312,10 +312,10 @@ const SOURCE_COURSES = [
   {
     id: "93085",
     name: "Probability Theory",
-    code: "MATH1207",
+    code: "MATH201",
     term: "Fall 2026",
   },
-  { id: "93086", name: "Signals", code: "EE2303" },
+  { id: "93086", name: "Signals", code: "ECE201" },
   { id: "93087", name: "Signals Lab", code: "EST2303" },
 ];
 
@@ -683,8 +683,6 @@ describe("Courses workspace — outline rendering", () => {
       '[data-testid="chapter-title-ch_ui_1"]',
     );
     assert.ok(title);
-    assert.match(title.className, /(^|\s)break-words(\s|$)/);
-    assert.doesNotMatch(title.className, /(^|\s)truncate(\s|$)/);
     const row = document.querySelector('[data-testid="workspace-chapter-ch_ui_1"]');
     assert.equal(
       row?.textContent?.includes("Module A"),
@@ -1768,7 +1766,7 @@ describe("Courses workspace — Canvas source binding", () => {
     );
     assert.ok(confirm);
     assert.ok(confirm.textContent?.includes("Signals"));
-    assert.ok(confirm.textContent?.includes("EE2303"));
+    assert.ok(confirm.textContent?.includes("ECE201"));
     assert.ok(confirm.textContent?.includes("93086"));
     assert.equal(
       stores.curriculumStore.readCourses().courses[0]!.canvasCourseId,

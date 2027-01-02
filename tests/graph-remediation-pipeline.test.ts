@@ -562,6 +562,65 @@ describe("night consolidation discovery, prompt, and parser", () => {
 		assert.ok(refines.sharedTerms.includes("flux"));
 	});
 
+	it("drops unrelated same-polarity cross-course explosion and ranks vector matches first", () => {
+		const a = makeScopedNode("n_phys_vec", {
+			name: "Gauss Law for Magnetism",
+			courseIds: ["PHYS101"],
+			statement: "Closed surface magnetic flux is zero.",
+		});
+		const b = makeScopedNode("n_math_vec", {
+			name: "Hypothesis Test Errors and Power",
+			courseIds: ["MATH201"],
+			statement: "Defined test with positive rule.",
+		});
+		const c = makeScopedNode("n_ee_vec", {
+			name: "Solenoidal Field Definition",
+			courseIds: ["ECE201"],
+			statement: "Zero closed-surface flux field.",
+		});
+		const vectors: Record<string, Float32Array> = {
+			n_phys_vec: new Float32Array([1, 0, 0]),
+			n_ee_vec: new Float32Array([0.95, 0.31, 0]),
+			n_math_vec: new Float32Array([0, 0, 1]),
+		};
+		const candidates = discoverCrossCourseCandidates([a, b, c], [], vectors);
+		assert.equal(
+			candidates.some(
+				(cand) =>
+					(cand.fromNodeId === "n_phys_vec" && cand.toNodeId === "n_math_vec") ||
+					(cand.fromNodeId === "n_math_vec" && cand.toNodeId === "n_phys_vec"),
+			),
+			false,
+		);
+		assert.ok(candidates.length >= 1);
+		assert.deepEqual(
+			[candidates[0]!.fromNodeId, candidates[0]!.toNodeId].sort(),
+			["n_ee_vec", "n_phys_vec"],
+		);
+	});
+
+	it("detects high-cosine within-course supporting->concept duplicates", () => {
+		const concept = makeScopedNode("n_concept_vec", {
+			name: "Charged Disk Field",
+			courseIds: ["PHYS101"],
+			nodeRole: "concept",
+		});
+		const supporting = makeScopedNode("n_support_vec", {
+			name: "Axial Disk Limits",
+			courseIds: ["PHYS101"],
+			nodeRole: "supporting",
+		});
+		const vectors: Record<string, Float32Array> = {
+			n_concept_vec: new Float32Array([1, 0, 0]),
+			n_support_vec: new Float32Array([0.92, 0.39, 0]),
+		};
+		const dups = discoverWithinCourseDuplicateCandidates([concept, supporting], vectors);
+		assert.equal(dups.length, 1);
+		assert.equal(dups[0]!.nodeAId, "n_support_vec");
+		assert.equal(dups[0]!.nodeBId, "n_concept_vec");
+		assert.ok(dups[0]!.score >= 0.9);
+	});
+
 	it("bounds consolidation prompt sections and parses valid/fenced/malformed outputs safely", () => {
 		const activeNodes = Array.from({ length: 40 }, (_, i) =>
 			makeScopedNode(`n_${i}`, { courseIds: [i % 2 === 0 ? "phys101" : "ee201"] }),

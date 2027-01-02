@@ -416,3 +416,76 @@ describe("SidecarPromoteCard and Chat wiring — SSR and error handling", () => 
 		);
 	});
 });
+
+describe("ReadingSummaryForm — evaluation display", () => {
+	it("renders LLM Evaluation badge, coveredPoints, missedPoints, and followUpPrompt", async () => {
+		globalThis.fetch = async (input, init) => {
+			if (String(input) === "/api/reading/summarize" && init?.method === "POST") {
+				return Response.json({
+					ok: true,
+					recordedEvents: 1,
+					nodeIds: ["n_conv"],
+					summaryLength: 68,
+					recordedAt: "2026-12-08T00:00:00.000Z",
+					evaluation: {
+						mode: "llm",
+						coveredPoints: ["Convolution commutes with LTI impulse response"],
+						missedPoints: ["BIBO stability requires absolute integrability"],
+						followUpPrompt: "When is an LTI system BIBO stable in terms of h(t)?",
+					},
+				});
+			}
+			return Response.json({});
+		};
+
+		await mountNode(<ReadingSummaryForm defaultNodeIds={["n_conv"]} defaultCourseId="ee201" />);
+		await act(async () => {
+			setFieldValue(
+				'[data-testid="reading-summary-input"]',
+				"An LTI system output equals the convolution of input with impulse response.",
+			);
+		});
+		await act(async () => {
+			document.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+		});
+
+		assert.ok(document.querySelector('[data-testid="reading-summary-evaluation"]')?.textContent?.includes("LLM Evaluation"));
+		assert.ok(document.querySelector('[data-testid="reading-summary-covered-points"]')?.textContent?.includes("Convolution commutes with LTI impulse response"));
+		assert.ok(document.querySelector('[data-testid="reading-summary-missed-points"]')?.textContent?.includes("BIBO stability requires absolute integrability"));
+		assert.ok(document.querySelector('[data-testid="reading-summary-followup-prompt"]')?.textContent?.includes("When is an LTI system BIBO stable in terms of h(t)?"));
+	});
+
+	it("renders Deterministic Check badge and omits empty sections cleanly", async () => {
+		globalThis.fetch = async (input, init) => {
+			if (String(input) === "/api/reading/summarize" && init?.method === "POST") {
+				return Response.json({
+					ok: true,
+					recordedEvents: 1,
+					nodeIds: ["n_1"],
+					summaryLength: 30,
+					recordedAt: "2026-12-08T00:00:00.000Z",
+					evaluation: {
+						mode: "deterministic",
+						coveredPoints: ["total order"],
+						missedPoints: [],
+						followUpPrompt: null,
+					},
+				});
+			}
+			return Response.json({});
+		};
+
+		await mountNode(<ReadingSummaryForm defaultNodeIds={["n_1"]} />);
+		await act(async () => {
+			setFieldValue('[data-testid="reading-summary-input"]', "Total order breaks circular wait.");
+		});
+		await act(async () => {
+			document.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+		});
+
+		assert.ok(document.querySelector('[data-testid="reading-summary-evaluation"]')?.textContent?.includes("Deterministic Check"));
+		assert.ok(document.querySelector('[data-testid="reading-summary-covered-points"]'));
+		assert.equal(document.querySelector('[data-testid="reading-summary-missed-points"]'), null);
+		assert.equal(document.querySelector('[data-testid="reading-summary-followup-prompt"]'), null);
+	});
+});

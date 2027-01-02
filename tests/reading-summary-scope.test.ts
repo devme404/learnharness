@@ -25,6 +25,9 @@ const {
 } = await import("../src/server/queue-service.ts");
 const readingRoute = await import("../app/api/reading/summarize/route.ts");
 const chatRoute = await import("../app/api/chats/route.ts");
+const { evaluateSectionReadingSummary } = await import(
+	"../src/agent/consolidation/reading-summary.ts"
+);
 
 after(async () => {
 	await stores.derivedIndex.close();
@@ -588,5 +591,131 @@ describe("F1 reading-summary ownership and target validation", () => {
 		}
 		assert.deepEqual(readingEventIds(), beforeRevoked);
 		assert.deepEqual(seen, []);
+	});
+
+	it("supports bilingual CJK deterministic fallback without fabricating English regime_bypassed", async () => {
+		const zhResult = await evaluateSectionReadingSummary({
+			sectionTitle: "Electrostatics",
+			learnerSummary: "高斯定理说明封闭曲面的电通量正比于内部净电荷。",
+			chapterPropositions: [
+				{
+					nodeId: "n_gauss",
+					name: "Gauss's Law",
+					statement: "The electric flux through a closed surface equals enclosed charge divided by epsilon zero.",
+					regime: ["electrostatics in vacuum"],
+					surfaceTerms: [{ term: "高斯定理", lang: "zh", courseId: "PHYS101" }],
+				},
+			],
+			nowIso: "2026-12-29T08:00:00.000Z",
+		});
+		assert.deepEqual(zhResult.coveredNodeIds, ["n_gauss"]);
+		assert.equal(zhResult.suggestedEvents[0]?.status, "demonstrated");
+
+		const llmResult = await evaluateSectionReadingSummary({
+			sectionTitle: "Electrostatics",
+			learnerSummary: "Summary",
+			chapterPropositions: [
+				{ nodeId: "n_gauss", name: "Gauss's Law", statement: "Flux law", regime: ["vacuum"] },
+			],
+			evaluateFn: () => ({
+				coveredNodeIds: ["n_gauss"],
+				omittedPremises: [{ nodeId: "n_gauss", reason: "Minor phrasing note" }],
+			}),
+			nowIso: "2026-12-29T08:00:00.000Z",
+		});
+		assert.equal(llmResult.suggestedEvents[0]?.status, "demonstrated");
+		assert.equal(llmResult.suggestedEvents[0]?.regimeTag, "vacuum");
+	});
+
+	it("POST /api/reading/summarize returns deterministic evaluation, maps missed claims, and supports LLM evaluator", async () => {
+		stores.graphStore.appendScopedNode({
+			id: "n_kvl_w6",
+			canonicalKey: "kirchhoff_voltage_law",
+			name: "Kirchhoff Voltage Law",
+			statement: "Sum of potential differences around any closed loop equals zero.",
+			courseIds: ["course_a"],
+			nodeRole: "concept",
+			bearer: { kind: "physical_device", entity: "circuit" },
+			regime: ["lumped_element"],
+			corePolarity: "conservation",
+			kliType: "principle",
+			repTags: ["symbolic"],
+			surfaceTerms: [{ term: "Kirchhoff Voltage Law", lang: "en" }],
+			aliases: ["KVL"],
+			provenance: [],
+			createdAt: "2026-12-08T00:00:00.000Z",
+		});
+
+		const coveredRes = await readingRoute.POST(
+			new Request("http://localhost/api/reading/summarize", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					nodeId: "n_kvl_w6",
+					courseId: "course_a",
+					summaryText: "Kirchhoff Voltage Law says the sum of potential differences around a closed loop equals zero.",
+					keyPoints: ["lumped element"],
+					skipLlmEvaluation: true,
+				}),
+			}),
+		);
+		assert.equal(coveredRes.status, 200);
+		const coveredBody = (await coveredRes.json()) as {
+			ok: boolean;
+			recordedEvents: number;
+			evaluation: { mode: "llm" | "deterministic"; coveredPoints: string[]; missedPoints: string[]; followUpPrompt: string | null };
+		};
+		assert.equal(coveredBody.ok, true);
+		assert.equal(coveredBody.recordedEvents, 1);
+		assert.equal(coveredBody.evaluation.mode, "deterministic");
+		assert.deepEqual(coveredBody.evaluation.coveredPoints, ["Kirchhoff Voltage Law"]);
+		assert.deepEqual(coveredBody.evaluation.missedPoints, []);
+		assert.equal(coveredBody.evaluation.followUpPrompt, null);
+
+		const missedRes = await readingRoute.POST(
+			new Request("http://localhost/api/reading/summarize", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					nodeId: "n_kvl_w6",
+					courseId: "course_a",
+					summaryText: "We studied resistors and capacitors in series.",
+				}),
+			}),
+		);
+		assert.equal(missedRes.status, 200);
+		const missedBody = (await missedRes.json()) as {
+			ok: boolean;
+			recordedEvents: number;
+			evaluation: { mode: "llm" | "deterministic"; coveredPoints: string[]; missedPoints: string[]; followUpPrompt: string | null };
+		};
+		assert.equal(missedBody.evaluation.mode, "deterministic");
+		assert.deepEqual(missedBody.evaluation.coveredPoints, []);
+		assert.ok(missedBody.evaluation.missedPoints.length >= 1);
+		assert.ok(typeof missedBody.evaluation.followUpPrompt === "string");
+
+		const kvlEvents = stores.epistemicStore.readEvents().filter((ev) => ev.nodeId === "n_kvl_w6");
+		assert.equal(kvlEvents.length, 2);
+		assert.equal(kvlEvents[0]?.status, "demonstrated");
+		assert.equal(kvlEvents[1]?.status, "failed");
+
+		const llmResult = await submitSectionReadingSummary(
+			{
+				nodeId: "n_kvl_w6",
+				courseId: "course_a",
+				summaryText: "KVL loop sum is zero under lumped element assumption.",
+				nowIso: "2026-12-08T01:00:00.000Z",
+			},
+			{
+				evaluateReadingSummaryFn: () => ({
+					coveredNodeIds: ["n_kvl_w6"],
+					uncertainNodes: [{ nodeId: "n_kvl_w6", reason: "Check high-frequency failure boundary.", suggestedAction: "Explain when lumped element breaks down." }],
+				}),
+			},
+		);
+		assert.equal(llmResult.evaluation.mode, "llm");
+		assert.equal(llmResult.evaluation.followUpPrompt, "Explain when lumped element breaks down.");
+		const latestEvent = stores.epistemicStore.readEvents().filter((ev) => ev.nodeId === "n_kvl_w6").at(-1);
+		assert.equal(latestEvent?.status, "slipped");
 	});
 });

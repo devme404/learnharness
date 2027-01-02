@@ -413,7 +413,7 @@ describe("FinishSessionDialog — streamlined one-step finish", () => {
 			reasons: [],
 		};
 		const autoCompletedChapter = {
-			courseId: "MATH1207",
+			courseId: "MATH201",
 			chapterId: "ch_1",
 			chapterTitle: "Conditioning",
 			nextChapterId: "ch_2",
@@ -444,7 +444,7 @@ describe("FinishSessionDialog — streamlined one-step finish", () => {
 				kind="teach"
 				targetNodes={[{ id: "n1", name: "Conditioning" }]}
 				sidecarCandidateCount={0}
-				learningContext={{ courseId: "MATH1207", chapterId: "ch_1" }}
+				learningContext={{ courseId: "MATH201", chapterId: "ch_1" }}
 				onCompleted={(result) => {
 					completed = result as unknown as Record<string, unknown>;
 				}}
@@ -518,7 +518,7 @@ describe("FinishSessionDialog — streamlined one-step finish", () => {
 				kind="teach"
 				targetNodes={[{ id: "n1", name: "Conditioning" }]}
 				sidecarCandidateCount={0}
-				learningContext={{ courseId: "MATH1207", chapterId: "ch_1" }}
+				learningContext={{ courseId: "MATH201", chapterId: "ch_1" }}
 				onCompleted={() => {}}
 			/>,
 		);
@@ -667,7 +667,7 @@ describe("DtudyCompletedSessionBanner — auto-completion and progress", () => {
 					settledNodeIds: ["n1"],
 					extractionStarted: false,
 					autoCompletedChapter: {
-						courseId: "MATH1207",
+						courseId: "MATH201",
 						chapterId: "ch_1",
 						chapterTitle: "Conditioning",
 						nextChapterId: "ch_2",
@@ -698,7 +698,7 @@ describe("DtudyCompletedSessionBanner — auto-completion and progress", () => {
 			assert.deepEqual(posts, [
 				{
 					action: "completeChapter",
-					courseId: "MATH1207",
+					courseId: "MATH201",
 					chapterId: "ch_1",
 					completed: false,
 				},
@@ -722,7 +722,7 @@ describe("DtudyCompletedSessionBanner — auto-completion and progress", () => {
 					settledNodeIds: [],
 					extractionStarted: false,
 					autoCompletedChapter: {
-						courseId: "MATH1207",
+						courseId: "MATH201",
 						chapterId: "ch_2",
 						chapterTitle: "Expectation",
 						nextChapterId: null,

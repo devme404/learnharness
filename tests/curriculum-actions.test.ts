@@ -159,7 +159,7 @@ describe("createTerm / createCourse", () => {
 				error instanceof CurriculumActionError && error.code === "canvas_course_conflict",
 		);
 		await assert.rejects(
-			act({ action: "createCourse", title: "Bad canvas", canvasCourseId: "MATH1207" }),
+			act({ action: "createCourse", title: "Bad canvas", canvasCourseId: "MATH201" }),
 			(error: unknown) =>
 				error instanceof CurriculumActionError && error.code === "invalid_canvas_course_id",
 		);

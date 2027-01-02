@@ -28,6 +28,10 @@ const { clearExplicitBudget, writeExplicitBudget } =
   await import("../src/server/daily-budget.ts");
 const { updatePracticeTimingStore } =
   await import("../src/store/practice-timing.ts");
+const { createInitialDerivedNodeState: makeBaseDerivedState } =
+  await import("../src/core/epistemic/replay.ts");
+const { solveDailyQueue: solveQueuePure } =
+  await import("../src/core/scheduler/daily-queue.ts");
 const { startQueueActivity } =
   await import("../src/server/learning-activity.ts");
 const {
@@ -1513,5 +1517,90 @@ describe("completed-probe same-day release for ordinary teaching", () => {
           !item.reasons.includes("targeted_teaching"),
       ),
     );
+  });
+});
+
+describe("explicit extra new excludes targeted reteaching", () => {
+  function solveExtra(preference: "new" | "repair" | "auto", withGenuine: boolean) {
+    const mkNode = (id: string) => ({
+      id,
+      canonicalKey: id,
+      name: id,
+      statement: `Proposition ${id}`,
+      courseIds: ["c1"],
+      nodeRole: "concept" as const,
+      bearer: { kind: "abstract_formal" as const, entity: "test_entity" },
+      regime: ["standard"],
+      corePolarity: "positive",
+      kliType: "principle" as const,
+      repTags: ["symbolic" as const],
+      surfaceTerms: [{ term: id, lang: "en" }],
+      aliases: [],
+      provenance: [],
+      createdAt: "2031-04-01T00:00:00.000Z",
+    });
+    const nodes = [mkNode("a_gap"), ...(withGenuine ? [mkNode("b_genuine")] : [])];
+    const base = makeBaseDerivedState("a_gap");
+    const states = new Map([
+      ["a_gap", { ...base, grounding: "externally_covered" as const, tier: 0 as const, regimeVerified: false, schedulingPolicy: "active" as const, fsrs: { ...base.fsrs, reps: 0 } }],
+    ]);
+    return solveQueuePure({
+      nodes,
+      chains: [],
+      states,
+      courses: [{
+        courseId: "c1",
+        termId: "t1",
+        title: "Signals",
+        memoryPoolId: "formal_derivation",
+        lifecycle: "active",
+        prerequisiteCourseIds: [],
+        assessmentProfile: { formats: ["exam"] },
+        targetRetentionBand: [0.82, 0.92],
+        dailyWeight: 1,
+      }],
+      chapters: [{
+        chapterId: "ch1",
+        courseId: "c1",
+        order: 1,
+        title: "Fourier",
+        materializationStatus: "materialized",
+        nodeIds: nodes.map((n) => n.id),
+        estimatedMinutes: nodes.length * 25,
+      }],
+      teachingGapNodeIdsByCourse: { c1: ["a_gap"] },
+      budgetMinutes: 50,
+      extraPlan: { minutes: 30, courseId: "c1", preference },
+      nowMs: Date.parse("2031-04-10T04:00:00.000Z"),
+    });
+  }
+
+  it("selects genuine new teaching for new while repair can still select targeted teaching", () => {
+    const fresh = solveExtra("new", true);
+    const freshExtra = fresh.items.filter((item) => item.reasons.includes("extra_plan"));
+    assert.equal(freshExtra.length, 1);
+    assert.equal(freshExtra[0]!.nodeId, "b_genuine");
+    assert.ok(freshExtra[0]!.reasons.includes("extra_new_teaching"));
+    assert.ok(!freshExtra[0]!.reasons.includes("targeted_teaching"));
+    assert.ok(!fresh.items.some((item) => item.nodeId === "a_gap" && item.reasons.includes("extra_plan")));
+
+    const repair = solveExtra("repair", true);
+    const repairExtra = repair.items.filter((item) => item.reasons.includes("extra_plan"));
+    assert.equal(repairExtra.length, 1);
+    assert.equal(repairExtra[0]!.nodeId, "a_gap");
+    assert.ok(repairExtra[0]!.reasons.includes("targeted_teaching"));
+    assert.ok(repairExtra[0]!.reasons.includes("extra_repair_teaching"));
+  });
+
+  it("leaves new with no extra when only targeted reteaching remains, while auto still selects it", () => {
+    const freshOnlyTargeted = solveExtra("new", false);
+    assert.ok(!freshOnlyTargeted.items.some((item) => item.reasons.includes("extra_plan")));
+
+    const auto = solveExtra("auto", false);
+    const autoExtra = auto.items.filter((item) => item.reasons.includes("extra_plan"));
+    assert.equal(autoExtra.length, 1);
+    assert.equal(autoExtra[0]!.nodeId, "a_gap");
+    assert.ok(autoExtra[0]!.reasons.includes("targeted_teaching"));
+    assert.ok(autoExtra[0]!.reasons.includes("extra_auto_teaching"));
   });
 });

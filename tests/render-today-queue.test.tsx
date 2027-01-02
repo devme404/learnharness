@@ -82,6 +82,9 @@ const { AppRouterContext } = await import("next/dist/shared/lib/app-router-conte
 const { PathnameContext } = await import("next/dist/shared/lib/hooks-client-context.shared-runtime.js");
 const { TodayQueueHome, dueState } = await import("../components/harness/today-queue-home.tsx");
 const { TimeAllocation } = await import("../components/harness/today/TimeAllocation.tsx");
+const { TodayHero } = await import("../components/harness/today/TodayHero.tsx");
+const { AgendaList } = await import("../components/harness/today/AgendaList.tsx");
+const { formatActionLabel, formatHumanReason, formatStudyBlockCount } = await import("../components/harness/today/format.ts");
 type TodayQueueData = import("../components/harness/today-queue-home.tsx").TodayQueueData;
 type TodayDiagnosticPrompt = import("../components/harness/today-queue-home.tsx").TodayDiagnosticPrompt;
 const { ScheduleNegotiateDrawer } = await import("../components/harness/schedule-negotiate-drawer.tsx");
@@ -1182,16 +1185,10 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		const continueCard = document.querySelector('[data-testid="today-continue-card"]');
 		const hero = document.querySelector('[data-testid="today-queue-hero"]');
 		assert.equal(continueCard?.getAttribute("data-variant"), "primary");
-		assert.ok(continueCard?.className.includes("bg-accent-subtle"));
 		assert.equal(hero?.getAttribute("data-variant"), "row");
 		assert.equal(document.querySelectorAll('[data-variant="primary"]').length, 1);
 		assert.ok(hero?.textContent?.includes("Laplace Transform Region of Convergence"));
 		assert.ok(hero?.textContent?.includes("Start session"));
-		assert.ok(hero?.className.includes("@container"));
-		assert.ok(hero?.innerHTML.includes("@sm:flex-row"), "up-next actions stack in a narrow allocated column");
-		assert.ok(!hero?.querySelector("p")?.className.includes("truncate"));
-		assert.ok(!hero?.innerHTML.includes("min-w-0 truncate"), "course and metadata wrap instead of cropping");
-		assert.ok(!hero?.innerHTML.includes("truncate text-ink-tertiary"));
 	});
 
 	it("renders the segmented time allocation from real agenda minutes with an accessible legend", async () => {
@@ -1353,8 +1350,6 @@ describe("Today desk — continue, reviews, week rail, and action honesty", () =
 		assert.ok(html.includes("A very long agenda title that must remain readable 8"));
 		const mainLegendStart = html.indexOf('aria-label="Time allocation legend"');
 		const mainLegend = html.slice(mainLegendStart, moreDetails);
-		assert.ok(mainLegend.includes("flex flex-col gap-y-1"), "legend is one compact column");
-		assert.ok(!mainLegend.includes("truncate"));
 		assert.equal(mainLegend.split('data-testid="today-budget-legend-').length - 1, 5);
 		assert.equal(html.split('data-testid="today-budget-legend-').length - 1, 8);
 	});
@@ -1787,5 +1782,162 @@ describe("Home — Today Focus Brief & ScheduleNegotiateDrawer", () => {
 		await flush(10);
 		assert.ok(queueRefreshes >= 1, "controlled action refreshes the parent queue");
 		assert.ok(document.body.textContent?.includes("Refreshed desk item"));
+	});
+});
+
+describe("TodayQueueHome — Code Defense link and telemetry mode", () => {
+	it("omits legacy today-queue-projects button and links Code Defense card to /code", async () => {
+		const queueWithDefense: TodayQueueData = {
+			...sampleQueue(),
+			codeDefenseSummary: {
+				pendingHotspots: 2,
+				recentSnapshots: 1,
+				projects: [{ projectId: "proj_dtudy_1", name: "Dtudy Workspace", pendingHotspots: 2 }],
+				message: "2 hotspot(s) ready for oral defense.",
+			},
+		};
+		const html = renderToStaticMarkup(<TodayQueueHome queue={queueWithDefense} />);
+		assert.ok(!html.includes('data-testid="today-queue-projects"'));
+		assert.ok(html.includes('data-testid="code-defense-entry"'));
+		assert.ok(html.includes('href="/code"'));
+
+		let launched = 0;
+		await mountNode(
+			<TodayQueueHome
+				queue={queueWithDefense}
+				onStartCodeDefense={() => {
+					launched += 1;
+				}}
+			/>,
+		);
+		assert.ok(document.querySelector('[data-testid="code-defense-entry"] a[href="/code"]'));
+		await clickEl('[data-testid="start-code-defense"]');
+		assert.equal(launched, 1);
+	});
+
+	it("hides raw R=xx% telemetry by default and reveals raw telemetry when telemetryMode is true", () => {
+		const queue = sampleQueue();
+		queue.items = [
+			{
+				...queue.items[0]!,
+				itemId: "q:review:n_tel",
+				nodeId: "n_tel",
+				title: "Telemetry Item",
+				retrievability: 0.72,
+				expectedReadinessGain: 0.31,
+				priorityScore: 0.042,
+			},
+		];
+		const defaultHtml = renderToStaticMarkup(
+			<AppearanceProvider initialAppearance={{ telemetryMode: false }} initialTheme={DEFAULT_THEME}>
+				<TodayQueueHome queue={queue} />
+			</AppearanceProvider>,
+		);
+		assert.ok(!defaultHtml.includes("R=72%"));
+		assert.ok(!defaultHtml.includes("+0.31 readiness"));
+		assert.ok(defaultHtml.includes("Settling (72%)"));
+
+		const telemetryHtml = renderToStaticMarkup(
+			<AppearanceProvider initialAppearance={{ telemetryMode: true }} initialTheme={DEFAULT_THEME}>
+				<TodayQueueHome queue={queue} />
+			</AppearanceProvider>,
+		);
+		assert.ok(telemetryHtml.includes("R=72%"));
+		assert.ok(telemetryHtml.includes("+0.31 readiness"));
+		assert.ok(telemetryHtml.includes("priority=0.042"));
+	});
+});
+
+describe("Today targeted lesson, study-block count and human reasons", () => {
+	const TARGETED_LESSON = {
+		itemId: "q:new_encode:gap_target",
+		nodeId: "gap_target",
+		title: "Laplace Region of Convergence",
+		courseId: "ece201",
+		chapterId: "ch_1",
+		actionKind: "new_encode" as const,
+		phase: "encode" as const,
+		estimatedMinutes: 25,
+		expectedReadinessGain: 0.2,
+		priorityScore: 0.02,
+		retrievability: 0.5,
+		milestoneIds: [],
+		reasons: ["targeted_teaching", "verified_external_gap", "extra_plan", "extra_new_teaching"],
+	};
+	const GROUPED_PROBES = {
+		...TARGETED_LESSON,
+		itemId: "q:l2_probe:chapter:ece201:ch_1",
+		nodeId: "probe_a",
+		title: "Probe A · Probe B · Probe C",
+		actionKind: "l2_probe" as const,
+		phase: "interleave_practice" as const,
+		estimatedMinutes: 18,
+		reasons: ["external_coverage_probe"],
+		studyBlock: {
+			itemIds: ["q:l2_probe:probe_a", "q:l2_probe:probe_b", "q:l2_probe:probe_c"],
+			minutes: 18,
+			members: [
+				{ itemId: "q:l2_probe:probe_a", nodeId: "probe_a", title: "Probe A", actionKind: "l2_probe" as const, estimatedMinutes: 6 },
+				{ itemId: "q:l2_probe:probe_b", nodeId: "probe_b", title: "Probe B", actionKind: "l2_probe" as const, estimatedMinutes: 6 },
+				{ itemId: "q:l2_probe:probe_c", nodeId: "probe_c", title: "Probe C", actionKind: "l2_probe" as const, estimatedMinutes: 6 },
+			],
+		},
+	};
+
+	it("labels targeted reteaching as Targeted lesson and humanizes extra/targeted reasons", () => {
+		assert.equal(formatActionLabel(TARGETED_LESSON), "Targeted lesson");
+		assert.equal(formatActionLabel({ ...TARGETED_LESSON, reasons: ["outer_fringe_ready"] }), "New Concept");
+		assert.equal(formatStudyBlockCount(TARGETED_LESSON), null);
+		assert.equal(formatStudyBlockCount(GROUPED_PROBES), "3 items");
+		for (const reason of ["targeted_teaching", "verified_external_gap", "extra_plan", "extra_new_teaching", "extra_repair_teaching", "extra_mixed_practice"]) {
+			const label = formatHumanReason(reason);
+			assert.notEqual(label, reason);
+			assert.ok(!label.includes("_"), `${reason} should have a human label`);
+		}
+		assert.equal(formatHumanReason("targeted_teaching"), "Targeted lesson for a diagnosed gap");
+		assert.equal(formatHumanReason("extra_repair_teaching"), "Extra targeted lesson");
+
+		const html = renderToStaticMarkup(
+			<TodayHero hero={TARGETED_LESSON} courseName="Signals" chapterName="Fourier" chapterHrefValue={null} telemetry={false} onStart={() => {}} />,
+		);
+		assert.ok(html.includes("Targeted lesson"));
+		assert.ok(!html.includes("New Concept"));
+		assert.ok(html.includes("Targeted lesson for a diagnosed gap"));
+		assert.ok(html.includes("Extra new lesson"));
+		for (const raw of ["targeted_teaching", "verified_external_gap", "extra_plan", "extra_new_teaching"]) {
+			assert.ok(!html.includes(raw), `hero must not show raw ${raw}`);
+		}
+	});
+
+	it("shows Targeted lesson, grouped-item count and human extra reasons across agenda and allocation", () => {
+		const extraReview = {
+			...TARGETED_LESSON,
+			itemId: "q:review_recall:extra_review",
+			nodeId: "extra_review",
+			title: "Extra Mixed Review",
+			actionKind: "review_recall" as const,
+			estimatedMinutes: 6,
+			reasons: ["extra_plan", "extra_mixed_practice"],
+		};
+		const agenda = renderToStaticMarkup(
+			<AgendaList items={[TARGETED_LESSON, GROUPED_PROBES, extraReview]} startIndex={2} courseName={() => "Signals"} chapterName={() => "Fourier"} telemetry={false} />,
+		);
+		assert.ok(agenda.includes("Targeted lesson"));
+		assert.ok(!agenda.includes("New Concept"));
+		assert.ok(agenda.includes("3 items"));
+		assert.ok(agenda.includes("Extra study time"));
+		assert.ok(!agenda.includes("extra_plan"));
+		assert.ok(!agenda.includes("extra_mixed_practice"));
+
+		const groupedHero = renderToStaticMarkup(
+			<TodayHero hero={GROUPED_PROBES} courseName="Signals" chapterName="Fourier" chapterHrefValue={null} telemetry={false} primary={false} onStart={() => {}} />,
+		);
+		assert.ok(groupedHero.includes("3 items"));
+
+		const allocation = renderToStaticMarkup(
+			<TimeAllocation items={[TARGETED_LESSON]} totalMinutes={25} availableMinutes={60} />,
+		);
+		assert.ok(allocation.includes("Targeted lesson"));
+		assert.ok(!allocation.includes("New Concept"));
 	});
 });

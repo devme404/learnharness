@@ -223,4 +223,24 @@ describe("deriveChapterProgress", () => {
     assert.equal(progress.readyToMarkDone, false);
     assert.deepEqual(progress.reasons, ["external_coverage_only"]);
   });
+
+  it("reports totalAllConceptNodes, uncoveredNodeIds, and underCoveredCompleted", () => {
+    const progress = deriveChapterProgress({
+      chapter: {
+        chapterId: "ch_test",
+        nodeIds: ["n1", "n2", "n3"],
+        completedAt: "2026-12-26T00:00:00.000Z",
+      },
+      states: new Map<string, DerivedNodeState>([
+        ["n1", state("n1", { grounding: "multiply_grounded", tier: 1 })],
+      ]),
+      deferredNodeIds: ["n2", "n3"],
+    });
+    assert.equal(progress.totalNodes, 1);
+    assert.equal(progress.demonstratedNodes, 1);
+    assert.equal(progress.totalAllConceptNodes, 3);
+    assert.equal(progress.demonstratedAllConceptNodes, 1);
+    assert.deepEqual(progress.uncoveredNodeIds, ["n2", "n3"]);
+    assert.equal(progress.underCoveredCompleted, true);
+  });
 });

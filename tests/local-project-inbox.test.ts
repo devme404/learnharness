@@ -11,7 +11,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "lh-local-project-inbox-"
 const TMP_DATA = path.join(TMP_ROOT, "data");
 process.env.LH_DATA_DIR = TMP_DATA;
 
-const { LOCAL_PROJECT_FILES } = await import("../config.ts");
+const { LOCAL_PROJECT_FILES, PATHS } = await import("../config.ts");
 const { formatCodeDefenseCliCommands } = await import("../src/core/code-defense/index.ts");
 const { createLocalProjectStore, writeInboxSnapshotAtomic } = await import(
 	"../src/store/local-project.ts"
@@ -24,6 +24,7 @@ const { registerQueueReadHook } = await import("../src/server/queue-service.ts")
 const { stores } = await import("../src/server/stores.ts");
 const defendRoute = await import("../app/api/local-projects/defend/route.ts");
 const queueRoute = await import("../app/api/queue/route.ts");
+const localProjectsRoute = await import("../app/api/local-projects/route.ts");
 const { runCli } = await import("../bin/dtudy.ts");
 
 after(() => {
@@ -621,6 +622,80 @@ describe("HTTP /api/local-projects/defend & GET /api/queue registerQueueReadHook
 			assert.equal(createdChat.messages.length, 1);
 		} finally {
 			detachHook();
+		}
+	});
+
+	it("GET/POST /api/local-projects registers a temp repo dir and rejects missing/invalid paths", async () => {
+		const repoDir = path.join(TMP_ROOT, "sample-repo");
+		fs.mkdirSync(repoDir, { recursive: true });
+		const filePath = path.join(TMP_ROOT, "not-a-dir.txt");
+		fs.writeFileSync(filePath, "hello", "utf-8");
+
+		const eventsSeen: Array<{ type: string; projectId?: string }> = [];
+		const unsub = subscribe((ev) => {
+			if (ev.type === "code-defense-changed") {
+				eventsSeen.push({ type: ev.type, projectId: ev.projectId });
+			}
+		});
+
+		try {
+			const missingRes = await localProjectsRoute.POST(
+				new Request("http://localhost/api/local-projects", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ repoPath: path.join(TMP_ROOT, "does-not-exist") }),
+				}),
+			);
+			assert.equal(missingRes.status, 404);
+
+			const fileRes = await localProjectsRoute.POST(
+				new Request("http://localhost/api/local-projects", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ repoPath: filePath }),
+				}),
+			);
+			assert.equal(fileRes.status, 400);
+
+			const postRes = await localProjectsRoute.POST(
+				new Request("http://localhost/api/local-projects", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ repoPath: repoDir, name: "Sample Repo", courseId: "cs_sys" }),
+				}),
+			);
+			assert.equal(postRes.status, 200);
+			const postBody = (await postRes.json()) as {
+				ok: boolean;
+				project: { projectId: string; name: string; repoPath: string; courseId?: string };
+			};
+			assert.equal(postBody.ok, true);
+			assert.ok(postBody.project.projectId.startsWith("proj_"));
+			assert.equal(postBody.project.name, "Sample Repo");
+			assert.equal(postBody.project.repoPath, path.resolve(repoDir));
+			assert.equal(postBody.project.courseId, "cs_sys");
+			assert.ok(
+				eventsSeen.some((e) => e.projectId === postBody.project.projectId),
+				"registering local project should emit code-defense-changed",
+			);
+			assert.deepEqual(fs.readdirSync(repoDir), [], "must never write files into repoDir");
+
+			const getRes = await localProjectsRoute.GET();
+			assert.equal(getRes.status, 200);
+			const getBody = (await getRes.json()) as {
+				projects: Array<{ projectId: string; name: string }>;
+				snapshots: unknown[];
+				dailySummary: { date: string; hasRecommendation: boolean };
+				cliCommands: { hookInstall: string; capture: string; defend: string };
+				dataDir?: string;
+			};
+			assert.ok(getBody.projects.some((p) => p.projectId === postBody.project.projectId));
+			assert.ok(Array.isArray(getBody.snapshots));
+			assert.equal(typeof getBody.dailySummary.hasRecommendation, "boolean");
+			assert.equal(getBody.dataDir, PATHS.data);
+			assert.deepEqual(getBody.cliCommands, formatCodeDefenseCliCommands({ dataDir: PATHS.data }));
+		} finally {
+			unsub();
 		}
 	});
 });

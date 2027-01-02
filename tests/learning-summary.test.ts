@@ -81,7 +81,7 @@ function seedCurriculum(
     JSON.stringify({
       courses: [
         {
-          courseId: "MATH1207",
+          courseId: "MATH201",
           termId: "term_1",
           title: "Probability Theory",
           memoryPoolId: "formal_derivation",
@@ -93,7 +93,7 @@ function seedCurriculum(
           canvasCourseId: "93085",
         },
         {
-          courseId: "EE2303",
+          courseId: "ECE201",
           title: "Signals",
           memoryPoolId: "formal_derivation",
           lifecycle: "paused",
@@ -105,7 +105,7 @@ function seedCurriculum(
       chapters: [
         {
           chapterId: "ch_a",
-          courseId: "MATH1207",
+          courseId: "MATH201",
           order: 1,
           title: "Conditioning",
           materializationStatus: "skeleton",
@@ -116,7 +116,7 @@ function seedCurriculum(
         },
         {
           chapterId: "ch_b",
-          courseId: "MATH1207",
+          courseId: "MATH201",
           order: 2,
           title: "Expectation",
           materializationStatus: "skeleton",
@@ -127,7 +127,7 @@ function seedCurriculum(
         },
         {
           chapterId: "ch_c",
-          courseId: "EE2303",
+          courseId: "ECE201",
           order: 1,
           title: "Convolution",
           materializationStatus: "skeleton",
@@ -254,7 +254,7 @@ describe("learning summary", () => {
     assert.equal(raw.nextAction, undefined);
     assert.deepEqual(
       raw.courses.map((course: { id: string }) => course.id),
-      ["MATH1207", "EE2303"],
+      ["MATH201", "ECE201"],
     );
     const math = raw.courses[0];
     assert.equal(math.title, "Probability Theory");

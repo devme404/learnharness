@@ -38,17 +38,17 @@ describe("parseDeepLink", () => {
 			budgetMinutes: 180,
 		});
 		assert.deepEqual(accepted("dtudy://continue"), { kind: "continue" });
-		assert.deepEqual(accepted("dtudy://course/MATH1207"), {
+		assert.deepEqual(accepted("dtudy://course/MATH201"), {
 			kind: "course",
-			courseId: "MATH1207",
+			courseId: "MATH201",
 		});
-		assert.deepEqual(accepted("dtudy://course/MATH1207/resume"), {
+		assert.deepEqual(accepted("dtudy://course/MATH201/resume"), {
 			kind: "course-resume",
-			courseId: "MATH1207",
+			courseId: "MATH201",
 		});
-		assert.deepEqual(accepted("dtudy://course/MATH1207/chapter/CH_01"), {
+		assert.deepEqual(accepted("dtudy://course/MATH201/chapter/CH_01"), {
 			kind: "course-chapter",
-			courseId: "MATH1207",
+			courseId: "MATH201",
 			chapterId: "CH_01",
 		});
 		assert.deepEqual(accepted("dtudy://activity/a1_abcDEF-123"), {
@@ -58,8 +58,8 @@ describe("parseDeepLink", () => {
 	});
 
 	it("keeps ids case-sensitive, single-segment and decoded exactly once", () => {
-		assert.equal(accepted("dtudy://course/phy1262").courseId, "phy1262");
-		assert.equal(accepted("dtudy://course/PHY1262").courseId, "PHY1262");
+		assert.equal(accepted("dtudy://course/phys101").courseId, "phys101");
+		assert.equal(accepted("dtudy://course/PHYS101").courseId, "PHYS101");
 		assert.equal(accepted("dtudy://course/MATH%201207").courseId, "MATH 1207");
 		// A second decode layer is not applied.
 		assert.equal(accepted("dtudy://course/MATH%25201207").courseId, "MATH%201207");
@@ -96,11 +96,11 @@ describe("parseDeepLink", () => {
 		assert.match(rejected("dtudy://continue/"), /continue takes no path/);
 		assert.match(rejected("dtudy://continue?x=1"), /continue takes no parameters/);
 		assert.match(rejected("dtudy://course"), /course id/);
-		assert.match(rejected("dtudy://course/MATH1207/extra"), /Unknown course action/);
-		assert.match(rejected("dtudy://course/MATH1207/resume/extra"), /resume takes no path/);
-		assert.match(rejected("dtudy://course/MATH1207/chapter"), /chapter id/);
-		assert.match(rejected("dtudy://course/MATH1207/chapter/A/B"), /one id/);
-		assert.match(rejected("dtudy://course/MATH1207?budgetMinutes=60"), /no parameters/);
+		assert.match(rejected("dtudy://course/MATH201/extra"), /Unknown course action/);
+		assert.match(rejected("dtudy://course/MATH201/resume/extra"), /resume takes no path/);
+		assert.match(rejected("dtudy://course/MATH201/chapter"), /chapter id/);
+		assert.match(rejected("dtudy://course/MATH201/chapter/A/B"), /one id/);
+		assert.match(rejected("dtudy://course/MATH201?budgetMinutes=60"), /no parameters/);
 		assert.match(rejected("dtudy://today#frag"), /fragment/);
 		assert.match(rejected("dtudy://user@today"), /credentials/);
 		assert.match(rejected("dtudy://today?budgetMinutes=60#x"), /fragment/);
@@ -115,8 +115,8 @@ describe("parseDeepLink", () => {
 	it("finds the first deep link in an argv list", () => {
 		assert.equal(deepLinkFromArgv(["/usr/bin/dtudy", "--no-sandbox"]), null);
 		assert.equal(
-			deepLinkFromArgv(["/usr/bin/dtudy", "dtudy://course/MATH1207"]),
-			"dtudy://course/MATH1207",
+			deepLinkFromArgv(["/usr/bin/dtudy", "dtudy://course/MATH201"]),
+			"dtudy://course/MATH201",
 		);
 		assert.equal(deepLinkFromArgv(["dtudy://today", "dtudy://course/X"]), "dtudy://today");
 		assert.equal(deepLinkFromArgv("dtudy://today"), null);

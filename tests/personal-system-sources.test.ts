@@ -52,12 +52,12 @@ describe("course source adapter", () => {
               course: {
                 id: "93085",
                 name: "Probability Theory",
-                course_code: "MATH1207",
+                course_code: "MATH201",
                 term: { name: "Fall 2026" },
               },
               directory: "/home/owner/materials/math",
             },
-            { course: { id: "101", name: "Signals", course_code: "EE2303" } },
+            { course: { id: "101", name: "Signals", course_code: "ECE201" } },
             {
               course: {
                 id: "102",
@@ -76,15 +76,15 @@ describe("course source adapter", () => {
       all.items.map((course) => course.id),
       ["93085", "101", "102"],
     );
-    assert.equal(all.items[0]!.code, "MATH1207");
+    assert.equal(all.items[0]!.code, "MATH201");
     assert.equal(all.items[0]!.term, "Fall 2026");
     assert.equal(all.items[0]!.directory, "/home/owner/materials/math");
 
-    const code = await readCourseSourceCatalog("ee2303");
+    const code = await readCourseSourceCatalog("ece201");
     assert.deepEqual(
       code.items.map((course) => course.id),
       ["101"],
-      "EE2303 and EST2303 stay distinct",
+      "ECE201 and EST2303 stay distinct",
     );
     const byId = await readCourseSourceCatalog("93085");
     assert.equal(byId.items.length, 1);
@@ -123,13 +123,13 @@ describe("course source adapter", () => {
           course: {
             id: "93085",
             name: "Probability Theory",
-            course_code: "MATH1207",
+            course_code: "MATH201",
           },
         }),
     });
     const found = await readCourseSource("93085");
     assert.equal(found.status, "ready");
-    assert.equal(found.course?.code, "MATH1207");
+    assert.equal(found.course?.code, "MATH201");
     const missing = await readCourseSource("999");
     assert.equal(missing.status, "unavailable");
   });

@@ -79,6 +79,10 @@ const { admitWorkerRequest } = await import("../src/server/jobs.ts");
 const { configureWorkerRequestAdmission } = await import(
 	"../src/agent/worker-request-admission.ts"
 );
+const { createDerivedIndex } = await import("../src/store/derived-index/index.ts");
+const { createInitialDerivedNodeState } = await import("../src/core/epistemic/replay.ts");
+import type { DerivedNodeState, EpistemicEvent } from "../src/core/contracts/epistemic.ts";
+import type { ScopedGraphNode } from "../src/core/contracts/hypergraph.ts";
 
 function jsonByteLength(value: unknown): number {
 	return Buffer.byteLength(JSON.stringify(value), "utf8");
@@ -397,5 +401,99 @@ describe("maintenance runtime bounds, migration, compact GET/POST and candidate 
 			await blocker;
 			configureWorkerRequestAdmission(() => 8);
 		}
+	});
+
+	it("createDerivedIndex forwards courseId across worker RPC for per-course state isolation", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-course-rpc-"));
+		const index = createDerivedIndex({ indexDir: dir });
+		try {
+			const base = createInitialDerivedNodeState("n_shared");
+			const globalState: DerivedNodeState = { ...base, tier: 3, fsrs: { ...base.fsrs, reps: 5 } };
+			const eeState: DerivedNodeState = { ...base, tier: 2, fsrs: { ...base.fsrs, reps: 2 } };
+			const phyState: DerivedNodeState = { ...base, tier: 1, fsrs: { ...base.fsrs, reps: 1 } };
+			await index.rebuildAll({
+				nodes: [{
+					id: "n_shared",
+					name: "Shared",
+					statement: "Shared concept",
+					aliases: [],
+					courseIds: ["ECE201", "PHYS101"],
+					canonicalKey: "shared",
+					bearerEntity: "shared",
+					regime: ["general"],
+				}],
+				nodeStates: [globalState],
+			});
+			await index.upsertNodeStateDelta([eeState], "ECE201");
+			await index.upsertNodeStateDelta([phyState], "PHYS101");
+
+			assert.equal((await index.getCachedNodeStates(["n_shared"])).n_shared?.fsrs.reps, 5);
+			assert.equal((await index.getCachedNodeStates(["n_shared"], "ECE201")).n_shared?.fsrs.reps, 2);
+			assert.equal((await index.getCachedNodeStates(["n_shared"], "PHYS101")).n_shared?.fsrs.reps, 1);
+		} finally {
+			await index.close();
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("runNightConsolidationBatch repopulates per-course derived states after rebuildAll", async () => {
+		const node: ScopedGraphNode = {
+			id: "n_ee_a",
+			canonicalKey: "analytic_function",
+			name: "Analytic Function",
+			statement: "Analytic Function statement.",
+			courseIds: ["ECE201"],
+			nodeRole: "concept",
+			bearer: { kind: "abstract_formal", entity: "n_ee_a" },
+			regime: ["general"],
+			corePolarity: "positive",
+			kliType: "principle",
+			repTags: ["symbolic"],
+			surfaceTerms: [],
+			aliases: [],
+			provenance: [],
+			createdAt: "2026-12-20T00:00:00.000Z",
+			enrichmentStatus: "complete",
+		};
+		const events: EpistemicEvent[] = [
+			{ eventId: "ev_ee_1", timestamp: "2026-12-20T10:00:00.000Z", courseId: "ECE201", sourceKind: "practice", nodeId: "n_ee_a", status: "demonstrated", directAttempt: true, hintRung: 0, tierEvaluated: 2 },
+			{ eventId: "ev_phy_1", timestamp: "2026-12-20T11:00:00.000Z", courseId: "PHYS101", sourceKind: "practice", nodeId: "n_ee_a", status: "demonstrated", directAttempt: true, hintRung: 0, tierEvaluated: 1 },
+		];
+		const calls: Array<{ courseId?: string; count: number }> = [];
+		const status = { level: 1 as const, ready: true, nodeCount: 1, passageCount: 0, nodeVectorCount: 0, passageVectorCount: 0, watermarks: {} };
+		await runNightConsolidationBatch({
+			hypergraphStore: {
+				readScopedNodes: () => [node],
+				readChains: () => [],
+				readCrossEdges: () => [],
+				readTombstones: () => [],
+				appendCrossEdge: () => {},
+				appendTombstone: () => {},
+				rewriteHypergraphLedgers: () => {},
+			} as never,
+			epistemicStore: { readEvents: () => events } as never,
+			derivedIndex: {
+				getStatus: async () => status,
+				syncIncremental: async () => ({ nodesIndexed: 0, passagesIndexed: 0, statesUpdated: 0, status }),
+				searchNodeCandidates: async () => [],
+				searchPassageCandidates: async () => [],
+				getCachedNodeStates: async () => ({}),
+				upsertNodeStateDelta: async (states: ReadonlyArray<DerivedNodeState>, courseId?: string) => {
+					calls.push({ courseId, count: states.length });
+					return states.length;
+				},
+				upsertVectors: async () => 0,
+				getMissingVectorTargets: async () => [],
+				rebuildAll: async () => status,
+				close: async () => {},
+			},
+			activeLockRegistry: { isNodeLocked: () => false },
+			writeLock: async <T>(fn: () => Promise<T> | T) => await fn(),
+			skipCandidateDiscovery: true,
+		});
+		assert.deepEqual(calls, [
+			{ courseId: "ECE201", count: 1 },
+			{ courseId: "PHYS101", count: 1 },
+		]);
 	});
 });

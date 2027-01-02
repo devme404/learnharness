@@ -146,7 +146,7 @@ describe("DeepLinkBridge", () => {
             updatedAt: "2030-01-02T00:00:00.000Z",
             pendingQuestion: true,
             pendingProblem: false,
-            learningContext: { courseId: "MATH1207" },
+            learningContext: { courseId: "MATH201" },
           },
           {
             id: "chat_old",
@@ -190,16 +190,16 @@ describe("DeepLinkBridge", () => {
   it("opens a course and a chapter without creating anything", async () => {
     const recorder = { pushed: [], refreshed: 0 };
     await mountBridge(recorder);
-    await deliver({ kind: "course", courseId: "MATH1207" });
-    assert.deepEqual(recorder.pushed, ["/courses?course=MATH1207"]);
+    await deliver({ kind: "course", courseId: "MATH201" });
+    assert.deepEqual(recorder.pushed, ["/courses?course=MATH201"]);
     await deliver({
       kind: "course-chapter",
-      courseId: "MATH1207",
+      courseId: "MATH201",
       chapterId: "CH 01",
     });
     assert.deepEqual(recorder.pushed, [
-      "/courses?course=MATH1207",
-      "/courses?course=MATH1207&chapter=CH%2001",
+      "/courses?course=MATH201",
+      "/courses?course=MATH201&chapter=CH%2001",
     ]);
   });
 
@@ -238,7 +238,7 @@ describe("DeepLinkBridge", () => {
       const url = String(input);
       if (url.startsWith("/api/curriculum")) {
         return Response.json({
-          courses: [{ courseId: "MATH1207", currentChapterId: "shared" }],
+          courses: [{ courseId: "MATH201", currentChapterId: "shared" }],
         });
       }
       if (url.startsWith("/api/chats")) {
@@ -248,13 +248,13 @@ describe("DeepLinkBridge", () => {
               id: "chat_other_course",
               kind: "teach",
               updatedAt: "2030-01-09T00:00:00.000Z",
-              learningContext: { courseId: "EE2303", chapterId: "shared" },
+              learningContext: { courseId: "ECE201", chapterId: "shared" },
             },
             {
               id: "chat_math",
               kind: "teach",
               updatedAt: "2030-01-01T00:00:00.000Z",
-              learningContext: { courseId: "MATH1207", chapterId: "shared" },
+              learningContext: { courseId: "MATH201", chapterId: "shared" },
             },
           ],
         });
@@ -263,7 +263,7 @@ describe("DeepLinkBridge", () => {
     }) as typeof fetch;
     const recorder = { pushed: [], refreshed: 0 };
     await mountBridge(recorder);
-    await deliver({ kind: "course-resume", courseId: "MATH1207" });
+    await deliver({ kind: "course-resume", courseId: "MATH201" });
     assert.deepEqual(recorder.pushed, ["/chat/chat_math"]);
   });
 
@@ -273,7 +273,7 @@ describe("DeepLinkBridge", () => {
       const url = String(input);
       if (url.startsWith("/api/curriculum")) {
         return Response.json({
-          courses: [{ courseId: "MATH1207", currentChapterId: "ch_b" }],
+          courses: [{ courseId: "MATH201", currentChapterId: "ch_b" }],
         });
       }
       if (url.startsWith("/api/chats")) {
@@ -284,20 +284,20 @@ describe("DeepLinkBridge", () => {
                   id: "chat_old",
                   kind: "teach",
                   updatedAt: "2030-01-01T00:00:00.000Z",
-                  learningContext: { courseId: "MATH1207", chapterId: "ch_b" },
+                  learningContext: { courseId: "MATH201", chapterId: "ch_b" },
                 },
                 {
                   id: "chat_new",
                   kind: "teach",
                   updatedAt: "2030-01-02T00:00:00.000Z",
-                  learningContext: { courseId: "MATH1207", chapterId: "ch_b" },
+                  learningContext: { courseId: "MATH201", chapterId: "ch_b" },
                 },
                 {
                   id: "chat_done",
                   kind: "teach",
                   completedAt: "2030-01-03T00:00:00.000Z",
                   updatedAt: "2030-01-03T00:00:00.000Z",
-                  learningContext: { courseId: "MATH1207", chapterId: "ch_b" },
+                  learningContext: { courseId: "MATH201", chapterId: "ch_b" },
                 },
               ]
             : [],
@@ -308,14 +308,14 @@ describe("DeepLinkBridge", () => {
 
     const recorder = { pushed: [], refreshed: 0 };
     await mountBridge(recorder);
-    await deliver({ kind: "course-resume", courseId: "MATH1207" });
+    await deliver({ kind: "course-resume", courseId: "MATH201" });
     assert.deepEqual(recorder.pushed, ["/chat/chat_new"]);
 
     withSession = false;
-    await deliver({ kind: "course-resume", courseId: "MATH1207" });
+    await deliver({ kind: "course-resume", courseId: "MATH201" });
     assert.deepEqual(recorder.pushed, [
       "/chat/chat_new",
-      "/courses?course=MATH1207",
+      "/courses?course=MATH201",
     ]);
   });
 

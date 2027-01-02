@@ -24,6 +24,9 @@ const { groupChapters, buildChapterTimeline } = await import("../src/core/curric
 const { stores } = await import("../src/server/stores.ts");
 const importSyllabusRoute = await import("../app/api/curriculum/import-syllabus/route.ts");
 const curriculumRoute = await import("../app/api/curriculum/route.ts");
+const { extractTextFromSyllabusBuffer, SyllabusPdfError } = await import(
+	"../src/server/syllabus-pdf.ts"
+);
 
 after(async () => {
 	await stores.derivedIndex.close();
@@ -522,5 +525,55 @@ describe("POST /api/curriculum/import-syllabus — module grouping", () => {
 		assert.equal(res.status, 400);
 		const body = (await res.json()) as { error: string };
 		assert.match(body.error, /startDate/);
+	});
+
+	it("handles multipart/form-data .md upload and rejects corrupt .pdf", async () => {
+		const mdText = [
+			"# Week 1: Limits and Continuity",
+			"# Week 2: Derivatives",
+			"Chapter 3: Chain Rule",
+		].join("\n");
+		const mdForm = new FormData();
+		mdForm.append("courseTitle", "Calculus I");
+		mdForm.append("termTitle", "Fall 2026");
+		mdForm.append("courseId", "calc_101");
+		mdForm.append("startDate", "2026-09-01");
+		mdForm.append("endDate", "2026-10-01");
+		mdForm.append("milestones", JSON.stringify([{ title: "Midterm 1", dueDate: "2026-09-20", kind: "exam" }]));
+		mdForm.append("file", new File([mdText], "syllabus.md", { type: "text/markdown" }));
+
+		const okRes = await importSyllabusRoute.POST(
+			new Request("http://localhost/api/curriculum/import-syllabus", { method: "POST", body: mdForm }),
+		);
+		assert.equal(okRes.status, 200);
+		const okBody = (await okRes.json()) as {
+			ok: boolean;
+			course: { courseId: string; title: string };
+			chapters: Array<{ title: string }>;
+			milestones: Array<{ title: string; kind: string }>;
+		};
+		assert.equal(okBody.ok, true);
+		assert.equal(okBody.course.courseId, "calc_101");
+		assert.equal(okBody.chapters.length, 3);
+		assert.equal(okBody.chapters[0]?.title, "Week 1: Limits and Continuity");
+		assert.equal(okBody.milestones.length, 1);
+		assert.equal(okBody.milestones[0]?.kind, "exam");
+
+		const decoded = await extractTextFromSyllabusBuffer(new TextEncoder().encode("# Chapter 1"), "notes.md");
+		assert.equal(decoded, "# Chapter 1");
+		await assert.rejects(
+			() => extractTextFromSyllabusBuffer(new TextEncoder().encode("%PDF-1.4\nnot-actually-a-valid-pdf-stream"), "broken.pdf"),
+			SyllabusPdfError,
+		);
+
+		const badForm = new FormData();
+		badForm.append("courseTitle", "Broken PDF Course");
+		badForm.append("file", new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xff])], "corrupt.pdf", { type: "application/pdf" }));
+		const badRes = await importSyllabusRoute.POST(
+			new Request("http://localhost/api/curriculum/import-syllabus", { method: "POST", body: badForm }),
+		);
+		assert.equal(badRes.status, 400);
+		const badBody = (await badRes.json()) as { error: string };
+		assert.ok(badBody.error.length > 0);
 	});
 });

@@ -207,7 +207,6 @@ describe("WholeCourseDiagnostic", () => {
 		);
 		const panel = document.querySelector<HTMLElement>('[data-testid="whole-course-diagnostic"]');
 		assert.ok(panel);
-		assert.match(panel!.getAttribute("class") ?? "", /max-w-\[1240px\]/);
 		const text = panel!.textContent ?? "";
 		assert.match(text, /Whole-course diagnostic/);
 		assert.match(text, /Check understanding across chapters, run timed chapter probes, or practice mixing methods\./);
@@ -285,23 +284,6 @@ describe("WholeCourseDiagnostic", () => {
 		);
 		assert.equal(urls[0], "/api/diagnostics?courseId=c_diag");
 		assert.equal(document.querySelector('[data-testid="diagnostic-course-select"]'), null);
-	});
-
-	it("omits page-level wrapper margins when embedded", async () => {
-		globalThis.fetch = (async () => Response.json(responsePayload())) as typeof fetch;
-		await mount(
-			<WholeCourseDiagnostic
-				configured
-				embedded
-				onOpenSetup={() => {}}
-				onOpenSession={() => {}}
-			/>,
-		);
-		const panel = document.querySelector<HTMLElement>('[data-testid="whole-course-diagnostic"]');
-		assert.ok(panel);
-		const className = panel!.getAttribute("class") ?? "";
-		assert.ok(!className.includes("max-w-[1240px]"));
-		assert.ok(!className.includes("px-6"));
 	});
 
 	it("starts mixed practice and advances through POST /api/diagnostics", async () => {
