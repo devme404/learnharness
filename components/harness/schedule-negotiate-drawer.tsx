@@ -339,7 +339,7 @@ export function ScheduleNegotiateDrawer({
 									const afterWidth =
 										diff.afterReadiness === null ? 0 : clampPct(diff.afterReadiness);
 									const formatReadiness = (value: number | null) =>
-										value === null ? "未知" : formatPct(value);
+										value === null ? "Unknown" : formatPct(value);
 									return (
 										<li
 											key={diff.milestoneId}
@@ -379,12 +379,12 @@ export function ScheduleNegotiateDrawer({
 													</span>
 													<span
 														className={cn(
-															"rounded px-1.5 py-0.5 text-xs",
-															positive && "bg-success/15 text-success",
-															negative && "bg-destructive/15 text-destructive",
+															"rounded-control px-1.5 py-0.5 text-xs",
+															positive && "bg-success-subtle text-success-fg",
+															negative && "bg-danger-subtle text-danger-fg",
 														)}
 													>
-														{diff.deltaReadiness === null ? "未知" : formatDeltaPct(diff.deltaReadiness)}
+														{diff.deltaReadiness === null ? "Unknown" : formatDeltaPct(diff.deltaReadiness)}
 													</span>
 												</span>
 											</div>

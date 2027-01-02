@@ -445,7 +445,7 @@ function RecommendationDisclosure({
 				onClick={() => setOpen((value) => !value)}
 				className="inline-flex items-center gap-1 text-xs font-medium text-ink-tertiary transition-colors hover:text-ink-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent-border"
 			>
-				<span>推荐闪卡</span>
+				<span>Recommended flashcards</span>
 				<span className="tabular-nums">{candidates.length}</span>
 				<ChevronDownIcon
 					aria-hidden

@@ -227,7 +227,7 @@ describe("flashcard recommendations from session evidence", () => {
       assert.equal(calls.filter((call) => call.operation === "create-candidate").length, 0);
       const toggle = host.querySelector<HTMLButtonElement>('[data-testid="flashcard-recommendations-toggle"]');
       assert.ok(toggle);
-      assert.match(toggle.textContent ?? "", /推荐闪卡/);
+      assert.match(toggle.textContent ?? "", /Recommended flashcards/);
       assert.equal(toggle.getAttribute("aria-expanded"), "false");
       assert.equal(host.querySelector('[data-testid="flashcard-candidate-create"]'), null, "collapsed by default");
 
